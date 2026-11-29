@@ -720,35 +720,30 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
                             .expand(
                                 (it) => it.evaluatedSets.expand((s) => s.glasses))
                             .toList();
-                        final mergedHw =
-                            _ProjectPricingScreenState._mergeProjectHardware(
-                          proj.items,
-                        );
-                        projPricing = PricingEngine.evaluate(
-                          barGroups: groups,
+                        final hasAnyHw =
+                            proj.items.any((it) => it.hardware.isNotEmpty);
+                        projPricing = PricingEngine.evaluateProject(
+                          items: proj.items,
                           mode: mode,
                           wastePercent: wastePct,
-                          selectedThickness: selThick,
-                          selectedColor: selColor,
-                          useGroupSpecs: projCfg?.useItemOwnMaterialSpecs ??
-                              shopDef.pricingUseItemOwnSpecs ??
-                              true,
+                          fallbackThickness: selThick,
+                          fallbackColor: selColor,
                           ormCatalog: SeedRepository.instance.allCatalogPrices,
                           customOverrides: ov,
-                          glasses: allGlasses,
-                          fallbackOpeningAreaSqM: proj.totalOpeningAreaSqM,
-                          openingAreaSqM: proj.totalOpeningAreaSqM,
-                          hardware: mergedHw,
                           includeGlass:
                               (projCfg?.includeGlass ?? true) &&
                                   allGlasses.isNotEmpty,
-                          selectedGlassKey: glassKey,
-                          glassRatePerSqM: glassRate,
+                          fallbackGlassKey: glassKey,
+                          fallbackGlassRatePerSqM: glassRate,
                           includeHardware:
-                              (projCfg?.includeHardware ?? true) &&
-                                  mergedHw.isNotEmpty,
+                              (projCfg?.includeHardware ?? true) && hasAnyHw,
+                          glassCatalog: SeedRepository.instance.glassRates,
                           hardwareCatalog: SeedRepository.instance.hardwareRates,
                           materialOverrides: matOv,
+                          useItemOwnMaterialSpecs:
+                              projCfg?.useItemOwnMaterialSpecs ??
+                                  shopDef.pricingUseItemOwnSpecs ??
+                                  true,
                         );
                       }
                       final bytes = await ProjectPdfGenerator.generate(

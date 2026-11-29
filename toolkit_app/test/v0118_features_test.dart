@@ -307,6 +307,168 @@ void main() {
       expect(find.byKey(const ValueKey('bulk_copy_pattern_search')), findsNothing);
       expect(find.textContaining('คัดลอกอุปกรณ์'), findsWidgets);
       expect(find.textContaining('4. รายการอุปกรณ์ประกอบ (2 รายการ)'), findsNothing);
+
+      // Save the copied custom system and confirm ZERO duplicate hardware overrides polluted SQLite
+      final matOverridesBefore = await tester.runAsync(
+        () => AppDatabase.instance.getAllCustomMaterialRates(),
+      );
+      final saveBtn = find.text('บันทึก').first;
+      await tester.tap(saveBtn);
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 250)),
+      );
+      await tester.pumpAndSettle();
+      final matOverridesAfter = await tester.runAsync(
+        () => AppDatabase.instance.getAllCustomMaterialRates(),
+      );
+      expect(
+        matOverridesAfter!.values.where((r) => r.category == 'HARDWARE').length,
+        matOverridesBefore!.values.where((r) => r.category == 'HARDWARE').length,
+        reason: 'Copied unchanged catalog hardware must not create duplicate overrides',
+      );
+    });
+  });
+
+  group('v0.1.19 Audit Regression: Multi-Color Project PDF, Per-Item Glass, actualLength & SS-X107 Name', () {
+    test('Multi-color ALUMET project keeps distinct bar prices & per-item glass rates in ProjectPdfGenerator', () async {
+      final s2Entry = CatalogDefinitions.findPatternById('c2_alu_s2_card')!;
+      final optsBlack = <String, String>{
+        for (final g in s2Entry.pattern.optionGroups) g.id: g.defaultValue,
+        'pricing_alu_color': 'อบดำ (8816)',
+        'pricing_alu_thick': '1.2 มม.',
+        'pricing_glass_key': 'GLASS|กระจกใส 6 มม.',
+      };
+      final optsWood = <String, String>{
+        for (final g in s2Entry.pattern.optionGroups) g.id: g.defaultValue,
+        'pricing_alu_color': 'ลายไม้สักน้ำตาล (15656)',
+        'pricing_alu_thick': '1.2 มม.',
+        'pricing_glass_key': 'GLASS|กระจกเทมเปอร์ 10 มม.',
+      };
+
+      final outBlack = ParametricSystemResolver.calculate(
+        brandTitle: 'ALUMET (Smart X)',
+        priceBrandKey: 'ALUMET',
+        systemTitle: 'Smart X',
+        pattern: s2Entry.pattern,
+        selectedOptions: optsBlack,
+        sizeRows: const [SizeRowInput(widthMm: 2000, heightMm: 2050, qty: 1)],
+      );
+      final outWood = ParametricSystemResolver.calculate(
+        brandTitle: 'ALUMET (Smart X)',
+        priceBrandKey: 'ALUMET',
+        systemTitle: 'Smart X',
+        pattern: s2Entry.pattern,
+        selectedOptions: optsWood,
+        sizeRows: const [SizeRowInput(widthMm: 2000, heightMm: 2050, qty: 1)],
+      );
+
+      // Verify SS-X107 / SS-0120 official Smart X name
+      final x107 = outBlack.sets.first.cuts
+          .firstWhere((c) => c.code == 'SS-X107 / SS-0120');
+      expect(x107.name, contains('เสริมปีกเฟรมข้างกล่องเรียบ'));
+
+      final proj = SavedProject(
+        id: 202,
+        name: 'บ้านทดสอบหลายสี v0.1.19',
+        note: '',
+        createdAt: DateTime(2026, 11, 29),
+        updatedAt: DateTime(2026, 11, 29),
+        items: [
+          SavedProjectItem(
+            id: 1,
+            projectId: 202,
+            sortIndex: 0,
+            refCode: 'D1',
+            installLocation: 'หน้าบ้าน (อบดำ)',
+            brandTitle: outBlack.brandTitle,
+            priceBrandKey: outBlack.priceBrandKey,
+            systemTitle: outBlack.systemTitle,
+            patternId: outBlack.patternId,
+            patternTitle: outBlack.patternTitle,
+            selectedOptions: optsBlack,
+            sizeRows: const [SizeRowInput(widthMm: 2000, heightMm: 2050, qty: 1)],
+            evaluatedSets: outBlack.sets,
+            hardware: outBlack.hardware,
+          ),
+          SavedProjectItem(
+            id: 2,
+            projectId: 202,
+            sortIndex: 1,
+            refCode: 'D2',
+            installLocation: 'ห้องรับแขก (ลายไม้)',
+            brandTitle: outWood.brandTitle,
+            priceBrandKey: outWood.priceBrandKey,
+            systemTitle: outWood.systemTitle,
+            patternId: outWood.patternId,
+            patternTitle: outWood.patternTitle,
+            selectedOptions: optsWood,
+            sizeRows: const [SizeRowInput(widthMm: 2000, heightMm: 2050, qty: 1)],
+            evaluatedSets: outWood.sets,
+            hardware: outWood.hardware,
+          ),
+        ],
+      );
+
+      final projSummary = PricingEngine.evaluateProject(
+        items: proj.items,
+        mode: PricingMode.fullBars,
+        wastePercent: 0.0,
+        fallbackThickness: '1.2 มม.',
+        fallbackColor: 'อบดำ (8816)',
+        ormCatalog: SeedRepository.instance.allCatalogPrices,
+        customOverrides: const {},
+        includeGlass: true,
+        fallbackGlassKey: 'GLASS|กระจกใส 6 มม.',
+        fallbackGlassRatePerSqM: 205.0,
+        includeHardware: true,
+        glassCatalog: SeedRepository.instance.glassRates,
+        hardwareCatalog: SeedRepository.instance.hardwareRates,
+        useItemOwnMaterialSpecs: true,
+      );
+
+      // SS-X109 must have TWO distinct price lines: 2850 (อบดำ) and 3835 (ลายไม้)!
+      final x109Lines = projSummary.lines
+          .where((l) => l.group.code == 'SS-X109')
+          .toList();
+      expect(x109Lines.length, 2);
+      final x109Prices = x109Lines.map((l) => l.unitPricePerBar).toSet();
+      expect(x109Prices, containsAll([2850.0, 3835.0]));
+
+      // Both fullBars & actualLength priced PDFs must generate cleanly
+      final projPdf = await ProjectPdfGenerator.generate(
+        proj,
+        const ProjectPdfOptions(includePrices: true),
+        pricingSummary: projSummary,
+        testFontsDir: 'assets/fonts',
+      );
+      expect(projPdf.length, greaterThan(10000));
+      expect(String.fromCharCodes(projPdf.take(5)), '%PDF-');
+
+      final actualSummary = PricingEngine.evaluate(
+        barGroups: outBlack.barGroups,
+        mode: PricingMode.actualLength,
+        wastePercent: 20.0,
+        selectedThickness: '1.2 มม.',
+        selectedColor: 'อบดำ (8816)',
+        ormCatalog: SeedRepository.instance.allCatalogPrices,
+        customOverrides: const {},
+        glasses: outBlack.sets.expand((s) => s.glasses).toList(),
+        fallbackOpeningAreaSqM: ((2000 * 2050) / 1000000.0) * 0.88,
+        openingAreaSqM: (2000 * 2050) / 1000000.0,
+        includeGlass: true,
+        selectedGlassKey: 'GLASS|กระจกใส 6 มม.',
+        glassRatePerSqM: 205.0,
+        hardware: outBlack.hardware,
+        includeHardware: true,
+        hardwareCatalog: SeedRepository.instance.hardwareRates,
+      );
+      final actualPdf = await SingleCutPdfGenerator.generate(
+        outBlack,
+        pricingSummary: actualSummary,
+        testFontsDir: 'assets/fonts',
+      );
+      expect(actualPdf.length, greaterThan(8000));
+      expect(String.fromCharCodes(actualPdf.take(5)), '%PDF-');
     });
   });
 }

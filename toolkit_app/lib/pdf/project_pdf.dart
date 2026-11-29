@@ -421,9 +421,18 @@ class ProjectPdfGenerator {
             final showPrices = options.includePrices && pricingSummary != null;
             final aluLineByKey = <String, ProfileCostLine>{};
             final hwLineByKey = <String, HardwareCostLine>{};
+            String groupSpecKey(ProfileBarGroup g) =>
+                '${g.brand}|${g.code}|${g.stockLengthMm}|${g.specThickness ?? ""}|${g.specColor ?? ""}';
+            final distinctGroupColors = packedGroups
+                .map((g) => (g.specColor ?? '').trim())
+                .where((c) => c.isNotEmpty)
+                .toSet();
+            final showPerGroupColor = distinctGroupColors.length > 1;
             if (showPrices) {
               for (final l in pricingSummary.lines) {
-                aluLineByKey['${l.group.brand}|${l.group.code}'] = l;
+                aluLineByKey[groupSpecKey(l.group)] = l;
+                aluLineByKey.putIfAbsent(
+                    '${l.group.brand}|${l.group.code}', () => l);
                 aluLineByKey.putIfAbsent(l.group.code.toUpperCase(), () => l);
               }
               for (final hl in pricingSummary.hardwareLines) {
@@ -448,7 +457,7 @@ class ProjectPdfGenerator {
                         color: const PdfColor.fromInt(0xFFBFDBFE), width: 0.6),
                   ),
                   child: pw.Text(
-                    'สเปกคิดราคาตามระบบ: สี ${pricingSummary.selectedColor.isEmpty ? "ตามรายการ" : pricingSummary.selectedColor}'
+                    'สเปกคิดราคาตามระบบ: สี ${showPerGroupColor ? "แยกตามสีแต่ละรายการ" : (pricingSummary.selectedColor.isEmpty ? "ตามรายการ" : pricingSummary.selectedColor)}'
                     ' · ความหนา ${pricingSummary.selectedThickness.isEmpty ? "ตามรายการ" : pricingSummary.selectedThickness}'
                     ' · โหมด ${pricingSummary.mode == PricingMode.fullBars ? "ซื้อเต็มเส้น" : "คิดตามระยะใช้จริง (เผื่อเสีย ${pricingSummary.wastePercent.toStringAsFixed(0)}%)"}',
                     style: pw.TextStyle(
@@ -469,6 +478,8 @@ class ProjectPdfGenerator {
                 ),
               );
             } else if (showPrices) {
+              final isActualMode =
+                  pricingSummary.mode == PricingMode.actualLength;
               w.add(
                 pw.TableHelper.fromTextArray(
                   border: pw.TableBorder.all(color: borderGray, width: 0.6),
@@ -490,19 +501,31 @@ class ProjectPdfGenerator {
                     'ราคา/เส้น',
                     'รวม (บาท)',
                   ],
-                  data: packedGroups.map((g) {
-                    final line = aluLineByKey['${g.brand}|${g.code}'] ??
+                  data: List.generate(packedGroups.length, (i) {
+                    final g = packedGroups[i];
+                    final line = aluLineByKey[groupSpecKey(g)] ??
+                        (packedGroups.length == pricingSummary.lines.length
+                            ? pricingSummary.lines[i]
+                            : null) ??
+                        aluLineByKey['${g.brand}|${g.code}'] ??
                         aluLineByKey[g.code.toUpperCase()];
+                    final partLabel = showPerGroupColor &&
+                            (g.specColor ?? '').trim().isNotEmpty
+                        ? '${g.combinedNames} (${g.specColor})'
+                        : g.combinedNames;
+                    final qtyLabel = isActualMode && g.exactCutSumMm > 0
+                        ? '${g.totalBars} เส้น\n(ใช้ ${(g.exactCutSumMm / 1000.0).toStringAsFixed(2)} ม.)'
+                        : '${g.totalBars} เส้น';
                     return [
                       g.brand,
                       g.code,
-                      g.combinedNames,
+                      partLabel,
                       '${g.stockLengthMm} มม.',
-                      '${g.totalBars} เส้น',
+                      qtyLabel,
                       _fmtBaht(line?.unitPricePerBar),
                       _fmtBaht(line?.lineCost),
                     ];
-                  }).toList(),
+                  }),
                 ),
               );
               w.add(
@@ -560,18 +583,37 @@ class ProjectPdfGenerator {
             );
             w.add(pw.SizedBox(height: 4));
             final glassRows = <List<String>>[];
-            int gCursor = 0;
             final showGlassPrices = showPrices && pricingSummary.includeGlass;
+            final consumedGlassLineIdx = <int>{};
+            GlassCostLine? matchGlassLine(EvaluatedGlassItem g) {
+              if (!showGlassPrices) return null;
+              for (int gi = 0; gi < pricingSummary.glassLines.length; gi++) {
+                if (consumedGlassLineIdx.contains(gi)) continue;
+                if (identical(pricingSummary.glassLines[gi].item, g)) {
+                  consumedGlassLineIdx.add(gi);
+                  return pricingSummary.glassLines[gi];
+                }
+              }
+              for (int gi = 0; gi < pricingSummary.glassLines.length; gi++) {
+                if (consumedGlassLineIdx.contains(gi)) continue;
+                final itg = pricingSummary.glassLines[gi].item;
+                if (itg.name == g.name &&
+                    itg.totalPanels == g.totalPanels &&
+                    itg.siteCut == g.siteCut &&
+                    itg.widthMm == g.widthMm &&
+                    itg.heightMm == g.heightMm) {
+                  consumedGlassLineIdx.add(gi);
+                  return pricingSummary.glassLines[gi];
+                }
+              }
+              return null;
+            }
             for (int idx = 0; idx < project.items.length; idx++) {
               final it = project.items[idx];
               final tag = '[${it.displayOrderTag(idx + 1)}]';
               for (final s in it.evaluatedSets) {
                 for (final g in s.glasses) {
-                  final gLine = (showGlassPrices &&
-                          gCursor < pricingSummary.glassLines.length)
-                      ? pricingSummary.glassLines[gCursor]
-                      : null;
-                  gCursor++;
+                  final gLine = matchGlassLine(g);
                   if (showGlassPrices) {
                     glassRows.add([
                       tag,

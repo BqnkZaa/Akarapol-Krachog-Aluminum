@@ -1660,21 +1660,32 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
 
       final uPrice = double.tryParse(h.unitPriceCtrl.text.trim());
       if (uPrice != null && uPrice >= 0) {
-        final m = RegExp(r'^(\d+)\s*(.*)$').firstMatch(qt);
-        final unit = m != null && m.group(2)!.trim().isNotEmpty
-            ? m.group(2)!.trim()
-            : 'ชิ้น';
-        final rKey = code.isNotEmpty ? 'HW|$code|$effName' : 'HW||$effName';
-        await AppDatabase.instance.upsertCustomMaterialRate(
-          CustomMaterialRateOverride(
-            rateKey: rKey,
-            category: 'HARDWARE',
-            code: code,
-            name: effName,
-            unit: unit,
-            price: uPrice,
-          ),
-        );
+        final existingCatalogHw = code.isNotEmpty
+            ? _catalogHardware
+                .where(
+                    (r) => r.code.trim().toUpperCase() == code.toUpperCase())
+                .firstOrNull
+            : null;
+        final isUnchangedCatalogPrice = existingCatalogHw != null &&
+            (existingCatalogHw.effectivePrice - uPrice).abs() < 0.01;
+        if (!isUnchangedCatalogPrice) {
+          final m = RegExp(r'^(\d+)\s*(.*)$').firstMatch(qt);
+          final unit = m != null && m.group(2)!.trim().isNotEmpty
+              ? m.group(2)!.trim()
+              : (existingCatalogHw?.unit ?? 'ชิ้น');
+          final rKey = existingCatalogHw?.rateKey ??
+              (code.isNotEmpty ? 'HW|$code|$effName' : 'HW||$effName');
+          await AppDatabase.instance.upsertCustomMaterialRate(
+            CustomMaterialRateOverride(
+              rateKey: rKey,
+              category: 'HARDWARE',
+              code: code,
+              name: existingCatalogHw?.name ?? effName,
+              unit: unit,
+              price: uPrice,
+            ),
+          );
+        }
       }
     }
 

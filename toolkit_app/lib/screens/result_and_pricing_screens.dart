@@ -394,38 +394,60 @@ class _ResultScreenState extends State<ResultScreen>
     double wastePct = _latestTab4Summary?.wastePercent ??
         shopDefaults.pricingWastePct ??
         (mode == PricingMode.fullBars ? 0.0 : 20.0);
+    final preSpecThick = (_workingOut.selectedOptions['pricing_alu_thick'] ??
+            _workingOut.selectedOptions['spec_alu_thick'] ??
+            '')
+        .trim();
+    final preSpecColor = (_workingOut.selectedOptions['pricing_alu_color'] ??
+            _workingOut.selectedOptions['spec_alu_color'] ??
+            '')
+        .trim();
+    final preSpecGlass = (_workingOut.selectedOptions['pricing_glass_key'] ??
+            _workingOut.selectedOptions['spec_glass_key'] ??
+            '')
+        .trim();
     String selThick = _latestTab4Summary?.selectedThickness ??
-        (avail.availableThicknesses.contains('1.2 มม.')
-            ? '1.2 มม.'
-            : (avail.availableThicknesses.isNotEmpty
-                ? avail.availableThicknesses.first
-                : '1.2 มม.'));
+        (preSpecThick.isNotEmpty &&
+                avail.availableThicknesses.contains(preSpecThick)
+            ? preSpecThick
+            : (avail.availableThicknesses.contains('1.2 มม.')
+                ? '1.2 มม.'
+                : (avail.availableThicknesses.isNotEmpty
+                    ? avail.availableThicknesses.first
+                    : '1.2 มม.')));
     if (avail.availableThicknesses.isNotEmpty &&
         !avail.availableThicknesses.contains(selThick)) {
       selThick = avail.availableThicknesses.first;
     }
     String selColor = _latestTab4Summary?.selectedColor ??
-        (avail.availableColors.contains('อบดำ (8816)')
-            ? 'อบดำ (8816)'
-            : (avail.availableColors.isNotEmpty
-                ? avail.availableColors.first
-                : 'อบดำ (8816)'));
+        (preSpecColor.isNotEmpty && avail.availableColors.contains(preSpecColor)
+            ? preSpecColor
+            : (avail.availableColors.contains('อบดำ (8816)')
+                ? 'อบดำ (8816)'
+                : (avail.availableColors.isNotEmpty
+                    ? avail.availableColors.first
+                    : 'อบดำ (8816)')));
     if (avail.availableColors.isNotEmpty &&
         !avail.availableColors.contains(selColor)) {
       selColor = avail.availableColors.first;
     }
-    final defaultGlassKey = _latestTab4Summary?.selectedGlassKey.isNotEmpty == true
-        ? _latestTab4Summary!.selectedGlassKey
-        : (mergedGlass
-                .where((r) => r.rateKey == 'GLASS|กระจกใส 6 มม.')
-                .firstOrNull
-                ?.rateKey ??
-            (mergedGlass.isNotEmpty ? mergedGlass.first.rateKey : ''));
-    final glassRate = mergedGlass
-            .where((r) => r.rateKey == defaultGlassKey)
-            .firstOrNull
-            ?.effectivePrice ??
-        0.0;
+    String selGlassKey =
+        _latestTab4Summary?.selectedGlassKey.isNotEmpty == true
+            ? _latestTab4Summary!.selectedGlassKey
+            : (preSpecGlass.isNotEmpty &&
+                    mergedGlass.any((r) => r.rateKey == preSpecGlass)
+                ? preSpecGlass
+                : (mergedGlass
+                        .where((r) => r.rateKey == 'GLASS|กระจกใส 6 มม.')
+                        .firstOrNull
+                        ?.rateKey ??
+                    (mergedGlass.isNotEmpty ? mergedGlass.first.rateKey : '')));
+    if (mergedGlass.isNotEmpty &&
+        !mergedGlass.any((r) => r.rateKey == selGlassKey)) {
+      selGlassKey = mergedGlass.first.rateKey;
+    }
+    final allGlassesPreview =
+        _workingOut.sets.expand((s) => s.glasses).toList();
 
     final confirmed = await showDialog<bool>(
       context: context,
@@ -534,6 +556,32 @@ class _ResultScreenState extends State<ResultScreen>
                       }
                     },
                   ),
+                  if (allGlassesPreview.isNotEmpty &&
+                      mergedGlass.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    DropdownButtonFormField<String>(
+                      initialValue: selGlassKey,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'ชนิดกระจกสำหรับคิดราคา',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                      items: mergedGlass
+                          .map((r) => DropdownMenuItem(
+                                value: r.rateKey,
+                                child: Text(
+                                  '${r.name} (฿${r.effectivePrice.toStringAsFixed(0)}/ตร.ม.)',
+                                  style: const TextStyle(fontSize: 12.5),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ))
+                          .toList(),
+                      onChanged: (v) {
+                        if (v != null) setModal(() => selGlassKey = v);
+                      },
+                    ),
+                  ],
                 ],
               ],
             ),
@@ -562,6 +610,11 @@ class _ResultScreenState extends State<ResultScreen>
         0.0,
         (s, r) => s + ((r.widthMm * r.heightMm) / 1000000.0) * r.qty,
       );
+      final glassRate = mergedGlass
+              .where((r) => r.rateKey == selGlassKey)
+              .firstOrNull
+              ?.effectivePrice ??
+          0.0;
       pdfPricing = PricingEngine.evaluate(
         barGroups: _workingOut.barGroups,
         mode: mode,
@@ -571,13 +624,15 @@ class _ResultScreenState extends State<ResultScreen>
         ormCatalog: SeedRepository.instance.allCatalogPrices,
         customOverrides: ov,
         glasses: allGlasses,
-        fallbackOpeningAreaSqM: openingSqM,
+        fallbackOpeningAreaSqM: openingSqM * 0.88,
         openingAreaSqM: openingSqM,
         hardware: _workingOut.hardware,
-        includeGlass: allGlasses.isNotEmpty,
-        selectedGlassKey: defaultGlassKey,
+        includeGlass: (_latestTab4Summary?.includeGlass ?? true) &&
+            allGlasses.isNotEmpty,
+        selectedGlassKey: selGlassKey,
         glassRatePerSqM: glassRate,
-        includeHardware: _workingOut.hardware.isNotEmpty,
+        includeHardware: (_latestTab4Summary?.includeHardware ?? true) &&
+            _workingOut.hardware.isNotEmpty,
         hardwareCatalog: SeedRepository.instance.hardwareRates,
         materialOverrides: matOv,
       );

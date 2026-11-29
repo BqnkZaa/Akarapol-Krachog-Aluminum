@@ -228,9 +228,13 @@ class SingleCutPdfGenerator {
           // 2. การบริหารเส้น: สรุปจำนวนเส้นที่ต้องสั่งซื้อ
           final aluLineByCode = <String, ProfileCostLine>{};
           final hwLineByKey = <String, HardwareCostLine>{};
+          String groupSpecKey(ProfileBarGroup g) =>
+              '${g.brand}|${g.code}|${g.stockLengthMm}|${g.specThickness ?? ""}|${g.specColor ?? ""}';
           if (pricingSummary != null) {
             for (final l in pricingSummary.lines) {
-              aluLineByCode['${l.group.brand}|${l.group.code}'] = l;
+              aluLineByCode[groupSpecKey(l.group)] = l;
+              aluLineByCode.putIfAbsent(
+                  '${l.group.brand}|${l.group.code}', () => l);
               aluLineByCode.putIfAbsent(l.group.code.toUpperCase(), () => l);
             }
             for (final hl in pricingSummary.hardwareLines) {
@@ -247,6 +251,8 @@ class SingleCutPdfGenerator {
                 'การบริหารเส้น: สรุปจำนวนเส้นที่ต้องสั่งซื้อ', navy));
             widgets.add(pw.SizedBox(height: 4));
             if (pricingSummary != null) {
+              final isActualMode =
+                  pricingSummary.mode == PricingMode.actualLength;
               widgets.add(
                 pw.TableHelper.fromTextArray(
                   border: pw.TableBorder.all(color: borderGray, width: 0.6),
@@ -267,18 +273,26 @@ class SingleCutPdfGenerator {
                     'ราคา/เส้น',
                     'รวม (บาท)',
                   ],
-                  data: out.barGroups.map((g) {
-                    final line = aluLineByCode['${g.brand}|${g.code}'] ??
+                  data: List.generate(out.barGroups.length, (i) {
+                    final g = out.barGroups[i];
+                    final line = aluLineByCode[groupSpecKey(g)] ??
+                        (out.barGroups.length == pricingSummary.lines.length
+                            ? pricingSummary.lines[i]
+                            : null) ??
+                        aluLineByCode['${g.brand}|${g.code}'] ??
                         aluLineByCode[g.code.toUpperCase()];
+                    final qtyLabel = isActualMode && g.exactCutSumMm > 0
+                        ? '${g.totalBars} เส้น\n(ใช้ ${(g.exactCutSumMm / 1000.0).toStringAsFixed(2)} ม.)'
+                        : '${g.totalBars} เส้น';
                     return [
                       g.code,
                       g.combinedNames,
                       '${g.stockLengthMm} mm',
-                      '${g.totalBars} เส้น',
+                      qtyLabel,
                       _fmtBaht(line?.unitPricePerBar),
                       _fmtBaht(line?.lineCost),
                     ];
-                  }).toList(),
+                  }),
                 ),
               );
               widgets.add(
