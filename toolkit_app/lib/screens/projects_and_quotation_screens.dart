@@ -582,7 +582,7 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
   Future<void> _showExportPdfDialog() async {
     final proj = _project;
     if (proj == null) return;
-    bool s1 = true, s2 = true, s3 = true, s4 = true;
+    bool s1 = true, s2 = true, s3 = true, s4 = true, showPrices = true;
 
     await showDialog(
       context: context,
@@ -616,6 +616,23 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
                 title: const Text('4. รายการวัสดุรวม'),
                 onChanged: (v) => setModal(() => s4 = v ?? true),
               ),
+              if (s4) ...[
+                const Divider(height: 8),
+                CheckboxListTile(
+                  key: const ValueKey('proj_pdf_include_prices'),
+                  contentPadding: EdgeInsets.zero,
+                  value: showPrices,
+                  title: const Text(
+                    'แสดงราคาตามในระบบ (ในส่วนที่ 4)',
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                  ),
+                  subtitle: const Text(
+                    'แสดงราคา/หน่วย ยอดรวม และสรุปต้นทุนวัสดุทั้งโครงการ',
+                    style: TextStyle(fontSize: 11.5),
+                  ),
+                  onChanged: (v) => setModal(() => showPrices = v ?? true),
+                ),
+              ],
             ],
           ),
           actions: [
@@ -624,6 +641,7 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
               child: const Text('ยกเลิก'),
             ),
             FilledButton.icon(
+              key: const ValueKey('btn_confirm_proj_pdf'),
               onPressed: (!s1 && !s2 && !s3 && !s4)
                   ? null
                   : () async {
@@ -633,9 +651,111 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
                         includeCutList: s2,
                         includeBarOpt: s3,
                         includeBom: s4,
+                        includePrices: s4 && showPrices,
                       );
-                      final bytes =
-                          await ProjectPdfGenerator.generate(proj, opts);
+                      PricingSummary? projPricing;
+                      if (opts.includePrices) {
+                        final ov = await AppDatabase.instance.getAllCustomPrices();
+                        final matOv = await AppDatabase.instance
+                            .getAllCustomMaterialRates();
+                        final projCfg = proj.id != null
+                            ? await AppDatabase.instance
+                                .getProjectPricingConfig(proj.id!)
+                            : null;
+                        final shopDef = await AppDatabase.instance
+                            .getShopSelectionDefaults();
+                        final groups = BinPacker.packProjectItems(proj.items);
+                        final avail = PricingEngine.computeAvailability(
+                          barGroups: groups,
+                          ormCatalog: SeedRepository.instance.allCatalogPrices,
+                          customOverrides: ov,
+                          preferredColor: projCfg?.selectedColor,
+                        );
+                        final mode = (projCfg?.modeName ??
+                                    shopDef.pricingMode) ==
+                                'fullBars'
+                            ? PricingMode.fullBars
+                            : PricingMode.actualLength;
+                        final wastePct = projCfg?.wastePercent ??
+                            shopDef.pricingWastePct ??
+                            (mode == PricingMode.fullBars ? 0.0 : 20.0);
+                        final selThick = (projCfg != null &&
+                                projCfg.selectedThickness.isNotEmpty)
+                            ? projCfg.selectedThickness
+                            : (avail.availableThicknesses.contains('1.2 มม.')
+                                ? '1.2 มม.'
+                                : (avail.availableThicknesses.isNotEmpty
+                                    ? avail.availableThicknesses.first
+                                    : '1.2 มม.'));
+                        final selColor = (projCfg != null &&
+                                projCfg.selectedColor.isNotEmpty)
+                            ? projCfg.selectedColor
+                            : (avail.availableColors.contains('อบดำ (8816)')
+                                ? 'อบดำ (8816)'
+                                : (avail.availableColors.isNotEmpty
+                                    ? avail.availableColors.first
+                                    : 'อบดำ (8816)'));
+                        final mergedGlass = PricingEngine.mergeMaterialRates(
+                          SeedRepository.instance.glassRates,
+                          matOv,
+                          category: 'GLASS',
+                        );
+                        final glassKey = (projCfg != null &&
+                                projCfg.selectedGlassKey.isNotEmpty)
+                            ? projCfg.selectedGlassKey
+                            : (mergedGlass
+                                    .where((r) =>
+                                        r.rateKey == 'GLASS|กระจกใส 6 มม.')
+                                    .firstOrNull
+                                    ?.rateKey ??
+                                (mergedGlass.isNotEmpty
+                                    ? mergedGlass.first.rateKey
+                                    : ''));
+                        final glassRate = mergedGlass
+                                .where((r) => r.rateKey == glassKey)
+                                .firstOrNull
+                                ?.effectivePrice ??
+                            0.0;
+                        final allGlasses = proj.items
+                            .expand(
+                                (it) => it.evaluatedSets.expand((s) => s.glasses))
+                            .toList();
+                        final mergedHw =
+                            _ProjectPricingScreenState._mergeProjectHardware(
+                          proj.items,
+                        );
+                        projPricing = PricingEngine.evaluate(
+                          barGroups: groups,
+                          mode: mode,
+                          wastePercent: wastePct,
+                          selectedThickness: selThick,
+                          selectedColor: selColor,
+                          useGroupSpecs: projCfg?.useItemOwnMaterialSpecs ??
+                              shopDef.pricingUseItemOwnSpecs ??
+                              true,
+                          ormCatalog: SeedRepository.instance.allCatalogPrices,
+                          customOverrides: ov,
+                          glasses: allGlasses,
+                          fallbackOpeningAreaSqM: proj.totalOpeningAreaSqM,
+                          openingAreaSqM: proj.totalOpeningAreaSqM,
+                          hardware: mergedHw,
+                          includeGlass:
+                              (projCfg?.includeGlass ?? true) &&
+                                  allGlasses.isNotEmpty,
+                          selectedGlassKey: glassKey,
+                          glassRatePerSqM: glassRate,
+                          includeHardware:
+                              (projCfg?.includeHardware ?? true) &&
+                                  mergedHw.isNotEmpty,
+                          hardwareCatalog: SeedRepository.instance.hardwareRates,
+                          materialOverrides: matOv,
+                        );
+                      }
+                      final bytes = await ProjectPdfGenerator.generate(
+                        proj,
+                        opts,
+                        pricingSummary: projPricing,
+                      );
                       if (!mounted) return;
                       Navigator.push(
                         context,

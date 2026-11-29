@@ -191,16 +191,16 @@ void main() {
           summary.aluminumCost + summary.glassCost + summary.hardwareCost),
     );
 
-    // Check official ALUMET Hub 2569 bar prices on key codes
+    // Check official ALUMET Hub 10/11/2569 bar prices on key codes
     final byCode = {for (final l in summary.lines) l.group.code: l.unitPricePerBar};
-    expect(byCode['SS-X110'], 2410.0);
-    expect(byCode['SS-X109'], 3010.0);
-    expect(byCode['SS-X111'], 1645.0);
-    expect(byCode['SS-X107 / SS-0120'], 595.0);
-    expect(byCode['SS-0117'], 330.0);
-    expect(byCode['SS-0138'], 1640.0);
-    expect(byCode['SS-X217'], 1680.0);
-    expect(byCode['SS-0139'], 645.0);
+    expect(byCode['SS-X110'], 2280.0);
+    expect(byCode['SS-X109'], 2850.0);
+    expect(byCode['SS-X111'], 1560.0);
+    expect(byCode['SS-X107 / SS-0120'], 565.0);
+    expect(byCode['SS-0117'], 310.0);
+    expect(byCode['SS-0138'], 1555.0);
+    expect(byCode['SS-X217'], 1595.0);
+    expect(byCode['SS-0139'], 610.0);
   });
 
   test('Missing code never locks out dropdowns, and Bulk Update + JSON Backup round-trip work accurately', () async {
@@ -259,7 +259,7 @@ void main() {
       catalog: SeedRepository.instance.allCatalogPrices,
       overrides: ovAfter,
     );
-    expect(ssX109After!.effectivePrice, 3311.0); // 3010 * 1.10 = 3311.0
+    expect(ssX109After!.effectivePrice, 3135.0); // 2850 * 1.10 = 3135.0
 
     // Backup JSON export -> reset -> import round-trip
     final backupJson = await AppDatabase.instance.exportPricesBackupJson();

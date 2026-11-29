@@ -318,9 +318,9 @@ void main() {
     final initialTotal = latestSummary!.totalCost;
     final initialAlu = latestSummary!.aluminumCost;
     expect(latestSummary!.matchedCount, 10);
-    expect(find.text('฿3,010.00 / เส้น'), findsOneWidget);
+    expect(find.text('฿2,850.00 / เส้น'), findsOneWidget);
 
-    // 1-Tap on SS-X109 row -> edit bar price from 3010 to 3500
+    // 1-Tap on SS-X109 row -> edit bar price from 2850 to 3500
     final ssX109Finder = find.textContaining('SS-X109');
     await tester.ensureVisible(ssX109Finder.first);
     await tester.pumpAndSettle();
@@ -373,7 +373,7 @@ void main() {
     await tester.tap(find.text('คืนค่าราคาตั้งต้น'));
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 250)));
     await tester.pumpAndSettle();
-    expect(find.text('฿3,010.00 / เส้น'), findsOneWidget);
+    expect(find.text('฿2,850.00 / เส้น'), findsOneWidget);
   });
 
   test('CustomProfileSystem JSON export/import round-trip + Quotation PDF with full specs', () async {

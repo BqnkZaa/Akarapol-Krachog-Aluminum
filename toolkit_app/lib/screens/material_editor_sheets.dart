@@ -201,17 +201,30 @@ class _ProfileCatalogPickerBodyState extends State<_ProfileCatalogPickerBody> {
   @override
   Widget build(BuildContext context) {
     final q = _query.trim().toLowerCase();
+    final qCompact = q.replaceAll(RegExp(r'[\s\-_]+'), '');
+    final qTokens = q.split(RegExp(r'\s+')).where((t) => t.isNotEmpty).toList();
     final filtered = _allOptions.where((o) {
       if (_selectedBrand != 'ทั้งหมด' && o.brand != _selectedBrand) {
         return false;
       }
       if (q.isNotEmpty) {
-        return o.code.toLowerCase().contains(q) ||
-            o.name.toLowerCase().contains(q) ||
-            o.brand.toLowerCase().contains(q);
+        final hay = '${o.code} ${o.name} ${o.brand}'.toLowerCase();
+        final hayCompact = hay.replaceAll(RegExp(r'[\s\-_]+'), '');
+        final tokenHit = qTokens.every((t) => hay.contains(t));
+        final compactHit = qCompact.isNotEmpty && hayCompact.contains(qCompact);
+        return tokenHit || compactHit;
       }
       return true;
     }).toList();
+    if (_selectedBrand == 'ทั้งหมด' && widget.currentBrandKey.isNotEmpty) {
+      final cur = widget.currentBrandKey.toUpperCase();
+      filtered.sort((a, b) {
+        final aCur = a.brand.toUpperCase() == cur ? 0 : 1;
+        final bCur = b.brand.toUpperCase() == cur ? 0 : 1;
+        if (aCur != bCur) return aCur.compareTo(bCur);
+        return 0;
+      });
+    }
 
     return SizedBox(
       height: MediaQuery.sizeOf(context).height * 0.85,

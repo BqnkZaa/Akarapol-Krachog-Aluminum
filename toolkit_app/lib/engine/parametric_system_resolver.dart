@@ -301,6 +301,12 @@ class ParametricSystemResolver {
         tableKey: foldTable.key,
         hardware: foldHw,
       );
+      _syncAlumetOfficialProfileNames(
+        pattern: pattern,
+        tableKey: foldTable.key,
+        cuts: foldCuts,
+        seed: seed,
+      );
       return VerifiedFormulaTable(
         key: foldTable.key,
         header: foldTable.header,
@@ -492,6 +498,12 @@ class ParametricSystemResolver {
         pattern: pattern,
         tableKey: base.key,
         hardware: hardware,
+      );
+      _syncAlumetOfficialProfileNames(
+        pattern: pattern,
+        tableKey: base.key,
+        cuts: cuts,
+        seed: seed,
       );
     }
 
@@ -4880,6 +4892,112 @@ class ParametricSystemResolver {
       glasses: glasses,
       hardware: hw,
     );
+  }
+
+  // ===========================================================================
+  // v0.1.18 Official ALUMET Catalog Profile Name Alignment (All 225 ALUMET Patterns)
+  // ===========================================================================
+  static int _cachedAlumetNameCatalogLen = -1;
+  static Map<String, String> _cachedAlumetOfficialNames = const {};
+
+  static Map<String, String> _getAlumetOfficialNames(SeedRepository seed) {
+    final catalog = seed.allCatalogPrices;
+    if (_cachedAlumetNameCatalogLen == catalog.length &&
+        _cachedAlumetOfficialNames.isNotEmpty) {
+      return _cachedAlumetOfficialNames;
+    }
+    final map = <String, String>{};
+    for (final sku in catalog) {
+      if (sku.brand.toUpperCase() != 'ALUMET') continue;
+      final cu = sku.code.trim().toUpperCase();
+      final nm = sku.name.trim();
+      if (cu.isEmpty || nm.isEmpty) continue;
+      map.putIfAbsent(cu, () => nm);
+    }
+    _cachedAlumetNameCatalogLen = catalog.length;
+    _cachedAlumetOfficialNames = map;
+    return map;
+  }
+
+  static void _syncAlumetOfficialProfileNames({
+    required PatternCardDef pattern,
+    required String tableKey,
+    required List<CutPieceSpec> cuts,
+    required SeedRepository seed,
+  }) {
+    if (pattern.id.startsWith('cust_sys_')) return;
+    final pid = pattern.id.toLowerCase();
+    final key = tableKey.toLowerCase();
+    final isAlumet = pid.contains('_alu_') ||
+        pid.contains('_nex_') ||
+        key.startsWith('c2_alu') ||
+        key.startsWith('c3_alu') ||
+        key.startsWith('c4_alu') ||
+        key.startsWith('c2_nex') ||
+        key.startsWith('alu_ext:') ||
+        key.startsWith('smx_hang:');
+    if (!isAlumet) return;
+
+    final nameMap = _getAlumetOfficialNames(seed);
+    if (nameMap.isEmpty) return;
+
+    final codeCounts = <String, int>{};
+    final codeHasVertical = <String, bool>{};
+    final codeHasHoriz = <String, bool>{};
+    for (final c in cuts) {
+      final cu = c.code.trim().toUpperCase();
+      if (cu.isNotEmpty) {
+        codeCounts[cu] = (codeCounts[cu] ?? 0) + 1;
+        if (c.name.contains('แนวตั้ง') || c.name.contains('ซ้าย-ขวา')) {
+          codeHasVertical[cu] = true;
+        }
+        if (c.name.contains('แนวนอน') ||
+            c.name.contains('แนวขวาง') ||
+            c.name.contains('บน-ล่าง')) {
+          codeHasHoriz[cu] = true;
+        }
+      }
+    }
+
+    for (int i = 0; i < cuts.length; i++) {
+      final c = cuts[i];
+      final rawCode = c.code.trim();
+      if (rawCode.isEmpty) continue;
+      final cu = rawCode.toUpperCase();
+      String? official = nameMap[cu];
+      if (official == null && rawCode.contains('/')) {
+        final primary = rawCode.split('/').first.trim().toUpperCase();
+        official = nameMap[primary];
+      }
+      if (official != null && official.isNotEmpty) {
+        String finalName = official;
+        // Preserve orientation tag ONLY when the same profile code spans both vertical & horizontal axes
+        final isDualAxis = (codeCounts[cu] ?? 0) > 1 &&
+            (codeHasVertical[cu] == true) &&
+            (codeHasHoriz[cu] == true);
+        if (isDualAxis) {
+          final orig = c.name;
+          if (orig.contains('แนวตั้ง') && !finalName.contains('แนวตั้ง')) {
+            finalName = '$finalName (แนวตั้ง)';
+          } else if (orig.contains('แนวนอน') &&
+              !finalName.contains('แนวนอน')) {
+            finalName = '$finalName (แนวนอน)';
+          } else if (orig.contains('แนวขวาง') &&
+              !finalName.contains('แนวขวาง')) {
+            finalName = '$finalName (แนวขวาง)';
+          } else if (orig.contains('บน-ล่าง') &&
+              !finalName.contains('บน-ล่าง')) {
+            finalName = '$finalName (บน-ล่าง)';
+          } else if (orig.contains('ซ้าย-ขวา') &&
+              !finalName.contains('ซ้าย-ขวา')) {
+            finalName = '$finalName (ซ้าย-ขวา)';
+          }
+        }
+        if (finalName != c.name) {
+          cuts[i] = c.copyWith(name: finalName);
+        }
+      }
+    }
   }
 
   // ===========================================================================

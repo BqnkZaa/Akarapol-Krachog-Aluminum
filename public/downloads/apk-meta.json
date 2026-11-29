@@ -1,10 +1,9 @@
 {
-    "appName":  "อัครพลกระจกอลูมิเนียม",
-    "packageId":  "com.akkaraphon.toolkit",
-    "version":  "0.1.17 (VIP Offline)",
-    "fileName":  "akkaraphon-toolkit.apk",
-    "sizeBytes":  49033182,
-    "sizeMb":  "46.76",
-    "sha256":  "9b66dc035e43b520cd395aaba45d48fd36f09f39755dbe5da678e946bbc031d2",
-    "updatedAt":  "28 พ.ย. 2569"
+  "appName": "อัครพลกระจกอลูมิเนียม",
+  "packageId": "com.akkaraphon.toolkit",
+  "version": "0.1.18 (VIP Offline)",
+  "fileName": "akkaraphon-toolkit.apk",
+  "sizeMb": "46.86",
+  "sha256": "a61059fc5134e17c12ad2d0a53a9c07c53929d85dd2dff871a0080640495bda8",
+  "updatedAt": "29 พ.ย. 2569"
 }

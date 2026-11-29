@@ -864,6 +864,382 @@ class _EditableHwRow {
   }
 }
 
+enum _PatternCopyScope { hardwareOnly, cutsOnly, cutsAndHardware }
+
+class _PatternCopyResult {
+  final _TemplateEntry template;
+  final VerifiedFormulaTable resolvedTable;
+  final bool replaceExisting;
+
+  const _PatternCopyResult({
+    required this.template,
+    required this.resolvedTable,
+    required this.replaceExisting,
+  });
+}
+
+List<_TemplateEntry> _collectAllFormulaTemplates() {
+  final out = <_TemplateEntry>[];
+  for (final cat in CatalogDefinitions.categories.where((c) => c.enabled)) {
+    for (final sys in cat.directSystems.where((s) => s.enabled)) {
+      for (final pat in sys.patterns.where((p) => p.enabled)) {
+        out.add(
+          _TemplateEntry(
+            categoryId: cat.id,
+            categoryTitle: cat.title,
+            brandTitle: cat.title,
+            priceBrandKey: 'MARKET',
+            systemTitle: sys.title,
+            pattern: pat,
+          ),
+        );
+      }
+      for (final tab in sys.subTabs.where((t) => t.enabled)) {
+        for (final pat in tab.patterns.where((p) => p.enabled)) {
+          out.add(
+            _TemplateEntry(
+              categoryId: cat.id,
+              categoryTitle: cat.title,
+              brandTitle: cat.title,
+              priceBrandKey: 'MARKET',
+              systemTitle: '${sys.title} (${tab.title})',
+              pattern: pat,
+            ),
+          );
+        }
+      }
+    }
+    for (final brand in cat.brands.where((b) => b.enabled)) {
+      for (final pat in brand.directPatterns.where((p) => p.enabled)) {
+        out.add(
+          _TemplateEntry(
+            categoryId: cat.id,
+            categoryTitle: cat.title,
+            brandTitle: brand.title,
+            priceBrandKey: brand.priceBrandKey,
+            systemTitle: brand.subtitle.isNotEmpty
+                ? brand.subtitle
+                : 'ชุดระบบโปรไฟล์',
+            pattern: pat,
+          ),
+        );
+      }
+      for (final sys in brand.systems.where((s) => s.enabled)) {
+        for (final pat in sys.patterns.where((p) => p.enabled)) {
+          out.add(
+            _TemplateEntry(
+              categoryId: cat.id,
+              categoryTitle: cat.title,
+              brandTitle: brand.title,
+              priceBrandKey: brand.priceBrandKey,
+              systemTitle: sys.title,
+              pattern: pat,
+            ),
+          );
+        }
+        for (final tab in sys.subTabs.where((t) => t.enabled)) {
+          for (final pat in tab.patterns.where((p) => p.enabled)) {
+            out.add(
+              _TemplateEntry(
+                categoryId: cat.id,
+                categoryTitle: cat.title,
+                brandTitle: brand.title,
+                priceBrandKey: brand.priceBrandKey,
+                systemTitle: '${sys.title} (${tab.title})',
+                pattern: pat,
+              ),
+            );
+          }
+        }
+      }
+    }
+  }
+  // Include user-created CustomProfileSystems so users can copy from their own saved patterns too!
+  for (final cs in SeedRepository.instance.customSystems.where((s) => s.enabled)) {
+    final pat = PatternCardDef(
+      id: cs.id,
+      title: cs.patternTitle,
+      subtitle: cs.patternSubtitle,
+      baseFormulaKey: cs.id,
+      tableMode: cs.tableMode,
+      auxType: cs.auxType,
+    );
+    out.add(
+      _TemplateEntry(
+        categoryId: cs.categoryId,
+        categoryTitle: 'โปรไฟล์ที่สร้างเอง',
+        brandTitle: cs.brandTitle,
+        priceBrandKey: cs.priceBrandKey,
+        systemTitle: cs.systemTitle,
+        pattern: pat,
+      ),
+    );
+  }
+  return out;
+}
+
+Future<_PatternCopyResult?> _showBulkCopyFromPatternDialog(
+  BuildContext context, {
+  required _PatternCopyScope scope,
+  String preferredBrandKey = '',
+}) async {
+  final templates = _collectAllFormulaTemplates();
+  final brands = <String>{};
+  for (final t in templates) {
+    final bk = t.priceBrandKey.trim().toUpperCase();
+    if (bk.isNotEmpty) brands.add(bk);
+  }
+  final prefUpper = preferredBrandKey.trim().toUpperCase();
+  final orderedBrands = <String>[
+    'ทั้งหมด',
+    if (prefUpper.isNotEmpty && brands.contains(prefUpper)) prefUpper,
+    if (brands.contains('ALUMET') && prefUpper != 'ALUMET') 'ALUMET',
+    ...brands.where((b) => b != prefUpper && b != 'ALUMET').toList()..sort(),
+  ];
+
+  String query = '';
+  String selectedBrand =
+      (prefUpper.isNotEmpty && brands.contains(prefUpper)) ? prefUpper : 'ทั้งหมด';
+  bool replaceExisting = true;
+  _TemplateEntry? picked;
+
+  final titleText = switch (scope) {
+    _PatternCopyScope.hardwareOnly => 'คัดลอกอุปกรณ์ทั้งหมดจากรุ่นอื่น',
+    _PatternCopyScope.cutsOnly => 'คัดลอกเส้นอลูมิเนียมทั้งหมดจากรุ่นอื่น',
+    _PatternCopyScope.cutsAndHardware => 'คัดลอกเส้น + อุปกรณ์ทั้งชุดจากรุ่นอื่น',
+  };
+  final subText = switch (scope) {
+    _PatternCopyScope.hardwareOnly =>
+      'เลือกรูปแบบต้นแบบที่ใช้อุปกรณ์ชุดเดียวกัน ระบบจะดึงรายการอุปกรณ์พร้อมรหัสและจำนวนมาวางทีเดียว',
+    _PatternCopyScope.cutsOnly =>
+      'เลือกรูปแบบต้นแบบที่ใช้หน้าตัดเดียวกัน ระบบจะดึงรายการเส้นและสูตรตัดทั้งหมดมาวางทีเดียว',
+    _PatternCopyScope.cutsAndHardware =>
+      'เลือกรูปแบบต้นแบบ ระบบจะดึงทั้งรายการเส้นอลูมิเนียมและอุปกรณ์ทั้งหมดมาวางในครั้งเดียว',
+  };
+
+  await showDialog<void>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setModal) {
+        final q = query.trim().toLowerCase();
+        final qTokens = q.split(RegExp(r'\s+')).where((t) => t.isNotEmpty).toList();
+        final filtered = templates.where((t) {
+          if (selectedBrand != 'ทั้งหมด' &&
+              t.priceBrandKey.trim().toUpperCase() != selectedBrand) {
+            return false;
+          }
+          if (qTokens.isEmpty) return true;
+          final rawHay =
+              '${t.pattern.title} ${t.brandTitle} ${t.systemTitle} ${t.categoryTitle}'
+                  .toLowerCase();
+          final hay = '$rawHay '
+              '${rawHay.contains('alumet') ? 'อลูเมท ' : ''}'
+              '${rawHay.contains('smart') ? 'สมาร์ท เอ็กซ์ ' : ''}'
+              '${rawHay.contains('iconiq') ? 'ไอคอนิค ยูโร ' : ''}'
+              '${rawHay.contains('nex') ? 'เน็กซ์ ' : ''}';
+          return qTokens.every((tok) => hay.contains(tok));
+        }).toList();
+
+        return Dialog(
+          backgroundColor: Colors.white,
+          surfaceTintColor: Colors.transparent,
+          insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 20),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 560, maxHeight: 650),
+            child: Padding(
+              padding: const EdgeInsets.all(15),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          titleText,
+                          style: const TextStyle(
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w800,
+                            color: ToolkitColors.slateDark,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () => Navigator.pop(ctx),
+                        icon: const Icon(Icons.close_rounded),
+                      ),
+                    ],
+                  ),
+                  Text(
+                    subText,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: ToolkitColors.slateMuted,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  // Replace vs Append toggle
+                  Row(
+                    children: [
+                      Expanded(
+                        child: ChoiceChip(
+                          key: const ValueKey('copy_mode_replace'),
+                          label: const Center(
+                            child: Text('แทนที่รายการเดิม',
+                                style: TextStyle(fontSize: 12)),
+                          ),
+                          selected: replaceExisting,
+                          selectedColor: ToolkitColors.softBlueBg,
+                          onSelected: (_) =>
+                              setModal(() => replaceExisting = true),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: ChoiceChip(
+                          key: const ValueKey('copy_mode_append'),
+                          label: const Center(
+                            child: Text('เพิ่มต่อท้ายรายการเดิม',
+                                style: TextStyle(fontSize: 12)),
+                          ),
+                          selected: !replaceExisting,
+                          selectedColor: ToolkitColors.softBlueBg,
+                          onSelected: (_) =>
+                              setModal(() => replaceExisting = false),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    key: const ValueKey('bulk_copy_pattern_search'),
+                    decoration: InputDecoration(
+                      hintText:
+                          'ค้นหาชื่อรุ่น เช่น บานเลื่อน 2 บาน, บานเปิด, ไอคอนิค, Smart X...',
+                      prefixIcon: const Icon(Icons.search_rounded),
+                      isDense: true,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    onChanged: (v) => setModal(() => query = v),
+                  ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    height: 34,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      itemCount: orderedBrands.length,
+                      separatorBuilder: (_, _) => const SizedBox(width: 6),
+                      itemBuilder: (_, i) {
+                        final b = orderedBrands[i];
+                        final sel = selectedBrand == b;
+                        return ChoiceChip(
+                          visualDensity: VisualDensity.compact,
+                          label: Text(b, style: const TextStyle(fontSize: 11.5)),
+                          selected: sel,
+                          selectedColor: ToolkitColors.softBlueBg,
+                          onSelected: (_) => setModal(() => selectedBrand = b),
+                        );
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'พบ ${filtered.length} รูปแบบ — แตะที่รุ่นเพื่อคัดลอกทันที',
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      color: ToolkitColors.slateMuted,
+                    ),
+                  ),
+                  const Divider(height: 10),
+                  Expanded(
+                    child: filtered.isEmpty
+                        ? const Center(
+                            child: Text(
+                              'ไม่พบรูปแบบที่ค้นหา',
+                              style: TextStyle(color: ToolkitColors.slateMuted),
+                            ),
+                          )
+                        : ListView.separated(
+                            itemCount: filtered.length,
+                            separatorBuilder: (_, _) => const Divider(height: 1),
+                            itemBuilder: (_, i) {
+                              final t = filtered[i];
+                              return ListTile(
+                                key: ValueKey(
+                                    'bulk_copy_pick_${t.pattern.id}_$i'),
+                                dense: true,
+                                contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 2,
+                                ),
+                                title: Text(
+                                  t.pattern.title,
+                                  style: const TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                subtitle: Text(
+                                  '${t.brandTitle} · ${t.systemTitle}',
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: ToolkitColors.slateMuted,
+                                  ),
+                                ),
+                                trailing: const Icon(
+                                  Icons.copy_all_rounded,
+                                  size: 19,
+                                  color: ToolkitColors.royalBlue,
+                                ),
+                                onTap: () {
+                                  picked = t;
+                                  Navigator.pop(ctx);
+                                },
+                              );
+                            },
+                          ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    ),
+  );
+
+  if (picked == null) return null;
+  final tpl = picked!;
+  CustomProfileSystem? customHit;
+  for (final cs in SeedRepository.instance.customSystems) {
+    if (cs.id == tpl.pattern.id) {
+      customHit = cs;
+      break;
+    }
+  }
+  final VerifiedFormulaTable resolved;
+  if (customHit != null) {
+    resolved = customHit.formulaTable;
+  } else {
+    final defaultOpts = <String, String>{
+      for (final g in tpl.pattern.optionGroups) g.id: g.defaultValue,
+    };
+    resolved = ParametricSystemResolver.resolveFormulaTable(
+      pattern: tpl.pattern,
+      selectedOptions: defaultOpts,
+      seed: SeedRepository.instance,
+    );
+  }
+  return _PatternCopyResult(
+    template: tpl,
+    resolvedTable: resolved,
+    replaceExisting: replaceExisting,
+  );
+}
+
 // =============================================================================
 // Custom Profile System Editor Screen
 // =============================================================================
@@ -1353,6 +1729,82 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
     Navigator.pop(context, savedSys);
   }
 
+  Future<void> _bulkCopyFromPattern(_PatternCopyScope scope) async {
+    final res = await _showBulkCopyFromPatternDialog(
+      context,
+      scope: scope,
+      preferredBrandKey: _priceBrandKeyCtrl.text.trim(),
+    );
+    if (res == null || !mounted) return;
+    final tbl = res.resolvedTable;
+    final copyCuts = scope == _PatternCopyScope.cutsOnly ||
+        scope == _PatternCopyScope.cutsAndHardware;
+    final copyHw = scope == _PatternCopyScope.hardwareOnly ||
+        scope == _PatternCopyScope.cutsAndHardware;
+
+    final hwRateByCode = <String, MaterialRateItem>{
+      for (final r in _catalogHardware)
+        if (r.code.trim().isNotEmpty) r.code.trim().toUpperCase(): r,
+    };
+
+    setState(() {
+      if (copyCuts) {
+        if (res.replaceExisting) {
+          for (final c in _cuts) {
+            c.dispose();
+          }
+          _cuts.clear();
+        }
+        for (final c in tbl.cuts) {
+          _cuts.add(
+            _EditableCutRow(
+              section: c.section,
+              code: c.code,
+              name: c.name,
+              formula: c.formula,
+              qty: c.qty,
+              stockMm: c.stockMm,
+              angle: c.angle,
+            ),
+          );
+        }
+      }
+      if (copyHw) {
+        if (res.replaceExisting) {
+          for (final h in _hardware) {
+            h.dispose();
+          }
+          _hardware.clear();
+        }
+        for (final h in tbl.hardware) {
+          final rate = hwRateByCode[h.code.trim().toUpperCase()];
+          final priceStr = rate != null && rate.effectivePrice > 0
+              ? rate.effectivePrice.toStringAsFixed(0)
+              : '';
+          _hardware.add(
+            _EditableHwRow(
+              code: h.code,
+              name: h.name,
+              qtyText: h.qtyText,
+              unitPrice: priceStr,
+            ),
+          );
+        }
+      }
+    });
+
+    final patName = res.template.pattern.title;
+    final msg = switch (scope) {
+      _PatternCopyScope.hardwareOnly =>
+        'คัดลอกอุปกรณ์ ${tbl.hardware.length} รายการ จาก "$patName" เรียบร้อยแล้ว',
+      _PatternCopyScope.cutsOnly =>
+        'คัดลอกเส้นอลูมิเนียม ${tbl.cuts.length} รายการ จาก "$patName" เรียบร้อยแล้ว',
+      _PatternCopyScope.cutsAndHardware =>
+        'คัดลอกเส้น ${tbl.cuts.length} รายการ + อุปกรณ์ ${tbl.hardware.length} รายการ จาก "$patName" เรียบร้อยแล้ว',
+    };
+    showToolkitSnackBar(context, msg);
+  }
+
   @override
   Widget build(BuildContext context) {
     final vars = _testVariables();
@@ -1704,33 +2156,69 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
               label: const Text('เพิ่มรหัสเส้น'),
             ),
             children: [
-              if (_cuts.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: Align(
-                    alignment: Alignment.centerRight,
-                    child: TextButton.icon(
-                      key: const ValueKey('btn_clear_all_aluminum_cuts'),
-                      style: TextButton.styleFrom(
-                        foregroundColor: const Color(0xFFDC2626),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  alignment: WrapAlignment.end,
+                  children: [
+                    OutlinedButton.icon(
+                      key: const ValueKey('btn_custom_copy_cuts_from_pattern'),
+                      style: OutlinedButton.styleFrom(
                         visualDensity: VisualDensity.compact,
+                        foregroundColor: ToolkitColors.royalBlue,
+                        side: const BorderSide(color: Color(0xFFBFDBFE)),
                       ),
-                      onPressed: () {
-                        setState(() {
-                          for (final c in _cuts) {
-                            c.dispose();
-                          }
-                          _cuts.clear();
-                        });
-                      },
-                      icon: const Icon(Icons.layers_clear_outlined, size: 16),
+                      onPressed: () =>
+                          _bulkCopyFromPattern(_PatternCopyScope.cutsOnly),
+                      icon: const Icon(Icons.copy_all_rounded, size: 15),
                       label: const Text(
-                        'ล้างเส้นอลูมิเนียมทั้งหมด (0 เส้น · บานเปลือย/ชาวเวอร์)',
+                        'คัดลอกเส้นจากรุ่นอื่น',
                         style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
                       ),
                     ),
-                  ),
+                    OutlinedButton.icon(
+                      key: const ValueKey('btn_custom_copy_all_from_pattern'),
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        foregroundColor: const Color(0xFF0F766E),
+                        side: const BorderSide(color: Color(0xFF99F6E4)),
+                      ),
+                      onPressed: () => _bulkCopyFromPattern(
+                          _PatternCopyScope.cutsAndHardware),
+                      icon: const Icon(Icons.auto_awesome_motion_rounded,
+                          size: 15),
+                      label: const Text(
+                        'คัดลอกเส้น+อุปกรณ์ทั้งชุด',
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                    if (_cuts.isNotEmpty)
+                      TextButton.icon(
+                        key: const ValueKey('btn_clear_all_aluminum_cuts'),
+                        style: TextButton.styleFrom(
+                          foregroundColor: const Color(0xFFDC2626),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        onPressed: () {
+                          setState(() {
+                            for (final c in _cuts) {
+                              c.dispose();
+                            }
+                            _cuts.clear();
+                          });
+                        },
+                        icon: const Icon(Icons.layers_clear_outlined, size: 16),
+                        label: const Text(
+                          'ล้างเป็น 0 เส้น',
+                          style: TextStyle(
+                              fontSize: 12, fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                  ],
                 ),
+              ),
               if (_cuts.isEmpty)
                 Container(
                   width: double.infinity,
@@ -1820,6 +2308,27 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
               label: const Text('เพิ่มอุปกรณ์'),
             ),
             children: [
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: OutlinedButton.icon(
+                    key: const ValueKey('btn_custom_copy_hw_from_pattern'),
+                    style: OutlinedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      foregroundColor: ToolkitColors.royalBlue,
+                      side: const BorderSide(color: Color(0xFFBFDBFE)),
+                    ),
+                    onPressed: () =>
+                        _bulkCopyFromPattern(_PatternCopyScope.hardwareOnly),
+                    icon: const Icon(Icons.copy_all_rounded, size: 16),
+                    label: const Text(
+                      'คัดลอกอุปกรณ์จากรุ่นอื่น (ทั้งชุด)',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ),
+              ),
               if (_hardware.isEmpty)
                 const Text(
                   'ไม่มีรายการอุปกรณ์ประกอบ',
@@ -2725,6 +3234,72 @@ class _FormulaOverrideEditorScreenState
     }
   }
 
+  Future<void> _bulkCopyFromPattern(_PatternCopyScope scope) async {
+    final res = await _showBulkCopyFromPatternDialog(
+      context,
+      scope: scope,
+      preferredBrandKey: widget.priceBrandKey,
+    );
+    if (res == null || !mounted) return;
+    final tbl = res.resolvedTable;
+    final copyCuts = scope == _PatternCopyScope.cutsOnly ||
+        scope == _PatternCopyScope.cutsAndHardware;
+    final copyHw = scope == _PatternCopyScope.hardwareOnly ||
+        scope == _PatternCopyScope.cutsAndHardware;
+
+    setState(() {
+      if (copyCuts) {
+        if (res.replaceExisting) {
+          for (final c in _cuts) {
+            c.dispose();
+          }
+          _cuts.clear();
+        }
+        for (final c in tbl.cuts) {
+          _cuts.add(
+            _EditableCutRow(
+              section: c.section,
+              code: c.code,
+              name: c.name,
+              formula: c.formula,
+              qty: c.qty,
+              stockMm: c.stockMm,
+              angle: c.angle,
+            ),
+          );
+        }
+      }
+      if (copyHw) {
+        if (res.replaceExisting) {
+          for (final h in _hardware) {
+            h.dispose();
+          }
+          _hardware.clear();
+        }
+        for (final h in tbl.hardware) {
+          _hardware.add(
+            _EditableHwRow(
+              code: h.code,
+              name: h.name,
+              qtyText: h.qtyText,
+            ),
+          );
+        }
+      }
+    });
+
+    final patName = res.template.pattern.title;
+    final msg = switch (scope) {
+      _PatternCopyScope.hardwareOnly =>
+        'คัดลอกอุปกรณ์ ${tbl.hardware.length} รายการ จาก "$patName" เรียบร้อยแล้ว',
+      _PatternCopyScope.cutsOnly =>
+        'คัดลอกเส้นอลูมิเนียม ${tbl.cuts.length} รายการ จาก "$patName" เรียบร้อยแล้ว',
+      _PatternCopyScope.cutsAndHardware =>
+        'คัดลอกเส้น ${tbl.cuts.length} รายการ + อุปกรณ์ ${tbl.hardware.length} รายการ จาก "$patName" เรียบร้อยแล้ว',
+    };
+    showToolkitSnackBar(context, msg);
+  }
+
   @override
   Widget build(BuildContext context) {
     final vars = _testVars();
@@ -2861,9 +3436,26 @@ class _FormulaOverrideEditorScreenState
               label: const Text('เลือกจากคลัง'),
             ),
             children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                alignment: WrapAlignment.end,
                 children: [
+                  OutlinedButton.icon(
+                    key: const ValueKey('btn_override_copy_cuts_from_pattern'),
+                    style: OutlinedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      foregroundColor: ToolkitColors.royalBlue,
+                      side: const BorderSide(color: Color(0xFFBFDBFE)),
+                    ),
+                    onPressed: () =>
+                        _bulkCopyFromPattern(_PatternCopyScope.cutsOnly),
+                    icon: const Icon(Icons.copy_all_rounded, size: 15),
+                    label: const Text(
+                      'คัดลอกเส้นจากรุ่นอื่น',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                    ),
+                  ),
                   TextButton.icon(
                     key: const ValueKey('btn_override_add_blank_cut'),
                     style: TextButton.styleFrom(
@@ -2888,8 +3480,7 @@ class _FormulaOverrideEditorScreenState
                       style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
                     ),
                   ),
-                  if (_cuts.isNotEmpty) ...[
-                    const SizedBox(width: 4),
+                  if (_cuts.isNotEmpty)
                     TextButton.icon(
                       key: const ValueKey('btn_override_clear_cuts'),
                       style: TextButton.styleFrom(
@@ -2911,7 +3502,6 @@ class _FormulaOverrideEditorScreenState
                             fontSize: 12, fontWeight: FontWeight.w700),
                       ),
                     ),
-                  ],
                 ],
               ),
               if (_cuts.isEmpty)
@@ -2984,24 +3574,43 @@ class _FormulaOverrideEditorScreenState
               label: const Text('เลือกจากคลัง'),
             ),
             children: [
-              Align(
-                alignment: Alignment.centerRight,
-                child: TextButton.icon(
-                  onPressed: () {
-                    setState(() {
-                      _hardware.add(
-                        _EditableHwRow(
-                          code: '',
-                          name: 'อุปกรณ์เพิ่มเติม',
-                          qtyText: '1 ชิ้น',
-                        ),
-                      );
-                    });
-                  },
-                  icon: const Icon(Icons.add_rounded, size: 16),
-                  label: const Text('เพิ่มรายการพิมพ์เอง',
-                      style: TextStyle(fontSize: 12)),
-                ),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                alignment: WrapAlignment.end,
+                children: [
+                  OutlinedButton.icon(
+                    key: const ValueKey('btn_override_copy_hw_from_pattern'),
+                    style: OutlinedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      foregroundColor: ToolkitColors.royalBlue,
+                      side: const BorderSide(color: Color(0xFFBFDBFE)),
+                    ),
+                    onPressed: () =>
+                        _bulkCopyFromPattern(_PatternCopyScope.hardwareOnly),
+                    icon: const Icon(Icons.copy_all_rounded, size: 15),
+                    label: const Text(
+                      'คัดลอกอุปกรณ์จากรุ่นอื่น (ทั้งชุด)',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  TextButton.icon(
+                    onPressed: () {
+                      setState(() {
+                        _hardware.add(
+                          _EditableHwRow(
+                            code: '',
+                            name: 'อุปกรณ์เพิ่มเติม',
+                            qtyText: '1 ชิ้น',
+                          ),
+                        );
+                      });
+                    },
+                    icon: const Icon(Icons.add_rounded, size: 16),
+                    label: const Text('เพิ่มรายการพิมพ์เอง',
+                        style: TextStyle(fontSize: 12)),
+                  ),
+                ],
               ),
               for (int i = 0; i < _hardware.length; i++) ...[
                 if (i > 0) const Divider(height: 16),

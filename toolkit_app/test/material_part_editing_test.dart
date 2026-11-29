@@ -89,7 +89,7 @@ void main() {
     expect(pSwapped.matchedCount, 8);
     expect(pSwapped.totalCount, 8);
     final ssLine = pSwapped.lines.firstWhere((l) => l.group.code == 'SS-X110');
-    expect(ssLine.unitPricePerBar, 2410.0);
+    expect(ssLine.unitPricePerBar, 2280.0);
 
     // 2. Add direct-bar off-formula profile (2 bars of PF-0101)
     final withDirect = MaterialMutationHelper.addCutItem(
@@ -287,11 +287,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('กันชนเสริมพิเศษ'), findsWidgets);
 
-    // 3. Switch to Tab 4 -> verify SS-X110 priced at ฿2,410.00 / เส้น!
+    // 3. Switch to Tab 4 -> verify SS-X110 priced at ฿2,280.00 / เส้น!
     await tester.tap(find.text('ทำราคา'));
     await tester.pumpAndSettle();
     expect(find.textContaining('SS-X110'), findsWidgets);
-    expect(find.text('฿2,410.00 / เส้น'), findsOneWidget);
+    expect(find.text('฿2,280.00 / เส้น'), findsOneWidget);
 
     // 4. Tap Reset to original formula -> PS-0106 restored, SS-X110 gone!
     await tester.tap(find.byKey(const ValueKey('btn_reset_materials')));

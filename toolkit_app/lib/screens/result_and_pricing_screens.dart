@@ -366,7 +366,227 @@ class _ResultScreenState extends State<ResultScreen>
   }
 
   Future<void> _shareSingleCutPdf() async {
-    final bytes = await SingleCutPdfGenerator.generate(_workingOut);
+    final ov = await AppDatabase.instance.getAllCustomPrices();
+    final matOv = await AppDatabase.instance.getAllCustomMaterialRates();
+    final shopDefaults = await AppDatabase.instance.getShopSelectionDefaults();
+    if (!mounted) return;
+
+    final avail = PricingEngine.computeAvailability(
+      barGroups: _workingOut.barGroups,
+      ormCatalog: SeedRepository.instance.allCatalogPrices,
+      customOverrides: ov,
+      preferredColor: _latestTab4Summary?.selectedColor,
+    );
+    final mergedGlass = PricingEngine.mergeMaterialRates(
+      SeedRepository.instance.glassRates,
+      matOv,
+      category: 'GLASS',
+    );
+    final isAlumetBrand =
+        _workingOut.priceBrandKey.toUpperCase() == 'ALUMET' ||
+            _workingOut.barGroups.any((g) => g.brand.toUpperCase() == 'ALUMET');
+
+    bool includePrices = true;
+    PricingMode mode = _latestTab4Summary?.mode ??
+        (shopDefaults.pricingMode == 'fullBars'
+            ? PricingMode.fullBars
+            : PricingMode.actualLength);
+    double wastePct = _latestTab4Summary?.wastePercent ??
+        shopDefaults.pricingWastePct ??
+        (mode == PricingMode.fullBars ? 0.0 : 20.0);
+    String selThick = _latestTab4Summary?.selectedThickness ??
+        (avail.availableThicknesses.contains('1.2 มม.')
+            ? '1.2 มม.'
+            : (avail.availableThicknesses.isNotEmpty
+                ? avail.availableThicknesses.first
+                : '1.2 มม.'));
+    if (avail.availableThicknesses.isNotEmpty &&
+        !avail.availableThicknesses.contains(selThick)) {
+      selThick = avail.availableThicknesses.first;
+    }
+    String selColor = _latestTab4Summary?.selectedColor ??
+        (avail.availableColors.contains('อบดำ (8816)')
+            ? 'อบดำ (8816)'
+            : (avail.availableColors.isNotEmpty
+                ? avail.availableColors.first
+                : 'อบดำ (8816)'));
+    if (avail.availableColors.isNotEmpty &&
+        !avail.availableColors.contains(selColor)) {
+      selColor = avail.availableColors.first;
+    }
+    final defaultGlassKey = _latestTab4Summary?.selectedGlassKey.isNotEmpty == true
+        ? _latestTab4Summary!.selectedGlassKey
+        : (mergedGlass
+                .where((r) => r.rateKey == 'GLASS|กระจกใส 6 มม.')
+                .firstOrNull
+                ?.rateKey ??
+            (mergedGlass.isNotEmpty ? mergedGlass.first.rateKey : ''));
+    final glassRate = mergedGlass
+            .where((r) => r.rateKey == defaultGlassKey)
+            .firstOrNull
+            ?.effectivePrice ??
+        0.0;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModal) => AlertDialog(
+          title: const Text('สร้างเอกสาร PDF ใบสั่งตัด / ถอดรายการ'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                CheckboxListTile(
+                  key: const ValueKey('single_pdf_include_prices'),
+                  contentPadding: EdgeInsets.zero,
+                  value: includePrices,
+                  title: const Text(
+                    'แสดงราคาตามในระบบ',
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                  ),
+                  subtitle: const Text(
+                    'แสดงราคา/หน่วย ยอดรวม และสรุปต้นทุน (เส้นอลูมิเนียม · กระจก · อุปกรณ์)',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                  onChanged: (v) => setModal(() => includePrices = v ?? true),
+                ),
+                if (includePrices) ...[
+                  const Divider(height: 14),
+                  if (avail.availableColors.isNotEmpty) ...[
+                    DropdownButtonFormField<String>(
+                      initialValue: selColor,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'สีอลูมิเนียมสำหรับคิดราคา',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                      items: avail.availableColors
+                          .map(
+                            (c) => DropdownMenuItem(
+                              value: c,
+                              child: AlumetColorLabelRow(
+                                colorName: c,
+                                showSwatch: isAlumetBrand,
+                                style: const TextStyle(fontSize: 13),
+                              ),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: (v) {
+                        if (v != null) setModal(() => selColor = v);
+                      },
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                  if (avail.availableThicknesses.length > 1) ...[
+                    DropdownButtonFormField<String>(
+                      initialValue: selThick,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'ความหนาอลูมิเนียม',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                      items: avail.availableThicknesses
+                          .map((t) => DropdownMenuItem(
+                              value: t,
+                              child: Text(t,
+                                  style: const TextStyle(fontSize: 13))))
+                          .toList(),
+                      onChanged: (v) {
+                        if (v != null) setModal(() => selThick = v);
+                      },
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                  DropdownButtonFormField<PricingMode>(
+                    initialValue: mode,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'โหมดคิดราคาเส้นอลูมิเนียม',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                    items: const [
+                      DropdownMenuItem(
+                        value: PricingMode.fullBars,
+                        child: Text('ซื้อเต็มเส้น (ตามจำนวนเส้นสั่งซื้อ)',
+                            style: TextStyle(fontSize: 13)),
+                      ),
+                      DropdownMenuItem(
+                        value: PricingMode.actualLength,
+                        child: Text('คิดตามระยะใช้จริง (+เผื่อเสีย)',
+                            style: TextStyle(fontSize: 13)),
+                      ),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) {
+                        setModal(() {
+                          mode = v;
+                          if (mode == PricingMode.fullBars) {
+                            wastePct = 0.0;
+                          } else if (wastePct == 0.0) {
+                            wastePct = 20.0;
+                          }
+                        });
+                      }
+                    },
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('ยกเลิก'),
+            ),
+            FilledButton.icon(
+              key: const ValueKey('btn_confirm_single_pdf'),
+              onPressed: () => Navigator.pop(ctx, true),
+              icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
+              label: const Text('สร้าง PDF'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    PricingSummary? pdfPricing;
+    if (includePrices) {
+      final allGlasses = _workingOut.sets.expand((s) => s.glasses).toList();
+      final openingSqM = widget.sizeRows.fold<double>(
+        0.0,
+        (s, r) => s + ((r.widthMm * r.heightMm) / 1000000.0) * r.qty,
+      );
+      pdfPricing = PricingEngine.evaluate(
+        barGroups: _workingOut.barGroups,
+        mode: mode,
+        wastePercent: wastePct,
+        selectedThickness: selThick,
+        selectedColor: selColor,
+        ormCatalog: SeedRepository.instance.allCatalogPrices,
+        customOverrides: ov,
+        glasses: allGlasses,
+        fallbackOpeningAreaSqM: openingSqM,
+        openingAreaSqM: openingSqM,
+        hardware: _workingOut.hardware,
+        includeGlass: allGlasses.isNotEmpty,
+        selectedGlassKey: defaultGlassKey,
+        glassRatePerSqM: glassRate,
+        includeHardware: _workingOut.hardware.isNotEmpty,
+        hardwareCatalog: SeedRepository.instance.hardwareRates,
+        materialOverrides: matOv,
+      );
+    }
+
+    final bytes = await SingleCutPdfGenerator.generate(
+      _workingOut,
+      pricingSummary: pdfPricing,
+    );
     if (!mounted) return;
     Navigator.push(
       context,

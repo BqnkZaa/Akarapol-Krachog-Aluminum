@@ -191,12 +191,19 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      final verticalScroll = find
+          .byWidgetPredicate(
+            (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+          )
+          .first;
       final toggleBtn = find.byKey(const ValueKey('custom_cut_toggle_0'));
       await tester.scrollUntilVisible(
         toggleBtn,
         250,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: verticalScroll,
       );
+      await tester.ensureVisible(toggleBtn);
+      await tester.pumpAndSettle();
       await tester.tap(toggleBtn);
       await tester.pumpAndSettle();
 

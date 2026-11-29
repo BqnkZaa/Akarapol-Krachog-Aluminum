@@ -4,6 +4,7 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import '../engine/bin_packer.dart';
 import '../engine/formula_evaluator.dart';
+import '../engine/pricing_engine.dart';
 import '../engine/quotation_spec_formatter.dart';
 import '../models/app_models.dart';
 import 'pdf_fonts.dart';
@@ -14,12 +15,14 @@ class ProjectPdfOptions {
   final bool includeCutList;
   final bool includeBarOpt;
   final bool includeBom;
+  final bool includePrices;
 
   const ProjectPdfOptions({
     this.includeSummary = true,
     this.includeCutList = true,
     this.includeBarOpt = true,
     this.includeBom = true,
+    this.includePrices = false,
   });
 
   bool get hasAnySelected =>
@@ -29,6 +32,9 @@ class ProjectPdfOptions {
 class ProjectPdfGenerator {
   ProjectPdfGenerator._();
 
+  static final NumberFormat _moneyFmt = NumberFormat('#,##0.00');
+  static String _fmtBaht(double? v) => v == null ? '-' : _moneyFmt.format(v);
+
   static String suggestedFileName([DateTime? now]) {
     final dt = now ?? DateTime.now();
     return 'Toolkit_Project_${DateFormat('yyyyMMdd').format(dt)}.pdf';
@@ -37,6 +43,7 @@ class ProjectPdfGenerator {
   static Future<Uint8List> generate(
     SavedProject project,
     ProjectPdfOptions options, {
+    PricingSummary? pricingSummary,
     DateTime? printedAt,
     String? testFontsDir,
   }) async {
@@ -411,11 +418,107 @@ class ProjectPdfGenerator {
               ),
             );
             w.add(pw.SizedBox(height: 4));
+            final showPrices = options.includePrices && pricingSummary != null;
+            final aluLineByKey = <String, ProfileCostLine>{};
+            final hwLineByKey = <String, HardwareCostLine>{};
+            if (showPrices) {
+              for (final l in pricingSummary.lines) {
+                aluLineByKey['${l.group.brand}|${l.group.code}'] = l;
+                aluLineByKey.putIfAbsent(l.group.code.toUpperCase(), () => l);
+              }
+              for (final hl in pricingSummary.hardwareLines) {
+                final hk =
+                    '${hl.item.code}|${hl.item.name}|${hl.item.unitOrNote}';
+                hwLineByKey[hk] = hl;
+                if (hl.item.code.trim().isNotEmpty) {
+                  hwLineByKey.putIfAbsent(
+                      hl.item.code.trim().toUpperCase(), () => hl);
+                }
+              }
+              w.add(
+                pw.Container(
+                  width: double.infinity,
+                  margin: const pw.EdgeInsets.only(bottom: 8),
+                  padding: const pw.EdgeInsets.symmetric(
+                      horizontal: 8, vertical: 5),
+                  decoration: pw.BoxDecoration(
+                    color: const PdfColor.fromInt(0xFFEFF6FF),
+                    borderRadius: pw.BorderRadius.circular(4),
+                    border: pw.Border.all(
+                        color: const PdfColor.fromInt(0xFFBFDBFE), width: 0.6),
+                  ),
+                  child: pw.Text(
+                    'สเปกคิดราคาตามระบบ: สี ${pricingSummary.selectedColor.isEmpty ? "ตามรายการ" : pricingSummary.selectedColor}'
+                    ' · ความหนา ${pricingSummary.selectedThickness.isEmpty ? "ตามรายการ" : pricingSummary.selectedThickness}'
+                    ' · โหมด ${pricingSummary.mode == PricingMode.fullBars ? "ซื้อเต็มเส้น" : "คิดตามระยะใช้จริง (เผื่อเสีย ${pricingSummary.wastePercent.toStringAsFixed(0)}%)"}',
+                    style: pw.TextStyle(
+                      fontSize: 8.5,
+                      fontWeight: pw.FontWeight.bold,
+                      color: navy,
+                    ),
+                  ),
+                ),
+              );
+            }
+
             if (packedGroups.isEmpty) {
               w.add(
                 pw.Text(
                   'ไม่มีรายการอลูมิเนียม',
                   style: const pw.TextStyle(fontSize: 9, color: mutedText),
+                ),
+              );
+            } else if (showPrices) {
+              w.add(
+                pw.TableHelper.fromTextArray(
+                  border: pw.TableBorder.all(color: borderGray, width: 0.6),
+                  headerDecoration: const pw.BoxDecoration(color: lightBg),
+                  headerStyle: pw.TextStyle(
+                      fontSize: 8, fontWeight: pw.FontWeight.bold),
+                  cellStyle: const pw.TextStyle(fontSize: 8),
+                  cellAlignments: const {
+                    4: pw.Alignment.centerRight,
+                    5: pw.Alignment.centerRight,
+                    6: pw.Alignment.centerRight,
+                  },
+                  headers: const [
+                    'แบรนด์',
+                    'รหัสหน้าตัด',
+                    'ชื่อชิ้นส่วน',
+                    'เส้นโรงงาน',
+                    'จำนวน',
+                    'ราคา/เส้น',
+                    'รวม (บาท)',
+                  ],
+                  data: packedGroups.map((g) {
+                    final line = aluLineByKey['${g.brand}|${g.code}'] ??
+                        aluLineByKey[g.code.toUpperCase()];
+                    return [
+                      g.brand,
+                      g.code,
+                      g.combinedNames,
+                      '${g.stockLengthMm} มม.',
+                      '${g.totalBars} เส้น',
+                      _fmtBaht(line?.unitPricePerBar),
+                      _fmtBaht(line?.lineCost),
+                    ];
+                  }).toList(),
+                ),
+              );
+              w.add(
+                pw.Align(
+                  alignment: pw.Alignment.centerRight,
+                  child: pw.Padding(
+                    padding: const pw.EdgeInsets.only(top: 3),
+                    child: pw.Text(
+                      'รวมค่าเส้นอลูมิเนียม: ${_fmtBaht(pricingSummary.aluminumCost)} บาท',
+                      style: pw.TextStyle(
+                        fontSize: 8.5,
+                        fontWeight: pw.FontWeight.bold,
+                        color: navy,
+                      ),
+                    ),
+                  ),
                 ),
               );
             } else {
@@ -457,19 +560,44 @@ class ProjectPdfGenerator {
             );
             w.add(pw.SizedBox(height: 4));
             final glassRows = <List<String>>[];
+            int gCursor = 0;
+            final showGlassPrices = showPrices && pricingSummary.includeGlass;
             for (int idx = 0; idx < project.items.length; idx++) {
               final it = project.items[idx];
               final tag = '[${it.displayOrderTag(idx + 1)}]';
               for (final s in it.evaluatedSets) {
                 for (final g in s.glasses) {
-                  glassRows.add([
-                    tag,
-                    g.name,
-                    g.siteCut
-                        ? 'วัดตัดหน้างาน'
-                        : '${FormulaEvaluator.formatMm(g.widthMm ?? 0)} × ${FormulaEvaluator.formatMm(g.heightMm ?? 0)} มม.',
-                    '${g.totalPanels} แผ่น',
-                  ]);
+                  final gLine = (showGlassPrices &&
+                          gCursor < pricingSummary.glassLines.length)
+                      ? pricingSummary.glassLines[gCursor]
+                      : null;
+                  gCursor++;
+                  if (showGlassPrices) {
+                    glassRows.add([
+                      tag,
+                      g.name,
+                      g.siteCut
+                          ? 'วัดตัดหน้างาน'
+                          : '${FormulaEvaluator.formatMm(g.widthMm ?? 0)} × ${FormulaEvaluator.formatMm(g.heightMm ?? 0)} มม.',
+                      '${g.totalPanels} แผ่น',
+                      gLine != null && gLine.areaSqM > 0
+                          ? gLine.areaSqM.toStringAsFixed(2)
+                          : '-',
+                      gLine != null && gLine.ratePerSqM > 0
+                          ? _fmtBaht(gLine.ratePerSqM)
+                          : '-',
+                      _fmtBaht(gLine?.lineCost),
+                    ]);
+                  } else {
+                    glassRows.add([
+                      tag,
+                      g.name,
+                      g.siteCut
+                          ? 'วัดตัดหน้างาน'
+                          : '${FormulaEvaluator.formatMm(g.widthMm ?? 0)} × ${FormulaEvaluator.formatMm(g.heightMm ?? 0)} มม.',
+                      '${g.totalPanels} แผ่น',
+                    ]);
+                  }
                 }
               }
             }
@@ -486,12 +614,47 @@ class ProjectPdfGenerator {
                   border: pw.TableBorder.all(color: borderGray, width: 0.6),
                   headerDecoration: const pw.BoxDecoration(color: lightBg),
                   headerStyle: pw.TextStyle(
-                      fontSize: 8.5, fontWeight: pw.FontWeight.bold),
-                  cellStyle: const pw.TextStyle(fontSize: 8.5),
-                  headers: const ['รายการ', 'ชนิดกระจก', 'ขนาด', 'จำนวน'],
+                      fontSize: 8, fontWeight: pw.FontWeight.bold),
+                  cellStyle: const pw.TextStyle(fontSize: 8),
+                  cellAlignments: showGlassPrices
+                      ? const {
+                          4: pw.Alignment.centerRight,
+                          5: pw.Alignment.centerRight,
+                          6: pw.Alignment.centerRight,
+                        }
+                      : null,
+                  headers: showGlassPrices
+                      ? const [
+                          'รายการ',
+                          'ชนิดกระจก',
+                          'ขนาด',
+                          'จำนวน',
+                          'ตร.ม.',
+                          'ราคา/ตร.ม.',
+                          'รวม (บาท)',
+                        ]
+                      : const ['รายการ', 'ชนิดกระจก', 'ขนาด', 'จำนวน'],
                   data: glassRows,
                 ),
               );
+              if (showGlassPrices) {
+                w.add(
+                  pw.Align(
+                    alignment: pw.Alignment.centerRight,
+                    child: pw.Padding(
+                      padding: const pw.EdgeInsets.only(top: 3),
+                      child: pw.Text(
+                        'รวมค่ากระจก (${pricingSummary.totalGlassAreaSqM.toStringAsFixed(2)} ตร.ม.): ${_fmtBaht(pricingSummary.glassCost)} บาท',
+                        style: pw.TextStyle(
+                          fontSize: 8.5,
+                          fontWeight: pw.FontWeight.bold,
+                          color: navy,
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              }
             }
             w.add(pw.SizedBox(height: 12));
 
@@ -531,11 +694,62 @@ class ProjectPdfGenerator {
                 }
               }
             }
+            final showHwPrices = showPrices && pricingSummary.includeHardware;
             if (hwMap.isEmpty) {
               w.add(
                 pw.Text(
                   'ไม่มีรายการอุปกรณ์ประกอบ',
                   style: const pw.TextStyle(fontSize: 9, color: mutedText),
+                ),
+              );
+            } else if (showHwPrices) {
+              w.add(
+                pw.TableHelper.fromTextArray(
+                  border: pw.TableBorder.all(color: borderGray, width: 0.6),
+                  headerDecoration: const pw.BoxDecoration(color: lightBg),
+                  headerStyle: pw.TextStyle(
+                      fontSize: 8, fontWeight: pw.FontWeight.bold),
+                  cellStyle: const pw.TextStyle(fontSize: 8),
+                  cellAlignments: const {
+                    2: pw.Alignment.centerRight,
+                    3: pw.Alignment.centerRight,
+                    4: pw.Alignment.centerRight,
+                  },
+                  headers: const [
+                    'รหัส',
+                    'รายการอุปกรณ์',
+                    'จำนวนรวม',
+                    'ราคา/หน่วย',
+                    'รวม (บาท)',
+                  ],
+                  data: hwMap.values.map((h) {
+                    final k = '${h.code}|${h.name}|${h.unitOrNote}';
+                    final hl = hwLineByKey[k] ??
+                        hwLineByKey[h.code.trim().toUpperCase()];
+                    return [
+                      h.code.isEmpty ? '-' : h.code,
+                      h.name,
+                      h.displayQty,
+                      _fmtBaht(hl?.unitPrice),
+                      _fmtBaht(hl?.lineCost),
+                    ];
+                  }).toList(),
+                ),
+              );
+              w.add(
+                pw.Align(
+                  alignment: pw.Alignment.centerRight,
+                  child: pw.Padding(
+                    padding: const pw.EdgeInsets.only(top: 3),
+                    child: pw.Text(
+                      'รวมค่าอุปกรณ์ประกอบ: ${_fmtBaht(pricingSummary.hardwareCost)} บาท',
+                      style: pw.TextStyle(
+                        fontSize: 8.5,
+                        fontWeight: pw.FontWeight.bold,
+                        color: navy,
+                      ),
+                    ),
+                  ),
                 ),
               );
             } else {
@@ -554,6 +768,102 @@ class ProjectPdfGenerator {
                             h.displayQty,
                           ])
                       .toList(),
+                ),
+              );
+            }
+
+            if (showPrices) {
+              w.add(pw.SizedBox(height: 12));
+              w.add(
+                pw.Container(
+                  width: double.infinity,
+                  padding: const pw.EdgeInsets.all(10),
+                  decoration: pw.BoxDecoration(
+                    color: lightBg,
+                    borderRadius: pw.BorderRadius.circular(6),
+                    border: pw.Border.all(color: navy, width: 1.0),
+                  ),
+                  child: pw.Column(
+                    crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+                    children: [
+                      pw.Text(
+                        'สรุปต้นทุนวัสดุรวมทั้งโครงการ (ตามราคาในระบบ)',
+                        style: pw.TextStyle(
+                          fontSize: 10,
+                          fontWeight: pw.FontWeight.bold,
+                          color: navy,
+                        ),
+                      ),
+                      pw.SizedBox(height: 5),
+                      pw.Row(
+                        mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                        children: [
+                          pw.Text('ค่าเส้นอลูมิเนียมรวม',
+                              style: const pw.TextStyle(fontSize: 9)),
+                          pw.Text(
+                              '${_fmtBaht(pricingSummary.aluminumCost)} บาท',
+                              style: const pw.TextStyle(fontSize: 9)),
+                        ],
+                      ),
+                      if (pricingSummary.includeGlass) ...[
+                        pw.SizedBox(height: 2),
+                        pw.Row(
+                          mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                          children: [
+                            pw.Text(
+                              'ค่ากระจกรวม (${pricingSummary.totalGlassAreaSqM.toStringAsFixed(2)} ตร.ม.)',
+                              style: const pw.TextStyle(fontSize: 9),
+                            ),
+                            pw.Text('${_fmtBaht(pricingSummary.glassCost)} บาท',
+                                style: const pw.TextStyle(fontSize: 9)),
+                          ],
+                        ),
+                      ],
+                      if (pricingSummary.includeHardware) ...[
+                        pw.SizedBox(height: 2),
+                        pw.Row(
+                          mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                          children: [
+                            pw.Text('ค่าอุปกรณ์ประกอบรวม',
+                                style: const pw.TextStyle(fontSize: 9)),
+                            pw.Text(
+                                '${_fmtBaht(pricingSummary.hardwareCost)} บาท',
+                                style: const pw.TextStyle(fontSize: 9)),
+                          ],
+                        ),
+                      ],
+                      pw.Divider(color: borderGray, height: 10),
+                      pw.Row(
+                        mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                        children: [
+                          pw.Text(
+                            'รวมต้นทุนวัสดุทั้งหมด (ก่อนค่าแรง/กำไร/VAT)',
+                            style: pw.TextStyle(
+                              fontSize: 10,
+                              fontWeight: pw.FontWeight.bold,
+                              color: navy,
+                            ),
+                          ),
+                          pw.Text(
+                            '${_fmtBaht(pricingSummary.totalCost)} บาท',
+                            style: pw.TextStyle(
+                              fontSize: 11,
+                              fontWeight: pw.FontWeight.bold,
+                              color: navy,
+                            ),
+                          ),
+                        ],
+                      ),
+                      pw.SizedBox(height: 3),
+                      pw.Text(
+                        'หมายเหตุ: ราคาอ้างอิงจากฐานข้อมูลและราคาที่ตั้งไว้ในแอป (ยังไม่รวมค่าแรง กำไร และ VAT 7%)',
+                        style: const pw.TextStyle(
+                          fontSize: 7.5,
+                          color: mutedText,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               );
             }
