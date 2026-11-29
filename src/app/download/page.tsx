@@ -35,7 +35,7 @@ type ApkMeta = {
 const DIRECT_APK_URL =
   "https://akarapol-krachog-aluminum.vercel.app/downloads/akkaraphon-toolkit.apk";
 const MIRROR_APK_URL =
-  "https://github.com/BqnkZaa/Akarapol-Krachog-Aluminum/releases/download/v0.1.19/akkaraphon-toolkit.apk";
+  "https://github.com/BqnkZaa/Akarapol-Krachog-Aluminum/releases/download/v0.1.20/akkaraphon-toolkit.apk";
 
 async function loadApkMeta(): Promise<ApkMeta> {
   const metaPath = path.join(
@@ -51,7 +51,7 @@ async function loadApkMeta(): Promise<ApkMeta> {
     return {
       appName: "อัครพลกระจกอลูมิเนียม",
       packageId: "com.akkaraphon.toolkit",
-      version: "0.1.19 (VIP Offline)",
+      version: "0.1.20 (VIP Offline)",
       fileName: "akkaraphon-toolkit.apk",
       sizeMb: "47.00",
       sha256: "-",
@@ -80,8 +80,8 @@ export default async function DownloadLandingPage() {
     },
     {
       icon: Layers,
-      title: "อัปเดตราคาขายปลีก ALUMET ล่าสุด 10/11/2569 + ชื่อเส้นตรงแคตตาล็อกทุก 225 รูปแบบ",
-      desc: "อัปเดตราคาทางการ Smart X, ICONIQ และ SS-X220–SS-X223 ครบทั้ง 27 สี ALUMET (รองรับปรับส่วนลดร้าน เช่น -28% ทีเดียวทั้งชุด) พร้อมปรับชื่อชิ้นส่วนทุกรุ่นของ ALUMET ให้ตรงแคตตาล็อกจริงทุกหน้าตัด",
+      title: "อัปเดตราคาขายปลีก ALUMET ล่าสุดครบทุกเล่ม + ชื่อเส้นและอุปกรณ์ตรงแคตตาล็อกทุก 225 รูปแบบ",
+      desc: "อัปเดตราคาทางการ Smart X (10/11/2569), ICONIQ (10/11/2569), NEX (21/11/2569) และ SS-X220–SS-X223 ครบทั้ง 27 สี ALUMET พร้อมปรับชื่อเส้นอลูมิเนียมและชื่ออุปกรณ์ ALUMET ทุกรูปแบบให้ตรงแคตตาล็อกจริง 100%",
     },
     {
       icon: Calculator,

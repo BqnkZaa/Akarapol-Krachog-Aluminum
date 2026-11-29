@@ -471,4 +471,125 @@ void main() {
       expect(String.fromCharCodes(actualPdf.take(5)), '%PDF-');
     });
   });
+
+  group('v0.1.20 Official ALUMET Hardware Names Across ALL 225 Patterns (513 Variations) & NEX 21/11/2569', () {
+    test('Every ALUMET hardware row across all 225 patterns & option variations matches official ALUMET HW Catalog name', () {
+      final officialHwNames = <String, String>{};
+      for (final h in SeedRepository.instance.hardwareRates) {
+        if (h.brand.toUpperCase() == 'ALUMET') {
+          officialHwNames.putIfAbsent(h.code.trim().toUpperCase(), () => h.name.trim());
+        }
+      }
+      expect(officialHwNames.length, 133);
+
+      int totalVariations = 0;
+      int totalHwChecked = 0;
+      final unmatchedNonMosq = <String>{};
+
+      void verifyPattern(String brandKey, String brandTitle, PatternCardDef p) {
+        if (!p.enabled) return;
+        if (brandKey.toUpperCase() != 'ALUMET' &&
+            !brandTitle.toUpperCase().contains('ALUMET')) {
+          return;
+        }
+        final defaultOpts = <String, String>{
+          for (final g in p.optionGroups) g.id: g.defaultValue,
+        };
+        final optionSets = <Map<String, String>>[defaultOpts];
+        for (final g in p.optionGroups) {
+          for (final ch in g.choices) {
+            if (ch.id != g.defaultValue) {
+              optionSets.add({...defaultOpts, g.id: ch.id});
+            }
+          }
+        }
+        for (final opts in optionSets) {
+          totalVariations++;
+          final tbl = ParametricSystemResolver.resolveFormulaTable(
+            pattern: p,
+            selectedOptions: opts,
+            seed: SeedRepository.instance,
+          );
+          for (final h in tbl.hardware) {
+            final cu = h.code.trim().toUpperCase();
+            if (cu.isEmpty) continue;
+            final exp = officialHwNames[cu];
+            if (exp != null) {
+              totalHwChecked++;
+              expect(
+                h.name,
+                exp,
+                reason: '${p.id} ($opts) HW ${h.code} name "${h.name}" must match official "$exp"',
+              );
+            } else if (!cu.startsWith('MS-') &&
+                cu != 'GEN-SIL-01' &&
+                !cu.contains('/')) {
+              unmatchedNonMosq.add('${p.id}:${h.code}:${h.name}');
+            }
+          }
+        }
+      }
+
+      for (final cat in CatalogDefinitions.categories) {
+        if (!cat.enabled) continue;
+        for (final b in cat.brands) {
+          if (!b.enabled) continue;
+          for (final p in b.directPatterns) {
+            verifyPattern(b.priceBrandKey, b.title, p);
+          }
+          for (final sys in b.systems) {
+            if (!sys.enabled) continue;
+            for (final p in sys.patterns) {
+              verifyPattern(b.priceBrandKey, b.title, p);
+            }
+            for (final st in sys.subTabs) {
+              for (final p in st.patterns) {
+                verifyPattern(b.priceBrandKey, b.title, p);
+              }
+            }
+          }
+        }
+      }
+
+      expect(totalVariations, greaterThanOrEqualTo(500));
+      expect(totalHwChecked, greaterThan(2000));
+      expect(
+        unmatchedNonMosq,
+        isEmpty,
+        reason: 'Unexpected non-catalog ALUMET HW codes: $unmatchedNonMosq',
+      );
+
+      // Spot-check Smart X 2-panel & 4-panel hardware names specifically
+      final s2 = CatalogDefinitions.findPatternById('c2_alu_s2_card')!.pattern;
+      final tblS2 = ParametricSystemResolver.resolveFormulaTable(
+        pattern: s2,
+        selectedOptions: {for (final g in s2.optionGroups) g.id: g.defaultValue},
+        seed: SeedRepository.instance,
+      );
+      expect(
+        tblS2.hardware.firstWhere((h) => h.code == 'AKL-MTSL030').name,
+        'ล้อ 1624 (80 กก./คู่)',
+      );
+      expect(
+        tblS2.hardware.firstWhere((h) => h.code == 'AKL-MTSL026').name,
+        'มือจับฝังล็อก+ดัมมี่',
+      );
+      expect(
+        tblS2.hardware.firstWhere((h) => h.code == 'ACF-MTSL041').name,
+        'ตัว T มัลติพ้อยท์ล็อก (ยาว 23 มม.) สีดำ',
+      );
+      expect(
+        tblS2.hardware.firstWhere((h) => h.code == 'AAL-MTSL024').name,
+        'ตะขอล็อก',
+      );
+      expect(
+        tblS2.hardware.firstWhere((h) => h.code == 'AHD-ICSL050').name,
+        'รับล็อกบานเลื่อน (HD-1127)',
+      );
+      expect(
+        tblS2.hardware.firstWhere((h) => h.code == 'AAL-MTSL002').name,
+        'ยางกันชน',
+      );
+    });
+  });
 }

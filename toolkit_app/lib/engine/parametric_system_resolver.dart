@@ -307,6 +307,12 @@ class ParametricSystemResolver {
         cuts: foldCuts,
         seed: seed,
       );
+      _syncAlumetOfficialHardwareNames(
+        pattern: pattern,
+        tableKey: foldTable.key,
+        hardware: foldHw,
+        seed: seed,
+      );
       return VerifiedFormulaTable(
         key: foldTable.key,
         header: foldTable.header,
@@ -503,6 +509,12 @@ class ParametricSystemResolver {
         pattern: pattern,
         tableKey: base.key,
         cuts: cuts,
+        seed: seed,
+      );
+      _syncAlumetOfficialHardwareNames(
+        pattern: pattern,
+        tableKey: base.key,
+        hardware: hardware,
         seed: seed,
       );
     }
@@ -4996,6 +5008,88 @@ class ParametricSystemResolver {
         if (finalName != c.name) {
           cuts[i] = c.copyWith(name: finalName);
         }
+      }
+    }
+  }
+
+  static int _cachedAlumetHwNameLen = -1;
+  static Map<String, String> _cachedAlumetOfficialHwNames = const {};
+
+  static Map<String, String> _getAlumetOfficialHardwareNames(
+    SeedRepository seed,
+  ) {
+    final catalog = seed.hardwareRates;
+    if (_cachedAlumetHwNameLen == catalog.length &&
+        _cachedAlumetOfficialHwNames.isNotEmpty) {
+      return _cachedAlumetOfficialHwNames;
+    }
+    final map = <String, String>{};
+    for (final item in catalog) {
+      if (item.brand.toUpperCase() != 'ALUMET') continue;
+      final cu = item.code.trim().toUpperCase();
+      final nm = item.name.trim();
+      if (cu.isEmpty || nm.isEmpty) continue;
+      map.putIfAbsent(cu, () => nm);
+    }
+    _cachedAlumetHwNameLen = catalog.length;
+    _cachedAlumetOfficialHwNames = map;
+    return map;
+  }
+
+  static void _syncAlumetOfficialHardwareNames({
+    required PatternCardDef pattern,
+    required String tableKey,
+    required List<HardwareItemSpec> hardware,
+    required SeedRepository seed,
+  }) {
+    if (pattern.id.startsWith('cust_sys_')) return;
+    final pid = pattern.id.toLowerCase();
+    final key = tableKey.toLowerCase();
+    final isAlumet = pid.contains('_alu_') ||
+        pid.contains('_nex_') ||
+        key.startsWith('c2_alu') ||
+        key.startsWith('c3_alu') ||
+        key.startsWith('c4_alu') ||
+        key.startsWith('c2_nex') ||
+        key.startsWith('alu_ext:') ||
+        key.startsWith('smx_hang:');
+    if (!isAlumet) return;
+
+    final hwNameMap = _getAlumetOfficialHardwareNames(seed);
+    if (hwNameMap.isEmpty) return;
+
+    for (int i = 0; i < hardware.length; i++) {
+      final h = hardware[i];
+      final rawCode = h.code.trim();
+      if (rawCode.isEmpty) continue;
+      final cu = rawCode.toUpperCase();
+      String? official = hwNameMap[cu];
+      if (official == null && rawCode.contains('/')) {
+        final parts = rawCode
+            .split('/')
+            .map((p) => p.trim().toUpperCase())
+            .where((p) => p.isNotEmpty)
+            .toList();
+        if (parts.isNotEmpty) {
+          final firstName = hwNameMap[parts.first];
+          if (firstName != null && firstName.isNotEmpty) {
+            if (parts.length == 2 &&
+                hwNameMap[parts[1]] != null &&
+                firstName.contains('(ซ้าย)') &&
+                hwNameMap[parts[1]]!.contains('(ขวา)')) {
+              official = firstName.replaceAll('(ซ้าย)', '(ซ้าย/ขวา)');
+            } else {
+              official = firstName;
+            }
+          }
+        }
+      }
+      if (official != null && official.isNotEmpty && official != h.name) {
+        hardware[i] = HardwareItemSpec(
+          code: h.code,
+          name: official,
+          qtyText: h.qtyText,
+        );
       }
     }
   }
