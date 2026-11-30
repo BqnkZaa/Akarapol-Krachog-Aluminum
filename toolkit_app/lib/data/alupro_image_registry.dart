@@ -223,6 +223,28 @@ class AluproImageRegistry {
     '434',
   };
 
+  static const Set<String> _alumetMarketCatalogCodes = {
+    // Sliding System (35 new codes)
+    '259', '4001', '4002', '4003', '4010', '4394', '4484', '4800', '4799',
+    '4112', '4869', '4870', '4871', '4872', '4004', '4005', '4006', '020070',
+    '020071', '020072', '14008', '14009', '14010', '020043', '020052', '13001',
+    '4013', '4014', '4015', '4018', '020234', '14003', '14004', '14005',
+    '14007',
+    // Casement & Awning System (14 new codes)
+    '2001', '5080', '5076', '5005', 'AL261', '5025', 'AL262', '030131',
+    '030064', '5008', '5009', '5499', '9296', '9295',
+    // Shop Front & Fixed Glazing (46 new codes)
+    '3012', '3013', '3014', '3015', '3016', '3017', '3018', '3019', '3058',
+    '3063', '3064', '3116', '3001', '3002', '3003', '3004', '3005', '3006',
+    '3067', '3026', '3027', '3020', '3030', '3031', '3032', '020292', '020291',
+    '3325', '3047', '3062', 'A10260', 'A10259', 'A10258', 'A10262', '010040',
+    '010041', '010042', '010043', '010127', '010126', '010125', '010128',
+    '3344', '3060', '3061', '4024',
+    // Open Door System (14 new codes)
+    '2003', '3097', '3174', '010076', '3185', '3092', '3094', '3096', '3093',
+    '010013', '020143', '3095', '3545', '3546',
+  };
+
   bool _codeMatchesBrand(String cleanCode, String? brandKey) {
     if (brandKey == null || brandKey.isEmpty) return true;
     final upper = cleanCode.toUpperCase();
@@ -246,7 +268,8 @@ class AluproImageRegistry {
             upper.startsWith('PS-') ||
             upper.startsWith('PC-') ||
             upper.startsWith('PF-') ||
-            _alumetNexSharedCodes.contains(upper);
+            _alumetNexSharedCodes.contains(upper) ||
+            _alumetMarketCatalogCodes.contains(upper);
       case 'SMART_PLUS':
         return cleanCode.startsWith('151') || cleanCode.startsWith('152');
       case 'UAI':

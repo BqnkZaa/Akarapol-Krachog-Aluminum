@@ -35,7 +35,7 @@ type ApkMeta = {
 const DIRECT_APK_URL =
   "https://akarapol-krachog-aluminum.vercel.app/downloads/akkaraphon-toolkit.apk";
 const MIRROR_APK_URL =
-  "https://github.com/BqnkZaa/Akarapol-Krachog-Aluminum/releases/download/v0.1.22/akkaraphon-toolkit.apk";
+  "https://github.com/BqnkZaa/Akarapol-Krachog-Aluminum/releases/download/v0.1.23/akkaraphon-toolkit.apk";
 
 async function loadApkMeta(): Promise<ApkMeta> {
   const metaPath = path.join(
@@ -51,9 +51,9 @@ async function loadApkMeta(): Promise<ApkMeta> {
     return {
       appName: "อัครพลกระจกอลูมิเนียม",
       packageId: "com.akkaraphon.toolkit",
-      version: "0.1.22 (VIP Offline)",
+      version: "0.1.23 (VIP Offline)",
       fileName: "akkaraphon-toolkit.apk",
-      sizeMb: "47.00",
+      sizeMb: "47.30",
       sha256: "-",
       updatedAt: "-",
     };
@@ -74,14 +74,14 @@ export default async function DownloadLandingPage() {
 
   const capabilities = [
     {
+      icon: Layers,
+      title: "เพิ่มเส้น ALUMET ชุดท้องตลาดครบ 109 รหัสใหม่ (4 สี + รูปหน้าตัด CAD) + ราคาทางการครบทุกเล่ม",
+      desc: "ครบทั้งชุดบานเลื่อน, กระทุ้ง/บานเปิด, บานสวิง/ช่องแสง และประตูบานเปิด (อบขาว 8911 / อบดำ 8816 / เทาซาฮาร่า 8820 / ลายไม้ 15656) รวม Smart X, ICONIQ, NEX และ SS-X220–SS-X223 เป็นฐานข้อมูล ALUMET 312 รหัส พร้อมรูปหน้าตัด CAD จริงทุกเส้น",
+    },
+    {
       icon: FileText,
       title: "เพิ่มตัวเลือกมุ้งจีบนิรภัย (฿3,000/ตร.ม.) ทุกโปรไฟล์ + คลังกระจกครบ 39 ขนาด (ลามิเนต 3+3 ถึง 6+6)",
       desc: "เลือกเสริมมุ้งลวดได้ครบ 4 แบบ (มุ้งไฟเบอร์ / มุ้งจีบ / มุ้งนิรภัย / มุ้งจีบนิรภัย ฿3,000/ตร.ม.) ในทุกรูปแบบที่เปิดได้ พร้อมคลังกระจกครบ 8 ชนิด × 5–12 มม. คงสเปกกระจกและมุ้งตรงกัน 100% ตั้งแต่หน้าคำนวณ หน้าทำราคา ใบถอดของ PDF แสดงราคา จนถึงใบเสนอราคา PDF",
-    },
-    {
-      icon: Layers,
-      title: "อัปเดตราคาขายปลีก ALUMET ล่าสุดครบทุกเล่ม + ชื่อเส้นและอุปกรณ์ตรงแคตตาล็อกทุก 225 รูปแบบ",
-      desc: "อัปเดตราคาทางการ Smart X (10/11/2569), ICONIQ (10/11/2569), NEX (21/11/2569) และ SS-X220–SS-X223 ครบทั้ง 27 สี ALUMET พร้อมปรับชื่อเส้นอลูมิเนียมและชื่ออุปกรณ์ ALUMET ทุกรูปแบบให้ตรงแคตตาล็อกจริง 100%",
     },
     {
       icon: Calculator,
@@ -253,10 +253,10 @@ export default async function DownloadLandingPage() {
                   </div>
                   <div>
                     <p className="text-xl font-semibold text-slate-900 tabular-nums">
-                      8,502
+                      9,226
                     </p>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      ฐานข้อมูลราคา 8 แบรนด์ · ALUMET 203 รหัส × 27 สี
+                      ฐานข้อมูลราคา 8 แบรนด์ · ALUMET 312 รหัส (รวมชุดท้องตลาด)
                     </p>
                   </div>
                   <div>
