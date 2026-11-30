@@ -281,14 +281,14 @@ class ParametricSystemResolver {
     if (!ignoreUserOverride) {
       final userOverride = seed.getFormulaOverride(pattern.id);
       if (userOverride != null) {
+        final cleanBase =
+            SeedRepository.stripDynamicMosquitoItems(userOverride.formulaTable);
         final rawMosq = (selectedOptions['mosquito'] ?? 'none').trim();
         if (rawMosq.isEmpty || rawMosq == 'none' || rawMosq == 'false') {
-          return userOverride.formulaTable;
+          return cleanBase;
         }
-        final ovCuts =
-            userOverride.formulaTable.cuts.map((c) => c.copyWith()).toList();
-        final ovHw =
-            List<HardwareItemSpec>.from(userOverride.formulaTable.hardware);
+        final ovCuts = cleanBase.cuts.map((c) => c.copyWith()).toList();
+        final ovHw = List<HardwareItemSpec>.from(cleanBase.hardware);
         _applyUniversalMosquitoModifier(
           pattern: pattern,
           opts: selectedOptions,
@@ -296,10 +296,10 @@ class ParametricSystemResolver {
           hardware: ovHw,
         );
         return VerifiedFormulaTable(
-          key: userOverride.formulaTable.key,
-          header: userOverride.formulaTable.header,
+          key: cleanBase.key,
+          header: cleanBase.header,
           cuts: ovCuts,
-          glasses: userOverride.formulaTable.glasses,
+          glasses: cleanBase.glasses,
           hardware: ovHw,
         );
       }
@@ -634,80 +634,98 @@ class ParametricSystemResolver {
 
     // 2. Security Mesh Screen (มุ้งนิรภัย — กรอบมุ้งนิรภัย + คิ้วตบ + ตาข่ายสแตนเลส + ล็อก)
     if (raw == 'security') {
-      final horizFormula = isSliding
-          ? (is3PanelSliding
-              ? '(W - 50) / 3'
-              : (isDoubleLeaf ? '(W - 60) / 2' : '(W - 50) / 2'))
-          : (isDoubleLeaf ? '(W - 60) / 2' : 'W - 50');
-      final beadHorizFormula = isSliding
-          ? (is3PanelSliding
-              ? '(W - 110) / 3'
-              : (isDoubleLeaf ? '(W - 120) / 2' : '(W - 110) / 2'))
-          : (isDoubleLeaf ? '(W - 120) / 2' : 'W - 110');
+      final hasSecCuts = cuts.any((c) {
+        final u = c.code.trim().toUpperCase();
+        return u == 'MS-SEC-F' || u == 'MS-SEC-C';
+      });
+      if (!hasSecCuts) {
+        final horizFormula = isSliding
+            ? (is3PanelSliding
+                ? '(W - 50) / 3'
+                : (isDoubleLeaf ? '(W - 60) / 2' : '(W - 50) / 2'))
+            : (isDoubleLeaf ? '(W - 60) / 2' : 'W - 50');
+        final beadHorizFormula = isSliding
+            ? (is3PanelSliding
+                ? '(W - 110) / 3'
+                : (isDoubleLeaf ? '(W - 120) / 2' : '(W - 110) / 2'))
+            : (isDoubleLeaf ? '(W - 120) / 2' : 'W - 110');
 
-      cuts.addAll([
-        CutPieceSpec(
-          section: 'มุ้งนิรภัย',
-          code: 'MS-SEC-F',
-          name: 'กรอบมุ้งนิรภัยแนวตั้ง',
-          stockMm: 6400,
-          qty: 2 * mosqPanels,
-          qtyText: '${2 * mosqPanels} ชิ้น',
-          angle: '45° / 45°',
-          formula: '$hVar - 50',
-          brandOverride: 'MOSQUITO',
-        ),
-        CutPieceSpec(
-          section: 'มุ้งนิรภัย',
-          code: 'MS-SEC-F',
-          name: 'กรอบมุ้งนิรภัยแนวนอน',
-          stockMm: 6400,
-          qty: 2 * mosqPanels,
-          qtyText: '${2 * mosqPanels} ชิ้น',
-          angle: '45° / 45°',
-          formula: horizFormula,
-          brandOverride: 'MOSQUITO',
-        ),
-        CutPieceSpec(
-          section: 'มุ้งนิรภัย',
-          code: 'MS-SEC-C',
-          name: 'คิ้วตบกรอบมุ้งนิรภัยแนวตั้ง',
-          stockMm: 6400,
-          qty: 2 * mosqPanels,
-          qtyText: '${2 * mosqPanels} ชิ้น',
-          angle: '90° / 90°',
-          formula: '$hVar - 110',
-          brandOverride: 'MOSQUITO',
-        ),
-        CutPieceSpec(
-          section: 'มุ้งนิรภัย',
-          code: 'MS-SEC-C',
-          name: 'คิ้วตบกรอบมุ้งนิรภัยแนวนอน',
-          stockMm: 6400,
-          qty: 2 * mosqPanels,
-          qtyText: '${2 * mosqPanels} ชิ้น',
-          angle: '90° / 90°',
-          formula: beadHorizFormula,
-          brandOverride: 'MOSQUITO',
-        ),
-      ]);
-      hardware.addAll([
-        const HardwareItemSpec(
-          code: 'MS-MESH-SEC',
-          name: 'ตาข่ายสแตนเลสมุ้งนิรภัย (304)',
-          qtyText: 'AREA_SQM ตร.ม.',
-        ),
-        HardwareItemSpec(
-          code: 'MS-LOCK-SEC',
-          name: 'ชุดมือจับและล็อกมุ้งนิรภัย',
-          qtyText: '$mosqPanels ชุด',
-        ),
-        HardwareItemSpec(
-          code: 'MS-ACC-SEC',
-          name: 'ลูกล้อ/บานพับมุ้งนิรภัย',
-          qtyText: '${4 * mosqPanels} ตัว',
-        ),
-      ]);
+        cuts.addAll([
+          CutPieceSpec(
+            section: 'มุ้งนิรภัย',
+            code: 'MS-SEC-F',
+            name: 'กรอบมุ้งนิรภัยแนวตั้ง',
+            stockMm: 6400,
+            qty: 2 * mosqPanels,
+            qtyText: '${2 * mosqPanels} ชิ้น',
+            angle: '45° / 45°',
+            formula: '$hVar - 50',
+            brandOverride: 'MOSQUITO',
+          ),
+          CutPieceSpec(
+            section: 'มุ้งนิรภัย',
+            code: 'MS-SEC-F',
+            name: 'กรอบมุ้งนิรภัยแนวนอน',
+            stockMm: 6400,
+            qty: 2 * mosqPanels,
+            qtyText: '${2 * mosqPanels} ชิ้น',
+            angle: '45° / 45°',
+            formula: horizFormula,
+            brandOverride: 'MOSQUITO',
+          ),
+          CutPieceSpec(
+            section: 'มุ้งนิรภัย',
+            code: 'MS-SEC-C',
+            name: 'คิ้วตบกรอบมุ้งนิรภัยแนวตั้ง',
+            stockMm: 6400,
+            qty: 2 * mosqPanels,
+            qtyText: '${2 * mosqPanels} ชิ้น',
+            angle: '90° / 90°',
+            formula: '$hVar - 110',
+            brandOverride: 'MOSQUITO',
+          ),
+          CutPieceSpec(
+            section: 'มุ้งนิรภัย',
+            code: 'MS-SEC-C',
+            name: 'คิ้วตบกรอบมุ้งนิรภัยแนวนอน',
+            stockMm: 6400,
+            qty: 2 * mosqPanels,
+            qtyText: '${2 * mosqPanels} ชิ้น',
+            angle: '90° / 90°',
+            formula: beadHorizFormula,
+            brandOverride: 'MOSQUITO',
+          ),
+        ]);
+      }
+      bool hasHwCode(String code) =>
+          hardware.any((h) => h.code.trim().toUpperCase() == code);
+      if (!hasHwCode('MS-MESH-SEC')) {
+        hardware.add(
+          const HardwareItemSpec(
+            code: 'MS-MESH-SEC',
+            name: 'ตาข่ายสแตนเลสมุ้งนิรภัย (304)',
+            qtyText: 'AREA_SQM ตร.ม.',
+          ),
+        );
+      }
+      if (!hasHwCode('MS-LOCK-SEC')) {
+        hardware.add(
+          HardwareItemSpec(
+            code: 'MS-LOCK-SEC',
+            name: 'ชุดมือจับและล็อกมุ้งนิรภัย',
+            qtyText: '$mosqPanels ชุด',
+          ),
+        );
+      }
+      if (!hasHwCode('MS-ACC-SEC')) {
+        hardware.add(
+          HardwareItemSpec(
+            code: 'MS-ACC-SEC',
+            name: 'ลูกล้อ/บานพับมุ้งนิรภัย',
+            qtyText: '${4 * mosqPanels} ตัว',
+          ),
+        );
+      }
       return;
     }
 

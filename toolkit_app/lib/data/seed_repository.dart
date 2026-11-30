@@ -129,10 +129,76 @@ class SeedRepository {
     }
   }
 
+  /// Codes injected dynamically at calculation time by the universal 4-type
+  /// mosquito screen modifier (never part of any built-in factory base table).
+  static const Set<String> dynamicMosquitoCutCodes = {
+    'MS-SEC-F',
+    'MS-SEC-C',
+    'MS-FIBER-F',
+    'MS-FIBER-B',
+  };
+
+  static const Set<String> dynamicMosquitoHardwareCodes = {
+    'MS-PLEATED',
+    'MS-PLEATED-SEC',
+    'MS-MESH-SEC',
+    'MS-LOCK-SEC',
+    'MS-ACC-SEC',
+    'MS-MESH-FIBER',
+    'MS-CORNER-F',
+    'MS-ACC-F',
+  };
+
+  static bool hasDynamicMosquitoItems(VerifiedFormulaTable table) {
+    return table.cuts.any(
+          (c) => dynamicMosquitoCutCodes.contains(c.code.trim().toUpperCase()),
+        ) ||
+        table.hardware.any(
+          (h) =>
+              dynamicMosquitoHardwareCodes.contains(h.code.trim().toUpperCase()),
+        );
+  }
+
+  /// Strips any dynamically-injected universal mosquito screen cuts/hardware
+  /// from a base formula table so saved overrides stay clean and never duplicate.
+  static VerifiedFormulaTable stripDynamicMosquitoItems(
+    VerifiedFormulaTable table,
+  ) {
+    if (!hasDynamicMosquitoItems(table)) return table;
+    return VerifiedFormulaTable(
+      key: table.key,
+      header: table.header,
+      cuts: table.cuts
+          .where((c) =>
+              !dynamicMosquitoCutCodes.contains(c.code.trim().toUpperCase()))
+          .toList(),
+      glasses: List<GlassPieceSpec>.from(table.glasses),
+      hardware: table.hardware
+          .where((h) => !dynamicMosquitoHardwareCodes
+              .contains(h.code.trim().toUpperCase()))
+          .toList(),
+    );
+  }
+
   Future<void> reloadFormulaOverrides() async {
     try {
-      final map = await AppDatabase.instance.getAllFormulaOverrides();
-      setFormulaOverridesInMemory(map);
+      final rawMap = await AppDatabase.instance.getAllFormulaOverrides();
+      final cleanedMap = <String, PatternFormulaOverride>{};
+      for (final entry in rawMap.entries) {
+        final ov = entry.value;
+        if (hasDynamicMosquitoItems(ov.formulaTable)) {
+          final cleanedOv = PatternFormulaOverride(
+            patternId: ov.patternId,
+            formulaTable: stripDynamicMosquitoItems(ov.formulaTable),
+            updatedAt: ov.updatedAt,
+          );
+          cleanedMap[entry.key] = cleanedOv;
+          await AppDatabase.instance.saveFormulaOverride(cleanedOv);
+        } else {
+          cleanedMap[entry.key] = ov;
+        }
+      }
+      setFormulaOverridesInMemory(cleanedMap);
     } catch (_) {
       // Ignore when running pure-Dart formula tests without SQLite initialized
     }

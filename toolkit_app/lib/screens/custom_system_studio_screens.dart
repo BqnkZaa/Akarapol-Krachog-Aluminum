@@ -3021,16 +3021,34 @@ class _FormulaOverrideEditorScreenState
     }
   }
 
+  /// Options stripped of dynamic mosquito screen toggles so formula overrides
+  /// edit/save ONLY the clean base pattern formula (preventing duplicate MS-* rows).
+  Map<String, String> get _baseFormulaOptions => {
+        ...widget.selectedOptions,
+        'mosquito': 'none',
+      };
+
+  String? get _activeMosquitoLabel {
+    final m = (widget.selectedOptions['mosquito'] ?? '').trim();
+    if (m == 'security') return 'มุ้งนิรภัย';
+    if (m == 'pleated_security') return 'มุ้งจีบนิรภัย';
+    if (m == 'pleated') return 'มุ้งจีบ';
+    if (m == 'fiber' || m == 'small_mkt' || m == 'true') return 'มุ้งไฟเบอร์';
+    return null;
+  }
+
   @override
   void initState() {
     super.initState();
     _initCatalogCaches();
     _hasActiveOverride =
         SeedRepository.instance.getFormulaOverride(widget.pattern.id) != null;
-    final table = ParametricSystemResolver.resolveFormulaTable(
-      pattern: widget.pattern,
-      selectedOptions: widget.selectedOptions,
-      seed: SeedRepository.instance,
+    final table = SeedRepository.stripDynamicMosquitoItems(
+      ParametricSystemResolver.resolveFormulaTable(
+        pattern: widget.pattern,
+        selectedOptions: _baseFormulaOptions,
+        seed: SeedRepository.instance,
+      ),
     );
     _loadFromTable(table);
   }
@@ -3186,15 +3204,18 @@ class _FormulaOverrideEditorScreenState
       return;
     }
 
-    final ov = PatternFormulaOverride(
-      patternId: widget.pattern.id,
-      formulaTable: VerifiedFormulaTable(
+    final cleanedTable = SeedRepository.stripDynamicMosquitoItems(
+      VerifiedFormulaTable(
         key: _tableKey,
         header: _tableHeader,
         cuts: cutSpecs,
         glasses: glassSpecs,
         hardware: hwSpecs,
       ),
+    );
+    final ov = PatternFormulaOverride(
+      patternId: widget.pattern.id,
+      formulaTable: cleanedTable,
       updatedAt: DateTime.now(),
     );
 
@@ -3211,11 +3232,13 @@ class _FormulaOverrideEditorScreenState
   Future<void> _resetToFactory() async {
     await AppDatabase.instance.deleteFormulaOverride(widget.pattern.id);
     await SeedRepository.instance.reloadFormulaOverrides();
-    final factoryTable = ParametricSystemResolver.resolveFormulaTable(
-      pattern: widget.pattern,
-      selectedOptions: widget.selectedOptions,
-      seed: SeedRepository.instance,
-      ignoreUserOverride: true,
+    final factoryTable = SeedRepository.stripDynamicMosquitoItems(
+      ParametricSystemResolver.resolveFormulaTable(
+        pattern: widget.pattern,
+        selectedOptions: _baseFormulaOptions,
+        seed: SeedRepository.instance,
+        ignoreUserOverride: true,
+      ),
     );
     if (!mounted) return;
     setState(() {
@@ -3387,6 +3410,41 @@ class _FormulaOverrideEditorScreenState
                     color: ToolkitColors.slateMuted,
                   ),
                 ),
+                if (_activeMosquitoLabel != null) ...[
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 10, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: ToolkitColors.softBlueBg,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: ToolkitColors.royalBlue.withValues(alpha: 0.25),
+                      ),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Icon(
+                          Icons.info_outline_rounded,
+                          size: 16,
+                          color: ToolkitColors.royalBlue,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'หน้านี้แก้ไขเฉพาะสูตรพื้นฐานของบาน — เส้นและอุปกรณ์ของ "$_activeMosquitoLabel" ระบบจะคำนวณเสริมให้อัตโนมัติ 1 ชุดตอนกดคำนวณ (เพื่อไม่ให้ซ้ำซ้อน)',
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              color: ToolkitColors.slateDark,
+                              height: 1.35,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 10),
                 Row(
                   children: [
