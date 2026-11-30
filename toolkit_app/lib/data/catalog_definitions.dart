@@ -4,17 +4,18 @@ import 'seed_repository.dart';
 class CatalogDefinitions {
   CatalogDefinitions._();
 
-  /// Universal 3-type mosquito screen selector injected automatically on every
+  /// Universal 4-type mosquito screen selector injected automatically on every
   /// operable door/window profile across all categories EXCEPT fixed windows
   /// (`บานติดตาย`) and frameless shower systems.
   static const OptionGroupDef universalMosquitoOptionGroup = OptionGroupDef(
     id: 'mosquito',
-    title: 'ประเภทมุ้งลวด (เลือกเสริมได้ 3 แบบ)',
+    title: 'ประเภทมุ้งลวด (เลือกเสริมได้ 4 แบบ)',
     choices: [
       OptionChoice(id: 'none', label: 'ไม่มีมุ้ง'),
       OptionChoice(id: 'fiber', label: 'มุ้งไฟเบอร์'),
       OptionChoice(id: 'pleated', label: 'มุ้งจีบ'),
       OptionChoice(id: 'security', label: 'มุ้งนิรภัย'),
+      OptionChoice(id: 'pleated_security', label: 'มุ้งจีบนิรภัย'),
     ],
     defaultValue: 'none',
   );
@@ -633,12 +634,13 @@ class CatalogDefinitions {
     ),
     OptionGroupDef(
       id: 'mosquito',
-      title: 'ประเภทมุ้งลวด (เลือกเสริมได้ 3 แบบ)',
+      title: 'ประเภทมุ้งลวด (เลือกเสริมได้ 4 แบบ)',
       choices: [
         OptionChoice(id: 'none', label: 'ไม่มีมุ้ง'),
         OptionChoice(id: 'small_mkt', label: 'มุ้งไฟเบอร์ (ตลาดเล็ก)'),
         OptionChoice(id: 'pleated', label: 'มุ้งจีบ'),
         OptionChoice(id: 'security', label: 'มุ้งนิรภัย'),
+        OptionChoice(id: 'pleated_security', label: 'มุ้งจีบนิรภัย'),
       ],
       defaultValue: 'none',
     ),
@@ -682,12 +684,13 @@ class CatalogDefinitions {
     ),
     OptionGroupDef(
       id: 'mosquito',
-      title: 'ประเภทมุ้งลวด (เลือกเสริมได้ 3 แบบ)',
+      title: 'ประเภทมุ้งลวด (เลือกเสริมได้ 4 แบบ)',
       choices: [
         OptionChoice(id: 'none', label: 'ไม่มีมุ้ง'),
         OptionChoice(id: 'fiber', label: 'มุ้งไฟเบอร์ (กรอบ 2006 + 4017)'),
         OptionChoice(id: 'pleated', label: 'มุ้งจีบ'),
         OptionChoice(id: 'security', label: 'มุ้งนิรภัย'),
+        OptionChoice(id: 'pleated_security', label: 'มุ้งจีบนิรภัย'),
       ],
       defaultValue: 'none',
     ),
@@ -756,12 +759,13 @@ class CatalogDefinitions {
     ),
     OptionGroupDef(
       id: 'mosquito',
-      title: 'ประเภทมุ้งลวด (เลือกเสริมได้ 3 แบบ)',
+      title: 'ประเภทมุ้งลวด (เลือกเสริมได้ 4 แบบ)',
       choices: [
         OptionChoice(id: 'none', label: 'ไม่มีมุ้ง'),
         OptionChoice(id: 'true', label: 'มุ้งไฟเบอร์ (กรอบ F7982)'),
         OptionChoice(id: 'pleated', label: 'มุ้งจีบ'),
         OptionChoice(id: 'security', label: 'มุ้งนิรภัย'),
+        OptionChoice(id: 'pleated_security', label: 'มุ้งจีบนิรภัย'),
       ],
       defaultValue: 'none',
     ),
@@ -2000,7 +2004,7 @@ class CatalogDefinitions {
             SubSystemDef(
               id: 'c2_nex_sliding',
               title: 'บานเลื่อน อลูเม็ท เน็กซ์ (14 แบบ)',
-              subtitle: 'รองรับ เน็กซ์ 200 & เน็กซ์ 100 · ล้อตลับ / ล้อตลาด · มุ้ง 3 แบบ',
+              subtitle: 'รองรับ เน็กซ์ 200 & เน็กซ์ 100 · ล้อตลับ / ล้อตลาด · มุ้ง 4 แบบ',
               patterns: [
                 const PatternCardDef(
                   id: 'c2_nex_s2_card',

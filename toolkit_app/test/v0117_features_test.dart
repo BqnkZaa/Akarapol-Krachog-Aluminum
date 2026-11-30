@@ -124,6 +124,7 @@ void main() {
         'MS-CORNER-F',
         'MS-ACC-F',
         'MS-PLEATED',
+        'MS-PLEATED-SEC',
         'MS-MESH-SEC',
         'MS-LOCK-SEC',
         'MS-ACC-SEC',

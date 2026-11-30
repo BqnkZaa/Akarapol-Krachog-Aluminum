@@ -281,7 +281,27 @@ class ParametricSystemResolver {
     if (!ignoreUserOverride) {
       final userOverride = seed.getFormulaOverride(pattern.id);
       if (userOverride != null) {
-        return userOverride.formulaTable;
+        final rawMosq = (selectedOptions['mosquito'] ?? 'none').trim();
+        if (rawMosq.isEmpty || rawMosq == 'none' || rawMosq == 'false') {
+          return userOverride.formulaTable;
+        }
+        final ovCuts =
+            userOverride.formulaTable.cuts.map((c) => c.copyWith()).toList();
+        final ovHw =
+            List<HardwareItemSpec>.from(userOverride.formulaTable.hardware);
+        _applyUniversalMosquitoModifier(
+          pattern: pattern,
+          opts: selectedOptions,
+          cuts: ovCuts,
+          hardware: ovHw,
+        );
+        return VerifiedFormulaTable(
+          key: userOverride.formulaTable.key,
+          header: userOverride.formulaTable.header,
+          cuts: ovCuts,
+          glasses: userOverride.formulaTable.glasses,
+          hardware: ovHw,
+        );
       }
     }
 
@@ -586,13 +606,29 @@ class ParametricSystemResolver {
 
     // 1. Pleated Screen (มุ้งจีบ — ชุดสำเร็จรูปคิดตาม ตร.ม. ไม่แยกเส้นตัด)
     if (raw == 'pleated') {
-      hardware.add(
-        const HardwareItemSpec(
-          code: 'MS-PLEATED',
-          name: 'ชุดมุ้งจีบสำเร็จรูป (รวมรางและมุ้ง)',
-          qtyText: 'AREA_SQM ตร.ม.',
-        ),
-      );
+      if (!hardware.any((h) => h.code == 'MS-PLEATED')) {
+        hardware.add(
+          const HardwareItemSpec(
+            code: 'MS-PLEATED',
+            name: 'ชุดมุ้งจีบสำเร็จรูป (รวมรางและมุ้ง)',
+            qtyText: 'AREA_SQM ตร.ม.',
+          ),
+        );
+      }
+      return;
+    }
+
+    // 1B. Pleated Security Screen (มุ้งจีบนิรภัย — ชุดสำเร็จรูปคิดตาม ตร.ม. ฿3,000/ตร.ม. ไม่แยกเส้นตัด)
+    if (raw == 'pleated_security') {
+      if (!hardware.any((h) => h.code == 'MS-PLEATED-SEC')) {
+        hardware.add(
+          const HardwareItemSpec(
+            code: 'MS-PLEATED-SEC',
+            name: 'ชุดมุ้งจีบนิรภัยสำเร็จรูป (รวมรางและมุ้ง)',
+            qtyText: 'AREA_SQM ตร.ม.',
+          ),
+        );
+      }
       return;
     }
 

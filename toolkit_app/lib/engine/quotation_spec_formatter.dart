@@ -393,6 +393,7 @@ class QuotationSpecFormatter {
   static String? detectMosquitoNote(SavedProjectItem item) {
     final mosq = item.selectedOptions['mosquito']?.trim() ?? '';
     if (mosq == 'pleated') return 'เสริมมุ้งจีบ';
+    if (mosq == 'pleated_security') return 'เสริมมุ้งจีบนิรภัย';
     if (mosq == 'security') return 'เสริมมุ้งนิรภัย (ตาข่ายสแตนเลส)';
     if (mosq == 'fiber' || mosq == 'small_mkt' || mosq == 'true') {
       return 'เสริมมุ้งไฟเบอร์';

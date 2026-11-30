@@ -90073,6 +90073,18 @@
       "subCategory": "ทั่วไป"
     },
     {
+      "rateKey": "HW|MS-PLEATED-SEC|ชุดมุ้งจีบนิรภัยสำเร็จรูป (รวมรางและมุ้ง)",
+      "category": "HARDWARE",
+      "code": "MS-PLEATED-SEC",
+      "name": "ชุดมุ้งจีบนิรภัยสำเร็จรูป (รวมรางและมุ้ง)",
+      "unit": "ตร.ม.",
+      "price": 3000,
+      "isEstimated": false,
+      "visibleInCatalog": false,
+      "brand": "OTHER",
+      "subCategory": "ทั่วไป"
+    },
+    {
       "rateKey": "HW|MS-MESH-SEC|ตาข่ายสแตนเลสมุ้งนิรภัย (304)",
       "category": "HARDWARE",
       "code": "MS-MESH-SEC",
