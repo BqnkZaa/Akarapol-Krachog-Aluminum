@@ -524,17 +524,39 @@ class PricingEngine {
     if (gType == 'ไม่รวมกระจก') return null;
 
     if (gThick.isNotEmpty && gThick != 'ไม่ระบุ' && gThick != 'ตามรายการ') {
-      final exactKey = 'GLASS|$gType $gThick';
-      for (final r in mergedGlassRates) {
-        if (r.rateKey == exactKey) return r;
+      final thickCandidates = <String>[gThick];
+      // Support laminated thickness aliases (e.g. 8 มม. <-> 4+4 มม., 12 มม. <-> 6+6 มม.)
+      const lamAliases = <String, String>{
+        '3+3 มม.': '6 มม.',
+        '6 มม.': '3+3 มม.',
+        '4+4 มม.': '8 มม.',
+        '8 มม.': '4+4 มม.',
+        '5+5 มม.': '10 มม.',
+        '10 มม.': '5+5 มม.',
+        '6+6 มม.': '12 มม.',
+        '12 มม.': '6+6 มม.',
+      };
+      final alias = lamAliases[gThick];
+      if (alias != null && gType.contains('ลามิเนต')) {
+        thickCandidates.add(alias);
       }
-      for (final r in mergedGlassRates) {
-        if (r.rateKey.contains(gType) && r.rateKey.contains(gThick)) {
-          return r;
+
+      for (final tc in thickCandidates) {
+        final exactKey = 'GLASS|$gType $tc';
+        for (final r in mergedGlassRates) {
+          if (r.rateKey == exactKey) return r;
+        }
+      }
+      for (final tc in thickCandidates) {
+        for (final r in mergedGlassRates) {
+          if (r.rateKey.contains(gType) &&
+              (r.rateKey.contains(tc) || r.name.contains(tc))) {
+            return r;
+          }
         }
       }
     }
-    // Type-only match (e.g., กระจกลามิเนต -> GLASS|กระจกลามิเนต 6+6 มม.)
+    // Type-only match (e.g., กระจกลามิเนต -> first available laminated SKU)
     for (final r in mergedGlassRates) {
       if (r.rateKey.contains(gType) || r.name.contains(gType)) {
         return r;
@@ -626,13 +648,22 @@ class PricingEngine {
             ? opts['pricing_glass_key']!.trim()
             : fallbackGlassKey);
     final effGlassRate = matchedGlass?.effectivePrice ?? fallbackGlassRatePerSqM;
+    final hasExplicitSpecType = specGlassType.isNotEmpty &&
+        specGlassType != 'ไม่ระบุ' &&
+        specGlassType != 'ตามรายการ' &&
+        specGlassType != 'ไม่รวมกระจก';
+    final hasExplicitSpecThick = specGlassThick.isNotEmpty &&
+        specGlassThick != 'ไม่ระบุ' &&
+        specGlassThick != 'ตามรายการ';
     final effGlassLabel = !effIncludeGlass
         ? 'ไม่รวมกระจก'
-        : (matchedGlass != null
-            ? matchedGlass.rateKey.replaceFirst('GLASS|', '')
-            : (effGlassKey.replaceFirst('GLASS|', '').isNotEmpty
-                ? effGlassKey.replaceFirst('GLASS|', '')
-                : 'กระจกใส 6 มม.'));
+        : (hasExplicitSpecType && hasExplicitSpecThick
+            ? '$specGlassType $specGlassThick'
+            : (matchedGlass != null
+                ? matchedGlass.rateKey.replaceFirst('GLASS|', '')
+                : (effGlassKey.replaceFirst('GLASS|', '').isNotEmpty
+                    ? effGlassKey.replaceFirst('GLASS|', '')
+                    : 'กระจกใส 6 มม.')));
 
     final rawIncHw = opts['pricing_include_hw']?.trim() ?? '';
     final effIncludeHw = rawIncHw == 'false'

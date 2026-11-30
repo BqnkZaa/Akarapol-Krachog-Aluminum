@@ -52,6 +52,7 @@ class _ResultScreenState extends State<ResultScreen>
   PricingSummary? _latestTab4Summary;
   bool _hasMaterialEdits = false;
   bool _checkedNotice = false;
+  bool _userChangedGlassInTab4 = false;
 
   CalculationOutput _outputWithSelectedPricingSpecs() {
     final opts = Map<String, String>.from(_workingOut.selectedOptions);
@@ -74,13 +75,26 @@ class _ResultScreenState extends State<ResultScreen>
       opts['pricing_include_glass'] = s.includeGlass ? 'true' : 'false';
       if (s.includeGlass && s.selectedGlassKey.trim().isNotEmpty) {
         opts['pricing_glass_key'] = s.selectedGlassKey.trim();
+        final existingType = opts['spec_glass_type']?.trim() ?? '';
+        final existingThick = opts['spec_glass_thick']?.trim() ?? '';
+        final hasSavedType = existingType.isNotEmpty &&
+            existingType != 'ไม่ระบุ' &&
+            existingType != 'ตามรายการ' &&
+            existingType != 'ไม่รวมกระจก';
+        final hasSavedThick = existingThick.isNotEmpty &&
+            existingThick != 'ไม่ระบุ' &&
+            existingThick != 'ตามรายการ';
         final parsed =
             QuotationSpecFormatter.parseGlassRateKey(s.selectedGlassKey);
-        if (parsed.glassType != 'ไม่ระบุ') {
-          opts['spec_glass_type'] = parsed.glassType;
+        if (_userChangedGlassInTab4 || !hasSavedType) {
+          if (parsed.glassType != 'ไม่ระบุ') {
+            opts['spec_glass_type'] = parsed.glassType;
+          }
         }
-        if (parsed.glassThickness != 'ไม่ระบุ') {
-          opts['spec_glass_thick'] = parsed.glassThickness;
+        if (_userChangedGlassInTab4 || !hasSavedThick) {
+          if (parsed.glassThickness != 'ไม่ระบุ') {
+            opts['spec_glass_thick'] = parsed.glassThickness;
+          }
         }
       } else if (!s.includeGlass) {
         opts['spec_glass_type'] = 'ไม่รวมกระจก';
@@ -402,8 +416,14 @@ class _ResultScreenState extends State<ResultScreen>
             _workingOut.selectedOptions['spec_alu_color'] ??
             '')
         .trim();
-    final preSpecGlass = (_workingOut.selectedOptions['pricing_glass_key'] ??
-            _workingOut.selectedOptions['spec_glass_key'] ??
+    final matchedPreGlass = PricingEngine.matchGlassRateFromSpec(
+      explicitGlassKey: _workingOut.selectedOptions['pricing_glass_key'],
+      glassType: _workingOut.selectedOptions['spec_glass_type'],
+      glassThick: _workingOut.selectedOptions['spec_glass_thick'],
+      mergedGlassRates: mergedGlass,
+    );
+    final preSpecGlass = (matchedPreGlass?.rateKey ??
+            _workingOut.selectedOptions['pricing_glass_key'] ??
             '')
         .trim();
     String selThick = _latestTab4Summary?.selectedThickness ??
@@ -780,6 +800,9 @@ class _ResultScreenState extends State<ResultScreen>
                   initialSelectedOptions: out.selectedOptions,
                   onSummaryChanged: (s) {
                     _latestTab4Summary = s;
+                  },
+                  onUserChangedGlass: () {
+                    _userChangedGlassInTab4 = true;
                   },
                   onAddAluminum: () => _openAddAluminumCut(),
                   onEditProfileGroup: _openSwapOrDeleteProfileGroup,
@@ -1775,6 +1798,7 @@ class PricingWorkspaceWidget extends StatefulWidget {
   final int? projectId;
   final Map<String, String>? initialSelectedOptions;
   final ValueChanged<PricingSummary>? onSummaryChanged;
+  final VoidCallback? onUserChangedGlass;
   final ValueChanged<bool>? onUseItemOwnSpecsChanged;
   final ValueChanged<List<ProjectItemPricingBreakdown>>?
       onProjectItemBreakdownsChanged;
@@ -1798,6 +1822,7 @@ class PricingWorkspaceWidget extends StatefulWidget {
     this.projectId,
     this.initialSelectedOptions,
     this.onSummaryChanged,
+    this.onUserChangedGlass,
     this.onUseItemOwnSpecsChanged,
     this.onProjectItemBreakdownsChanged,
     this.onUpdateProjectItemSpec,
@@ -2284,6 +2309,7 @@ class _PricingWorkspaceWidgetState extends State<PricingWorkspaceWidget> {
     String selGlassKey = gRates.any((r) => r.rateKey == resolved.glassKey)
         ? resolved.glassKey
         : (gRates.isNotEmpty ? gRates.first.rateKey : _selectedGlassKey);
+    final origGlassKey = selGlassKey;
 
     await showDialog<void>(
       context: context,
@@ -2419,13 +2445,28 @@ class _PricingWorkspaceWidgetState extends State<PricingWorkspaceWidget> {
                     incGlass ? 'true' : 'false';
                 if (incGlass) {
                   nextOpts['pricing_glass_key'] = selGlassKey;
+                  final userChanged = selGlassKey != origGlassKey;
+                  final existingType = nextOpts['spec_glass_type']?.trim() ?? '';
+                  final existingThick =
+                      nextOpts['spec_glass_thick']?.trim() ?? '';
+                  final hasSavedType = existingType.isNotEmpty &&
+                      existingType != 'ไม่ระบุ' &&
+                      existingType != 'ตามรายการ' &&
+                      existingType != 'ไม่รวมกระจก';
+                  final hasSavedThick = existingThick.isNotEmpty &&
+                      existingThick != 'ไม่ระบุ' &&
+                      existingThick != 'ตามรายการ';
                   final parsed =
                       QuotationSpecFormatter.parseGlassRateKey(selGlassKey);
-                  if (parsed.glassType != 'ไม่ระบุ') {
-                    nextOpts['spec_glass_type'] = parsed.glassType;
+                  if (userChanged || !hasSavedType) {
+                    if (parsed.glassType != 'ไม่ระบุ') {
+                      nextOpts['spec_glass_type'] = parsed.glassType;
+                    }
                   }
-                  if (parsed.glassThickness != 'ไม่ระบุ') {
-                    nextOpts['spec_glass_thick'] = parsed.glassThickness;
+                  if (userChanged || !hasSavedThick) {
+                    if (parsed.glassThickness != 'ไม่ระบุ') {
+                      nextOpts['spec_glass_thick'] = parsed.glassThickness;
+                    }
                   }
                 } else {
                   nextOpts['spec_glass_type'] = 'ไม่รวมกระจก';
@@ -4070,6 +4111,7 @@ class _PricingWorkspaceWidgetState extends State<PricingWorkspaceWidget> {
                       value: _includeGlass,
                       onChanged: (v) {
                         setState(() => _includeGlass = v);
+                        widget.onUserChangedGlass?.call();
                         _notifyParent();
                       },
                     ),
@@ -4107,6 +4149,7 @@ class _PricingWorkspaceWidgetState extends State<PricingWorkspaceWidget> {
                           onChanged: (v) {
                             if (v != null) {
                               setState(() => _selectedGlassKey = v);
+                              widget.onUserChangedGlass?.call();
                               _notifyParent();
                             }
                           },

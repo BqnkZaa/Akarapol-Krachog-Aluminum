@@ -96,6 +96,10 @@ class QuotationSpecFormatter {
     '8 มม.',
     '10 มม.',
     '12 มม.',
+    '3+3 มม.',
+    '4+4 มม.',
+    '5+5 มม.',
+    '6+6 มม.',
     'ไม่ระบุ',
   ];
 
@@ -341,14 +345,31 @@ class QuotationSpecFormatter {
     if (opts['pricing_include_glass'] == 'false') {
       return (glassType: 'ไม่รวมกระจก', glassThickness: 'ไม่ระบุ');
     }
+    final savedType = opts['spec_glass_type']?.trim() ?? '';
+    final savedThick = opts['spec_glass_thick']?.trim() ?? '';
+    final hasExplicitType = savedType.isNotEmpty &&
+        savedType != 'ไม่ระบุ' &&
+        savedType != 'ตามรายการ';
+    final hasExplicitThick = savedThick.isNotEmpty &&
+        savedThick != 'ไม่ระบุ' &&
+        savedThick != 'ตามรายการ';
+
+    // Preserve explicit user-selected glass type & thickness before checking pricing fallback key
+    if (hasExplicitType && hasExplicitThick) {
+      return (glassType: savedType, glassThickness: savedThick);
+    }
+
     final pricingGlassKey = opts['pricing_glass_key']?.trim() ?? '';
     if (pricingGlassKey.isNotEmpty) {
       final parsed = parseGlassRateKey(pricingGlassKey);
+      if (hasExplicitType) {
+        return (
+          glassType: savedType,
+          glassThickness: parsed.glassThickness,
+        );
+      }
       if (parsed.glassType != 'ไม่ระบุ') return parsed;
     }
-
-    final savedType = opts['spec_glass_type']?.trim() ?? '';
-    final savedThick = opts['spec_glass_thick']?.trim() ?? '';
 
     String gThick = savedThick;
     if (gThick.isEmpty || gThick == 'ไม่ระบุ' || gThick == 'ตามรายการ') {

@@ -83636,6 +83636,15 @@
       "isEstimated": true
     },
     {
+      "rateKey": "GLASS|กระจกใส 12 มม.",
+      "category": "GLASS",
+      "code": "GLS-CLR-12",
+      "name": "กระจกใส 12 มม. (~55 บ./ตร.ฟุต)",
+      "unit": "ตร.ม.",
+      "price": 590,
+      "isEstimated": true
+    },
+    {
       "rateKey": "GLASS|กระจกเขียวตัดแสง 5 มม.",
       "category": "GLASS",
       "code": "GLS-GRN-5",
@@ -83663,6 +83672,24 @@
       "isEstimated": true
     },
     {
+      "rateKey": "GLASS|กระจกเขียวตัดแสง 10 มม.",
+      "category": "GLASS",
+      "code": "GLS-GRN-10",
+      "name": "กระจกเขียวตัดแสง 10 มม. (~50 บ./ตร.ฟุต)",
+      "unit": "ตร.ม.",
+      "price": 540,
+      "isEstimated": true
+    },
+    {
+      "rateKey": "GLASS|กระจกเขียวตัดแสง 12 มม.",
+      "category": "GLASS",
+      "code": "GLS-GRN-12",
+      "name": "กระจกเขียวตัดแสง 12 มม. (~64 บ./ตร.ฟุต)",
+      "unit": "ตร.ม.",
+      "price": 690,
+      "isEstimated": true
+    },
+    {
       "rateKey": "GLASS|กระจกชาดำ 5 มม.",
       "category": "GLASS",
       "code": "GLS-TEA-5",
@@ -83681,6 +83708,33 @@
       "isEstimated": true
     },
     {
+      "rateKey": "GLASS|กระจกชาดำ 8 มม.",
+      "category": "GLASS",
+      "code": "GLS-TEA-8",
+      "name": "กระจกชาดำ 8 มม. (~41 บ./ตร.ฟุต)",
+      "unit": "ตร.ม.",
+      "price": 440,
+      "isEstimated": true
+    },
+    {
+      "rateKey": "GLASS|กระจกชาดำ 10 มม.",
+      "category": "GLASS",
+      "code": "GLS-TEA-10",
+      "name": "กระจกชาดำ 10 มม. (~54 บ./ตร.ฟุต)",
+      "unit": "ตร.ม.",
+      "price": 580,
+      "isEstimated": true
+    },
+    {
+      "rateKey": "GLASS|กระจกชาดำ 12 มม.",
+      "category": "GLASS",
+      "code": "GLS-TEA-12",
+      "name": "กระจกชาดำ 12 มม. (~69 บ./ตร.ฟุต)",
+      "unit": "ตร.ม.",
+      "price": 740,
+      "isEstimated": true
+    },
+    {
       "rateKey": "GLASS|กระจกฝ้า 5 มม.",
       "category": "GLASS",
       "code": "GLS-FRS-5",
@@ -83696,6 +83750,96 @@
       "name": "กระจกฝ้า 6 มม. (~33 บ./ตร.ฟุต)",
       "unit": "ตร.ม.",
       "price": 355,
+      "isEstimated": true
+    },
+    {
+      "rateKey": "GLASS|กระจกฝ้า 8 มม.",
+      "category": "GLASS",
+      "code": "GLS-FRS-8",
+      "name": "กระจกฝ้า 8 มม. (~46 บ./ตร.ฟุต)",
+      "unit": "ตร.ม.",
+      "price": 490,
+      "isEstimated": true
+    },
+    {
+      "rateKey": "GLASS|กระจกฝ้า 10 มม.",
+      "category": "GLASS",
+      "code": "GLS-FRS-10",
+      "name": "กระจกฝ้า 10 มม. (~59 บ./ตร.ฟุต)",
+      "unit": "ตร.ม.",
+      "price": 640,
+      "isEstimated": true
+    },
+    {
+      "rateKey": "GLASS|กระจกฝ้า 12 มม.",
+      "category": "GLASS",
+      "code": "GLS-FRS-12",
+      "name": "กระจกฝ้า 12 มม. (~73 บ./ตร.ฟุต)",
+      "unit": "ตร.ม.",
+      "price": 790,
+      "isEstimated": true
+    },
+    {
+      "rateKey": "GLASS|กระจกเงา 5 มม.",
+      "category": "GLASS",
+      "code": "GLS-MIR-5",
+      "name": "กระจกเงา 5 มม.",
+      "unit": "ตร.ม.",
+      "price": 320,
+      "isEstimated": true
+    },
+    {
+      "rateKey": "GLASS|กระจกเงา 6 มม.",
+      "category": "GLASS",
+      "code": "GLS-MIR-6",
+      "name": "กระจกเงา 6 มม.",
+      "unit": "ตร.ม.",
+      "price": 380,
+      "isEstimated": true
+    },
+    {
+      "rateKey": "GLASS|กระจกเงา 8 มม.",
+      "category": "GLASS",
+      "code": "GLS-MIR-8",
+      "name": "กระจกเงา 8 มม.",
+      "unit": "ตร.ม.",
+      "price": 520,
+      "isEstimated": true
+    },
+    {
+      "rateKey": "GLASS|กระจกเงา 10 มม.",
+      "category": "GLASS",
+      "code": "GLS-MIR-10",
+      "name": "กระจกเงา 10 มม.",
+      "unit": "ตร.ม.",
+      "price": 680,
+      "isEstimated": true
+    },
+    {
+      "rateKey": "GLASS|กระจกเงา 12 มม.",
+      "category": "GLASS",
+      "code": "GLS-MIR-12",
+      "name": "กระจกเงา 12 มม.",
+      "unit": "ตร.ม.",
+      "price": 850,
+      "isEstimated": true
+    },
+    {
+      "rateKey": "GLASS|กระจกเทมเปอร์ใส 5 มม.",
+      "category": "GLASS",
+      "code": "GLS-TMP-5",
+      "name": "กระจกเทมเปอร์ใส 5 มม.",
+      "unit": "ตร.ม.",
+      "price": 490,
+      "isEstimated": true
+    },
+    {
+      "rateKey": "GLASS|กระจกเทมเปอร์ใส 6 มม.",
+      "category": "GLASS",
+      "code": "GLS-TMP-6",
+      "name": "กระจกเทมเปอร์ใส 6 มม.",
+      "unit": "ตร.ม.",
+      "price": 550,
       "isEstimated": true
     },
     {
@@ -83726,10 +83870,82 @@
       "isEstimated": true
     },
     {
+      "rateKey": "GLASS|กระจกเทมเปอร์เขียวตัดแสง 5 มม.",
+      "category": "GLASS",
+      "code": "GLS-TMG-5",
+      "name": "กระจกเทมเปอร์เขียวตัดแสง 5 มม.",
+      "unit": "ตร.ม.",
+      "price": 550,
+      "isEstimated": true
+    },
+    {
+      "rateKey": "GLASS|กระจกเทมเปอร์เขียวตัดแสง 6 มม.",
+      "category": "GLASS",
+      "code": "GLS-TMG-6",
+      "name": "กระจกเทมเปอร์เขียวตัดแสง 6 มม.",
+      "unit": "ตร.ม.",
+      "price": 620,
+      "isEstimated": true
+    },
+    {
+      "rateKey": "GLASS|กระจกเทมเปอร์เขียวตัดแสง 8 มม.",
+      "category": "GLASS",
+      "code": "GLS-TMG-8",
+      "name": "กระจกเทมเปอร์เขียวตัดแสง 8 มม.",
+      "unit": "ตร.ม.",
+      "price": 780,
+      "isEstimated": true
+    },
+    {
+      "rateKey": "GLASS|กระจกเทมเปอร์เขียวตัดแสง 10 มม.",
+      "category": "GLASS",
+      "code": "GLS-TMG-10",
+      "name": "กระจกเทมเปอร์เขียวตัดแสง 10 มม.",
+      "unit": "ตร.ม.",
+      "price": 950,
+      "isEstimated": true
+    },
+    {
+      "rateKey": "GLASS|กระจกเทมเปอร์เขียวตัดแสง 12 มม.",
+      "category": "GLASS",
+      "code": "GLS-TMG-12",
+      "name": "กระจกเทมเปอร์เขียวตัดแสง 12 มม.",
+      "unit": "ตร.ม.",
+      "price": 1150,
+      "isEstimated": true
+    },
+    {
+      "rateKey": "GLASS|กระจกลามิเนต 6 มม.",
+      "category": "GLASS",
+      "code": "GLS-LAM-6",
+      "name": "กระจกลามิเนต 6 มม. (3+3)",
+      "unit": "ตร.ม.",
+      "price": 750,
+      "isEstimated": true
+    },
+    {
+      "rateKey": "GLASS|กระจกลามิเนต 8 มม.",
+      "category": "GLASS",
+      "code": "GLS-LAM-8",
+      "name": "กระจกลามิเนต 8 มม. (4+4)",
+      "unit": "ตร.ม.",
+      "price": 890,
+      "isEstimated": true
+    },
+    {
+      "rateKey": "GLASS|กระจกลามิเนต 10 มม.",
+      "category": "GLASS",
+      "code": "GLS-LAM-10",
+      "name": "กระจกลามิเนต 10 มม. (5+5)",
+      "unit": "ตร.ม.",
+      "price": 1020,
+      "isEstimated": true
+    },
+    {
       "rateKey": "GLASS|กระจกลามิเนต 6+6 มม.",
       "category": "GLASS",
       "code": "GLS-LAM-12",
-      "name": "กระจกลามิเนตนิรภัย",
+      "name": "กระจกลามิเนต 12 มม. (6+6)",
       "unit": "ตร.ม.",
       "price": 1150,
       "isEstimated": true

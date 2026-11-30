@@ -35,7 +35,7 @@ type ApkMeta = {
 const DIRECT_APK_URL =
   "https://akarapol-krachog-aluminum.vercel.app/downloads/akkaraphon-toolkit.apk";
 const MIRROR_APK_URL =
-  "https://github.com/BqnkZaa/Akarapol-Krachog-Aluminum/releases/download/v0.1.20/akkaraphon-toolkit.apk";
+  "https://github.com/BqnkZaa/Akarapol-Krachog-Aluminum/releases/download/v0.1.21/akkaraphon-toolkit.apk";
 
 async function loadApkMeta(): Promise<ApkMeta> {
   const metaPath = path.join(
@@ -51,7 +51,7 @@ async function loadApkMeta(): Promise<ApkMeta> {
     return {
       appName: "อัครพลกระจกอลูมิเนียม",
       packageId: "com.akkaraphon.toolkit",
-      version: "0.1.20 (VIP Offline)",
+      version: "0.1.21 (VIP Offline)",
       fileName: "akkaraphon-toolkit.apk",
       sizeMb: "47.00",
       sha256: "-",
@@ -75,8 +75,8 @@ export default async function DownloadLandingPage() {
   const capabilities = [
     {
       icon: FileText,
-      title: "ไฟล์ PDF ใบถอดของแสดงราคาตามระบบจริง (ทั้งใบสั่งตัดเดี่ยวและรวมโครงการ)",
-      desc: "เลือกติ๊กเปิด/ปิดแสดงราคาตามระบบก่อนส่งออก PDF พร้อมคอลัมน์ ราคา/เส้น, ราคา/หน่วย, รวม (บาท) และกรอบสรุปต้นทุนวัสดุรวม (อลูมิเนียม + กระจก + อุปกรณ์) ดึงราคาอัปเดตล่าสุดและราคาที่ตั้งเองในแอปอัตโนมัติ",
+      title: "คลังกระจกครบ 39 ขนาด (5–12 มม. + ลามิเนต 3+3 / 4+4 / 5+5 / 6+6) และใบเสนอราคา PDF ตรงสเปก 100%",
+      desc: "เลือกชนิดและความหนากระจกได้ครบทั้ง 8 ชนิด × 5–12 มม. รวมถึงกระจกลามิเนต 6 มม. (3+3), 8 มม. (4+4), 10 มม. (5+5) และ 12 มม. (6+6) คงค่าสเปกกระจกที่เลือกตรงกันตลอดตั้งแต่หน้าคำนวณ หน้าทำราคา จนถึงใบเสนอราคา PDF พร้อมไฟล์ PDF ใบถอดของแสดงราคาตามระบบจริง",
     },
     {
       icon: Layers,
