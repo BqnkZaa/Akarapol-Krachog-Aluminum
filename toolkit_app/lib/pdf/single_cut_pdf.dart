@@ -140,27 +140,33 @@ class SingleCutPdfGenerator {
                   ),
                   if (pricingSummary != null) ...[
                     pw.SizedBox(height: 3),
-                    pw.Container(
-                      width: double.infinity,
-                      padding: const pw.EdgeInsets.symmetric(
-                          horizontal: 7, vertical: 3.5),
-                      decoration: pw.BoxDecoration(
-                        color: const PdfColor.fromInt(0xFFEFF6FF),
-                        borderRadius: pw.BorderRadius.circular(4),
-                        border: pw.Border.all(
-                            color: const PdfColor.fromInt(0xFFBFDBFE),
-                            width: 0.5),
-                      ),
-                      child: pw.Text(
-                        'สเปกคิดราคาตามระบบ: สี ${pricingSummary.selectedColor.isEmpty ? "มาตรฐาน" : pricingSummary.selectedColor}'
-                        ' · ความหนา ${pricingSummary.selectedThickness.isEmpty ? "มาตรฐาน" : pricingSummary.selectedThickness}'
-                        ' · โหมด ${pricingSummary.mode == PricingMode.fullBars ? "ซื้อเต็มเส้น" : "คิดตามระยะใช้จริง (เผื่อเสีย ${pricingSummary.wastePercent.toStringAsFixed(0)}%)"}',
-                        style: pw.TextStyle(
-                          fontSize: 8.5,
-                          fontWeight: pw.FontWeight.bold,
-                          color: navy,
-                        ),
-                      ),
+                    pw.Builder(
+                      builder: (_) {
+                        final banner =
+                            PricingEngine.summarizeSpecBanner(pricingSummary);
+                        return pw.Container(
+                          width: double.infinity,
+                          padding: const pw.EdgeInsets.symmetric(
+                              horizontal: 7, vertical: 3.5),
+                          decoration: pw.BoxDecoration(
+                            color: const PdfColor.fromInt(0xFFEFF6FF),
+                            borderRadius: pw.BorderRadius.circular(4),
+                            border: pw.Border.all(
+                                color: const PdfColor.fromInt(0xFFBFDBFE),
+                                width: 0.5),
+                          ),
+                          child: pw.Text(
+                            'สเปกคิดราคาตามระบบ: สี ${banner.colorLabel}'
+                            ' · ความหนา ${banner.thicknessLabel}'
+                            ' · โหมด ${pricingSummary.mode == PricingMode.fullBars ? "ซื้อเต็มเส้น" : "คิดตามระยะใช้จริง (เผื่อเสีย ${pricingSummary.wastePercent.toStringAsFixed(0)}%)"}',
+                            style: pw.TextStyle(
+                              fontSize: 8.5,
+                              fontWeight: pw.FontWeight.bold,
+                              color: navy,
+                            ),
+                          ),
+                        );
+                      },
                     ),
                   ],
                 ],

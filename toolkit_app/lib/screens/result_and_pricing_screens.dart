@@ -53,6 +53,7 @@ class _ResultScreenState extends State<ResultScreen>
   bool _hasMaterialEdits = false;
   bool _checkedNotice = false;
   bool _userChangedGlassInTab4 = false;
+  bool _userChangedThickInTab4 = false;
 
   CalculationOutput _outputWithSelectedPricingSpecs() {
     final opts = Map<String, String>.from(_workingOut.selectedOptions);
@@ -60,7 +61,13 @@ class _ResultScreenState extends State<ResultScreen>
     if (s != null) {
       if (s.selectedThickness.trim().isNotEmpty) {
         opts['pricing_alu_thick'] = s.selectedThickness.trim();
-        opts['spec_alu_thick'] = s.selectedThickness.trim();
+        final existingAluThick = (opts['spec_alu_thick'] ?? '').trim();
+        final hasSavedAluThick = existingAluThick.isNotEmpty &&
+            existingAluThick != 'ไม่ระบุ' &&
+            existingAluThick != 'ตามรายการ';
+        if (_userChangedThickInTab4 || !hasSavedAluThick) {
+          opts['spec_alu_thick'] = s.selectedThickness.trim();
+        }
       }
       if (s.selectedColor.trim().isNotEmpty) {
         opts['pricing_alu_color'] = s.selectedColor.trim();
@@ -426,19 +433,11 @@ class _ResultScreenState extends State<ResultScreen>
             _workingOut.selectedOptions['pricing_glass_key'] ??
             '')
         .trim();
-    String selThick = _latestTab4Summary?.selectedThickness ??
-        (preSpecThick.isNotEmpty &&
-                avail.availableThicknesses.contains(preSpecThick)
-            ? preSpecThick
-            : (avail.availableThicknesses.contains('1.2 มม.')
-                ? '1.2 มม.'
-                : (avail.availableThicknesses.isNotEmpty
-                    ? avail.availableThicknesses.first
-                    : '1.2 มม.')));
-    if (avail.availableThicknesses.isNotEmpty &&
-        !avail.availableThicknesses.contains(selThick)) {
-      selThick = avail.availableThicknesses.first;
-    }
+    String selThick = PricingEngine.pickBestAvailableThickness(
+      avail.availableThicknesses,
+      preferredThickness: _latestTab4Summary?.selectedThickness ??
+          (preSpecThick.isNotEmpty ? preSpecThick : null),
+    );
     String selColor = _latestTab4Summary?.selectedColor ??
         (preSpecColor.isNotEmpty && avail.availableColors.contains(preSpecColor)
             ? preSpecColor
@@ -803,6 +802,9 @@ class _ResultScreenState extends State<ResultScreen>
                   },
                   onUserChangedGlass: () {
                     _userChangedGlassInTab4 = true;
+                  },
+                  onUserChangedThickness: () {
+                    _userChangedThickInTab4 = true;
                   },
                   onAddAluminum: () => _openAddAluminumCut(),
                   onEditProfileGroup: _openSwapOrDeleteProfileGroup,
@@ -1799,6 +1801,7 @@ class PricingWorkspaceWidget extends StatefulWidget {
   final Map<String, String>? initialSelectedOptions;
   final ValueChanged<PricingSummary>? onSummaryChanged;
   final VoidCallback? onUserChangedGlass;
+  final VoidCallback? onUserChangedThickness;
   final ValueChanged<bool>? onUseItemOwnSpecsChanged;
   final ValueChanged<List<ProjectItemPricingBreakdown>>?
       onProjectItemBreakdownsChanged;
@@ -1823,6 +1826,7 @@ class PricingWorkspaceWidget extends StatefulWidget {
     this.initialSelectedOptions,
     this.onSummaryChanged,
     this.onUserChangedGlass,
+    this.onUserChangedThickness,
     this.onUseItemOwnSpecsChanged,
     this.onProjectItemBreakdownsChanged,
     this.onUpdateProjectItemSpec,
@@ -2017,13 +2021,14 @@ class _PricingWorkspaceWidgetState extends State<PricingWorkspaceWidget> {
       preferredColor: _selectedColor,
     );
     if (availForColor.availableThicknesses.isEmpty) {
-      _selectedThickness = '1.2 มม.';
+      _selectedThickness =
+          _selectedThickness.trim().isNotEmpty ? _selectedThickness : '1.2 มม.';
     } else if (!availForColor.availableThicknesses
         .contains(_selectedThickness)) {
-      _selectedThickness =
-          availForColor.availableThicknesses.contains('1.2 มม.')
-              ? '1.2 มม.'
-              : availForColor.availableThicknesses.first;
+      _selectedThickness = PricingEngine.pickBestAvailableThickness(
+        availForColor.availableThicknesses,
+        preferredThickness: _selectedThickness,
+      );
     }
 
     final gRates = _mergedGlassRates();
@@ -2285,11 +2290,10 @@ class _PricingWorkspaceWidgetState extends State<PricingWorkspaceWidget> {
       preferredColor: b.effectiveColor,
     );
     final gRates = _mergedGlassRates();
-    String selThick = avail.availableThicknesses.contains(b.effectiveThickness)
-        ? b.effectiveThickness
-        : (avail.availableThicknesses.isNotEmpty
-            ? avail.availableThicknesses.first
-            : '1.2 มม.');
+    String selThick = PricingEngine.pickBestAvailableThickness(
+      avail.availableThicknesses,
+      preferredThickness: b.effectiveThickness,
+    );
     String selColor = avail.availableColors.contains(b.effectiveColor)
         ? b.effectiveColor
         : (avail.availableColors.isNotEmpty
@@ -2323,9 +2327,10 @@ class _PricingWorkspaceWidgetState extends State<PricingWorkspaceWidget> {
           );
           if (liveAvail.availableThicknesses.isNotEmpty &&
               !liveAvail.availableThicknesses.contains(selThick)) {
-            selThick = liveAvail.availableThicknesses.contains('1.2 มม.')
-                ? '1.2 มม.'
-                : liveAvail.availableThicknesses.first;
+            selThick = PricingEngine.pickBestAvailableThickness(
+              liveAvail.availableThicknesses,
+              preferredThickness: selThick,
+            );
           }
           return AlertDialog(
           title: Text('สเปกวัสดุเฉพาะรายการ · ${it.displayOrderTag(idx + 1)}'),
@@ -3076,6 +3081,7 @@ class _PricingWorkspaceWidgetState extends State<PricingWorkspaceWidget> {
                             ? null
                             : (v) {
                                 if (v != null) {
+                                  widget.onUserChangedThickness?.call();
                                   setState(() => _selectedThickness = v);
                                   _notifyParent();
                                 }

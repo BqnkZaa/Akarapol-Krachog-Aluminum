@@ -59,7 +59,32 @@ class ProjectPdfGenerator {
     const remnantBg = PdfColor.fromInt(0xFFE2E8F0);
 
     final totalUnits = project.items.fold(0, (s, i) => s + i.totalUnits);
-    final packedGroups = BinPacker.packProjectItems(project.items);
+    final packedGroups =
+        (pricingSummary != null && pricingSummary.lines.isNotEmpty)
+            ? pricingSummary.lines.map((l) => l.group).toList()
+            : BinPacker.packProjectItems(project.items);
+    final specBanner = pricingSummary != null
+        ? PricingEngine.summarizeSpecBanner(pricingSummary)
+        : null;
+    final rawGroupColors = packedGroups
+        .map((g) => (g.specColor ?? '').trim())
+        .toSet();
+    final showPerGroupColor = specBanner != null
+        ? specBanner.hasMultipleColors
+        : (rawGroupColors.where((c) => c.isNotEmpty).length > 1 ||
+            (rawGroupColors.contains('') &&
+                rawGroupColors.any((c) => c.isNotEmpty)));
+    String effectiveGroupColor(int index, ProfileBarGroup g) {
+      if (pricingSummary != null && index < pricingSummary.lines.length) {
+        return PricingEngine.effectiveLineColor(
+          pricingSummary.lines[index],
+          pricingSummary,
+        );
+      }
+      final gc = (g.specColor ?? '').trim();
+      if (gc.isNotEmpty) return gc;
+      return pricingSummary?.selectedColor.trim() ?? '';
+    }
 
     pw.Widget buildFooter(pw.Context ctx) => pw.Container(
           padding: const pw.EdgeInsets.only(top: 6),
@@ -348,29 +373,38 @@ class ProjectPdfGenerator {
                     'รวมสั่งซื้อ',
                     'เศษคงเหลือรวม',
                   ],
-                  data: packedGroups
-                      .map((g) => [
-                            g.brand,
-                            g.code,
-                            g.combinedNames,
-                            '${g.stockLengthMm} mm',
-                            '${g.confirmedBars.length} เส้น',
-                            '${g.estimatedBars} เส้น',
-                            '${g.totalBars} เส้น',
-                            '${FormulaEvaluator.formatMm(g.totalRemnantMm)} mm',
-                          ])
-                      .toList(),
+                  data: List.generate(packedGroups.length, (i) {
+                    final g = packedGroups[i];
+                    final col = effectiveGroupColor(i, g);
+                    final nameLabel = showPerGroupColor && col.isNotEmpty
+                        ? '${g.combinedNames} ($col)'
+                        : g.combinedNames;
+                    return [
+                      g.brand,
+                      g.code,
+                      nameLabel,
+                      '${g.stockLengthMm} mm',
+                      '${g.confirmedBars.length} เส้น',
+                      '${g.estimatedBars} เส้น',
+                      '${g.totalBars} เส้น',
+                      '${FormulaEvaluator.formatMm(g.totalRemnantMm)} mm',
+                    ];
+                  }),
                 ),
               );
               w.add(pw.SizedBox(height: 10));
 
-              for (final grp in packedGroups) {
+              for (int gi = 0; gi < packedGroups.length; gi++) {
+                final grp = packedGroups[gi];
                 if (grp.confirmedBars.isEmpty) continue;
+                final col = effectiveGroupColor(gi, grp);
+                final colorSuffix =
+                    showPerGroupColor && col.isNotEmpty ? ' · สี $col' : '';
                 w.add(
                   pw.Padding(
                     padding: const pw.EdgeInsets.only(top: 4, bottom: 2),
                     child: pw.Text(
-                      '${grp.brand} · ${grp.code} — ${grp.combinedNames} (เส้น ${grp.stockLengthMm} mm)',
+                      '${grp.brand} · ${grp.code} — ${grp.combinedNames}$colorSuffix (เส้น ${grp.stockLengthMm} mm)',
                       style: pw.TextStyle(
                           fontSize: 9.5, fontWeight: pw.FontWeight.bold),
                     ),
@@ -423,11 +457,6 @@ class ProjectPdfGenerator {
             final hwLineByKey = <String, HardwareCostLine>{};
             String groupSpecKey(ProfileBarGroup g) =>
                 '${g.brand}|${g.code}|${g.stockLengthMm}|${g.specThickness ?? ""}|${g.specColor ?? ""}';
-            final distinctGroupColors = packedGroups
-                .map((g) => (g.specColor ?? '').trim())
-                .where((c) => c.isNotEmpty)
-                .toSet();
-            final showPerGroupColor = distinctGroupColors.length > 1;
             if (showPrices) {
               for (final l in pricingSummary.lines) {
                 aluLineByKey[groupSpecKey(l.group)] = l;
@@ -444,6 +473,8 @@ class ProjectPdfGenerator {
                       hl.item.code.trim().toUpperCase(), () => hl);
                 }
               }
+              final banner = specBanner ??
+                  PricingEngine.summarizeSpecBanner(pricingSummary);
               w.add(
                 pw.Container(
                   width: double.infinity,
@@ -457,8 +488,8 @@ class ProjectPdfGenerator {
                         color: const PdfColor.fromInt(0xFFBFDBFE), width: 0.6),
                   ),
                   child: pw.Text(
-                    'สเปกคิดราคาตามระบบ: สี ${showPerGroupColor ? "แยกตามสีแต่ละรายการ" : (pricingSummary.selectedColor.isEmpty ? "ตามรายการ" : pricingSummary.selectedColor)}'
-                    ' · ความหนา ${pricingSummary.selectedThickness.isEmpty ? "ตามรายการ" : pricingSummary.selectedThickness}'
+                    'สเปกคิดราคาตามระบบ: สี ${banner.colorLabel}'
+                    ' · ความหนา ${banner.thicknessLabel}'
                     ' · โหมด ${pricingSummary.mode == PricingMode.fullBars ? "ซื้อเต็มเส้น" : "คิดตามระยะใช้จริง (เผื่อเสีย ${pricingSummary.wastePercent.toStringAsFixed(0)}%)"}',
                     style: pw.TextStyle(
                       fontSize: 8.5,
@@ -487,6 +518,15 @@ class ProjectPdfGenerator {
                   headerStyle: pw.TextStyle(
                       fontSize: 8, fontWeight: pw.FontWeight.bold),
                   cellStyle: const pw.TextStyle(fontSize: 8),
+                  columnWidths: const {
+                    0: pw.FixedColumnWidth(50),
+                    1: pw.FixedColumnWidth(62),
+                    2: pw.FlexColumnWidth(1),
+                    3: pw.FixedColumnWidth(56),
+                    4: pw.FixedColumnWidth(62),
+                    5: pw.FixedColumnWidth(50),
+                    6: pw.FixedColumnWidth(54),
+                  },
                   cellAlignments: const {
                     4: pw.Alignment.centerRight,
                     5: pw.Alignment.centerRight,
@@ -503,15 +543,18 @@ class ProjectPdfGenerator {
                   ],
                   data: List.generate(packedGroups.length, (i) {
                     final g = packedGroups[i];
-                    final line = aluLineByKey[groupSpecKey(g)] ??
-                        (packedGroups.length == pricingSummary.lines.length
+                    final line = (packedGroups.length ==
+                                pricingSummary.lines.length
                             ? pricingSummary.lines[i]
                             : null) ??
+                        aluLineByKey[groupSpecKey(g)] ??
                         aluLineByKey['${g.brand}|${g.code}'] ??
                         aluLineByKey[g.code.toUpperCase()];
-                    final partLabel = showPerGroupColor &&
-                            (g.specColor ?? '').trim().isNotEmpty
-                        ? '${g.combinedNames} (${g.specColor})'
+                    final effCol = line != null
+                        ? PricingEngine.effectiveLineColor(line, pricingSummary)
+                        : effectiveGroupColor(i, g);
+                    final partLabel = showPerGroupColor && effCol.isNotEmpty
+                        ? '${g.combinedNames} ($effCol)'
                         : g.combinedNames;
                     final qtyLabel = isActualMode && g.exactCutSumMm > 0
                         ? '${g.totalBars} เส้น\n(ใช้ ${(g.exactCutSumMm / 1000.0).toStringAsFixed(2)} ม.)'
@@ -552,6 +595,13 @@ class ProjectPdfGenerator {
                   headerStyle: pw.TextStyle(
                       fontSize: 8.5, fontWeight: pw.FontWeight.bold),
                   cellStyle: const pw.TextStyle(fontSize: 8.5),
+                  columnWidths: const {
+                    0: pw.FixedColumnWidth(56),
+                    1: pw.FixedColumnWidth(68),
+                    2: pw.FlexColumnWidth(1),
+                    3: pw.FixedColumnWidth(60),
+                    4: pw.FixedColumnWidth(64),
+                  },
                   headers: const [
                     'แบรนด์',
                     'รหัสหน้าตัด',
@@ -559,15 +609,20 @@ class ProjectPdfGenerator {
                     'เส้นโรงงาน',
                     'จำนวนเส้นรวม',
                   ],
-                  data: packedGroups
-                      .map((g) => [
-                            g.brand,
-                            g.code,
-                            g.combinedNames,
-                            '${g.stockLengthMm} มม.',
-                            '${g.totalBars} เส้น',
-                          ])
-                      .toList(),
+                  data: List.generate(packedGroups.length, (i) {
+                    final g = packedGroups[i];
+                    final col = effectiveGroupColor(i, g);
+                    final partLabel = showPerGroupColor && col.isNotEmpty
+                        ? '${g.combinedNames} ($col)'
+                        : g.combinedNames;
+                    return [
+                      g.brand,
+                      g.code,
+                      partLabel,
+                      '${g.stockLengthMm} มม.',
+                      '${g.totalBars} เส้น',
+                    ];
+                  }),
                 ),
               );
             }

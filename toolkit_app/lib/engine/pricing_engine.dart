@@ -13,6 +13,8 @@ class ProfileCostLine {
   final String matchNote;
   final double? unitPricePerBar;
   final double? lineCost;
+  final String? effectiveThickness;
+  final String? effectiveColor;
 
   const ProfileCostLine({
     required this.group,
@@ -20,6 +22,8 @@ class ProfileCostLine {
     required this.matchNote,
     this.unitPricePerBar,
     this.lineCost,
+    this.effectiveThickness,
+    this.effectiveColor,
   });
 
   bool get isMatched => unitPricePerBar != null && lineCost != null;
@@ -155,6 +159,20 @@ class PricingSummary {
     double? suggestedSellingPrice,
   }) : suggestedSellingPrice =
             suggestedSellingPrice ?? (totalCost + laborCost + profitAmount);
+}
+
+class PricingSpecBannerSummary {
+  final String colorLabel;
+  final String thicknessLabel;
+  final List<String> distinctColors;
+  final bool hasMultipleColors;
+
+  const PricingSpecBannerSummary({
+    required this.colorLabel,
+    required this.thicknessLabel,
+    required this.distinctColors,
+    required this.hasMultipleColors,
+  });
 }
 
 class PricingCatalogAvailability {
@@ -1487,6 +1505,8 @@ class PricingEngine {
     ProfitBaseMode profitBaseMode = ProfitBaseMode.materialOnly,
   }) {
     final lines = <ProfileCostLine>[];
+    final effectiveColors = <String>{};
+    final effectiveSpecThicks = <String>{};
     int matched = 0;
     double aluSum = 0.0;
 
@@ -1501,6 +1521,8 @@ class PricingEngine {
               grp.specColor!.trim().isNotEmpty)
           ? grp.specColor!.trim()
           : selectedColor;
+      if (effColor.trim().isNotEmpty) effectiveColors.add(effColor.trim());
+      if (effThick.trim().isNotEmpty) effectiveSpecThicks.add(effThick.trim());
       final sku = matchSku(
         brand: grp.brand,
         code: grp.code,
@@ -1515,6 +1537,8 @@ class PricingEngine {
           ProfileCostLine(
             group: grp,
             matchNote: 'รอตั้งราคา (${grp.brand} · ${grp.code}) — แตะเพื่อใส่ราคา',
+            effectiveThickness: effThick,
+            effectiveColor: effColor,
           ),
         );
         continue;
@@ -1551,6 +1575,8 @@ class PricingEngine {
           matchNote: '$codeHint${sku.thickness} · ${sku.color}$priceOrigin',
           unitPricePerBar: barPrice,
           lineCost: cost,
+          effectiveThickness: effThick,
+          effectiveColor: effColor,
         ),
       );
     }
@@ -1735,11 +1761,20 @@ class PricingEngine {
       profitBaseMode: profitBaseMode,
     );
 
+    final resolvedSelectedThickness =
+        (useGroupSpecs && effectiveSpecThicks.length == 1)
+            ? effectiveSpecThicks.first
+            : selectedThickness;
+    final resolvedSelectedColor =
+        (useGroupSpecs && effectiveColors.length == 1)
+            ? effectiveColors.first
+            : selectedColor;
+
     return PricingSummary(
       mode: mode,
       wastePercent: wastePercent,
-      selectedThickness: selectedThickness,
-      selectedColor: selectedColor,
+      selectedThickness: resolvedSelectedThickness,
+      selectedColor: resolvedSelectedColor,
       lines: lines,
       matchedCount: matched,
       totalCount: barGroups.length,
@@ -1762,6 +1797,143 @@ class PricingEngine {
       profitBaseMode: selling.profitBaseMode,
       profitAmount: selling.profitAmount,
       suggestedSellingPrice: selling.suggestedSellingPrice,
+    );
+  }
+
+  /// Picks the closest sensible thickness from [availableThicknesses] when
+  /// [preferredThickness] is absent (e.g. preferring `1.5 มม.` instead of
+  /// downgrading to a `1.0 มม.` glazing bead when `1.2 มม.` is unavailable).
+  static String pickBestAvailableThickness(
+    List<String> availableThicknesses, {
+    String? preferredThickness,
+  }) {
+    final pref = (preferredThickness ?? '').trim();
+    if (availableThicknesses.isEmpty) {
+      return pref.isNotEmpty ? pref : '1.2 มม.';
+    }
+    if (pref.isNotEmpty && availableThicknesses.contains(pref)) {
+      return pref;
+    }
+    final targetMm = _parseThicknessMm(pref);
+    if (targetMm != null) {
+      String? bestUp;
+      double bestUpMm = double.infinity;
+      String? bestAny;
+      double bestDiff = double.infinity;
+      for (final t in availableThicknesses) {
+        final mm = _parseThicknessMm(t);
+        if (mm == null) continue;
+        if (mm >= targetMm - 1e-6 && mm < bestUpMm) {
+          bestUpMm = mm;
+          bestUp = t;
+        }
+        final diff = (mm - targetMm).abs();
+        if (diff < bestDiff) {
+          bestDiff = diff;
+          bestAny = t;
+        }
+      }
+      if (bestUp != null) return bestUp;
+      if (bestAny != null) return bestAny;
+    }
+    if (availableThicknesses.contains('1.2 มม.')) return '1.2 มม.';
+    if (availableThicknesses.contains('1.5 มม.')) return '1.5 มม.';
+    return availableThicknesses.first;
+  }
+
+  static double? _parseThicknessMm(String raw) {
+    final m = RegExp(r'(\d+(?:\.\d+)?)').firstMatch(raw);
+    return m == null ? null : double.tryParse(m.group(1)!);
+  }
+
+  static String _fmtThicknessMm(double v) {
+    if ((v - v.roundToDouble()).abs() < 1e-6) {
+      return v.toStringAsFixed(1);
+    }
+    final s = v.toStringAsFixed(2);
+    return s.endsWith('0') ? s.substring(0, s.length - 1) : s;
+  }
+
+  /// Returns the effective color used to price [line] (never dropping fallback
+  /// groups), falling back to [summary.selectedColor].
+  static String effectiveLineColor(
+    ProfileCostLine line,
+    PricingSummary summary,
+  ) {
+    final lc = (line.effectiveColor ?? '').trim();
+    if (lc.isNotEmpty) return lc;
+    final gc = (line.group.specColor ?? '').trim();
+    if (gc.isNotEmpty) return gc;
+    return summary.selectedColor.trim();
+  }
+
+  /// Builds an accurate color & thickness banner summary from [summary] for
+  /// both Project PDF Section 4 and Single Cut PDF.
+  static PricingSpecBannerSummary summarizeSpecBanner(PricingSummary summary) {
+    final distinctColors = <String>[];
+    final colorSet = <String>{};
+    final matchedThickSet = <String>{};
+    final specThickSet = <String>{};
+
+    for (final l in summary.lines) {
+      final c = effectiveLineColor(l, summary);
+      if (c.isNotEmpty && colorSet.add(c)) {
+        distinctColors.add(c);
+      }
+      final mt = (l.matchedSku?.thickness ?? '').trim();
+      if (mt.isNotEmpty) {
+        matchedThickSet.add(mt);
+      }
+      final st = (l.effectiveThickness ?? l.group.specThickness ?? '').trim();
+      if (st.isNotEmpty) {
+        specThickSet.add(st);
+      }
+    }
+
+    final hasMultipleColors = distinctColors.length > 1;
+    final String colorLabel;
+    if (distinctColors.isEmpty) {
+      colorLabel = summary.selectedColor.trim().isEmpty
+          ? 'ตามรายการ'
+          : summary.selectedColor.trim();
+    } else if (distinctColors.length == 1) {
+      colorLabel = distinctColors.first;
+    } else if (distinctColors.length <= 3) {
+      colorLabel = 'แยกตามรายการ (${distinctColors.join(', ')})';
+    } else {
+      colorLabel = 'แยกตามสีแต่ละรายการ (${distinctColors.length} สี)';
+    }
+
+    final String thicknessLabel;
+    if (matchedThickSet.length == 1) {
+      thicknessLabel = matchedThickSet.first;
+    } else if (matchedThickSet.length > 1) {
+      final mmVals = matchedThickSet
+          .map(_parseThicknessMm)
+          .whereType<double>()
+          .toList()
+        ..sort();
+      if (mmVals.length >= 2 && (mmVals.last - mmVals.first).abs() > 1e-6) {
+        thicknessLabel =
+            'ตามหน้าตัดจริง (${_fmtThicknessMm(mmVals.first)}–${_fmtThicknessMm(mmVals.last)} มม.)';
+      } else {
+        thicknessLabel = 'ตามหน้าตัดจริง';
+      }
+    } else if (specThickSet.length == 1) {
+      thicknessLabel = specThickSet.first;
+    } else if (specThickSet.length > 1) {
+      thicknessLabel = 'แยกตามรายการ';
+    } else {
+      thicknessLabel = summary.selectedThickness.trim().isEmpty
+          ? 'ตามรายการ'
+          : summary.selectedThickness.trim();
+    }
+
+    return PricingSpecBannerSummary(
+      colorLabel: colorLabel,
+      thicknessLabel: thicknessLabel,
+      distinctColors: distinctColors,
+      hasMultipleColors: hasMultipleColors,
     );
   }
 }

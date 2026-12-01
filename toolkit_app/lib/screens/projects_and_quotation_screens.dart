@@ -664,12 +664,66 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
                             : null;
                         final shopDef = await AppDatabase.instance
                             .getShopSelectionDefaults();
-                        final groups = BinPacker.packProjectItems(proj.items);
+                        final useOwnSpecs = projCfg?.useItemOwnMaterialSpecs ??
+                            shopDef.pricingUseItemOwnSpecs ??
+                            true;
+                        final groups = BinPacker.packProjectItems(
+                          proj.items,
+                          separateByItemMaterialSpec: useOwnSpecs,
+                        );
+                        String cleanSpec(String? raw) {
+                          final t = (raw ?? '').trim();
+                          if (t.isEmpty || t == 'ไม่ระบุ' || t == 'ตามรายการ') {
+                            return '';
+                          }
+                          return t;
+                        }
+                        final itemColors = proj.items
+                            .map((it) {
+                              final p =
+                                  cleanSpec(it.selectedOptions['pricing_alu_color']);
+                              return p.isNotEmpty
+                                  ? p
+                                  : cleanSpec(
+                                      it.selectedOptions['spec_alu_color']);
+                            })
+                            .where((c) => c.isNotEmpty)
+                            .toList();
+                        final distinctItemColors = itemColors.toSet();
+                        final allItemsHaveColor = proj.items.isNotEmpty &&
+                            itemColors.length == proj.items.length;
+                        final itemThicks = proj.items
+                            .map((it) {
+                              final p =
+                                  cleanSpec(it.selectedOptions['pricing_alu_thick']);
+                              if (p.isNotEmpty) return p;
+                              final s =
+                                  cleanSpec(it.selectedOptions['spec_alu_thick']);
+                              if (s.isNotEmpty) return s;
+                              final t =
+                                  cleanSpec(it.selectedOptions['thickness']);
+                              if (t.isNotEmpty) {
+                                return t.endsWith('มม.') ? t : '$t มม.';
+                              }
+                              return '';
+                            })
+                            .where((t) => t.isNotEmpty)
+                            .toList();
+                        final prefColor = (useOwnSpecs &&
+                                allItemsHaveColor &&
+                                distinctItemColors.length == 1)
+                            ? distinctItemColors.first
+                            : ((projCfg != null &&
+                                    projCfg.selectedColor.isNotEmpty)
+                                ? projCfg.selectedColor
+                                : (itemColors.isNotEmpty
+                                    ? itemColors.first
+                                    : null));
                         final avail = PricingEngine.computeAvailability(
                           barGroups: groups,
                           ormCatalog: SeedRepository.instance.allCatalogPrices,
                           customOverrides: ov,
-                          preferredColor: projCfg?.selectedColor,
+                          preferredColor: prefColor,
                         );
                         final mode = (projCfg?.modeName ??
                                     shopDef.pricingMode) ==
@@ -679,17 +733,18 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
                         final wastePct = projCfg?.wastePercent ??
                             shopDef.pricingWastePct ??
                             (mode == PricingMode.fullBars ? 0.0 : 20.0);
-                        final selThick = (projCfg != null &&
+                        final prefThick = (projCfg != null &&
                                 projCfg.selectedThickness.isNotEmpty)
                             ? projCfg.selectedThickness
-                            : (avail.availableThicknesses.contains('1.2 มม.')
-                                ? '1.2 มม.'
-                                : (avail.availableThicknesses.isNotEmpty
-                                    ? avail.availableThicknesses.first
-                                    : '1.2 มม.'));
-                        final selColor = (projCfg != null &&
-                                projCfg.selectedColor.isNotEmpty)
-                            ? projCfg.selectedColor
+                            : (itemThicks.isNotEmpty ? itemThicks.first : null);
+                        final selThick =
+                            PricingEngine.pickBestAvailableThickness(
+                          avail.availableThicknesses,
+                          preferredThickness: prefThick,
+                        );
+                        final selColor = (prefColor != null &&
+                                prefColor.isNotEmpty)
+                            ? prefColor
                             : (avail.availableColors.contains('อบดำ (8816)')
                                 ? 'อบดำ (8816)'
                                 : (avail.availableColors.isNotEmpty
@@ -700,10 +755,25 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
                           matOv,
                           category: 'GLASS',
                         );
+                        String? firstItemGlassKey;
+                        for (final it in proj.items) {
+                          final mg = PricingEngine.matchGlassRateFromSpec(
+                            explicitGlassKey:
+                                it.selectedOptions['pricing_glass_key'],
+                            glassType: it.selectedOptions['spec_glass_type'],
+                            glassThick: it.selectedOptions['spec_glass_thick'],
+                            mergedGlassRates: mergedGlass,
+                          );
+                          if (mg != null) {
+                            firstItemGlassKey = mg.rateKey;
+                            break;
+                          }
+                        }
                         final glassKey = (projCfg != null &&
                                 projCfg.selectedGlassKey.isNotEmpty)
                             ? projCfg.selectedGlassKey
-                            : (mergedGlass
+                            : (firstItemGlassKey ??
+                                mergedGlass
                                     .where((r) =>
                                         r.rateKey == 'GLASS|กระจกใส 6 มม.')
                                     .firstOrNull
@@ -740,10 +810,7 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
                           glassCatalog: SeedRepository.instance.glassRates,
                           hardwareCatalog: SeedRepository.instance.hardwareRates,
                           materialOverrides: matOv,
-                          useItemOwnMaterialSpecs:
-                              projCfg?.useItemOwnMaterialSpecs ??
-                                  shopDef.pricingUseItemOwnSpecs ??
-                                  true,
+                          useItemOwnMaterialSpecs: useOwnSpecs,
                         );
                       }
                       final bytes = await ProjectPdfGenerator.generate(
@@ -918,6 +985,43 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
                                       fontSize: 12.5,
                                       color: ToolkitColors.slateBody,
                                     ),
+                                  ),
+                                  Builder(
+                                    builder: (_) {
+                                      final specLine =
+                                          _formatProjectItemSpecSummary(it);
+                                      final hasOwnSpec = specLine.isNotEmpty;
+                                      return Padding(
+                                        padding: const EdgeInsets.only(top: 3),
+                                        child: Container(
+                                          key: ValueKey(
+                                              'proj_item_spec_${it.id ?? idx}'),
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 7, vertical: 2.5),
+                                          decoration: BoxDecoration(
+                                            color: hasOwnSpec
+                                                ? ToolkitColors.softBlueBg
+                                                : ToolkitColors.disabledPillBg,
+                                            borderRadius:
+                                                BorderRadius.circular(6),
+                                          ),
+                                          child: Text(
+                                            hasOwnSpec
+                                                ? 'สเปก: $specLine'
+                                                : 'สเปก: ใช้สี/กระจกตั้งต้นของโครงการ',
+                                            style: TextStyle(
+                                              fontSize: 11.5,
+                                              fontWeight: hasOwnSpec
+                                                  ? FontWeight.w600
+                                                  : FontWeight.w500,
+                                              color: hasOwnSpec
+                                                  ? ToolkitColors.deepNavy
+                                                  : ToolkitColors.slateMuted,
+                                            ),
+                                          ),
+                                        ),
+                                      );
+                                    },
                                   ),
                                   if (it.installLocation.isNotEmpty)
                                     Text(
@@ -1304,59 +1408,73 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
                         ),
                       )
                     else
-                      ...packedGroups.map((g) {
-                        final profImg = AluproImageRegistry.instance
-                            .resolveProfileAsset(
-                          code: g.code,
-                          name: g.combinedNames,
-                          brandKey: g.brand,
-                        );
-                        return Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 4),
-                          child: Row(
-                            children: [
-                              if (profImg != null) ...[
-                                AluproThumbnail(
-                                  assetPath: profImg,
-                                  width: 44,
-                                  height: 34,
-                                  showZoomBadge: false,
+                      ...() {
+                        final rawCols = packedGroups
+                            .map((g) => (g.specColor ?? '').trim())
+                            .toSet();
+                        final showColorLabel =
+                            rawCols.where((c) => c.isNotEmpty).length > 1 ||
+                                (rawCols.contains('') &&
+                                    rawCols.any((c) => c.isNotEmpty));
+                        return packedGroups.map((g) {
+                          final profImg = AluproImageRegistry.instance
+                              .resolveProfileAsset(
+                            code: g.code,
+                            name: g.combinedNames,
+                            brandKey: g.brand,
+                          );
+                          final colTxt = (g.specColor ?? '').trim();
+                          final colorSuffix = colTxt.isNotEmpty
+                              ? ' · สี $colTxt'
+                              : (showColorLabel ? ' · สีตั้งต้นโครงการ' : '');
+                          return Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 4),
+                            child: Row(
+                              children: [
+                                if (profImg != null) ...[
+                                  AluproThumbnail(
+                                    assetPath: profImg,
+                                    width: 44,
+                                    height: 34,
+                                    showZoomBadge: false,
+                                  ),
+                                  const SizedBox(width: 8),
+                                ],
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        '${g.brand} · ${g.code}$colorSuffix',
+                                        style: const TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: ToolkitColors.royalBlue,
+                                        ),
+                                      ),
+                                      Text(
+                                        g.combinedNames,
+                                        style: const TextStyle(
+                                          fontSize: 12.5,
+                                          color: ToolkitColors.slateDark,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
-                                const SizedBox(width: 8),
+                                Text(
+                                  '${g.totalBars} เส้น',
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
                               ],
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      '${g.brand} · ${g.code}',
-                                      style: const TextStyle(
-                                        fontSize: 12.5,
-                                        fontWeight: FontWeight.w700,
-                                        color: ToolkitColors.royalBlue,
-                                      ),
-                                    ),
-                                    Text(
-                                      g.combinedNames,
-                                      style: const TextStyle(
-                                        fontSize: 12.5,
-                                        color: ToolkitColors.slateDark,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              Text(
-                                '${g.totalBars} เส้น',
-                                style: const TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ],
-                          ),
-                        );
-                      }),
+                            ),
+                          );
+                        }).toList();
+                      }(),
                     const Divider(height: 18),
 
                     // 4.2 กระจกสั่งตัดรวมทั้งโครงการ
@@ -1503,6 +1621,48 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
               ],
             ),
     );
+  }
+
+  String _formatProjectItemSpecSummary(SavedProjectItem it) {
+    final opts = it.selectedOptions;
+    String clean(String? raw) {
+      final t = (raw ?? '').trim();
+      if (t.isEmpty || t == 'ไม่ระบุ' || t == 'ตามรายการ') return '';
+      return t;
+    }
+
+    final parts = <String>[];
+    final col = clean(opts['pricing_alu_color']).isNotEmpty
+        ? clean(opts['pricing_alu_color'])
+        : clean(opts['spec_alu_color']);
+    if (col.isNotEmpty) parts.add(col);
+
+    final thick = clean(opts['spec_alu_thick']).isNotEmpty
+        ? clean(opts['spec_alu_thick'])
+        : (clean(opts['pricing_alu_thick']).isNotEmpty
+            ? clean(opts['pricing_alu_thick'])
+            : (clean(opts['thickness']).isNotEmpty
+                ? (clean(opts['thickness']).endsWith('มม.')
+                    ? clean(opts['thickness'])
+                    : '${clean(opts['thickness'])} มม.')
+                : ''));
+    if (thick.isNotEmpty) parts.add(thick);
+
+    final rawIncGlass = (opts['pricing_include_glass'] ?? '').trim();
+    final gType = clean(opts['spec_glass_type']);
+    final gThick = clean(opts['spec_glass_thick']);
+    final gKey = clean(opts['pricing_glass_key']).replaceFirst('GLASS|', '');
+    if (rawIncGlass == 'false' || gType == 'ไม่รวมกระจก') {
+      parts.add('ไม่รวมกระจก');
+    } else if (gType.isNotEmpty && gThick.isNotEmpty) {
+      parts.add('$gType $gThick');
+    } else if (gKey.isNotEmpty) {
+      parts.add(gKey);
+    } else if (gType.isNotEmpty) {
+      parts.add(gType);
+    }
+
+    return parts.join(' · ');
   }
 
   Widget _bomSubHeader(String title) {
