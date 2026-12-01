@@ -258,17 +258,19 @@ class QuotationSpecFormatter {
   }
 
   /// Detects item-specific aluminum thickness from calculation options if present.
+  /// Prioritizes explicit user-selected `spec_alu_thick` over pricing fallback
+  /// `pricing_alu_thick` (matching `detectItemGlassSpec`).
   static String? detectItemIntrinsicThickness(SavedProjectItem item) {
     final opts = item.selectedOptions;
+    final explicit = opts['spec_alu_thick']?.trim() ?? '';
+    if (explicit.isNotEmpty && explicit != 'ไม่ระบุ' && explicit != 'ตามรายการ') {
+      return explicit;
+    }
     final fromPricing = opts['pricing_alu_thick']?.trim() ?? '';
     if (fromPricing.isNotEmpty &&
         fromPricing != 'ไม่ระบุ' &&
         fromPricing != 'ตามรายการ') {
       return fromPricing;
-    }
-    final explicit = opts['spec_alu_thick']?.trim() ?? '';
-    if (explicit.isNotEmpty && explicit != 'ไม่ระบุ' && explicit != 'ตามรายการ') {
-      return explicit;
     }
 
     final rawThick = opts['thickness']?.trim() ?? '';
@@ -286,7 +288,7 @@ class QuotationSpecFormatter {
   }
 
   static final RegExp _alumetCodeRegex = RegExp(
-    r'\((?:8911|8816|8815|8819|8820|8823|8825|8859|8515|502|504|510|512|514|518|15656|15659|E&A)\)',
+    r'\((?:8911|8919|8816|8815|8819|8820|8849|8802|8823|8825|8859|8515|502|504|510|512|514|518|15622|15656|15659|23005|23007|59010|59011|E&A)\)',
   );
 
   /// Normalizes pricing catalog color names to customer-friendly Thai labels.

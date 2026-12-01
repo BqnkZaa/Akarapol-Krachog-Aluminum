@@ -1800,6 +1800,39 @@ class PricingEngine {
     );
   }
 
+  /// Picks the closest sensible color from [availableColors] when
+  /// [preferredColor] is absent, matching by [colorFamily] first (e.g.
+  /// `ลายไม้วอลนัท (15659)` -> `ลายไม้สักน้ำตาล (15656)`, `สีขาวอบ` -> `พ่นขาว คอตตอน ไวท์`)
+  /// before falling back to dark/painted defaults.
+  static String pickBestAvailableColor(
+    List<String> availableColors, {
+    String? preferredColor,
+  }) {
+    final pref = (preferredColor ?? '').trim();
+    if (availableColors.isEmpty) {
+      return pref.isNotEmpty ? pref : 'อบดำ (8816)';
+    }
+    if (pref.isNotEmpty && availableColors.contains(pref)) {
+      return pref;
+    }
+    if (pref.isNotEmpty) {
+      final fam = colorFamily(pref);
+      if (fam != 'other') {
+        for (final c in availableColors) {
+          if (colorFamily(c) == fam) return c;
+        }
+      }
+    }
+    if (availableColors.contains('อบดำ (8816)')) return 'อบดำ (8816)';
+    if (availableColors.contains('พ่นดำ ซุปเปอร์แบล็ค')) {
+      return 'พ่นดำ ซุปเปอร์แบล็ค';
+    }
+    final painted = availableColors.where(
+      (c) => !c.contains('MILL') && !c.contains('ตัวดิบ'),
+    );
+    return painted.isNotEmpty ? painted.first : availableColors.first;
+  }
+
   /// Picks the closest sensible thickness from [availableThicknesses] when
   /// [preferredThickness] is absent (e.g. preferring `1.5 มม.` instead of
   /// downgrading to a `1.0 มม.` glazing bead when `1.2 มม.` is unavailable).

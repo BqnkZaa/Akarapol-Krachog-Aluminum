@@ -418,6 +418,34 @@ class SingleCutPdfGenerator {
           final allGlasses = out.sets.expand((s) => s.glasses).toList();
           final showGlassPrices =
               pricingSummary != null && pricingSummary.includeGlass;
+          String singleGlassSpecDesc = '';
+          final rawGType = (out.selectedOptions['spec_glass_type'] ?? '').trim();
+          final rawGThick =
+              (out.selectedOptions['spec_glass_thick'] ?? '').trim();
+          final hasGType = rawGType.isNotEmpty &&
+              rawGType != 'ไม่ระบุ' &&
+              rawGType != 'ตามรายการ';
+          final hasGThick = rawGThick.isNotEmpty &&
+              rawGThick != 'ไม่ระบุ' &&
+              rawGThick != 'ตามรายการ';
+          if (rawGType == 'ไม่รวมกระจก' ||
+              out.selectedOptions['pricing_include_glass'] == 'false') {
+            singleGlassSpecDesc = 'ไม่รวมกระจก';
+          } else if (hasGType && hasGThick) {
+            singleGlassSpecDesc = '$rawGType $rawGThick';
+          } else if (showGlassPrices &&
+              pricingSummary.selectedGlassKey.trim().isNotEmpty) {
+            singleGlassSpecDesc = pricingSummary.selectedGlassKey
+                .replaceFirst('GLASS|', '')
+                .trim();
+          } else if (hasGType) {
+            singleGlassSpecDesc = rawGType;
+          }
+          String formatSingleGlassName(String baseName) =>
+              (singleGlassSpecDesc.isNotEmpty &&
+                      !baseName.contains(singleGlassSpecDesc))
+                  ? '$baseName ($singleGlassSpecDesc)'
+                  : baseName;
           widgets.add(_sectionHeader('กระจก', navy));
           widgets.add(pw.SizedBox(height: 4));
           if (allGlasses.isEmpty) {
@@ -431,6 +459,15 @@ class SingleCutPdfGenerator {
                 headerStyle: pw.TextStyle(
                     fontSize: 8, fontWeight: pw.FontWeight.bold),
                 cellStyle: const pw.TextStyle(fontSize: 8),
+                columnWidths: const {
+                  0: pw.FixedColumnWidth(40),
+                  1: pw.FlexColumnWidth(1),
+                  2: pw.FixedColumnWidth(96),
+                  3: pw.FixedColumnWidth(48),
+                  4: pw.FixedColumnWidth(44),
+                  5: pw.FixedColumnWidth(58),
+                  6: pw.FixedColumnWidth(66),
+                },
                 cellAlignments: const {
                   4: pw.Alignment.centerRight,
                   5: pw.Alignment.centerRight,
@@ -455,7 +492,7 @@ class SingleCutPdfGenerator {
                       : '${FormulaEvaluator.formatMm(g.widthMm ?? 0)} × ${FormulaEvaluator.formatMm(g.heightMm ?? 0)} มม.';
                   return [
                     'ชุดที่ ${g.setIndex}',
-                    g.name,
+                    formatSingleGlassName(g.name),
                     dim,
                     '${g.totalPanels} แผ่น',
                     gLine != null && gLine.areaSqM > 0
@@ -500,7 +537,7 @@ class SingleCutPdfGenerator {
                       : '${FormulaEvaluator.formatMm(g.widthMm ?? 0)} × ${FormulaEvaluator.formatMm(g.heightMm ?? 0)} มม.';
                   return [
                     'ชุดที่ ${g.setIndex}',
-                    g.name,
+                    formatSingleGlassName(g.name),
                     dim,
                     '${g.totalPanels} แผ่น',
                   ];

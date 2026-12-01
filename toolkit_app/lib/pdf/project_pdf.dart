@@ -215,6 +215,13 @@ class ProjectPdfGenerator {
                 headerStyle: pw.TextStyle(
                     fontSize: 8.5, fontWeight: pw.FontWeight.bold),
                 cellStyle: const pw.TextStyle(fontSize: 8.5),
+                columnWidths: const {
+                  0: pw.FixedColumnWidth(58),
+                  1: pw.FixedColumnWidth(76),
+                  2: pw.FlexColumnWidth(1),
+                  3: pw.FixedColumnWidth(114),
+                  4: pw.FixedColumnWidth(46),
+                },
                 headers: const [
                   'รหัสอ้างอิง',
                   'ตำแหน่งติดตั้ง',
@@ -227,9 +234,9 @@ class ProjectPdfGenerator {
                   final specSub = QuotationSpecFormatter.buildItemSpecSubtitle(
                     item: it,
                     globalAluThickness: 'ตามรายการ',
-                    globalAluColor: 'ไม่ระบุ',
-                    globalGlassType: 'ไม่ระบุ',
-                    globalGlassThickness: 'ไม่ระบุ',
+                    globalAluColor: 'ตามรายการ',
+                    globalGlassType: 'ตามรายการ',
+                    globalGlassThickness: 'ตามรายการ',
                   ).split('\n').where((l) => !l.startsWith('ตำแหน่งติดตั้ง:')).join('\n');
                   return [
                     '[${it.displayOrderTag(idx + 1)}]',
@@ -254,13 +261,37 @@ class ProjectPdfGenerator {
               final locTxt = it.installLocation.isNotEmpty
                   ? ' · ตำแหน่ง: ${it.installLocation}'
                   : '';
+              final cutSpecSub = QuotationSpecFormatter.buildItemSpecSubtitle(
+                item: it,
+                globalAluThickness: 'ตามรายการ',
+                globalAluColor: 'ตามรายการ',
+                globalGlassType: 'ตามรายการ',
+                globalGlassThickness: 'ตามรายการ',
+              )
+                  .split('\n')
+                  .where((l) => !l.startsWith('ตำแหน่งติดตั้ง:'))
+                  .join(' · ');
               w.add(
                 pw.Padding(
                   padding: const pw.EdgeInsets.only(top: 6, bottom: 3),
-                  child: pw.Text(
-                    '$tag ${it.brandTitle} — ${it.patternTitle}$locTxt (รวม ${it.totalUnits} ชุด)',
-                    style: pw.TextStyle(
-                        fontSize: 9.5, fontWeight: pw.FontWeight.bold),
+                  child: pw.Column(
+                    crossAxisAlignment: pw.CrossAxisAlignment.start,
+                    children: [
+                      pw.Text(
+                        '$tag ${it.brandTitle} — ${it.patternTitle}$locTxt (รวม ${it.totalUnits} ชุด)',
+                        style: pw.TextStyle(
+                            fontSize: 9.5, fontWeight: pw.FontWeight.bold),
+                      ),
+                      if (cutSpecSub.trim().isNotEmpty)
+                        pw.Padding(
+                          padding: const pw.EdgeInsets.only(top: 1),
+                          child: pw.Text(
+                            'สเปก: $cutSpecSub',
+                            style: const pw.TextStyle(
+                                fontSize: 7.8, color: mutedText),
+                          ),
+                        ),
+                    ],
                   ),
                 ),
               );
@@ -666,13 +697,32 @@ class ProjectPdfGenerator {
             for (int idx = 0; idx < project.items.length; idx++) {
               final it = project.items[idx];
               final tag = '[${it.displayOrderTag(idx + 1)}]';
+              final gSpec = QuotationSpecFormatter.detectItemGlassSpec(it);
+              String itemGlassDesc = '';
+              if (gSpec.glassType == 'ไม่รวมกระจก') {
+                itemGlassDesc = 'ไม่รวมกระจก';
+              } else if (gSpec.glassType != 'ไม่ระบุ' &&
+                  gSpec.glassThickness != 'ไม่ระบุ') {
+                itemGlassDesc = '${gSpec.glassType} ${gSpec.glassThickness}';
+              } else if (gSpec.glassType != 'ไม่ระบุ') {
+                itemGlassDesc = gSpec.glassType;
+              } else if (showGlassPrices &&
+                  pricingSummary.selectedGlassKey.trim().isNotEmpty) {
+                itemGlassDesc = pricingSummary.selectedGlassKey
+                    .replaceFirst('GLASS|', '')
+                    .trim();
+              }
               for (final s in it.evaluatedSets) {
                 for (final g in s.glasses) {
                   final gLine = matchGlassLine(g);
+                  final glassNameWithSpec = (itemGlassDesc.isNotEmpty &&
+                          !g.name.contains(itemGlassDesc))
+                      ? '${g.name} ($itemGlassDesc)'
+                      : g.name;
                   if (showGlassPrices) {
                     glassRows.add([
                       tag,
-                      g.name,
+                      glassNameWithSpec,
                       g.siteCut
                           ? 'วัดตัดหน้างาน'
                           : '${FormulaEvaluator.formatMm(g.widthMm ?? 0)} × ${FormulaEvaluator.formatMm(g.heightMm ?? 0)} มม.',
@@ -688,7 +738,7 @@ class ProjectPdfGenerator {
                   } else {
                     glassRows.add([
                       tag,
-                      g.name,
+                      glassNameWithSpec,
                       g.siteCut
                           ? 'วัดตัดหน้างาน'
                           : '${FormulaEvaluator.formatMm(g.widthMm ?? 0)} × ${FormulaEvaluator.formatMm(g.heightMm ?? 0)} มม.',
@@ -713,6 +763,22 @@ class ProjectPdfGenerator {
                   headerStyle: pw.TextStyle(
                       fontSize: 8, fontWeight: pw.FontWeight.bold),
                   cellStyle: const pw.TextStyle(fontSize: 8),
+                  columnWidths: showGlassPrices
+                      ? const {
+                          0: pw.FixedColumnWidth(40),
+                          1: pw.FlexColumnWidth(1),
+                          2: pw.FixedColumnWidth(96),
+                          3: pw.FixedColumnWidth(48),
+                          4: pw.FixedColumnWidth(44),
+                          5: pw.FixedColumnWidth(60),
+                          6: pw.FixedColumnWidth(68),
+                        }
+                      : const {
+                          0: pw.FixedColumnWidth(46),
+                          1: pw.FlexColumnWidth(1),
+                          2: pw.FixedColumnWidth(116),
+                          3: pw.FixedColumnWidth(62),
+                        },
                   cellAlignments: showGlassPrices
                       ? const {
                           4: pw.Alignment.centerRight,

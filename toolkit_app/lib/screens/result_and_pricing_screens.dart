@@ -54,6 +54,7 @@ class _ResultScreenState extends State<ResultScreen>
   bool _checkedNotice = false;
   bool _userChangedGlassInTab4 = false;
   bool _userChangedThickInTab4 = false;
+  bool _userChangedColorInTab4 = false;
 
   CalculationOutput _outputWithSelectedPricingSpecs() {
     final opts = Map<String, String>.from(_workingOut.selectedOptions);
@@ -71,12 +72,18 @@ class _ResultScreenState extends State<ResultScreen>
       }
       if (s.selectedColor.trim().isNotEmpty) {
         opts['pricing_alu_color'] = s.selectedColor.trim();
-        final normCol = QuotationSpecFormatter.normalizePricingColorForQuotation(
-          s.selectedColor,
-          brandKey: _workingOut.priceBrandKey,
-        );
-        if (normCol != 'ตามรายการ' && normCol != 'ไม่ระบุ') {
-          opts['spec_alu_color'] = normCol;
+        final existingAluColor = (opts['spec_alu_color'] ?? '').trim();
+        final hasSavedAluColor = existingAluColor.isNotEmpty &&
+            existingAluColor != 'ไม่ระบุ' &&
+            existingAluColor != 'ตามรายการ';
+        if (_userChangedColorInTab4 || !hasSavedAluColor) {
+          final normCol = QuotationSpecFormatter.normalizePricingColorForQuotation(
+            s.selectedColor,
+            brandKey: _workingOut.priceBrandKey,
+          );
+          if (normCol != 'ตามรายการ' && normCol != 'ไม่ระบุ') {
+            opts['spec_alu_color'] = normCol;
+          }
         }
       }
       opts['pricing_include_glass'] = s.includeGlass ? 'true' : 'false';
@@ -438,18 +445,22 @@ class _ResultScreenState extends State<ResultScreen>
       preferredThickness: _latestTab4Summary?.selectedThickness ??
           (preSpecThick.isNotEmpty ? preSpecThick : null),
     );
-    String selColor = _latestTab4Summary?.selectedColor ??
-        (preSpecColor.isNotEmpty && avail.availableColors.contains(preSpecColor)
-            ? preSpecColor
-            : (avail.availableColors.contains('อบดำ (8816)')
-                ? 'อบดำ (8816)'
-                : (avail.availableColors.isNotEmpty
-                    ? avail.availableColors.first
-                    : 'อบดำ (8816)')));
-    if (avail.availableColors.isNotEmpty &&
-        !avail.availableColors.contains(selColor)) {
-      selColor = avail.availableColors.first;
-    }
+    String selColor = PricingEngine.pickBestAvailableColor(
+      avail.availableColors,
+      preferredColor: _latestTab4Summary?.selectedColor ??
+          (preSpecColor.isNotEmpty ? preSpecColor : null),
+    );
+    final explicitNoGlass =
+        (_workingOut.selectedOptions['pricing_include_glass']?.trim() ==
+                'false') ||
+            (_workingOut.selectedOptions['spec_glass_type']?.trim() ==
+                'ไม่รวมกระจก');
+    final effectiveIncludeGlass =
+        _latestTab4Summary?.includeGlass ?? !explicitNoGlass;
+    final explicitNoHw =
+        _workingOut.selectedOptions['pricing_include_hw']?.trim() == 'false';
+    final effectiveIncludeHw =
+        _latestTab4Summary?.includeHardware ?? !explicitNoHw;
     String selGlassKey =
         _latestTab4Summary?.selectedGlassKey.isNotEmpty == true
             ? _latestTab4Summary!.selectedGlassKey
@@ -575,7 +586,8 @@ class _ResultScreenState extends State<ResultScreen>
                       }
                     },
                   ),
-                  if (allGlassesPreview.isNotEmpty &&
+                  if (effectiveIncludeGlass &&
+                      allGlassesPreview.isNotEmpty &&
                       mergedGlass.isNotEmpty) ...[
                     const SizedBox(height: 10),
                     DropdownButtonFormField<String>(
@@ -646,12 +658,10 @@ class _ResultScreenState extends State<ResultScreen>
         fallbackOpeningAreaSqM: openingSqM * 0.88,
         openingAreaSqM: openingSqM,
         hardware: _workingOut.hardware,
-        includeGlass: (_latestTab4Summary?.includeGlass ?? true) &&
-            allGlasses.isNotEmpty,
+        includeGlass: effectiveIncludeGlass && allGlasses.isNotEmpty,
         selectedGlassKey: selGlassKey,
         glassRatePerSqM: glassRate,
-        includeHardware: (_latestTab4Summary?.includeHardware ?? true) &&
-            _workingOut.hardware.isNotEmpty,
+        includeHardware: effectiveIncludeHw && _workingOut.hardware.isNotEmpty,
         hardwareCatalog: SeedRepository.instance.hardwareRates,
         materialOverrides: matOv,
       );
@@ -805,6 +815,9 @@ class _ResultScreenState extends State<ResultScreen>
                   },
                   onUserChangedThickness: () {
                     _userChangedThickInTab4 = true;
+                  },
+                  onUserChangedColor: () {
+                    _userChangedColorInTab4 = true;
                   },
                   onAddAluminum: () => _openAddAluminumCut(),
                   onEditProfileGroup: _openSwapOrDeleteProfileGroup,
@@ -1802,6 +1815,7 @@ class PricingWorkspaceWidget extends StatefulWidget {
   final ValueChanged<PricingSummary>? onSummaryChanged;
   final VoidCallback? onUserChangedGlass;
   final VoidCallback? onUserChangedThickness;
+  final VoidCallback? onUserChangedColor;
   final ValueChanged<bool>? onUseItemOwnSpecsChanged;
   final ValueChanged<List<ProjectItemPricingBreakdown>>?
       onProjectItemBreakdownsChanged;
@@ -1827,6 +1841,7 @@ class PricingWorkspaceWidget extends StatefulWidget {
     this.onSummaryChanged,
     this.onUserChangedGlass,
     this.onUserChangedThickness,
+    this.onUserChangedColor,
     this.onUseItemOwnSpecsChanged,
     this.onProjectItemBreakdownsChanged,
     this.onUpdateProjectItemSpec,
@@ -2069,6 +2084,44 @@ class _PricingWorkspaceWidgetState extends State<PricingWorkspaceWidget> {
         }
         if (projCfg.selectedColor.isNotEmpty) {
           _selectedColor = projCfg.selectedColor;
+        }
+        // If every project item now shares a single explicit color/thickness and
+        // per-item specs are active, keep the project dropdown synced to the
+        // items' real color so stale projCfg never misleads the user.
+        if (_isProjectMode &&
+            _useItemOwnMaterialSpecs &&
+            widget.projectItems != null &&
+            widget.projectItems!.isNotEmpty) {
+          String cleanOpt(String? raw) {
+            final t = (raw ?? '').trim();
+            if (t.isEmpty || t == 'ไม่ระบุ' || t == 'ตามรายการ') return '';
+            return t;
+          }
+          final itemCols = widget.projectItems!
+              .map((it) {
+                final p = cleanOpt(it.selectedOptions['pricing_alu_color']);
+                return p.isNotEmpty
+                    ? p
+                    : cleanOpt(it.selectedOptions['spec_alu_color']);
+              })
+              .where((c) => c.isNotEmpty)
+              .toList();
+          if (itemCols.length == widget.projectItems!.length &&
+              itemCols.toSet().length == 1) {
+            _selectedColor = itemCols.first;
+          }
+          final itemThicks = widget.projectItems!
+              .map((it) {
+                final p = cleanOpt(it.selectedOptions['pricing_alu_thick']);
+                if (p.isNotEmpty) return p;
+                return cleanOpt(it.selectedOptions['spec_alu_thick']);
+              })
+              .where((t) => t.isNotEmpty)
+              .toList();
+          if (itemThicks.length == widget.projectItems!.length &&
+              itemThicks.toSet().length == 1) {
+            _selectedThickness = itemThicks.first;
+          }
         }
         _includeGlass = projCfg.includeGlass;
         if (projCfg.selectedGlassKey.isNotEmpty) {
@@ -3122,6 +3175,7 @@ class _PricingWorkspaceWidgetState extends State<PricingWorkspaceWidget> {
                             ? null
                             : (v) {
                                 if (v != null) {
+                                  widget.onUserChangedColor?.call();
                                   setState(() {
                                     _selectedColor = v;
                                     _syncValidSelection(_overrides);
