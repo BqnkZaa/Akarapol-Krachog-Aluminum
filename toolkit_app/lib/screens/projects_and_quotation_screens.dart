@@ -670,6 +670,7 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
                         final groups = BinPacker.packProjectItems(
                           proj.items,
                           separateByItemMaterialSpec: useOwnSpecs,
+                          catalog: SeedRepository.instance.allCatalogPrices,
                         );
                         String cleanSpec(String? raw) {
                           final t = (raw ?? '').trim();
@@ -844,7 +845,10 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
     final proj = _project;
     final packedGroups = proj == null
         ? <ProfileBarGroup>[]
-        : BinPacker.packProjectItems(proj.items);
+        : BinPacker.packProjectItems(
+            proj.items,
+            catalog: SeedRepository.instance.allCatalogPrices,
+          );
     final projectGlasses = proj == null
         ? <({String tag, EvaluatedGlassItem glass})>[]
         : [
@@ -1747,7 +1751,11 @@ class _ProjectPricingScreenState extends State<ProjectPricingScreen> {
   }
 
   void _recomputeProjectAggregates() {
-    _packedGroups = BinPacker.packProjectItems(_workingProject.items);
+    _packedGroups = BinPacker.packProjectItems(
+      _workingProject.items,
+      separateByItemMaterialSpec: _useItemOwnSpecs,
+      catalog: SeedRepository.instance.allCatalogPrices,
+    );
     _projectGlasses = _workingProject.items
         .expand((it) => it.evaluatedSets.expand((s) => s.glasses))
         .toList();
@@ -2226,6 +2234,9 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
   late final TextEditingController _remarksCtrl;
 
   // Live Profit % & Labor Cost Controls
+  late double _effectiveMaterialCost;
+  Map<String, CustomPriceOverride> _customOverrides = const {};
+  Map<String, CustomMaterialRateOverride> _materialOverrides = const {};
   late double _openingAreaSqM;
   late double _profitPct;
   late ProfitBaseMode _profitBaseMode;
@@ -2252,7 +2263,7 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
   }
 
   SellingPriceBreakdown get _breakdown => PricingEngine.computeSellingBreakdown(
-        materialCost: widget.estimatedAluminumCost,
+        materialCost: _effectiveMaterialCost,
         openingAreaSqM: _openingAreaSqM,
         laborMode: _laborMode,
         laborRate: _laborRate,
@@ -2264,6 +2275,7 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
   void initState() {
     super.initState();
     _workingProject = widget.project;
+    _effectiveMaterialCost = widget.estimatedAluminumCost;
     final edit = widget.editingQuotation;
     final now = DateTime.now();
     final rand6 = (100000 + Random().nextInt(900000)).toString();
@@ -2457,8 +2469,14 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
   List<double> _resolveItemMaterialCosts(
     SavedProject proj, {
     required bool isInit,
+    List<double>? precomputedItemCosts,
   }) {
     if (proj.items.isEmpty) return const [];
+    if (precomputedItemCosts != null &&
+        precomputedItemCosts.length == proj.items.length &&
+        precomputedItemCosts.every((c) => c > 0)) {
+      return precomputedItemCosts;
+    }
     final passed = widget.itemMaterialCosts;
     if (isInit &&
         passed != null &&
@@ -2466,15 +2484,34 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
         passed.every((c) => c > 0)) {
       return passed;
     }
-    if (widget.estimatedAluminumCost <= 0) {
+    if (_effectiveMaterialCost <= 0) {
       return List<double>.filled(proj.items.length, 0.0);
     }
     // Fallback: estimate relative per-model material cost weights directly from
-    // catalog prices so even callers without explicit itemMaterialCosts split
-    // prices accurately across different series (e.g. ICONIQ vs Smart X vs NEX).
+    // catalog prices (including aluminum, glass, hardware, and SQLite overrides)
+    // so callers without explicit itemMaterialCosts split prices accurately across
+    // different series (e.g. ICONIQ vs Smart X vs NEX) and glass specs.
     final catalog = SeedRepository.instance.allCatalogPrices;
     if (catalog.isEmpty) {
       return List<double>.filled(proj.items.length, 0.0);
+    }
+    final mergedGlass = PricingEngine.mergeMaterialRates(
+      SeedRepository.instance.glassRates,
+      _materialOverrides,
+      category: 'GLASS',
+    );
+    final initGlassKey = (widget.initialGlassKey ?? '').trim();
+    final fallbackGlassKey = initGlassKey.isNotEmpty
+        ? initGlassKey
+        : (mergedGlass.isNotEmpty
+            ? mergedGlass.first.rateKey
+            : 'GLASS|กระจกใส 6 มม.');
+    double fallbackGlassRate = 250.0;
+    for (final r in mergedGlass) {
+      if (r.rateKey == fallbackGlassKey) {
+        fallbackGlassRate = r.effectivePrice;
+        break;
+      }
     }
     final dummySummary = PricingSummary(
       mode: PricingMode.actualLength,
@@ -2488,8 +2525,12 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
       lines: const [],
       matchedCount: 0,
       totalCount: 0,
-      aluminumCost: widget.estimatedAluminumCost,
-      totalCost: widget.estimatedAluminumCost,
+      aluminumCost: _effectiveMaterialCost,
+      includeGlass: true,
+      selectedGlassKey: fallbackGlassKey,
+      glassRatePerSqM: fallbackGlassRate,
+      includeHardware: true,
+      totalCost: _effectiveMaterialCost,
       openingAreaSqM: _openingAreaSqM,
       laborMode: _laborMode,
       laborRate: _laborRate,
@@ -2501,8 +2542,11 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
       items: proj.items,
       projectSummary: dummySummary,
       ormCatalog: catalog,
-      customOverrides: const {},
+      customOverrides: _customOverrides,
+      glassCatalog: SeedRepository.instance.glassRates,
       hardwareCatalog: SeedRepository.instance.hardwareRates,
+      materialOverrides: _materialOverrides,
+      useItemOwnMaterialSpecs: widget.useItemOwnMaterialSpecs,
     );
     return evaluated.map((b) => b.allocatedMaterialCost).toList();
   }
@@ -2510,6 +2554,7 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
   void _populateLinesFromProject(
     SavedProject proj, {
     bool isInit = false,
+    List<double>? precomputedItemCosts,
   }) {
     if (!isInit) {
       for (final l in _lines) {
@@ -2522,8 +2567,12 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
         : proj.totalOpeningAreaSqM;
 
     final initBreakdown = _breakdown;
-    final hasCost = widget.estimatedAluminumCost > 0;
-    final itemMatCosts = _resolveItemMaterialCosts(proj, isInit: isInit);
+    final hasCost = _effectiveMaterialCost > 0;
+    final itemMatCosts = _resolveItemMaterialCosts(
+      proj,
+      isInit: isInit,
+      precomputedItemCosts: precomputedItemCosts,
+    );
     final unitPrices = hasCost
         ? PricingEngine.allocateQuotationLineUnitPrices(
             items: List.generate(
@@ -2593,9 +2642,100 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
     if (pid == null) return;
     final latest = await AppDatabase.instance.getProject(pid);
     if (latest == null || !mounted) return;
+    final customOv = await AppDatabase.instance.getAllCustomPrices();
+    final matOv = await AppDatabase.instance.getAllCustomMaterialRates();
+    final projCfg = await AppDatabase.instance.getProjectPricingConfig(pid);
+    if (!mounted) return;
+
+    List<double>? resyncedItemCosts;
+    double nextEffectiveMatCost = _effectiveMaterialCost;
+    final catalog = SeedRepository.instance.allCatalogPrices;
+    if (widget.estimatedAluminumCost > 0 &&
+        latest.items.isNotEmpty &&
+        catalog.isNotEmpty) {
+      final mergedGlass = PricingEngine.mergeMaterialRates(
+        SeedRepository.instance.glassRates,
+        matOv,
+        category: 'GLASS',
+      );
+      final cfgGlassKey = (projCfg?.selectedGlassKey ?? '').trim();
+      final initGlassKey = (widget.initialGlassKey ?? '').trim();
+      final glassKey = cfgGlassKey.isNotEmpty
+          ? cfgGlassKey
+          : (initGlassKey.isNotEmpty
+              ? initGlassKey
+              : (mergedGlass.isNotEmpty
+                  ? mergedGlass.first.rateKey
+                  : 'GLASS|กระจกใส 6 มม.'));
+      double glassRate = 250.0;
+      for (final r in mergedGlass) {
+        if (r.rateKey == glassKey) {
+          glassRate = r.effectivePrice;
+          break;
+        }
+      }
+      final cfgThick = (projCfg?.selectedThickness ?? '').trim();
+      final cfgColor = (projCfg?.selectedColor ?? '').trim();
+      final useOwnSpecs =
+          projCfg?.useItemOwnMaterialSpecs ?? widget.useItemOwnMaterialSpecs;
+      final resyncSummary = PricingEngine.evaluateProject(
+        items: latest.items,
+        mode: projCfg?.modeName == 'fullBars'
+            ? PricingMode.fullBars
+            : PricingMode.actualLength,
+        wastePercent: projCfg?.wastePercent ?? 20.0,
+        fallbackThickness: cfgThick.isNotEmpty
+            ? cfgThick
+            : ((widget.initialAluminumThickness ?? '').isNotEmpty
+                ? widget.initialAluminumThickness!
+                : '1.2 มม.'),
+        fallbackColor: cfgColor.isNotEmpty
+            ? cfgColor
+            : ((widget.initialAluminumColor ?? '').isNotEmpty
+                ? widget.initialAluminumColor!
+                : 'อบดำ (8816)'),
+        ormCatalog: catalog,
+        customOverrides: customOv,
+        includeGlass: projCfg?.includeGlass ?? true,
+        fallbackGlassKey: glassKey,
+        fallbackGlassRatePerSqM: glassRate,
+        includeHardware: projCfg?.includeHardware ?? true,
+        glassCatalog: SeedRepository.instance.glassRates,
+        hardwareCatalog: SeedRepository.instance.hardwareRates,
+        materialOverrides: matOv,
+        useItemOwnMaterialSpecs: useOwnSpecs,
+        laborMode: _laborMode,
+        laborRate: _laborRate,
+        profitPercent: _profitPct,
+        profitBaseMode: _profitBaseMode,
+      );
+      if (resyncSummary.totalCost > 0) {
+        nextEffectiveMatCost = resyncSummary.totalCost;
+        final evaluated = PricingEngine.evaluateProjectItems(
+          items: latest.items,
+          projectSummary: resyncSummary,
+          ormCatalog: catalog,
+          customOverrides: customOv,
+          glassCatalog: SeedRepository.instance.glassRates,
+          hardwareCatalog: SeedRepository.instance.hardwareRates,
+          materialOverrides: matOv,
+          useItemOwnMaterialSpecs: useOwnSpecs,
+        );
+        resyncedItemCosts =
+            evaluated.map((b) => b.allocatedMaterialCost).toList();
+      }
+    }
+
     setState(() {
+      _customOverrides = customOv;
+      _materialOverrides = matOv;
+      _effectiveMaterialCost = nextEffectiveMatCost;
       _workingProject = latest;
-      _populateLinesFromProject(latest, isInit: false);
+      _populateLinesFromProject(
+        latest,
+        isInit: false,
+        precomputedItemCosts: resyncedItemCosts,
+      );
     });
     if (showSnack) {
       showToolkitSnackBar(
@@ -2606,7 +2746,7 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
   }
 
   void _applyMarkupToSellingPrices({bool forceAll = false}) {
-    if (widget.estimatedAluminumCost <= 0) return;
+    if (_effectiveMaterialCost <= 0) return;
     final target = _breakdown.suggestedSellingPrice;
     final unitPrices = PricingEngine.allocateQuotationLineUnitPrices(
       items: _lines

@@ -2,6 +2,7 @@ import 'dart:typed_data';
 import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
+import '../data/seed_repository.dart';
 import '../engine/bin_packer.dart';
 import '../engine/formula_evaluator.dart';
 import '../engine/pricing_engine.dart';
@@ -44,6 +45,7 @@ class ProjectPdfGenerator {
     SavedProject project,
     ProjectPdfOptions options, {
     PricingSummary? pricingSummary,
+    List<OrmPriceSku>? ormCatalog,
     DateTime? printedAt,
     String? testFontsDir,
   }) async {
@@ -59,10 +61,14 @@ class ProjectPdfGenerator {
     const remnantBg = PdfColor.fromInt(0xFFE2E8F0);
 
     final totalUnits = project.items.fold(0, (s, i) => s + i.totalUnits);
+    final effectiveCatalog = ormCatalog ?? SeedRepository.instance.allCatalogPrices;
     final packedGroups =
         (pricingSummary != null && pricingSummary.lines.isNotEmpty)
             ? pricingSummary.lines.map((l) => l.group).toList()
-            : BinPacker.packProjectItems(project.items);
+            : BinPacker.packProjectItems(
+                project.items,
+                catalog: effectiveCatalog,
+              );
     final specBanner = pricingSummary != null
         ? PricingEngine.summarizeSpecBanner(pricingSummary)
         : null;
@@ -84,6 +90,57 @@ class ProjectPdfGenerator {
       final gc = (g.specColor ?? '').trim();
       if (gc.isNotEmpty) return gc;
       return pricingSummary?.selectedColor.trim() ?? '';
+    }
+
+    String effectiveGroupThickness(int index, ProfileBarGroup g) {
+      if (pricingSummary != null && index < pricingSummary.lines.length) {
+        final l = pricingSummary.lines[index];
+        final mt = (l.matchedSku?.thickness ?? '').trim();
+        if (mt.isNotEmpty && mt != 'ไม่ระบุความหนา') return mt;
+        final et = (l.effectiveThickness ?? '').trim();
+        if (et.isNotEmpty && et != 'ไม่ระบุความหนา') return et;
+      }
+      final gt = (g.specThickness ?? '').trim();
+      if (gt.isNotEmpty && gt != 'ไม่ระบุความหนา') return gt;
+      final st = pricingSummary?.selectedThickness.trim() ?? '';
+      return st == 'ไม่ระบุความหนา' ? '' : st;
+    }
+
+    final thicksByBrandCodeColor = <String, Set<String>>{};
+    for (int i = 0; i < packedGroups.length; i++) {
+      final g = packedGroups[i];
+      final col = effectiveGroupColor(i, g);
+      final th = effectiveGroupThickness(i, g);
+      if (th.isNotEmpty) {
+        thicksByBrandCodeColor
+            .putIfAbsent('${g.brand}|${g.code}|$col', () => <String>{})
+            .add(th);
+      }
+    }
+
+    bool groupNeedsThicknessDisambiguation(
+      ProfileBarGroup g,
+      String effCol,
+    ) =>
+        (thicksByBrandCodeColor['${g.brand}|${g.code}|$effCol']?.length ?? 0) >
+        1;
+
+    String formatGroupPartLabel(
+      int index,
+      ProfileBarGroup g, {
+      String? overrideColor,
+      String? overrideThickness,
+    }) {
+      final col = overrideColor ?? effectiveGroupColor(index, g);
+      final th = overrideThickness ?? effectiveGroupThickness(index, g);
+      final quals = <String>[];
+      if (showPerGroupColor && col.isNotEmpty) quals.add(col);
+      if (groupNeedsThicknessDisambiguation(g, col) && th.isNotEmpty) {
+        quals.add('ความหนา $th');
+      }
+      return quals.isEmpty
+          ? g.combinedNames
+          : '${g.combinedNames} (${quals.join(' · ')})';
     }
 
     pw.Widget buildFooter(pw.Context ctx) => pw.Container(
@@ -394,6 +451,16 @@ class ProjectPdfGenerator {
                   headerStyle: pw.TextStyle(
                       fontSize: 8.5, fontWeight: pw.FontWeight.bold),
                   cellStyle: const pw.TextStyle(fontSize: 8.5),
+                  columnWidths: const {
+                    0: pw.FixedColumnWidth(66),
+                    1: pw.FixedColumnWidth(84),
+                    2: pw.FlexColumnWidth(1),
+                    3: pw.FixedColumnWidth(68),
+                    4: pw.FixedColumnWidth(58),
+                    5: pw.FixedColumnWidth(64),
+                    6: pw.FixedColumnWidth(68),
+                    7: pw.FixedColumnWidth(82),
+                  },
                   headers: const [
                     'แบรนด์',
                     'รหัสหน้าตัด',
@@ -406,10 +473,7 @@ class ProjectPdfGenerator {
                   ],
                   data: List.generate(packedGroups.length, (i) {
                     final g = packedGroups[i];
-                    final col = effectiveGroupColor(i, g);
-                    final nameLabel = showPerGroupColor && col.isNotEmpty
-                        ? '${g.combinedNames} ($col)'
-                        : g.combinedNames;
+                    final nameLabel = formatGroupPartLabel(i, g);
                     return [
                       g.brand,
                       g.code,
@@ -429,13 +493,22 @@ class ProjectPdfGenerator {
                 final grp = packedGroups[gi];
                 if (grp.confirmedBars.isEmpty) continue;
                 final col = effectiveGroupColor(gi, grp);
-                final colorSuffix =
-                    showPerGroupColor && col.isNotEmpty ? ' · สี $col' : '';
+                final th = effectiveGroupThickness(gi, grp);
+                final specParts = <String>[];
+                if (showPerGroupColor && col.isNotEmpty) {
+                  specParts.add('สี $col');
+                }
+                if (groupNeedsThicknessDisambiguation(grp, col) &&
+                    th.isNotEmpty) {
+                  specParts.add('ความหนา $th');
+                }
+                final specSuffix =
+                    specParts.isNotEmpty ? ' · ${specParts.join(' · ')}' : '';
                 w.add(
                   pw.Padding(
                     padding: const pw.EdgeInsets.only(top: 4, bottom: 2),
                     child: pw.Text(
-                      '${grp.brand} · ${grp.code} — ${grp.combinedNames}$colorSuffix (เส้น ${grp.stockLengthMm} mm)',
+                      '${grp.brand} · ${grp.code} — ${grp.combinedNames}$specSuffix (เส้น ${grp.stockLengthMm} mm)',
                       style: pw.TextStyle(
                           fontSize: 9.5, fontWeight: pw.FontWeight.bold),
                     ),
@@ -584,9 +657,20 @@ class ProjectPdfGenerator {
                     final effCol = line != null
                         ? PricingEngine.effectiveLineColor(line, pricingSummary)
                         : effectiveGroupColor(i, g);
-                    final partLabel = showPerGroupColor && effCol.isNotEmpty
-                        ? '${g.combinedNames} ($effCol)'
-                        : g.combinedNames;
+                    final lineMatchedThick =
+                        (line?.matchedSku?.thickness ?? '').trim();
+                    final lineEffThick = lineMatchedThick.isNotEmpty &&
+                            lineMatchedThick != 'ไม่ระบุความหนา'
+                        ? lineMatchedThick
+                        : ((line?.effectiveThickness ?? '').trim().isNotEmpty
+                            ? line!.effectiveThickness!.trim()
+                            : effectiveGroupThickness(i, g));
+                    final partLabel = formatGroupPartLabel(
+                      i,
+                      g,
+                      overrideColor: effCol,
+                      overrideThickness: lineEffThick,
+                    );
                     final qtyLabel = isActualMode && g.exactCutSumMm > 0
                         ? '${g.totalBars} เส้น\n(ใช้ ${(g.exactCutSumMm / 1000.0).toStringAsFixed(2)} ม.)'
                         : '${g.totalBars} เส้น';
@@ -642,10 +726,7 @@ class ProjectPdfGenerator {
                   ],
                   data: List.generate(packedGroups.length, (i) {
                     final g = packedGroups[i];
-                    final col = effectiveGroupColor(i, g);
-                    final partLabel = showPerGroupColor && col.isNotEmpty
-                        ? '${g.combinedNames} ($col)'
-                        : g.combinedNames;
+                    final partLabel = formatGroupPartLabel(i, g);
                     return [
                       g.brand,
                       g.code,
@@ -694,14 +775,18 @@ class ProjectPdfGenerator {
               }
               return null;
             }
+            final excludedGlassTags = <String>[];
             for (int idx = 0; idx < project.items.length; idx++) {
               final it = project.items[idx];
               final tag = '[${it.displayOrderTag(idx + 1)}]';
               final gSpec = QuotationSpecFormatter.detectItemGlassSpec(it);
+              if (gSpec.glassType == 'ไม่รวมกระจก' ||
+                  it.selectedOptions['pricing_include_glass'] == 'false') {
+                excludedGlassTags.add(tag);
+                continue;
+              }
               String itemGlassDesc = '';
-              if (gSpec.glassType == 'ไม่รวมกระจก') {
-                itemGlassDesc = 'ไม่รวมกระจก';
-              } else if (gSpec.glassType != 'ไม่ระบุ' &&
+              if (gSpec.glassType != 'ไม่ระบุ' &&
                   gSpec.glassThickness != 'ไม่ระบุ') {
                 itemGlassDesc = '${gSpec.glassType} ${gSpec.glassThickness}';
               } else if (gSpec.glassType != 'ไม่ระบุ') {
@@ -751,7 +836,9 @@ class ProjectPdfGenerator {
             if (glassRows.isEmpty) {
               w.add(
                 pw.Text(
-                  'ไม่มีรายการกระจก',
+                  excludedGlassTags.isNotEmpty
+                      ? 'ไม่รวมกระจก (${excludedGlassTags.join(', ')})'
+                      : 'ไม่มีรายการกระจก',
                   style: const pw.TextStyle(fontSize: 9, color: mutedText),
                 ),
               );
@@ -800,6 +887,17 @@ class ProjectPdfGenerator {
                   data: glassRows,
                 ),
               );
+              if (excludedGlassTags.isNotEmpty) {
+                w.add(
+                  pw.Padding(
+                    padding: const pw.EdgeInsets.only(top: 3),
+                    child: pw.Text(
+                      'หมายเหตุ: รายการ ${excludedGlassTags.join(', ')} ไม่รวมกระจก (ไม่แสดงในตารางสั่งตัด)',
+                      style: const pw.TextStyle(fontSize: 8, color: mutedText),
+                    ),
+                  ),
+                );
+              }
               if (showGlassPrices) {
                 w.add(
                   pw.Align(
@@ -831,7 +929,13 @@ class ProjectPdfGenerator {
             );
             w.add(pw.SizedBox(height: 4));
             final hwMap = <String, AggregatedHardwareItem>{};
-            for (final it in project.items) {
+            final excludedHwTags = <String>[];
+            for (int idx = 0; idx < project.items.length; idx++) {
+              final it = project.items[idx];
+              if (it.selectedOptions['pricing_include_hw'] == 'false') {
+                excludedHwTags.add('[${it.displayOrderTag(idx + 1)}]');
+                continue;
+              }
               for (final h in it.hardware) {
                 final k = '${h.code}|${h.name}|${h.unitOrNote}';
                 final prev = hwMap[k];
@@ -861,7 +965,9 @@ class ProjectPdfGenerator {
             if (hwMap.isEmpty) {
               w.add(
                 pw.Text(
-                  'ไม่มีรายการอุปกรณ์ประกอบ',
+                  excludedHwTags.isNotEmpty
+                      ? 'ไม่รวมอุปกรณ์ประกอบ (${excludedHwTags.join(', ')})'
+                      : 'ไม่มีรายการอุปกรณ์ประกอบ',
                   style: const pw.TextStyle(fontSize: 9, color: mutedText),
                 ),
               );
@@ -873,6 +979,13 @@ class ProjectPdfGenerator {
                   headerStyle: pw.TextStyle(
                       fontSize: 8, fontWeight: pw.FontWeight.bold),
                   cellStyle: const pw.TextStyle(fontSize: 8),
+                  columnWidths: const {
+                    0: pw.FixedColumnWidth(72),
+                    1: pw.FlexColumnWidth(1),
+                    2: pw.FixedColumnWidth(76),
+                    3: pw.FixedColumnWidth(68),
+                    4: pw.FixedColumnWidth(76),
+                  },
                   cellAlignments: const {
                     2: pw.Alignment.centerRight,
                     3: pw.Alignment.centerRight,
@@ -899,6 +1012,17 @@ class ProjectPdfGenerator {
                   }).toList(),
                 ),
               );
+              if (excludedHwTags.isNotEmpty) {
+                w.add(
+                  pw.Padding(
+                    padding: const pw.EdgeInsets.only(top: 3),
+                    child: pw.Text(
+                      'หมายเหตุ: รายการ ${excludedHwTags.join(', ')} ไม่รวมอุปกรณ์ประกอบ',
+                      style: const pw.TextStyle(fontSize: 8, color: mutedText),
+                    ),
+                  ),
+                );
+              }
               w.add(
                 pw.Align(
                   alignment: pw.Alignment.centerRight,
@@ -923,6 +1047,14 @@ class ProjectPdfGenerator {
                   headerStyle: pw.TextStyle(
                       fontSize: 8.5, fontWeight: pw.FontWeight.bold),
                   cellStyle: const pw.TextStyle(fontSize: 8.5),
+                  columnWidths: const {
+                    0: pw.FixedColumnWidth(84),
+                    1: pw.FlexColumnWidth(1),
+                    2: pw.FixedColumnWidth(92),
+                  },
+                  cellAlignments: const {
+                    2: pw.Alignment.centerRight,
+                  },
                   headers: const ['รหัส', 'รายการอุปกรณ์', 'จำนวนรวม'],
                   data: hwMap.values
                       .map((h) => [
@@ -933,6 +1065,17 @@ class ProjectPdfGenerator {
                       .toList(),
                 ),
               );
+              if (excludedHwTags.isNotEmpty) {
+                w.add(
+                  pw.Padding(
+                    padding: const pw.EdgeInsets.only(top: 3),
+                    child: pw.Text(
+                      'หมายเหตุ: รายการ ${excludedHwTags.join(', ')} ไม่รวมอุปกรณ์ประกอบ',
+                      style: const pw.TextStyle(fontSize: 8, color: mutedText),
+                    ),
+                  ),
+                );
+              }
             }
 
             if (showPrices) {

@@ -119,16 +119,77 @@ class BinPacker {
     return _finalizeBuckets(buckets.values);
   }
 
+  static List<String> _expandCandidateCodes(String rawCode) {
+    final clean = rawCode.trim();
+    if (clean.isEmpty) return const [];
+    final out = <String>[clean];
+    if (clean.contains('/')) {
+      for (final part in clean.split('/')) {
+        final p = part.trim();
+        if (p.isNotEmpty && !out.contains(p)) out.add(p);
+      }
+    }
+    final parenMatch = RegExp(r'\(([^)]+)\)').firstMatch(clean);
+    if (parenMatch != null) {
+      for (final part in parenMatch.group(1)!.split('/')) {
+        final p = part.trim();
+        if (p.isNotEmpty && !out.contains(p)) out.add(p);
+      }
+    }
+    return out;
+  }
+
   /// Cross-item 1D FFD bin-packing across all saved items in a project!
   /// Tags every cut with `[01]`, `[02]`, or custom `[refCode]`.
   /// When [separateByItemMaterialSpec] is true (default), items with different
   /// selected aluminum thickness/color are packed into separate bar stock groups
   /// so different colors or thicknesses never mix on the same 6.4 m bar.
+  /// When [catalog] is provided, profiles that only exist in a single
+  /// manufactured thickness (e.g. Smart X `SB-0105` only in `1.5 มม.`)
+  /// normalize their bucket thickness to that catalog thickness so items with
+  /// differing saved default thicknesses (`1.2 มม.` vs `1.5 มม.`) share bars
+  /// cleanly instead of duplicating rows and wasting stock.
   static List<ProfileBarGroup> packProjectItems(
     List<SavedProjectItem> items, {
     bool separateByItemMaterialSpec = true,
+    List<OrmPriceSku>? catalog,
   }) {
     final buckets = <String, _GroupBucket>{};
+
+    final Map<String, Set<String>> catalogThicksByBrandCode = {};
+    if (separateByItemMaterialSpec && catalog != null && catalog.isNotEmpty) {
+      for (final s in catalog) {
+        if (!s.inStock) continue;
+        final t = s.thickness.trim();
+        if (t.isEmpty) continue;
+        final k = '${s.brand.trim().toUpperCase()}|${s.code.trim()}';
+        catalogThicksByBrandCode.putIfAbsent(k, () => <String>{}).add(t);
+      }
+    }
+
+    String? resolveBucketThickness(
+      String effBrand,
+      String cutCode,
+      String? itemThick,
+    ) {
+      if (!separateByItemMaterialSpec) return null;
+      if (catalogThicksByBrandCode.isNotEmpty) {
+        final upBrand = effBrand.trim().toUpperCase();
+        for (final cand in _expandCandidateCodes(cutCode)) {
+          final thicks = catalogThicksByBrandCode['$upBrand|$cand'];
+          if (thicks != null && thicks.isNotEmpty) {
+            // Single manufactured thickness in catalog -> normalize so items
+            // sharing the exact same physical bar stock pack together!
+            if (thicks.length == 1) {
+              return thicks.first;
+            }
+            // Multi-thickness profile -> strictly respect each item's thickness
+            return itemThick;
+          }
+        }
+      }
+      return itemThick;
+    }
 
     for (int idx = 0; idx < items.length; idx++) {
       final item = items[idx];
@@ -137,13 +198,15 @@ class BinPacker {
           separateByItemMaterialSpec ? _extractItemThickness(item) : null;
       final itemColor =
           separateByItemMaterialSpec ? _extractItemColor(item) : null;
-      final specSuffix = separateByItemMaterialSpec
-          ? '|${itemThick ?? ""}|${itemColor ?? ""}'
-          : '';
       for (final setRes in item.evaluatedSets) {
         for (final cut in setRes.cuts) {
           if (cut.stockMm <= 0) continue;
           final effBrand = _effectiveBrand(cut, item.priceBrandKey);
+          final bucketThick =
+              resolveBucketThickness(effBrand, cut.code, itemThick);
+          final specSuffix = separateByItemMaterialSpec
+              ? '|${bucketThick ?? ""}|${itemColor ?? ""}'
+              : '';
           if (cut.isSiteMeasured) {
             if (cut.estimatedTotalMm != null && cut.estimatedTotalMm! > 0) {
               final key = '$effBrand|${cut.code}|${cut.stockMm}$specSuffix';
@@ -153,7 +216,7 @@ class BinPacker {
                   brand: effBrand,
                   code: cut.code,
                   stockMm: cut.stockMm,
-                  specThickness: itemThick,
+                  specThickness: bucketThick,
                   specColor: itemColor,
                 ),
               );
@@ -168,7 +231,7 @@ class BinPacker {
                 brand: effBrand,
                 code: cut.code,
                 stockMm: cut.stockMm,
-                specThickness: itemThick,
+                specThickness: bucketThick,
                 specColor: itemColor,
               ),
             );

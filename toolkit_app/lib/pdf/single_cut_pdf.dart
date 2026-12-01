@@ -266,6 +266,14 @@ class SingleCutPdfGenerator {
                   headerStyle: pw.TextStyle(
                       fontSize: 8, fontWeight: pw.FontWeight.bold),
                   cellStyle: const pw.TextStyle(fontSize: 8),
+                  columnWidths: const {
+                    0: pw.FixedColumnWidth(68),
+                    1: pw.FlexColumnWidth(1),
+                    2: pw.FixedColumnWidth(58),
+                    3: pw.FixedColumnWidth(78),
+                    4: pw.FixedColumnWidth(62),
+                    5: pw.FixedColumnWidth(66),
+                  },
                   cellAlignments: const {
                     3: pw.Alignment.centerRight,
                     4: pw.Alignment.centerRight,
@@ -325,6 +333,19 @@ class SingleCutPdfGenerator {
                   headerStyle: pw.TextStyle(
                       fontSize: 8.5, fontWeight: pw.FontWeight.bold),
                   cellStyle: const pw.TextStyle(fontSize: 8.5),
+                  columnWidths: const {
+                    0: pw.FixedColumnWidth(72),
+                    1: pw.FlexColumnWidth(1),
+                    2: pw.FixedColumnWidth(60),
+                    3: pw.FixedColumnWidth(56),
+                    4: pw.FixedColumnWidth(64),
+                    5: pw.FixedColumnWidth(60),
+                  },
+                  cellAlignments: const {
+                    3: pw.Alignment.centerRight,
+                    4: pw.Alignment.centerRight,
+                    5: pw.Alignment.centerRight,
+                  },
                   headers: const [
                     'รหัสหน้าตัด',
                     'ชื่อชิ้นส่วนรวม',
@@ -448,7 +469,10 @@ class SingleCutPdfGenerator {
                   : baseName;
           widgets.add(_sectionHeader('กระจก', navy));
           widgets.add(pw.SizedBox(height: 4));
-          if (allGlasses.isEmpty) {
+          if (singleGlassSpecDesc == 'ไม่รวมกระจก') {
+            widgets.add(pw.Text('ไม่รวมกระจก (ตามสเปกที่เลือก)',
+                style: const pw.TextStyle(fontSize: 9, color: mutedText)));
+          } else if (allGlasses.isEmpty) {
             widgets.add(pw.Text('ไม่มีรายการกระจก',
                 style: const pw.TextStyle(fontSize: 9, color: mutedText)));
           } else if (showGlassPrices) {
@@ -530,6 +554,12 @@ class SingleCutPdfGenerator {
                 headerStyle: pw.TextStyle(
                     fontSize: 8.5, fontWeight: pw.FontWeight.bold),
                 cellStyle: const pw.TextStyle(fontSize: 8.5),
+                columnWidths: const {
+                  0: pw.FixedColumnWidth(54),
+                  1: pw.FlexColumnWidth(1),
+                  2: pw.FixedColumnWidth(116),
+                  3: pw.FixedColumnWidth(62),
+                },
                 headers: const ['ชุดที่', 'รายการกระจก', 'ขนาดสั่งตัด', 'จำนวน'],
                 data: allGlasses.map((g) {
                   final dim = g.siteCut
@@ -548,11 +578,15 @@ class SingleCutPdfGenerator {
           widgets.add(pw.SizedBox(height: 12));
 
           // 4. อุปกรณ์
+          final excludeHw = out.selectedOptions['pricing_include_hw'] == 'false';
           final showHwPrices =
               pricingSummary != null && pricingSummary.includeHardware;
           widgets.add(_sectionHeader('อุปกรณ์', navy));
           widgets.add(pw.SizedBox(height: 4));
-          if (out.hardware.isEmpty) {
+          if (excludeHw) {
+            widgets.add(pw.Text('ไม่รวมอุปกรณ์ประกอบ (ตามสเปกที่เลือก)',
+                style: const pw.TextStyle(fontSize: 9, color: mutedText)));
+          } else if (out.hardware.isEmpty) {
             widgets.add(pw.Text('ไม่มีรายการอุปกรณ์ประกอบ',
                 style: const pw.TextStyle(fontSize: 9, color: mutedText)));
           } else if (showHwPrices) {
@@ -563,6 +597,13 @@ class SingleCutPdfGenerator {
                 headerStyle: pw.TextStyle(
                     fontSize: 8, fontWeight: pw.FontWeight.bold),
                 cellStyle: const pw.TextStyle(fontSize: 8),
+                columnWidths: const {
+                  0: pw.FixedColumnWidth(72),
+                  1: pw.FlexColumnWidth(1),
+                  2: pw.FixedColumnWidth(76),
+                  3: pw.FixedColumnWidth(68),
+                  4: pw.FixedColumnWidth(76),
+                },
                 cellAlignments: const {
                   2: pw.Alignment.centerRight,
                   3: pw.Alignment.centerRight,
@@ -613,6 +654,14 @@ class SingleCutPdfGenerator {
                 headerStyle: pw.TextStyle(
                     fontSize: 8.5, fontWeight: pw.FontWeight.bold),
                 cellStyle: const pw.TextStyle(fontSize: 8.5),
+                columnWidths: const {
+                  0: pw.FixedColumnWidth(84),
+                  1: pw.FlexColumnWidth(1),
+                  2: pw.FixedColumnWidth(92),
+                },
+                cellAlignments: const {
+                  2: pw.Alignment.centerRight,
+                },
                 headers: const ['รหัส', 'รายการอุปกรณ์ประกอบ', 'จำนวนรวม'],
                 data: out.hardware
                     .map((h) => [

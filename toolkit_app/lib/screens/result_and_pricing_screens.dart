@@ -2347,11 +2347,14 @@ class _PricingWorkspaceWidgetState extends State<PricingWorkspaceWidget> {
       avail.availableThicknesses,
       preferredThickness: b.effectiveThickness,
     );
-    String selColor = avail.availableColors.contains(b.effectiveColor)
-        ? b.effectiveColor
-        : (avail.availableColors.isNotEmpty
-            ? avail.availableColors.first
-            : 'อบดำ (8816)');
+    String selColor = PricingEngine.pickBestAvailableColor(
+      avail.availableColors,
+      preferredColor: b.effectiveColor,
+    );
+    final origThick = selThick;
+    final origColor = selColor;
+    bool userChangedThick = false;
+    bool userChangedColor = false;
     final resolved = PricingEngine.resolveItemMaterialSpec(
       item: it,
       fallbackThickness: _selectedThickness,
@@ -2416,7 +2419,12 @@ class _PricingWorkspaceWidgetState extends State<PricingWorkspaceWidget> {
                       .map((t) => DropdownMenuItem(value: t, child: Text(t)))
                       .toList(),
                   onChanged: (v) {
-                    if (v != null) setModal(() => selThick = v);
+                    if (v != null) {
+                      setModal(() {
+                        selThick = v;
+                        userChangedThick = true;
+                      });
+                    }
                   },
                 ),
                 const SizedBox(height: 10),
@@ -2441,7 +2449,12 @@ class _PricingWorkspaceWidgetState extends State<PricingWorkspaceWidget> {
                           ))
                       .toList(),
                   onChanged: (v) {
-                    if (v != null) setModal(() => selColor = v);
+                    if (v != null) {
+                      setModal(() {
+                        selColor = v;
+                        userChangedColor = true;
+                      });
+                    }
                   },
                 ),
                 const SizedBox(height: 10),
@@ -2488,16 +2501,33 @@ class _PricingWorkspaceWidgetState extends State<PricingWorkspaceWidget> {
             FilledButton(
               onPressed: () {
                 final nextOpts = Map<String, String>.from(it.selectedOptions);
-                nextOpts['pricing_alu_thick'] = selThick;
-                nextOpts['spec_alu_thick'] = selThick;
-                nextOpts['pricing_alu_color'] = selColor;
-                final normCol =
-                    QuotationSpecFormatter.normalizePricingColorForQuotation(
-                  selColor,
-                  brandKey: it.priceBrandKey,
-                );
-                if (normCol != 'ตามรายการ' && normCol != 'ไม่ระบุ') {
-                  nextOpts['spec_alu_color'] = normCol;
+                final thickChanged = userChangedThick || selThick != origThick;
+                final existingAluThick =
+                    nextOpts['spec_alu_thick']?.trim() ?? '';
+                final hasSavedAluThick = existingAluThick.isNotEmpty &&
+                    existingAluThick != 'ไม่ระบุ' &&
+                    existingAluThick != 'ตามรายการ';
+                if (thickChanged || !hasSavedAluThick) {
+                  nextOpts['pricing_alu_thick'] = selThick;
+                  nextOpts['spec_alu_thick'] = selThick;
+                }
+
+                final colorChanged = userChangedColor || selColor != origColor;
+                final existingAluColor =
+                    nextOpts['spec_alu_color']?.trim() ?? '';
+                final hasSavedAluColor = existingAluColor.isNotEmpty &&
+                    existingAluColor != 'ไม่ระบุ' &&
+                    existingAluColor != 'ตามรายการ';
+                if (colorChanged || !hasSavedAluColor) {
+                  nextOpts['pricing_alu_color'] = selColor;
+                  final normCol =
+                      QuotationSpecFormatter.normalizePricingColorForQuotation(
+                    selColor,
+                    brandKey: it.priceBrandKey,
+                  );
+                  if (normCol != 'ตามรายการ' && normCol != 'ไม่ระบุ') {
+                    nextOpts['spec_alu_color'] = normCol;
+                  }
                 }
                 nextOpts['pricing_include_glass'] =
                     incGlass ? 'true' : 'false';
@@ -2528,6 +2558,7 @@ class _PricingWorkspaceWidgetState extends State<PricingWorkspaceWidget> {
                   }
                 } else {
                   nextOpts['spec_glass_type'] = 'ไม่รวมกระจก';
+                  nextOpts.remove('spec_glass_thick');
                 }
                 Navigator.pop(ctx);
                 cb(idx, it.copyWith(selectedOptions: nextOpts));

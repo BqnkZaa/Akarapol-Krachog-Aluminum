@@ -739,6 +739,7 @@ class PricingEngine {
     final packedGroups = BinPacker.packProjectItems(
       items,
       separateByItemMaterialSpec: useItemOwnMaterialSpecs,
+      catalog: ormCatalog,
     );
 
     final perItemGlassEntries = <({
