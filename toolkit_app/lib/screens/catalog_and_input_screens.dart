@@ -1061,22 +1061,42 @@ class _MutableSizeRow {
   final TextEditingController hCtrl;
   final TextEditingController auxCtrl;
   final TextEditingController qtyCtrl;
+  final TextEditingController leftWCtrl;
+  int leftCols;
+  final TextEditingController rightWCtrl;
+  int rightCols;
+  final TextEditingController topHCtrl;
+  int topCols;
+  bool topFullWidth;
 
   _MutableSizeRow({
     String w = '',
     String h = '',
     String aux = '',
     String qty = '1',
+    String leftW = '',
+    this.leftCols = 1,
+    String rightW = '',
+    this.rightCols = 1,
+    String topH = '',
+    this.topCols = 1,
+    this.topFullWidth = false,
   })  : wCtrl = TextEditingController(text: w),
         hCtrl = TextEditingController(text: h),
         auxCtrl = TextEditingController(text: aux),
-        qtyCtrl = TextEditingController(text: qty);
+        qtyCtrl = TextEditingController(text: qty),
+        leftWCtrl = TextEditingController(text: leftW),
+        rightWCtrl = TextEditingController(text: rightW),
+        topHCtrl = TextEditingController(text: topH);
 
   void dispose() {
     wCtrl.dispose();
     hCtrl.dispose();
     auxCtrl.dispose();
     qtyCtrl.dispose();
+    leftWCtrl.dispose();
+    rightWCtrl.dispose();
+    topHCtrl.dispose();
   }
 }
 
@@ -1110,6 +1130,7 @@ class _SizeAndSpecInputScreenState extends State<SizeAndSpecInputScreen> {
   final Map<String, String> _selectedOpts = {};
   final List<_MutableSizeRow> _rows = [];
   final TextEditingController _dripLenCtrl = TextEditingController();
+  bool _enableSupplementalLights = false;
 
   List<OptionGroupDef> get _effectiveOptionGroups =>
       CatalogDefinitions.effectiveOptionGroupsFor(_pattern);
@@ -1328,16 +1349,32 @@ class _SizeAndSpecInputScreenState extends State<SizeAndSpecInputScreen> {
 
     if (edit != null && edit.sizeRows.isNotEmpty) {
       for (final r in edit.sizeRows) {
+        if (r.hasSupplementalLights) _enableSupplementalLights = true;
         _rows.add(
           _MutableSizeRow(
             w: _fmtDim(r.widthMm),
             h: _fmtDim(r.heightMm),
             aux: r.auxMm != null ? _fmtDim(r.auxMm!) : '',
             qty: r.qty.toString(),
+            leftW: (r.leftSideWidthMm ?? 0) > 0 ? _fmtDim(r.leftSideWidthMm!) : '',
+            leftCols: r.leftSideCols,
+            rightW: (r.rightSideWidthMm ?? 0) > 0 ? _fmtDim(r.rightSideWidthMm!) : '',
+            rightCols: r.rightSideCols,
+            topH: (r.topTransomHeightMm ?? 0) > 0 ? _fmtDim(r.topTransomHeightMm!) : '',
+            topCols: r.topTransomCols,
+            topFullWidth: r.topTransomFullWidth,
           ),
         );
       }
     } else {
+      final cust = SeedRepository.instance.customSystems
+          .where((s) => s.id == _pattern.id)
+          .firstOrNull;
+      if (cust != null &&
+          cust.formulaTable.cuts.any((c) =>
+              RegExp(r'\b(?:SL|SR|TH|W_ALL|H_ALL)\b').hasMatch(c.formula))) {
+        _enableSupplementalLights = true;
+      }
       final initialCount =
           _pattern.tableMode == InputTableMode.fujiFourRow ? 4 : 1;
       for (int i = 0; i < initialCount; i++) {
@@ -1440,12 +1477,29 @@ class _SizeAndSpecInputScreenState extends State<SizeAndSpecInputScreen> {
         }
       }
 
+      final leftW = _enableSupplementalLights
+          ? double.tryParse(r.leftWCtrl.text.trim())
+          : null;
+      final rightW = _enableSupplementalLights
+          ? double.tryParse(r.rightWCtrl.text.trim())
+          : null;
+      final topH = _enableSupplementalLights
+          ? double.tryParse(r.topHCtrl.text.trim())
+          : null;
+
       validRows.add(
         SizeRowInput(
           widthMm: w,
           heightMm: h,
           auxMm: auxVal,
           qty: qty,
+          leftSideWidthMm: (leftW != null && leftW > 0) ? leftW : null,
+          leftSideCols: r.leftCols,
+          rightSideWidthMm: (rightW != null && rightW > 0) ? rightW : null,
+          rightSideCols: r.rightCols,
+          topTransomHeightMm: (topH != null && topH > 0) ? topH : null,
+          topTransomCols: r.topCols,
+          topTransomFullWidth: r.topFullWidth,
         ),
       );
     }
@@ -2005,6 +2059,12 @@ class _SizeAndSpecInputScreenState extends State<SizeAndSpecInputScreen> {
                 isDense: true,
               ),
             ),
+            if (!isCorner) ...[
+              const SizedBox(height: 10),
+              _buildSupplementalLightsToggle(),
+              if (_enableSupplementalLights)
+                _buildRowSupplementalLightsPanel(row, 0),
+            ],
           ],
         ),
       );
@@ -2030,9 +2090,11 @@ class _SizeAndSpecInputScreenState extends State<SizeAndSpecInputScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text(
-                'รายการขนาดงาน (มม.)',
-                style: TextStyle(
+              Text(
+                _enableSupplementalLights
+                    ? 'ขนาดชุดบานหลัก + ช่องแสงเสริม (มม.)'
+                    : 'รายการขนาดงาน (มม.)',
+                style: const TextStyle(
                   fontSize: 14.5,
                   fontWeight: FontWeight.w700,
                   color: ToolkitColors.slateDark,
@@ -2047,6 +2109,8 @@ class _SizeAndSpecInputScreenState extends State<SizeAndSpecInputScreen> {
               ),
             ],
           ),
+          const SizedBox(height: 6),
+          _buildSupplementalLightsToggle(),
           if (_pattern.auxLabel != null) ...[
             const SizedBox(height: 4),
             Text(
@@ -2062,55 +2126,68 @@ class _SizeAndSpecInputScreenState extends State<SizeAndSpecInputScreen> {
             final r = _rows[idx];
             return Padding(
               padding: const EdgeInsets.only(bottom: 10),
-              child: Row(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  SizedBox(
-                    width: 24,
-                    child: Text(
-                      '#${idx + 1}',
-                      style: const TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w700,
-                        color: ToolkitColors.slateMuted,
+                  Row(
+                    children: [
+                      SizedBox(
+                        width: 24,
+                        child: Text(
+                          '#${idx + 1}',
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: ToolkitColors.slateMuted,
+                          ),
+                        ),
                       ),
-                    ),
-                  ),
-                  Expanded(
-                    flex: 3,
-                    child: _compactNumField(r.wCtrl, 'กว้าง W'),
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    flex: 3,
-                    child: _compactNumField(r.hCtrl, 'สูง H'),
-                  ),
-                  if (hasAuxCol) ...[
-                    const SizedBox(width: 6),
-                    Expanded(
-                      flex: 3,
-                      child: _compactNumField(r.auxCtrl, auxHeader),
-                    ),
-                  ],
-                  const SizedBox(width: 6),
-                  Expanded(
-                    flex: 2,
-                    child: _compactNumField(r.qtyCtrl, 'จำนวน', integer: true),
-                  ),
-                  if (_rows.length > 1)
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      onPressed: () {
-                        setState(() {
-                          final removed = _rows.removeAt(idx);
-                          removed.dispose();
-                        });
-                      },
-                      icon: const Icon(
-                        Icons.remove_circle_outline,
-                        color: Color(0xFFEF4444),
-                        size: 20,
+                      Expanded(
+                        flex: 3,
+                        child: _compactNumField(
+                          r.wCtrl,
+                          _enableSupplementalLights ? 'กว้างบานหลัก W' : 'กว้าง W',
+                        ),
                       ),
-                    ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        flex: 3,
+                        child: _compactNumField(
+                          r.hCtrl,
+                          _enableSupplementalLights ? 'สูงบานหลัก H' : 'สูง H',
+                        ),
+                      ),
+                      if (hasAuxCol) ...[
+                        const SizedBox(width: 6),
+                        Expanded(
+                          flex: 3,
+                          child: _compactNumField(r.auxCtrl, auxHeader),
+                        ),
+                      ],
+                      const SizedBox(width: 6),
+                      Expanded(
+                        flex: 2,
+                        child: _compactNumField(r.qtyCtrl, 'จำนวน', integer: true),
+                      ),
+                      if (_rows.length > 1)
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () {
+                            setState(() {
+                              final removed = _rows.removeAt(idx);
+                              removed.dispose();
+                            });
+                          },
+                          icon: const Icon(
+                            Icons.remove_circle_outline,
+                            color: Color(0xFFEF4444),
+                            size: 20,
+                          ),
+                        ),
+                    ],
+                  ),
+                  if (_enableSupplementalLights)
+                    _buildRowSupplementalLightsPanel(r, idx),
                 ],
               ),
             );
@@ -2123,6 +2200,237 @@ class _SizeAndSpecInputScreenState extends State<SizeAndSpecInputScreen> {
             icon: const Icon(Icons.add_rounded, size: 18),
             label: const Text('เพิ่มขนาดอื่น'),
           ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSupplementalLightsToggle() {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+      decoration: BoxDecoration(
+        color: _enableSupplementalLights
+            ? ToolkitColors.softBlueBg
+            : const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: _enableSupplementalLights
+              ? ToolkitColors.royalBlue.withValues(alpha: 0.35)
+              : ToolkitColors.cardBorder,
+        ),
+      ),
+      child: SwitchListTile(
+        key: const ValueKey('switch_supplemental_lights'),
+        contentPadding: EdgeInsets.zero,
+        dense: true,
+        value: _enableSupplementalLights,
+        title: const Text(
+          'เพิ่มช่องแสงเสริม (ซ้าย / ขวา หลายช่อง / บน)',
+          style: TextStyle(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w700,
+            color: ToolkitColors.deepNavy,
+          ),
+        ),
+        subtitle: const Text(
+          'กรอกขนาดชุดบานหลักแยกจากช่องแสงข้างและช่องแสงบน (ใช้ได้ทุกโปรไฟล์)',
+          style: TextStyle(fontSize: 11, color: ToolkitColors.slateMuted),
+        ),
+        onChanged: (v) => setState(() => _enableSupplementalLights = v),
+      ),
+    );
+  }
+
+  Widget _buildRowSupplementalLightsPanel(_MutableSizeRow r, int rowIdx) {
+    final mainW = double.tryParse(r.wCtrl.text.trim()) ?? 0;
+    final mainH = double.tryParse(r.hCtrl.text.trim()) ?? 0;
+    final lW = double.tryParse(r.leftWCtrl.text.trim()) ?? 0;
+    final rW = double.tryParse(r.rightWCtrl.text.trim()) ?? 0;
+    final tH = double.tryParse(r.topHCtrl.text.trim()) ?? 0;
+    final totalW = mainW + (lW > 0 ? lW : 0) + (rW > 0 ? rW : 0);
+    final totalH = mainH + (tH > 0 ? tH : 0);
+
+    Widget colsPicker({
+      required Key fieldKey,
+      required int value,
+      required ValueChanged<int> onChanged,
+    }) {
+      return DropdownButtonFormField<int>(
+        key: fieldKey,
+        initialValue: value,
+        isDense: true,
+        decoration: const InputDecoration(
+          labelText: 'จำนวนช่อง',
+          labelStyle: TextStyle(fontSize: 11),
+          contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+          border: OutlineInputBorder(),
+        ),
+        items: List.generate(
+          12,
+          (i) => DropdownMenuItem(
+            value: i + 1,
+            child: Text('${i + 1} ช่อง', style: const TextStyle(fontSize: 12.5)),
+          ),
+        ),
+        onChanged: (v) {
+          if (v != null) setState(() => onChanged(v));
+        },
+      );
+    }
+
+    return Container(
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: ToolkitColors.royalBlue.withValues(alpha: 0.25)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                flex: 3,
+                child: TextField(
+                  key: ValueKey('supp_left_w_$rowIdx'),
+                  controller: r.leftWCtrl,
+                  onChanged: (_) => setState(() {}),
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  style: const TextStyle(fontSize: 13),
+                  decoration: const InputDecoration(
+                    labelText: 'ช่องแสงซ้าย กว้างรวม (มม.)',
+                    hintText: '0 = ไม่มี',
+                    labelStyle: TextStyle(fontSize: 11),
+                    contentPadding:
+                        EdgeInsets.symmetric(horizontal: 9, vertical: 9),
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                flex: 2,
+                child: colsPicker(
+                  fieldKey: ValueKey('supp_left_cols_$rowIdx'),
+                  value: r.leftCols,
+                  onChanged: (v) => r.leftCols = v,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                flex: 3,
+                child: TextField(
+                  key: ValueKey('supp_right_w_$rowIdx'),
+                  controller: r.rightWCtrl,
+                  onChanged: (_) => setState(() {}),
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  style: const TextStyle(fontSize: 13),
+                  decoration: const InputDecoration(
+                    labelText: 'ช่องแสงขวา กว้างรวม (มม.)',
+                    hintText: 'เช่น 6000',
+                    labelStyle: TextStyle(fontSize: 11),
+                    contentPadding:
+                        EdgeInsets.symmetric(horizontal: 9, vertical: 9),
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                flex: 2,
+                child: colsPicker(
+                  fieldKey: ValueKey('supp_right_cols_$rowIdx'),
+                  value: r.rightCols,
+                  onChanged: (v) => r.rightCols = v,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                flex: 3,
+                child: TextField(
+                  key: ValueKey('supp_top_h_$rowIdx'),
+                  controller: r.topHCtrl,
+                  onChanged: (_) => setState(() {}),
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  style: const TextStyle(fontSize: 13),
+                  decoration: const InputDecoration(
+                    labelText: 'ช่องแสงบน สูง (มม.)',
+                    hintText: 'เช่น 600',
+                    labelStyle: TextStyle(fontSize: 11),
+                    contentPadding:
+                        EdgeInsets.symmetric(horizontal: 9, vertical: 9),
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                flex: 2,
+                child: colsPicker(
+                  fieldKey: ValueKey('supp_top_cols_$rowIdx'),
+                  value: r.topCols,
+                  onChanged: (v) => r.topCols = v,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            children: [
+              ChoiceChip(
+                label: const Text('ช่องแสงบนเฉพาะเหนือบานหลัก',
+                    style: TextStyle(fontSize: 11.5)),
+                selected: !r.topFullWidth,
+                visualDensity: VisualDensity.compact,
+                onSelected: (_) => setState(() => r.topFullWidth = false),
+              ),
+              ChoiceChip(
+                label: const Text('ช่องแสงบนคลุมเต็มความกว้างรวม',
+                    style: TextStyle(fontSize: 11.5)),
+                selected: r.topFullWidth,
+                visualDensity: VisualDensity.compact,
+                onSelected: (_) => setState(() => r.topFullWidth = true),
+              ),
+            ],
+          ),
+          if (totalW > 0 && totalH > 0) ...[
+            const SizedBox(height: 6),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+              decoration: BoxDecoration(
+                color: ToolkitColors.softBlueBg,
+                borderRadius: BorderRadius.circular(7),
+              ),
+              child: Text(
+                'ขนาดรวมทั้งชุด: ${_fmtDim(totalW)} × ${_fmtDim(totalH)} มม. '
+                '(${((totalW * totalH) / 1000000.0).toStringAsFixed(2)} ตร.ม.)',
+                style: const TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: ToolkitColors.deepNavy,
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );

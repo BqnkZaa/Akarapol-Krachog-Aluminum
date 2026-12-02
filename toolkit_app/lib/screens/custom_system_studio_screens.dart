@@ -35,6 +35,56 @@ class _TemplateEntry {
   });
 }
 
+/// Returns the ordered list of existing sub-system titles (e.g. บานเลื่อน, ประตูบานสวิง, บานตาย / ช่องแสง)
+/// for a given [categoryId] and optional [brandId], merging catalog defaults + user custom systems.
+List<String> catalogSubSystemTitlesFor(
+  String categoryId, {
+  String? brandId,
+}) {
+  final out = <String>[];
+  final seen = <String>{};
+  void addUnique(String raw) {
+    final t = raw.trim();
+    if (t.isEmpty) return;
+    final key = t.toLowerCase();
+    if (seen.add(key)) out.add(t);
+  }
+
+  final cat = CatalogDefinitions.categories.firstWhere(
+    (c) => c.id == categoryId,
+    orElse: () => CatalogDefinitions.categories.first,
+  );
+  if (categoryId == 'cat1_market' ||
+      (cat.directSystems.isNotEmpty && cat.brands.isEmpty)) {
+    for (final s in cat.directSystems) {
+      addUnique(s.title);
+    }
+    for (final cs in SeedRepository.instance.customSystems) {
+      if (cs.categoryId == categoryId) addUnique(cs.systemTitle);
+    }
+    return out;
+  }
+
+  if (brandId != null && brandId != '__NEW__') {
+    for (final b in cat.brands) {
+      if (b.id == brandId) {
+        for (final s in b.systems) {
+          addUnique(s.title);
+        }
+        if (b.systems.isEmpty && b.subtitle.trim().isNotEmpty) {
+          addUnique(b.subtitle);
+        }
+      }
+    }
+    for (final cs in SeedRepository.instance.customSystems) {
+      if (cs.categoryId == categoryId && cs.brandId == brandId) {
+        addUnique(cs.systemTitle);
+      }
+    }
+  }
+  return out;
+}
+
 // =============================================================================
 // Custom Profile System Studio — List & Management Screen
 // =============================================================================
@@ -323,30 +373,36 @@ class _CustomSystemListScreenState extends State<CustomSystemListScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
-              'วางข้อความ JSON ของชุดโปรไฟล์ที่คัดลอกมาจากเครื่องอื่น แล้วกดนำเข้า',
+              'คัดลอก JSON จากหน้าเว็บสร้างสูตรบนคอม (/formula-studio) หรือจากเครื่องอื่น แล้วกดวางด้านล่างเพื่อนำเข้าทันที',
               style: TextStyle(fontSize: 13, color: ToolkitColors.slateMuted),
+            ),
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.tonalIcon(
+                key: const ValueKey('import_paste_clipboard_now'),
+                onPressed: () async {
+                  final data = await Clipboard.getData('text/plain');
+                  if (data?.text != null && data!.text!.trim().isNotEmpty) {
+                    ctrl.text = data.text!;
+                  }
+                },
+                icon: const Icon(Icons.content_paste_go_rounded, size: 18),
+                label: const Text('วางจากคลิปบอร์ดทันที'),
+              ),
             ),
             const SizedBox(height: 10),
             TextField(
               controller: ctrl,
               maxLines: 6,
               decoration: const InputDecoration(
-                hintText: '{ "id": "cust_sys_...", ... }',
+                hintText: '{ "type": "akkaraphon_formulas_backup", ... }',
                 border: OutlineInputBorder(),
               ),
             ),
           ],
         ),
         actions: [
-          TextButton(
-            onPressed: () async {
-              final data = await Clipboard.getData('text/plain');
-              if (data?.text != null) {
-                ctrl.text = data!.text!;
-              }
-            },
-            child: const Text('วางจากคลิปบอร์ด'),
-          ),
           TextButton(
             onPressed: () => Navigator.pop(ctx),
             child: const Text('ยกเลิก'),
@@ -403,6 +459,288 @@ class _CustomSystemListScreenState extends State<CustomSystemListScreen> {
         ],
       ),
     );
+  }
+
+  Future<void> _moveCategoryDialog(CustomProfileSystem sys) async {
+    String selectedCatId = sys.categoryId;
+    List<BrandDef> brandsFor(String cid) {
+      final c = CatalogDefinitions.categories.firstWhere(
+        (e) => e.id == cid,
+        orElse: () => CatalogDefinitions.categories.first,
+      );
+      return c.brands;
+    }
+
+    String selectedBrandId = brandsFor(selectedCatId)
+            .any((b) => b.id == sys.brandId)
+        ? sys.brandId
+        : '__KEEP__';
+    List<String> subOptions = catalogSubSystemTitlesFor(
+      selectedCatId,
+      brandId: selectedBrandId == '__KEEP__' ? sys.brandId : selectedBrandId,
+    );
+    String matchSub(String raw, List<String> opts) {
+      final norm = raw.trim().toLowerCase();
+      for (final o in opts) {
+        if (o.trim().toLowerCase() == norm) return o;
+      }
+      return '__CUSTOM__';
+    }
+
+    String selectedSub = matchSub(sys.systemTitle, subOptions);
+    final customSubCtrl = TextEditingController(text: sys.systemTitle);
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModal) {
+          final catBrands = brandsFor(selectedCatId);
+          subOptions = catalogSubSystemTitlesFor(
+            selectedCatId,
+            brandId:
+                selectedBrandId == '__KEEP__' ? sys.brandId : selectedBrandId,
+          );
+          if (selectedSub != '__CUSTOM__' &&
+              !subOptions.contains(selectedSub)) {
+            selectedSub = subOptions.isNotEmpty ? subOptions.first : '__CUSTOM__';
+          }
+
+          return AlertDialog(
+            title: Text('ย้ายหมวดหมู่: ${sys.patternTitle}'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    'เลือกหมวดระบบหลักและหมวดหมู่ย่อยที่ต้องการให้รูปแบบบานนี้ไปแสดงในหน้าหลัก',
+                    style:
+                        TextStyle(fontSize: 12.5, color: ToolkitColors.slateMuted),
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    key: ValueKey('mv_cat_$selectedCatId'),
+                    initialValue: selectedCatId,
+                    decoration: const InputDecoration(
+                      labelText: 'หมวดระบบหลัก',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                    items: [
+                      for (int i = 0;
+                          i < CatalogDefinitions.categories.length;
+                          i++)
+                        DropdownMenuItem(
+                          value: CatalogDefinitions.categories[i].id,
+                          child: Text(
+                            '${i + 1}. ${CatalogDefinitions.categories[i].title}',
+                            style: const TextStyle(fontSize: 13),
+                          ),
+                        ),
+                    ],
+                    onChanged: (v) {
+                      if (v == null) return;
+                      setModal(() {
+                        selectedCatId = v;
+                        final nb = brandsFor(v);
+                        selectedBrandId = nb.isNotEmpty ? nb.first.id : '__KEEP__';
+                        final ns = catalogSubSystemTitlesFor(
+                          v,
+                          brandId: selectedBrandId == '__KEEP__'
+                              ? null
+                              : selectedBrandId,
+                        );
+                        selectedSub =
+                            ns.isNotEmpty ? ns.first : '__CUSTOM__';
+                        if (selectedSub != '__CUSTOM__') {
+                          customSubCtrl.text = selectedSub;
+                        }
+                      });
+                    },
+                  ),
+                  if (selectedCatId != 'cat1_market' &&
+                      catBrands.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    DropdownButtonFormField<String>(
+                      key: ValueKey('mv_brand_${selectedCatId}_$selectedBrandId'),
+                      initialValue: catBrands.any((b) => b.id == selectedBrandId)
+                          ? selectedBrandId
+                          : '__KEEP__',
+                      decoration: const InputDecoration(
+                        labelText: 'แบรนด์ผู้ผลิต',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                      items: [
+                        DropdownMenuItem(
+                          value: '__KEEP__',
+                          child: Text(
+                            'ใช้แบรนด์เดิม (${sys.brandTitle})',
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 13),
+                          ),
+                        ),
+                        ...catBrands.map(
+                          (b) => DropdownMenuItem(
+                            value: b.id,
+                            child: Text(
+                              b.title,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 13),
+                            ),
+                          ),
+                        ),
+                      ],
+                      onChanged: (v) {
+                        if (v == null) return;
+                        setModal(() {
+                          selectedBrandId = v;
+                          final ns = catalogSubSystemTitlesFor(
+                            selectedCatId,
+                            brandId: v == '__KEEP__' ? sys.brandId : v,
+                          );
+                          selectedSub =
+                              ns.isNotEmpty ? ns.first : '__CUSTOM__';
+                          if (selectedSub != '__CUSTOM__') {
+                            customSubCtrl.text = selectedSub;
+                          }
+                        });
+                      },
+                    ),
+                  ],
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    key: ValueKey(
+                        'mv_sub_${selectedCatId}_${selectedBrandId}_$selectedSub'),
+                    initialValue: selectedSub,
+                    decoration: const InputDecoration(
+                      labelText: 'หมวดหมู่ย่อย / กลุ่มบาน',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                    items: [
+                      ...subOptions.map(
+                        (s) => DropdownMenuItem(
+                          value: s,
+                          child: Text(
+                            s,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 13),
+                          ),
+                        ),
+                      ),
+                      const DropdownMenuItem(
+                        value: '__CUSTOM__',
+                        child: Text(
+                          '+ พิมพ์ชื่อหมวดหมู่ย่อยใหม่...',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: ToolkitColors.royalBlue,
+                          ),
+                        ),
+                      ),
+                    ],
+                    onChanged: (v) {
+                      if (v == null) return;
+                      setModal(() {
+                        selectedSub = v;
+                        if (v != '__CUSTOM__') {
+                          customSubCtrl.text = v;
+                        }
+                      });
+                    },
+                  ),
+                  if (selectedSub == '__CUSTOM__') ...[
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: customSubCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'ระบุชื่อหมวดหมู่ย่อยใหม่',
+                        hintText: 'เช่น ประตูบานสวิง, บานเลื่อน',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('ยกเลิก'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('ย้ายหมวดหมู่'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+
+    if (confirmed != true) {
+      customSubCtrl.dispose();
+      return;
+    }
+
+    final targetSubTitle = (selectedSub == '__CUSTOM__'
+            ? customSubCtrl.text.trim()
+            : selectedSub.trim())
+        .trim();
+    customSubCtrl.dispose();
+
+    String nextBrandId = sys.brandId;
+    String nextBrandTitle = sys.brandTitle;
+    String nextPriceKey = sys.priceBrandKey;
+
+    if (selectedCatId == 'cat1_market') {
+      nextBrandId = 'cat1_market';
+      nextBrandTitle = 'ชุดตลาด';
+      nextPriceKey = 'MARKET';
+    } else if (selectedBrandId != '__KEEP__') {
+      final hit = brandsFor(selectedCatId)
+          .where((b) => b.id == selectedBrandId)
+          .firstOrNull;
+      if (hit != null) {
+        nextBrandId = hit.id;
+        nextBrandTitle = hit.title;
+        nextPriceKey = hit.priceBrandKey;
+      }
+    }
+
+    final updated = CustomProfileSystem(
+      id: sys.id,
+      categoryId: selectedCatId,
+      brandId: nextBrandId,
+      brandTitle: nextBrandTitle,
+      priceBrandKey: nextPriceKey,
+      brandLogoPath: sys.brandLogoPath,
+      systemTitle:
+          targetSubTitle.isEmpty ? sys.systemTitle : targetSubTitle,
+      patternTitle: sys.patternTitle,
+      patternSubtitle: sys.patternSubtitle,
+      patternImagePath: sys.patternImagePath,
+      tableMode: sys.tableMode,
+      auxType: sys.auxType,
+      auxLabel: sys.auxLabel,
+      formulaTable: sys.formulaTable,
+      profileImagePaths: sys.profileImagePaths,
+      enabled: sys.enabled,
+      createdAt: sys.createdAt,
+      updatedAt: DateTime.now(),
+    );
+    await AppDatabase.instance.upsertCustomProfileSystem(updated);
+    await SeedRepository.instance.reloadCustomSystems();
+    await _reload();
+    if (mounted) {
+      showToolkitSnackBar(
+        context,
+        'ย้าย "${sys.patternTitle}" ไปยัง "${_categoryLabel(selectedCatId)} · ${updated.systemTitle}" เรียบร้อยแล้ว',
+      );
+    }
   }
 
   Future<void> _exportAllFormulasBackup() async {
@@ -727,6 +1065,15 @@ class _CustomSystemListScreenState extends State<CustomSystemListScreen> {
                                 },
                                 icon: const Icon(Icons.edit_outlined, size: 17),
                                 label: const Text('แก้ไขสูตร'),
+                              ),
+                              OutlinedButton.icon(
+                                key: ValueKey('move_custom_sys_${sys.id}'),
+                                onPressed: () => _moveCategoryDialog(sys),
+                                icon: const Icon(
+                                  Icons.drive_file_move_outlined,
+                                  size: 17,
+                                ),
+                                label: const Text('ย้ายหมวดหมู่'),
                               ),
                               OutlinedButton.icon(
                                 onPressed: () {
@@ -1264,6 +1611,7 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
   late String _systemId;
   late String _categoryId;
   late String _selectedBrandPreset; // existing brand id or '__NEW__'
+  late String _selectedSubSystemPreset; // existing sub-system title or '__CUSTOM__'
   late final TextEditingController _brandTitleCtrl;
   late final TextEditingController _priceBrandKeyCtrl;
   late final TextEditingController _systemTitleCtrl;
@@ -1271,13 +1619,16 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
   late final TextEditingController _patternSubtitleCtrl;
   String? _brandLogoPath;
   String? _patternImagePath;
-  late String _dimMode; // 'WH' | 'WH_H1' | 'CORNER_W1W2'
+  late String _dimMode; // 'WH' | 'WH_H1' | 'WH_LIGHTS' | 'CORNER_W1W2'
 
   // Live Formula Test Bench Inputs
   final TextEditingController _testWCtrl = TextEditingController(text: '2000');
   final TextEditingController _testHCtrl = TextEditingController(text: '2050');
   final TextEditingController _testAuxCtrl =
       TextEditingController(text: '1650');
+  final TextEditingController _testSlCtrl = TextEditingController(text: '0');
+  final TextEditingController _testSrCtrl = TextEditingController(text: '6000');
+  final TextEditingController _testThCtrl = TextEditingController(text: '600');
 
   final List<_EditableCutRow> _cuts = [];
   final List<_EditableGlassRow> _glasses = [];
@@ -1334,13 +1685,34 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
     }
 
     _brandTitleCtrl = TextEditingController(
-      text: init?.brandTitle ?? 'แบรนด์โปรไฟล์ใหม่',
+      text: init?.brandTitle ??
+          (_categoryId == 'cat1_market' ? 'ชุดตลาด' : 'แบรนด์โปรไฟล์ใหม่'),
     );
     _priceBrandKeyCtrl = TextEditingController(
-      text: init?.priceBrandKey ?? 'CUSTOM',
+      text: init?.priceBrandKey ??
+          (_categoryId == 'cat1_market' ? 'MARKET' : 'CUSTOM'),
     );
+    final initSubs = catalogSubSystemTitlesFor(
+      _categoryId,
+      brandId: _selectedBrandPreset,
+    );
+    final rawInitSub = init?.systemTitle.trim() ?? '';
+    String matchedSub = '__CUSTOM__';
+    if (rawInitSub.isNotEmpty) {
+      for (final s in initSubs) {
+        if (s.trim().toLowerCase() == rawInitSub.toLowerCase()) {
+          matchedSub = s;
+          break;
+        }
+      }
+    } else if (initSubs.isNotEmpty) {
+      matchedSub = initSubs.first;
+    }
+    _selectedSubSystemPreset = matchedSub;
     _systemTitleCtrl = TextEditingController(
-      text: init?.systemTitle ?? 'บานเลื่อน',
+      text: rawInitSub.isNotEmpty
+          ? rawInitSub
+          : (matchedSub != '__CUSTOM__' ? matchedSub : 'บานเลื่อน'),
     );
     _patternTitleCtrl = TextEditingController(
       text: init?.patternTitle ?? 'บานเลื่อนสลับ 2 บาน (ชุดใหม่)',
@@ -1351,8 +1723,17 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
     _brandLogoPath = init?.brandLogoPath;
     _patternImagePath = init?.patternImagePath;
 
+    final hasLightVarsInInit = init != null &&
+        (init.formulaTable.cuts.any((c) =>
+                RegExp(r'\b(SL|SR|TH|NL|NR|NT|W_ALL|H_ALL)\b')
+                    .hasMatch(c.formula)) ||
+            init.formulaTable.glasses.any((g) =>
+                RegExp(r'\b(SL|SR|TH|NL|NR|NT|W_ALL|H_ALL)\b')
+                    .hasMatch('${g.wFormula} ${g.hFormula}')));
     if (init?.tableMode == InputTableMode.cornerW1W2) {
       _dimMode = 'CORNER_W1W2';
+    } else if (hasLightVarsInInit) {
+      _dimMode = 'WH_LIGHTS';
     } else if (init?.auxType == AuxDimensionType.refHeightH1 ||
         init?.auxType == AuxDimensionType.transomHeightHt) {
       _dimMode = 'WH_H1';
@@ -1460,6 +1841,9 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
     _testWCtrl.dispose();
     _testHCtrl.dispose();
     _testAuxCtrl.dispose();
+    _testSlCtrl.dispose();
+    _testSrCtrl.dispose();
+    _testThCtrl.dispose();
     for (final c in _cuts) {
       c.dispose();
     }
@@ -1484,6 +1868,9 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
     final w = double.tryParse(_testWCtrl.text.trim()) ?? 2000.0;
     final h = double.tryParse(_testHCtrl.text.trim()) ?? 2050.0;
     final aux = double.tryParse(_testAuxCtrl.text.trim()) ?? 1650.0;
+    final sl = double.tryParse(_testSlCtrl.text.trim()) ?? 0.0;
+    final sr = double.tryParse(_testSrCtrl.text.trim()) ?? 6000.0;
+    final th = double.tryParse(_testThCtrl.text.trim()) ?? 600.0;
     return {
       'W': w,
       'H': h,
@@ -1494,6 +1881,14 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
       'W_f': 800.0,
       'N': 2.0,
       'DripLen': w,
+      'SL': sl,
+      'NL': sl > 0 ? 1.0 : 0.0,
+      'SR': sr,
+      'NR': sr > 0 ? 6.0 : 0.0,
+      'TH': th,
+      'NT': th > 0 ? 1.0 : 0.0,
+      'W_ALL': w + sl + sr,
+      'H_ALL': h + th,
     };
   }
 
@@ -1870,6 +2265,13 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
                       _brandTitleCtrl.text = 'ชุดตลาด';
                       _priceBrandKeyCtrl.text = 'MARKET';
                     }
+                    final subs = catalogSubSystemTitlesFor(v);
+                    if (subs.isNotEmpty) {
+                      _selectedSubSystemPreset = subs.first;
+                      _systemTitleCtrl.text = subs.first;
+                    } else {
+                      _selectedSubSystemPreset = '__CUSTOM__';
+                    }
                   });
                 },
               ),
@@ -1917,6 +2319,16 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
                         _brandTitleCtrl.text = b.title;
                         _priceBrandKeyCtrl.text = b.priceBrandKey;
                       }
+                      final subs = catalogSubSystemTitlesFor(
+                        _categoryId,
+                        brandId: v,
+                      );
+                      if (subs.isNotEmpty) {
+                        _selectedSubSystemPreset = subs.first;
+                        _systemTitleCtrl.text = subs.first;
+                      } else {
+                        _selectedSubSystemPreset = '__CUSTOM__';
+                      }
                     });
                   },
                 ),
@@ -1954,14 +2366,83 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
                 ),
                 const SizedBox(height: 10),
               ],
-              TextField(
-                controller: _systemTitleCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'ชื่อระบบย่อย / ซีรีส์โปรไฟล์ *',
-                  hintText: 'เช่น บานเลื่อนรุ่นใหม่ 2027, บานกระทุ้ง',
-                  border: OutlineInputBorder(),
-                  isDense: true,
-                ),
+              Builder(
+                builder: (_) {
+                  final subOptions = catalogSubSystemTitlesFor(
+                    _categoryId,
+                    brandId: _selectedBrandPreset,
+                  );
+                  final effectiveSub = (_selectedSubSystemPreset != '__CUSTOM__' &&
+                          subOptions.contains(_selectedSubSystemPreset))
+                      ? _selectedSubSystemPreset
+                      : '__CUSTOM__';
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (subOptions.isNotEmpty) ...[
+                        DropdownButtonFormField<String>(
+                          key: ValueKey(
+                              'subsys_${_categoryId}_${_selectedBrandPreset}_$effectiveSub'),
+                          initialValue: effectiveSub,
+                          isExpanded: true,
+                          decoration: const InputDecoration(
+                            labelText: 'หมวดหมู่ย่อย / กลุ่มบาน *',
+                            helperText:
+                                'เลือกกลุ่มเดิมเพื่อให้รูปแบบบานแสดงรวมในหมวดนั้นทันที หรือเลือกสร้างใหม่',
+                            helperMaxLines: 2,
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                          items: [
+                            ...subOptions.map(
+                              (s) => DropdownMenuItem(
+                                value: s,
+                                child: Text(
+                                  s,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 13.5),
+                                ),
+                              ),
+                            ),
+                            const DropdownMenuItem(
+                              value: '__CUSTOM__',
+                              child: Text(
+                                '+ สร้างหมวดหมู่ย่อยใหม่ / พิมพ์ชื่อเอง',
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: ToolkitColors.royalBlue,
+                                ),
+                              ),
+                            ),
+                          ],
+                          onChanged: (v) {
+                            if (v == null) return;
+                            setState(() {
+                              _selectedSubSystemPreset = v;
+                              if (v != '__CUSTOM__') {
+                                _systemTitleCtrl.text = v;
+                              }
+                            });
+                          },
+                        ),
+                        if (effectiveSub == '__CUSTOM__')
+                          const SizedBox(height: 10),
+                      ],
+                      if (subOptions.isEmpty ||
+                          effectiveSub == '__CUSTOM__')
+                        TextField(
+                          controller: _systemTitleCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'ชื่อระบบย่อย / ซีรีส์โปรไฟล์ *',
+                            hintText: 'เช่น บานเลื่อน, ประตูบานสวิง, บานกระทุ้ง',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                        ),
+                    ],
+                  );
+                },
               ),
               const SizedBox(height: 10),
               TextField(
@@ -1987,6 +2468,7 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
               DropdownButtonFormField<String>(
                 key: ValueKey('dim_$_dimMode'),
                 initialValue: _dimMode,
+                isExpanded: true,
                 decoration: const InputDecoration(
                   labelText: 'ตัวแปรขนาดช่องเปิดที่ใช้ในสูตร',
                   border: OutlineInputBorder(),
@@ -1995,24 +2477,52 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
                 items: const [
                   DropdownMenuItem(
                     value: 'WH',
-                    child: Text('กว้าง W × สูง H (มาตรฐาน)',
-                        style: TextStyle(fontSize: 13.5)),
+                    child: Text(
+                      'กว้าง W × สูง H (มาตรฐาน)',
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 13.5),
+                    ),
                   ),
                   DropdownMenuItem(
                     value: 'WH_H1',
-                    child: Text('กว้าง W × สูงรวม H × สูงบานหลัก H1 (มีช่องแสง)',
-                        style: TextStyle(fontSize: 13.5)),
+                    child: Text(
+                      'กว้าง W × สูงรวม H × สูงบานหลัก H1 (มีช่องแสง)',
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 13.5),
+                    ),
+                  ),
+                  DropdownMenuItem(
+                    value: 'WH_LIGHTS',
+                    child: Text(
+                      'กว้างหลัก W × สูงหลัก H + ช่องแสงซ้าย/ขวา/บน (SL/SR/TH)',
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 13),
+                    ),
                   ),
                   DropdownMenuItem(
                     value: 'CORNER_W1W2',
-                    child: Text('กว้างซ้าย W1 × กว้างขวา W2 × สูง H (เข้ามุม)',
-                        style: TextStyle(fontSize: 13.5)),
+                    child: Text(
+                      'กว้างซ้าย W1 × กว้างขวา W2 × สูง H (เข้ามุม)',
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 13.5),
+                    ),
                   ),
                 ],
                 onChanged: (v) {
                   if (v != null) setState(() => _dimMode = v);
                 },
               ),
+              if (_dimMode == 'WH_LIGHTS') ...[
+                const SizedBox(height: 6),
+                const Text(
+                  'ตัวแปรที่ใช้ในสูตรได้: W, H (บานหลัก), SL/NL (กว้าง/จำนวนช่องแสงซ้าย), SR/NR (ขวา), TH/NT (บน), W_ALL, H_ALL — หรือหากไม่เขียน SL/SR/TH ในสูตร แอปจะคำนวณช่องแสงเสริมให้อัตโนมัติเมื่อลูกค้าเปิดสวิตช์ตอนคำนวณ',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: ToolkitColors.royalBlue,
+                    height: 1.35,
+                  ),
+                ),
+              ],
               const SizedBox(height: 12),
               Wrap(
                 spacing: 8,
@@ -2121,7 +2631,7 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
                         onChanged: (_) => setState(() {}),
                       ),
                     ),
-                    if (_dimMode != 'WH') ...[
+                    if (_dimMode == 'WH_H1' || _dimMode == 'CORNER_W1W2') ...[
                       const SizedBox(width: 8),
                       Expanded(
                         child: TextField(
@@ -2141,6 +2651,57 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
                     ],
                   ],
                 ),
+                if (_dimMode == 'WH_LIGHTS') ...[
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _testSlCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: 'ช่องซ้าย SL',
+                            filled: true,
+                            fillColor: Colors.white,
+                            isDense: true,
+                            border: OutlineInputBorder(),
+                          ),
+                          onChanged: (_) => setState(() {}),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: _testSrCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: 'ช่องขวา SR',
+                            filled: true,
+                            fillColor: Colors.white,
+                            isDense: true,
+                            border: OutlineInputBorder(),
+                          ),
+                          onChanged: (_) => setState(() {}),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: _testThCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: 'ช่องบน TH',
+                            filled: true,
+                            fillColor: Colors.white,
+                            isDense: true,
+                            border: OutlineInputBorder(),
+                          ),
+                          onChanged: (_) => setState(() {}),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
               ],
             ),
           ),

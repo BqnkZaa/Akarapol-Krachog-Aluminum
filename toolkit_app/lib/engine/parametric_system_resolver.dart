@@ -91,6 +91,23 @@ class ParametricSystemResolver {
         }
       }
 
+      if (row.hasSupplementalLights) {
+        final usesExplicitLightVars = table.cuts.any((c) =>
+                RegExp(r'\b(?:SL|SR|TH|W_ALL|H_ALL)\b').hasMatch(c.formula)) ||
+            table.glasses.any((g) =>
+                RegExp(r'\b(?:SL|SR|TH|W_ALL|H_ALL)\b')
+                    .hasMatch('${g.wFormula} ${g.hFormula}'));
+        if (!usesExplicitLightVars) {
+          _appendSupplementalLightPieces(
+            priceBrandKey: priceBrandKey,
+            row: row,
+            setIndex: i + 1,
+            cuts: evaluatedCuts,
+            glasses: evaluatedGlasses,
+          );
+        }
+      }
+
       evaluatedSets.add(
         EvaluatedSetResult(
           setIndex: i + 1,
@@ -171,7 +188,246 @@ class ParametricSystemResolver {
       vars['W2'] = aux > 0 ? aux : w;
     }
 
+    // Universal supplemental-light formula variables (usable in CustomProfileSystem)
+    final sl = (row.leftSideWidthMm ?? 0) > 0 ? row.leftSideWidthMm! : 0.0;
+    final sr = (row.rightSideWidthMm ?? 0) > 0 ? row.rightSideWidthMm! : 0.0;
+    final th = (row.topTransomHeightMm ?? 0) > 0 ? row.topTransomHeightMm! : 0.0;
+    vars['SL'] = sl;
+    vars['NL'] = sl > 0 ? row.leftSideCols.toDouble() : 0.0;
+    vars['SR'] = sr;
+    vars['NR'] = sr > 0 ? row.rightSideCols.toDouble() : 0.0;
+    vars['TH'] = th;
+    vars['NT'] = th > 0 ? row.topTransomCols.toDouble() : 0.0;
+    vars['W_ALL'] = w + sl + sr;
+    vars['H_ALL'] = h + th;
+
     return vars;
+  }
+
+  /// Appends exact aluminum frame, mullion dividers, glazing beads, and glass
+  /// dimensions for any user-enabled supplemental left/right sidelights & top transom.
+  static void _appendSupplementalLightPieces({
+    required String priceBrandKey,
+    required SizeRowInput row,
+    required int setIndex,
+    required List<EvaluatedCutItem> cuts,
+    required List<EvaluatedGlassItem> glasses,
+  }) {
+    final brand = priceBrandKey.trim().toUpperCase();
+    // Pick verified priced fixed-frame / mullion / glazing-bead profile codes per brand
+    late final String frameHorizCode;
+    late final String frameVertCode;
+    late final String mullionCode;
+    late final String beadCode;
+    late final String frameLabel;
+    late final String mullionLabel;
+    late final String beadLabel;
+
+    switch (brand) {
+      case 'ALUMET':
+        frameHorizCode = 'SF-X109';
+        frameVertCode = 'SF-X110';
+        mullionCode = 'SF-X107';
+        beadCode = 'SF-X108';
+        frameLabel = 'เฟรมช่องแสง ALUMET';
+        mullionLabel = 'เสาแบ่งช่องแสง (ซอยเฟรม)';
+        beadLabel = 'คิ้วกระจกช่องแสง';
+        break;
+      case 'ALUFRAME':
+        frameHorizCode = 'A3-001-12';
+        frameVertCode = 'A3-002-12';
+        mullionCode = 'A3-009-12';
+        beadCode = 'A1-021-12';
+        frameLabel = 'กล่องก้านช่องแสง ALUFRAME';
+        mullionLabel = 'เสาแบ่งช่องแสง ALUFRAME';
+        beadLabel = 'คิ้วกระจกช่องแสง ALUFRAME';
+        break;
+      case 'MARKET':
+        frameHorizCode = 'กล่องเรียบแนวขวางบน';
+        frameVertCode = 'กล่องเรียบแนวตั้ง';
+        mullionCode = 'กล่อง 1.6 นิ้ว ตั้ง / เสาข้างวงกบ';
+        beadCode = 'ฝาแบ็คสั้น';
+        frameLabel = 'กรอบกล่องเรียบช่องแสง';
+        mullionLabel = 'เสาแบ่งช่องแสง (กล่อง 1.6 นิ้ว)';
+        beadLabel = 'คิ้วกระจกช่องแสง (ฝาแบ็คสั้น)';
+        break;
+      case 'ORM':
+        frameHorizCode = '801-03';
+        frameVertCode = '801-04';
+        mullionCode = '801-20';
+        beadCode = '801-05';
+        frameLabel = 'เฟรมช่องแสง ORM';
+        mullionLabel = 'เสาซอยกลางช่องแสง ORM';
+        beadLabel = 'คิ้วข้างช่องแสง ORM';
+        break;
+      case 'SCHIMMER':
+        frameHorizCode = 'B10002';
+        frameVertCode = 'B10004';
+        mullionCode = 'B10004';
+        beadCode = 'B10002';
+        frameLabel = 'เฟรมช่องแสง SCHIMMER';
+        mullionLabel = 'เสาแบ่งช่องแสง SCHIMMER';
+        beadLabel = 'คิ้วช่องแสง SCHIMMER';
+        break;
+      case 'SMART_PLUS':
+        frameHorizCode = '15100';
+        frameVertCode = '15104';
+        mullionCode = '15120';
+        beadCode = '15115';
+        frameLabel = 'เฟรมช่องแสง SMART PLUS';
+        mullionLabel = 'เสาแบ่งช่องแสง SMART PLUS';
+        beadLabel = 'คิ้วกระจกช่องแสง SMART PLUS';
+        break;
+      case 'FUJI':
+        frameHorizCode = 'F7976';
+        frameVertCode = 'F7978';
+        mullionCode = 'F7860';
+        beadCode = 'F7919';
+        frameLabel = 'เฟรมช่องแสง Fuji';
+        mullionLabel = 'เสาแบ่งช่องแสง Fuji';
+        beadLabel = 'คิ้วกระจกช่องแสง Fuji';
+        break;
+      case 'UAI':
+        frameHorizCode = 'SLI-30756';
+        frameVertCode = 'SLI-32019';
+        mullionCode = 'SLI-32019';
+        beadCode = 'SLI-30753';
+        frameLabel = 'เฟรมช่องแสง UAI';
+        mullionLabel = 'เสาแบ่งช่องแสง UAI';
+        beadLabel = 'คิ้วช่องแสง UAI';
+        break;
+      default:
+        frameHorizCode = 'SF-X109';
+        frameVertCode = 'SF-X110';
+        mullionCode = 'SF-X107';
+        beadCode = 'SF-X108';
+        frameLabel = 'เฟรมช่องแสงเสริม';
+        mullionLabel = 'เสาแบ่งช่องแสงเสริม';
+        beadLabel = 'คิ้วกระจกช่องแสงเสริม';
+        break;
+    }
+
+    final qtyMult = row.qty > 0 ? row.qty : 1;
+    const frameDed = 60.0;
+    const mullionThick = 45.0;
+    const glassClearance = 6.0;
+
+    void addZone({
+      required String zoneLabel,
+      required double zoneW,
+      required double zoneH,
+      required int cols,
+    }) {
+      if (zoneW <= 0 || zoneH <= 0) return;
+      final safeCols = cols.clamp(1, 12);
+      final innerH = (zoneH - frameDed).clamp(50.0, zoneH);
+      final bayW = ((zoneW - frameDed - (safeCols - 1) * mullionThick) / safeCols)
+          .clamp(50.0, zoneW);
+      final glassW = (bayW - glassClearance).clamp(40.0, bayW);
+      final glassH = (innerH - glassClearance).clamp(40.0, innerH);
+      final section = 'ช่องแสงเสริม ($zoneLabel)';
+
+      cuts.addAll([
+        EvaluatedCutItem(
+          section: section,
+          code: frameHorizCode,
+          name: '$frameLabel — $zoneLabel (บน-ล่าง)',
+          stockMm: 6400,
+          isSiteMeasured: false,
+          lengthMm: zoneW,
+          qtyPerSet: 2,
+          totalQty: 2 * qtyMult,
+          angle: '90° / 90°',
+        ),
+        EvaluatedCutItem(
+          section: section,
+          code: frameVertCode,
+          name: '$frameLabel — $zoneLabel (ซ้าย-ขวา)',
+          stockMm: 6400,
+          isSiteMeasured: false,
+          lengthMm: zoneH,
+          qtyPerSet: 2,
+          totalQty: 2 * qtyMult,
+          angle: '90° / 90°',
+        ),
+        if (safeCols > 1)
+          EvaluatedCutItem(
+            section: section,
+            code: mullionCode,
+            name: '$mullionLabel — $zoneLabel (${safeCols - 1} ต้น)',
+            stockMm: 6400,
+            isSiteMeasured: false,
+            lengthMm: innerH,
+            qtyPerSet: safeCols - 1,
+            totalQty: (safeCols - 1) * qtyMult,
+            angle: '90° / 90°',
+          ),
+        EvaluatedCutItem(
+          section: section,
+          code: beadCode,
+          name: '$beadLabel — $zoneLabel (แนวตั้ง)',
+          stockMm: 6400,
+          isSiteMeasured: false,
+          lengthMm: innerH,
+          qtyPerSet: safeCols * 2,
+          totalQty: safeCols * 2 * qtyMult,
+          angle: '90° / 90°',
+        ),
+        EvaluatedCutItem(
+          section: section,
+          code: beadCode,
+          name: '$beadLabel — $zoneLabel (แนวนอน)',
+          stockMm: 6400,
+          isSiteMeasured: false,
+          lengthMm: bayW,
+          qtyPerSet: safeCols * 2,
+          totalQty: safeCols * 2 * qtyMult,
+          angle: '90° / 90°',
+        ),
+      ]);
+
+      glasses.add(
+        EvaluatedGlassItem(
+          name: safeCols > 1
+              ? 'กระจก$zoneLabel (แบ่ง $safeCols ช่อง)'
+              : 'กระจก$zoneLabel',
+          siteCut: false,
+          widthMm: glassW,
+          heightMm: glassH,
+          totalPanels: safeCols * qtyMult,
+          setIndex: setIndex,
+        ),
+      );
+    }
+
+    final sideH =
+        row.topTransomFullWidth ? row.heightMm : row.totalOverallHeightMm;
+    if ((row.leftSideWidthMm ?? 0) > 0) {
+      addZone(
+        zoneLabel: 'ช่องแสงซ้าย',
+        zoneW: row.leftSideWidthMm!,
+        zoneH: sideH,
+        cols: row.leftSideCols,
+      );
+    }
+    if ((row.rightSideWidthMm ?? 0) > 0) {
+      addZone(
+        zoneLabel: 'ช่องแสงขวา',
+        zoneW: row.rightSideWidthMm!,
+        zoneH: sideH,
+        cols: row.rightSideCols,
+      );
+    }
+    if ((row.topTransomHeightMm ?? 0) > 0) {
+      final topW =
+          row.topTransomFullWidth ? row.totalOverallWidthMm : row.widthMm;
+      addZone(
+        zoneLabel: 'ช่องแสงบน',
+        zoneW: topW,
+        zoneH: row.topTransomHeightMm!,
+        cols: row.topTransomCols,
+      );
+    }
   }
 
   static List<AggregatedHardwareItem> _aggregateHardware(
@@ -400,7 +656,17 @@ class ParametricSystemResolver {
         ? _resolveAlumetExtendedTable(key, pattern.title)
         : (key.startsWith('smx_hang:')
             ? _resolveSmartXHangingTable(key, pattern.title, selectedOptions)
-            : seed.getFormulaTable(key));
+            : (key.startsWith('mkt_ext:')
+                ? _resolveMarketExtendedTable(
+                    key,
+                    pattern.title,
+                    selectedOptions,
+                  )
+                : (key.startsWith('af_mp:')
+                    ? _resolveAluframeModernPrimeTable(key, pattern.title)
+                    : (key.startsWith('af_fold:')
+                        ? _resolveAluframeFoldingTable(key, pattern)
+                        : seed.getFormulaTable(key)))));
     if (base == null) {
       throw StateError('Formula table not found for key: $key (${pattern.id})');
     }
@@ -6061,5 +6327,1265 @@ class ParametricSystemResolver {
     if (n.contains('ไส้กุญแจ')) return 'ORM-DR-CYL';
     if (n.contains('บานพับ')) return 'ORM-DR-HNG';
     return 'GEN-ACC-01';
+  }
+
+  // ===========================================================================
+  // v0.1.28 Unlocked Category 1 Market Extended Formulas (7 Sliding + 4 Fixed)
+  // ===========================================================================
+  static VerifiedFormulaTable _resolveMarketExtendedTable(
+    String key,
+    String title,
+    Map<String, String> opts,
+  ) {
+    final parts = key.split(':');
+    final variant = parts.length > 1 ? parts[1] : '';
+
+    // 1. Fixed / Transom Market Windows (1..4 bays)
+    if (variant == 'fix') {
+      final bays = (parts.length > 2 ? int.tryParse(parts[2]) : null) ?? 1;
+      final cuts = <CutPieceSpec>[
+        const CutPieceSpec(
+          section: 'วงกบกล่องเรียบ',
+          code: 'กล่องเรียบแนวตั้ง',
+          name: 'เสาข้างกล่องเรียบ',
+          stockMm: 6400,
+          qty: 2,
+          qtyText: '2 ชิ้น',
+          angle: '90° / 90°',
+          formula: 'H',
+        ),
+        const CutPieceSpec(
+          section: 'วงกบกล่องเรียบ',
+          code: 'กล่องเรียบแนวขวางบน',
+          name: 'ขวางบนกล่องเรียบ',
+          stockMm: 6400,
+          qty: 1,
+          qtyText: '1 ชิ้น',
+          angle: '90° / 90°',
+          formula: 'W - 90',
+        ),
+        const CutPieceSpec(
+          section: 'วงกบกล่องเรียบ',
+          code: 'กล่องเรียบแนวขวางล่าง',
+          name: 'ขวางล่างกล่องเรียบ',
+          stockMm: 6400,
+          qty: 1,
+          qtyText: '1 ชิ้น',
+          angle: '90° / 90°',
+          formula: 'W - 90',
+        ),
+        if (bays > 1)
+          CutPieceSpec(
+            section: 'เสาแบ่งช่อง',
+            code: 'กล่อง 1.6 นิ้ว ตั้ง / เสาข้างวงกบ',
+            name: 'เสาแบ่งช่องแสง',
+            stockMm: 6400,
+            qty: bays - 1,
+            qtyText: '${bays - 1} ชิ้น',
+            angle: '90° / 90°',
+            formula: 'H - 90',
+          ),
+        CutPieceSpec(
+          section: 'คิ้วกระจก',
+          code: 'ฝาแบ็คสั้น',
+          name: 'คิ้วกระจกแนวตั้ง',
+          stockMm: 6400,
+          qty: bays * 2,
+          qtyText: '${bays * 2} ชิ้น',
+          angle: '90° / 90°',
+          formula: 'H - 90',
+        ),
+        CutPieceSpec(
+          section: 'คิ้วกระจก',
+          code: 'ฝาแบ็คสั้น',
+          name: 'คิ้วกระจกแนวนอน',
+          stockMm: 6400,
+          qty: bays * 2,
+          qtyText: '${bays * 2} ชิ้น',
+          angle: '90° / 90°',
+          formula: bays > 1 ? '(W - ${90 + (bays - 1) * 45}) / $bays' : 'W - 90',
+        ),
+        const CutPieceSpec(
+          section: 'อุปกรณ์ยึดมุม',
+          code: 'ฉากข้อต่อ',
+          name: 'ฉากข้อต่อ 1×1 นิ้ว',
+          stockMm: 6400,
+          qty: 4,
+          qtyText: '4 ชิ้น',
+          angle: '90° / 90°',
+          formula: '95 (ค่าคงที่)',
+        ),
+      ];
+      final glassW =
+          bays > 1 ? '(W - ${96 + (bays - 1) * 45}) / $bays' : 'W - 96';
+      return VerifiedFormulaTable(
+        key: key,
+        header: 'ชุดตลาด | $title',
+        cuts: cuts,
+        glasses: [
+          GlassPieceSpec(
+            name: bays > 1 ? 'กระจกช่องแสง (แบ่ง $bays ช่อง)' : 'กระจกบานติดตาย',
+            qty: bays,
+            qtyText: '$bays แผ่น',
+            siteCut: false,
+            wFormula: glassW,
+            hFormula: 'H - 96',
+          ),
+        ],
+        hardware: const [
+          HardwareItemSpec(
+            code: 'GEN-SIL-01',
+            name: 'ซิลิโคนยาแนว / PU',
+            qtyText: '1 หลอด',
+          ),
+        ],
+      );
+    }
+
+    // 2. Sliding Market Patterns (s3, s2_alt_top/bot, 1s1f_top/bot, s4_ctr_top/bot)
+    final fm = opts['frame_mode'] ?? 'plain';
+    final hasTransom = variant.endsWith('_top') || variant.endsWith('_bot');
+    final isTop = variant.endsWith('_top');
+    final isS3 = variant == 's3';
+    final is1s1f = variant.startsWith('1s1f');
+    final isS4 = variant.startsWith('s4_ctr');
+
+    final slideH = hasTransom ? 'H1' : 'H';
+    final frameSideDed = fm == 'smooth_box' ? 91 : 0;
+    final frameTopDed = fm == 'box_frame'
+        ? 77
+        : (fm == 'smooth_box' ? 103 : 13);
+    final stileDed = fm == 'box_frame'
+        ? 90
+        : (fm == 'smooth_box' ? 111 : 20);
+    final sashWDed = fm == 'box_frame'
+        ? (isS4 ? 330 : (isS3 ? 275 : 217))
+        : (fm == 'smooth_box'
+            ? (isS4 ? 355 : (isS3 ? 300 : 243))
+            : (isS4 ? 253 : (isS3 ? 195 : 133)));
+
+    final panels = isS4 ? 4 : (isS3 ? 3 : 2);
+    final lockStiles = is1s1f ? 1 : 2;
+    final interlockStiles = isS4 ? 4 : (isS3 ? 4 : 2);
+    final deadStiles = isS4 ? 2 : (is1s1f ? 1 : 0);
+
+    final cuts = <CutPieceSpec>[];
+    if (fm == 'box_frame') {
+      cuts.addAll([
+        CutPieceSpec(
+          section: 'เฟรมและวงกบ',
+          code: 'เฟรมข้างติดกล่อง',
+          name: 'เฟรมข้างติดกล่อง',
+          stockMm: 6400,
+          qty: 2,
+          qtyText: '2 ชิ้น',
+          angle: '90° / 90°',
+          formula: slideH,
+        ),
+        CutPieceSpec(
+          section: 'เฟรมและวงกบ',
+          code: 'เฟรมบนติดกล่อง',
+          name: 'เฟรมบนติดกล่อง',
+          stockMm: 6400,
+          qty: 1,
+          qtyText: '1 ชิ้น',
+          angle: '90° / 90°',
+          formula: 'W - $frameTopDed',
+        ),
+        CutPieceSpec(
+          section: 'เฟรมและวงกบ',
+          code: 'เฟรมล่างติดกล่อง',
+          name: 'เฟรมล่างติดกล่อง',
+          stockMm: 6400,
+          qty: 1,
+          qtyText: '1 ชิ้น',
+          angle: '90° / 90°',
+          formula: 'W - $frameTopDed',
+        ),
+        const CutPieceSpec(
+          section: 'เฟรมและวงกบ',
+          code: 'ฉากข้อต่อ',
+          name: 'ฉากข้อต่อ',
+          stockMm: 6400,
+          qty: 2,
+          qtyText: '2 ชิ้น',
+          angle: '90° / 90°',
+          formula: '95 (ค่าคงที่)',
+        ),
+      ]);
+    } else {
+      if (fm == 'smooth_box') {
+        cuts.addAll([
+          CutPieceSpec(
+            section: 'วงกบกล่องเรียบ',
+            code: 'กล่องเรียบแนวตั้ง',
+            name: 'กล่องเรียบแนวตั้ง',
+            stockMm: 6400,
+            qty: 2,
+            qtyText: '2 ชิ้น',
+            angle: '90° / 90°',
+            formula: 'H',
+          ),
+          const CutPieceSpec(
+            section: 'วงกบกล่องเรียบ',
+            code: 'กล่องเรียบแนวขวางบน',
+            name: 'กล่องเรียบแนวขวางบน',
+            stockMm: 6400,
+            qty: 1,
+            qtyText: '1 ชิ้น',
+            angle: '90° / 90°',
+            formula: 'W - 90',
+          ),
+          const CutPieceSpec(
+            section: 'วงกบกล่องเรียบ',
+            code: 'กล่องเรียบแนวขวางล่าง',
+            name: 'กล่องเรียบแนวขวางล่าง',
+            stockMm: 6400,
+            qty: 1,
+            qtyText: '1 ชิ้น',
+            angle: '90° / 90°',
+            formula: 'W - 90',
+          ),
+          const CutPieceSpec(
+            section: 'วงกบกล่องเรียบ',
+            code: 'ฉากข้อต่อ',
+            name: 'ฉากข้อต่อ',
+            stockMm: 6400,
+            qty: 4,
+            qtyText: '4 ชิ้น',
+            angle: '90° / 90°',
+            formula: '95 (ค่าคงที่)',
+          ),
+        ]);
+      }
+      cuts.addAll([
+        CutPieceSpec(
+          section: 'เฟรมและวงกบ',
+          code: 'เฟรมบนไม่ติดกล่อง',
+          name: 'เฟรมบนไม่ติดกล่อง',
+          stockMm: 6400,
+          qty: 1,
+          qtyText: '1 ชิ้น',
+          angle: '90° / 90°',
+          formula: 'W - $frameTopDed',
+        ),
+        CutPieceSpec(
+          section: 'เฟรมและวงกบ',
+          code: 'เฟรมล่างไม่ติดกล่อง',
+          name: 'เฟรมล่างไม่ติดกล่อง',
+          stockMm: 6400,
+          qty: 1,
+          qtyText: '1 ชิ้น',
+          angle: '90° / 90°',
+          formula: 'W - $frameTopDed',
+        ),
+        CutPieceSpec(
+          section: 'เฟรมและวงกบ',
+          code: 'เฟรมข้างไม่ติดกล่อง',
+          name: 'เฟรมข้างไม่ติดกล่อง',
+          stockMm: 6400,
+          qty: 2,
+          qtyText: '2 ชิ้น',
+          angle: '90° / 90°',
+          formula: frameSideDed > 0 ? '$slideH - $frameSideDed' : slideH,
+        ),
+      ]);
+    }
+
+    cuts.addAll([
+      CutPieceSpec(
+        section: 'กรอบบาน',
+        code: 'เสากุญแจ',
+        name: 'เสากุญแจบานเลื่อน',
+        stockMm: 6400,
+        qty: lockStiles,
+        qtyText: '$lockStiles ชิ้น',
+        angle: '90° / 90°',
+        formula: '$slideH - $stileDed',
+      ),
+      CutPieceSpec(
+        section: 'กรอบบาน',
+        code: 'เสาเกี่ยว',
+        name: 'เสาเกี่ยวบานเลื่อน',
+        stockMm: 6400,
+        qty: interlockStiles,
+        qtyText: '$interlockStiles ชิ้น',
+        angle: '90° / 90°',
+        formula: '$slideH - $stileDed',
+      ),
+      if (deadStiles > 0)
+        CutPieceSpec(
+          section: 'กรอบบาน',
+          code: 'เสาตาย',
+          name: 'เสาตายบานเลื่อน',
+          stockMm: 6400,
+          qty: deadStiles,
+          qtyText: '$deadStiles ชิ้น',
+          angle: '90° / 90°',
+          formula: '$slideH - $stileDed',
+        ),
+      CutPieceSpec(
+        section: 'กรอบบาน',
+        code: 'กรอบบานขวางบน',
+        name: 'กรอบบานขวางบน',
+        stockMm: 6400,
+        qty: panels,
+        qtyText: '$panels ชิ้น',
+        angle: '90° / 90°',
+        formula: '(W - $sashWDed) / $panels',
+      ),
+      CutPieceSpec(
+        section: 'กรอบบาน',
+        code: 'กรอบบานขวางล่าง',
+        name: 'กรอบบานขวางล่าง',
+        stockMm: 6400,
+        qty: panels,
+        qtyText: '$panels ชิ้น',
+        angle: '90° / 90°',
+        formula: '(W - $sashWDed) / $panels',
+      ),
+    ]);
+
+    final glasses = <GlassPieceSpec>[
+      GlassPieceSpec(
+        name: 'กระจกบานเลื่อน',
+        qty: panels,
+        qtyText: '$panels แผ่น',
+        siteCut: false,
+        wFormula: '(W - ${sashWDed + 14 * panels}) / $panels',
+        hFormula: '$slideH - ${stileDed + 92}',
+      ),
+    ];
+
+    if (hasTransom) {
+      final tLabel = isTop ? 'ช่องแสงบน' : 'ช่องแสงล่าง';
+      cuts.addAll([
+        if (fm != 'smooth_box')
+          CutPieceSpec(
+            section: tLabel,
+            code: 'กล่องเรียบแนวตั้ง',
+            name: 'เสาข้าง$tLabel (กล่องเรียบ)',
+            stockMm: 6400,
+            qty: 2,
+            qtyText: '2 ชิ้น',
+            angle: '90° / 90°',
+            formula: 'H - H1',
+          ),
+        CutPieceSpec(
+          section: tLabel,
+          code: isTop ? 'กล่องเรียบแนวขวางบน' : 'กล่องเรียบแนวขวางล่าง',
+          name: 'ขวางกั้น$tLabel (กล่องเรียบ)',
+          stockMm: 6400,
+          qty: 2,
+          qtyText: '2 ชิ้น',
+          angle: '90° / 90°',
+          formula: 'W - 90',
+        ),
+        CutPieceSpec(
+          section: tLabel,
+          code: 'ฝาแบ็คสั้น',
+          name: 'คิ้วกระจก$tLabel (แนวตั้ง)',
+          stockMm: 6400,
+          qty: 2,
+          qtyText: '2 ชิ้น',
+          angle: '90° / 90°',
+          formula: 'H - H1 - 90',
+        ),
+        CutPieceSpec(
+          section: tLabel,
+          code: 'ฝาแบ็คสั้น',
+          name: 'คิ้วกระจก$tLabel (แนวนอน)',
+          stockMm: 6400,
+          qty: 2,
+          qtyText: '2 ชิ้น',
+          angle: '90° / 90°',
+          formula: 'W - 90',
+        ),
+      ]);
+      glasses.add(
+        GlassPieceSpec(
+          name: 'กระจก$tLabel',
+          qty: 1,
+          qtyText: '1 แผ่น',
+          siteCut: false,
+          wFormula: 'W - 96',
+          hFormula: 'H - H1 - 96',
+        ),
+      );
+    }
+
+    final movingPanels = is1s1f ? 1 : (isS4 ? 2 : panels);
+    final hardware = <HardwareItemSpec>[
+      HardwareItemSpec(
+        code: 'MKT-SL-RLR',
+        name: 'ล้อบานเลื่อนชุดตลาด',
+        qtyText: '${movingPanels * 2} ตัว',
+      ),
+      HardwareItemSpec(
+        code: 'MKT-SL-LCK',
+        name: 'มือจับฝังล็อกชุดตลาด',
+        qtyText: '${is1s1f ? 1 : 2} ชุด',
+      ),
+      HardwareItemSpec(
+        code: 'MKT-SL-BMP',
+        name: 'ยางกันกระแทกบานเลื่อน',
+        qtyText: '${movingPanels * 2} ตัว',
+      ),
+      const HardwareItemSpec(
+        code: 'GEN-SIL-01',
+        name: 'ซิลิโคนยาแนว / PU',
+        qtyText: '1 หลอด',
+      ),
+    ];
+
+    return VerifiedFormulaTable(
+      key: key,
+      header: 'ชุดตลาด | $title',
+      cuts: cuts,
+      glasses: glasses,
+      hardware: hardware,
+    );
+  }
+
+  // ===========================================================================
+  // v0.1.28 ALUFRAME Modern Prime (1.2/1.5 mm) + SEN Slim + Hung + Wood Jamb
+  // ===========================================================================
+  static VerifiedFormulaTable _resolveAluframeModernPrimeTable(
+    String key,
+    String title,
+  ) {
+    final variant = key.split(':').length > 1 ? key.split(':')[1] : 's2_12';
+    switch (variant) {
+      case 's2_12':
+      case '1s1f_12':
+      case 's3_12':
+      case 's4_12':
+      case 'ds2_15':
+      case 'ds4_15':
+        final is15 = variant.endsWith('_15');
+        final is4 = variant.startsWith('s4_') || variant.startsWith('ds4_');
+        final is3 = variant.startsWith('s3_');
+        final is1s1f = variant.startsWith('1s1f_');
+        final panels = is4 ? 4 : (is3 ? 3 : 2);
+        final moving = is1s1f ? 1 : (is4 ? 2 : panels);
+        final wDed = is4 ? 196 : (is3 ? 156 : 116);
+        final cuts = <CutPieceSpec>[
+          CutPieceSpec(
+            section: 'เฟรมและวงกบ',
+            code: is15 ? 'A5-024-15' : 'A5-001-12',
+            name: is15 ? 'เฟรมบนชุดประตู โมเดิร์น ไพร์ม' : 'เฟรมบน โมเดิร์น ไพร์ม',
+            stockMm: 6400,
+            qty: 1,
+            qtyText: '1 ชิ้น',
+            angle: '90° / 90°',
+            formula: 'W',
+          ),
+          CutPieceSpec(
+            section: 'เฟรมและวงกบ',
+            code: is15 ? 'A5-026-15' : 'A5-003-12',
+            name: is15 ? 'เฟรมล่างฝังพื้น โมเดิร์น ไพร์ม' : 'เฟรมล่าง โมเดิร์น ไพร์ม',
+            stockMm: 6400,
+            qty: 1,
+            qtyText: '1 ชิ้น',
+            angle: '90° / 90°',
+            formula: 'W',
+          ),
+          CutPieceSpec(
+            section: 'เฟรมและวงกบ',
+            code: is15 ? 'A5-025-15' : 'A5-004-12',
+            name: is15
+                ? 'เฟรมข้างชุดประตู โมเดิร์น ไพร์ม'
+                : 'เฟรมข้าง 101.6 mm. โมเดิร์น ไพร์ม',
+            stockMm: 6400,
+            qty: 2,
+            qtyText: '2 ชิ้น',
+            angle: '90° / 90°',
+            formula: 'H - 50',
+          ),
+          CutPieceSpec(
+            section: 'กรอบบาน',
+            code: is15 ? 'A5-023-15' : 'A5-007-12',
+            name: is15 ? 'เสากุญแจชุดประตู โมเดิร์น ไพร์ม' : 'เสากุญแจ โมเดิร์น ไพร์ม',
+            stockMm: 6400,
+            qty: panels * 2,
+            qtyText: '${panels * 2} ชิ้น',
+            angle: '90° / 90°',
+            formula: 'H - 72',
+          ),
+          CutPieceSpec(
+            section: 'กรอบบาน',
+            code: 'A5-005-12',
+            name: 'ขวางบน โมเดิร์น ไพร์ม',
+            stockMm: 6400,
+            qty: panels,
+            qtyText: '$panels ชิ้น',
+            angle: '90° / 90°',
+            formula: '(W - $wDed) / $panels',
+          ),
+          CutPieceSpec(
+            section: 'กรอบบาน',
+            code: is15 ? 'A5-022-15' : 'A5-006-12',
+            name: is15 ? 'ขวางล่างชุดประตู โมเดิร์น ไพร์ม' : 'ขวางบน-ล่าง โมเดิร์น ไพร์ม',
+            stockMm: 6400,
+            qty: panels,
+            qtyText: '$panels ชิ้น',
+            angle: '90° / 90°',
+            formula: '(W - $wDed) / $panels',
+          ),
+          CutPieceSpec(
+            section: 'ตบเกี่ยวและชนกลาง',
+            code: is4 ? 'A5-009-11' : 'A5-008-11R',
+            name: is4 ? 'ตบเกี่ยวสองทาง โมเดิร์น ไพร์ม' : 'ตบเกี่ยวทางเดียว โมเดิร์น ไพร์ม',
+            stockMm: 6400,
+            qty: is4 ? 4 : (is3 ? 4 : 2),
+            qtyText: '${is4 ? 4 : (is3 ? 4 : 2)} ชิ้น',
+            angle: '90° / 90°',
+            formula: 'H - 72',
+          ),
+          if (is4)
+            const CutPieceSpec(
+              section: 'ตบเกี่ยวและชนกลาง',
+              code: 'A5-011-12R',
+              name: 'ชนกลาง โมเดิร์น ไพร์ม',
+              stockMm: 6400,
+              qty: 1,
+              qtyText: '1 ชิ้น',
+              angle: '90° / 90°',
+              formula: 'H - 72',
+            ),
+          const CutPieceSpec(
+            section: 'ตบปิดและยูรับล็อค',
+            code: 'A5-010-10',
+            name: 'ยูรับล็อค โมเดิร์น ไพร์ม',
+            stockMm: 6400,
+            qty: 2,
+            qtyText: '2 ชิ้น',
+            angle: '90° / 90°',
+            formula: 'H - 72',
+          ),
+          const CutPieceSpec(
+            section: 'ตบปิดและยูรับล็อค',
+            code: 'A5-012-11',
+            name: 'ตบธรณี โมเดิร์น ไพร์ม',
+            stockMm: 6400,
+            qty: 1,
+            qtyText: '1 ชิ้น',
+            angle: '90° / 90°',
+            formula: 'W - 50',
+          ),
+        ];
+        return VerifiedFormulaTable(
+          key: key,
+          header: 'ALUFRAME Modern Prime | $title',
+          cuts: cuts,
+          glasses: [
+            GlassPieceSpec(
+              name: 'กระจกบานเลื่อน Modern Prime',
+              qty: panels,
+              qtyText: '$panels แผ่น',
+              siteCut: false,
+              wFormula: '(W - ${wDed + 24 * panels}) / $panels',
+              hFormula: 'H - 180',
+            ),
+          ],
+          hardware: [
+            HardwareItemSpec(
+              code: 'AF-SL-RLR',
+              name: 'ล้อตลับบานเลื่อน Aluframe',
+              qtyText: '${moving * 2} ตัว',
+            ),
+            HardwareItemSpec(
+              code: 'AF-SL-MPL',
+              name: 'มือจับล็อกมัลติพอยท์ Aluframe',
+              qtyText: is4 ? '1 ชุด' : '${is1s1f ? 1 : 2} ชุด',
+            ),
+            if (is4)
+              const HardwareItemSpec(
+                code: 'AF-SL-DMY',
+                name: 'มือจับดัมมี่ Aluframe',
+                qtyText: '1 ชุด',
+              ),
+            HardwareItemSpec(
+              code: 'AF-SL-KPR',
+              name: 'แป้นรับล็อกบานเลื่อน Aluframe',
+              qtyText: '${is4 ? 2 : 2} ตัว',
+            ),
+            HardwareItemSpec(
+              code: 'AF-SL-BMP',
+              name: 'ยางกันชนบานเลื่อน Aluframe',
+              qtyText: '${moving * 2} ตัว',
+            ),
+          ],
+        );
+
+      case 'case1':
+      case 'case2':
+      case 'awn1':
+        final isPair = variant == 'case2';
+        final panels = isPair ? 2 : 1;
+        return VerifiedFormulaTable(
+          key: key,
+          header: 'ALUFRAME Modern Prime | $title',
+          cuts: [
+            const CutPieceSpec(
+              section: 'วงกบ',
+              code: 'A3-001-12',
+              name: 'กล่องก้าน Hollo 101.6 mm. (บน-ล่าง)',
+              stockMm: 6400,
+              qty: 2,
+              qtyText: '2 ชิ้น',
+              angle: '45° / 45°',
+              formula: 'W',
+            ),
+            const CutPieceSpec(
+              section: 'วงกบ',
+              code: 'A3-002-12',
+              name: 'กล่องก้านบน-ข้าง 101.6 mm. (ซ้าย-ขวา)',
+              stockMm: 6400,
+              qty: 2,
+              qtyText: '2 ชิ้น',
+              angle: '45° / 45°',
+              formula: 'H',
+            ),
+            CutPieceSpec(
+              section: 'กรอบบาน',
+              code: 'A3-013-12',
+              name: 'กรอบบานเปิด โมเดิร์น ไพร์ม (แนวตั้ง)',
+              stockMm: 6400,
+              qty: panels * 2,
+              qtyText: '${panels * 2} ชิ้น',
+              angle: '45° / 45°',
+              formula: 'H - 56',
+            ),
+            CutPieceSpec(
+              section: 'กรอบบาน',
+              code: 'A3-013-12',
+              name: 'กรอบบานเปิด โมเดิร์น ไพร์ม (แนวนอน)',
+              stockMm: 6400,
+              qty: panels * 2,
+              qtyText: '${panels * 2} ชิ้น',
+              angle: '45° / 45°',
+              formula: isPair ? '(W - 64) / 2' : 'W - 56',
+            ),
+            if (isPair)
+              const CutPieceSpec(
+                section: 'ชนกลาง',
+                code: 'A2-016-12',
+                name: 'ชนกลางบานเปิด ALUFRAME',
+                stockMm: 6400,
+                qty: 1,
+                qtyText: '1 ชิ้น',
+                angle: '90° / 90°',
+                formula: 'H - 64',
+              ),
+            CutPieceSpec(
+              section: 'คิ้วกระจก',
+              code: 'A2-012-12',
+              name: 'คิ้วโมเดิร์นร่อง 13 mm. (แนวตั้ง)',
+              stockMm: 6400,
+              qty: panels * 2,
+              qtyText: '${panels * 2} ชิ้น',
+              angle: '90° / 90°',
+              formula: 'H - 190',
+            ),
+            CutPieceSpec(
+              section: 'คิ้วกระจก',
+              code: 'A2-012-12',
+              name: 'คิ้วโมเดิร์นร่อง 13 mm. (แนวนอน)',
+              stockMm: 6400,
+              qty: panels * 2,
+              qtyText: '${panels * 2} ชิ้น',
+              angle: '90° / 90°',
+              formula: isPair ? '(W - 332) / 2' : 'W - 190',
+            ),
+          ],
+          glasses: [
+            GlassPieceSpec(
+              name: variant == 'awn1' ? 'กระจกบานกระทุ้ง Modern Prime' : 'กระจกบานเปิด Modern Prime',
+              qty: panels,
+              qtyText: '$panels แผ่น',
+              siteCut: false,
+              wFormula: isPair ? '(W - 344) / 2' : 'W - 196',
+              hFormula: 'H - 196',
+            ),
+          ],
+          hardware: [
+            HardwareItemSpec(
+              code: 'AF-WN-HNG',
+              name: 'บานพับกระทุ้ง/บานเปิด Aluframe',
+              qtyText: '$panels คู่',
+            ),
+            HardwareItemSpec(
+              code: 'AF-WN-HDL',
+              name: 'มือจับมัลติล็อก Aluframe',
+              qtyText: '$panels ชุด',
+            ),
+          ],
+        );
+
+      case 'fix1':
+      case 'fix2':
+        final bays = variant == 'fix2' ? 2 : 1;
+        return VerifiedFormulaTable(
+          key: key,
+          header: 'ALUFRAME Modern Prime | $title',
+          cuts: [
+            const CutPieceSpec(
+              section: 'วงกบ',
+              code: 'A3-001-12',
+              name: 'กล่องก้าน Hollo 101.6 mm. (บน-ล่าง)',
+              stockMm: 6400,
+              qty: 2,
+              qtyText: '2 ชิ้น',
+              angle: '45° / 45°',
+              formula: 'W',
+            ),
+            const CutPieceSpec(
+              section: 'วงกบ',
+              code: 'A3-002-12',
+              name: 'กล่องก้านบน-ข้าง 101.6 mm. (ซ้าย-ขวา)',
+              stockMm: 6400,
+              qty: 2,
+              qtyText: '2 ชิ้น',
+              angle: '45° / 45°',
+              formula: 'H',
+            ),
+            if (bays > 1)
+              const CutPieceSpec(
+                section: 'เสาแบ่งช่อง',
+                code: 'A3-009-12',
+                name: 'กล่องก้านสองทางคิ้วนอก (เสาแบ่ง)',
+                stockMm: 6400,
+                qty: 1,
+                qtyText: '1 ชิ้น',
+                angle: '90° / 90°',
+                formula: 'H - 50',
+              ),
+            CutPieceSpec(
+              section: 'คิ้วกระจก',
+              code: 'A1-021-12',
+              name: 'คิ้วกระจกร่อง 13 mm. (แนวตั้ง)',
+              stockMm: 6400,
+              qty: bays * 2,
+              qtyText: '${bays * 2} ชิ้น',
+              angle: '90° / 90°',
+              formula: 'H - 56',
+            ),
+            CutPieceSpec(
+              section: 'คิ้วกระจก',
+              code: 'A1-021-12',
+              name: 'คิ้วกระจกร่อง 13 mm. (แนวนอน)',
+              stockMm: 6400,
+              qty: bays * 2,
+              qtyText: '${bays * 2} ชิ้น',
+              angle: '90° / 90°',
+              formula: bays > 1 ? '(W - 115) / 2' : 'W - 56',
+            ),
+          ],
+          glasses: [
+            GlassPieceSpec(
+              name: bays > 1 ? 'กระจกช่องแสงแบ่ง 2 ช่อง' : 'กระจกบานติดตาย',
+              qty: bays,
+              qtyText: '$bays แผ่น',
+              siteCut: false,
+              wFormula: bays > 1 ? '(W - 127) / 2' : 'W - 62',
+              hFormula: 'H - 62',
+            ),
+          ],
+          hardware: const [
+            HardwareItemSpec(
+              code: 'GEN-SIL-01',
+              name: 'ซิลิโคนยาแนว / PU',
+              qtyText: '1 หลอด',
+            ),
+          ],
+        );
+
+      case 'sen_1t':
+      case 'sen_2t':
+      case 'sen_4p':
+        final is1 = variant == 'sen_1t';
+        final is4 = variant == 'sen_4p';
+        final panels = is4 ? 4 : (is1 ? 1 : 2);
+        return VerifiedFormulaTable(
+          key: key,
+          header: 'ALUFRAME SEN Slim | $title',
+          cuts: [
+            CutPieceSpec(
+              section: 'เฟรมสลิม SEN',
+              code: is1 ? 'S1-005-24' : 'S1-006-24',
+              name: is1 ? 'เฟรมบนสลิม 1 ราง รุ่น SEN' : 'เฟรมบนสลิม 2 ราง รุ่น SEN',
+              stockMm: 6400,
+              qty: 1,
+              qtyText: '1 ชิ้น',
+              angle: '90° / 90°',
+              formula: 'W',
+            ),
+            CutPieceSpec(
+              section: 'เฟรมสลิม SEN',
+              code: is1 ? 'S1-008-15' : 'S1-009-12',
+              name: is1 ? 'เฟรมข้างสลิม 1 ราง รุ่น SEN' : 'เฟรมข้างสลิม 2 ราง รุ่น SEN',
+              stockMm: 6400,
+              qty: 2,
+              qtyText: '2 ชิ้น',
+              angle: '90° / 90°',
+              formula: 'H - 42',
+            ),
+            CutPieceSpec(
+              section: 'กรอบบานสลิม',
+              code: 'S1-011-20',
+              name: 'เสาสลิม รุ่น SEN',
+              stockMm: 6400,
+              qty: panels * 2,
+              qtyText: '${panels * 2} ชิ้น',
+              angle: '90° / 90°',
+              formula: 'H - 55',
+            ),
+            CutPieceSpec(
+              section: 'กรอบบานสลิม',
+              code: 'S1-001-15',
+              name: 'ขวางบน-ล่าง สลิม รุ่น SEN',
+              stockMm: 6400,
+              qty: panels * 2,
+              qtyText: '${panels * 2} ชิ้น',
+              angle: '90° / 90°',
+              formula: is4 ? '(W - 80) / 4' : (is1 ? 'W - 40' : '(W - 50) / 2'),
+            ),
+            CutPieceSpec(
+              section: 'ฝาปิดสลิม',
+              code: is1 ? 'S1-012-15' : 'S1-010-15',
+              name: is1 ? 'ฝาปิดเสาสลิม รุ่น SEN' : 'ฝาปิดเสาสลิมมีสักหลาด รุ่น SEN',
+              stockMm: 6400,
+              qty: panels * 2,
+              qtyText: '${panels * 2} ชิ้น',
+              angle: '90° / 90°',
+              formula: 'H - 55',
+            ),
+            if (is4) ...const [
+              CutPieceSpec(
+                section: 'ชนกลางสลิม',
+                code: 'S1-002-15',
+                name: 'ฝาปิดชนกลางตัวผู้ รุ่น SEN',
+                stockMm: 6400,
+                qty: 1,
+                qtyText: '1 ชิ้น',
+                angle: '90° / 90°',
+                formula: 'H - 55',
+              ),
+              CutPieceSpec(
+                section: 'ชนกลางสลิม',
+                code: 'S1-003-15',
+                name: 'ฝาปิดชนกลางตัวเมีย รุ่น SEN',
+                stockMm: 6400,
+                qty: 1,
+                qtyText: '1 ชิ้น',
+                angle: '90° / 90°',
+                formula: 'H - 55',
+              ),
+            ],
+          ],
+          glasses: [
+            GlassPieceSpec(
+              name: 'กระจกบานเลื่อนสลิม SEN',
+              qty: panels,
+              qtyText: '$panels แผ่น',
+              siteCut: false,
+              wFormula: is4 ? '(W - 130) / 4' : (is1 ? 'W - 60' : '(W - 80) / 2'),
+              hFormula: 'H - 125',
+            ),
+          ],
+          hardware: [
+            HardwareItemSpec(
+              code: 'AF-SL-RLR',
+              name: 'ล้อตลับบานเลื่อนสลิม SEN',
+              qtyText: '${panels * 2} ตัว',
+            ),
+            HardwareItemSpec(
+              code: 'AF-SL-MPL',
+              name: 'มือจับบานเลื่อนสลิม SEN',
+              qtyText: '${is1 ? 1 : 2} ชุด',
+            ),
+          ],
+        );
+
+      case 'hung':
+        return VerifiedFormulaTable(
+          key: key,
+          header: 'ALUFRAME บานยก | $title',
+          cuts: const [
+            CutPieceSpec(
+              section: 'วงกบ',
+              code: '16452R',
+              name: 'เฟรมบน-ข้าง บานยก',
+              stockMm: 6400,
+              qty: 1,
+              qtyText: '1 ชิ้น',
+              angle: '90° / 90°',
+              formula: 'W',
+            ),
+            CutPieceSpec(
+              section: 'วงกบ',
+              code: '16452R',
+              name: 'เฟรมข้าง บานยก',
+              stockMm: 6400,
+              qty: 2,
+              qtyText: '2 ชิ้น',
+              angle: '90° / 90°',
+              formula: 'H',
+            ),
+            CutPieceSpec(
+              section: 'วงกบ',
+              code: '16449',
+              name: 'เฟรมล่างบานตาย บานยก',
+              stockMm: 6400,
+              qty: 1,
+              qtyText: '1 ชิ้น',
+              angle: '90° / 90°',
+              formula: 'W - 40',
+            ),
+            CutPieceSpec(
+              section: 'กรอบบานยก',
+              code: '16447R',
+              name: 'กรอบข้าง บานยก',
+              stockMm: 6400,
+              qty: 4,
+              qtyText: '4 ชิ้น',
+              angle: '90° / 90°',
+              formula: '(H - 60) / 2',
+            ),
+            CutPieceSpec(
+              section: 'กรอบบานยก',
+              code: '16448R',
+              name: 'เกี่ยวขวางบานยก',
+              stockMm: 6400,
+              qty: 1,
+              qtyText: '1 ชิ้น',
+              angle: '90° / 90°',
+              formula: 'W - 90',
+            ),
+            CutPieceSpec(
+              section: 'กรอบบานยก',
+              code: '16450',
+              name: 'เกี่ยวขวางล่างบานตาย บานยก',
+              stockMm: 6400,
+              qty: 1,
+              qtyText: '1 ชิ้น',
+              angle: '90° / 90°',
+              formula: 'W - 90',
+            ),
+            CutPieceSpec(
+              section: 'กรอบบานยก',
+              code: '16451R',
+              name: 'มือจับกรอบบานยก',
+              stockMm: 6400,
+              qty: 1,
+              qtyText: '1 ชิ้น',
+              angle: '90° / 90°',
+              formula: 'W - 90',
+            ),
+            CutPieceSpec(
+              section: 'ตบปิด',
+              code: '16453R',
+              name: 'ตบปิดเฟรมบน-ข้าง บานยก',
+              stockMm: 6400,
+              qty: 2,
+              qtyText: '2 ชิ้น',
+              angle: '90° / 90°',
+              formula: 'H - 50',
+            ),
+          ],
+          glasses: const [
+            GlassPieceSpec(
+              name: 'กระจกบานยก (บน-ล่าง)',
+              qty: 2,
+              qtyText: '2 แผ่น',
+              siteCut: false,
+              wFormula: 'W - 110',
+              hFormula: '(H - 180) / 2',
+            ),
+          ],
+          hardware: const [
+            HardwareItemSpec(
+              code: 'AF-WN-HDL',
+              name: 'ชุดล็อกบานยก Aluframe',
+              qtyText: '1 ชุด',
+            ),
+            HardwareItemSpec(
+              code: 'GEN-SIL-01',
+              name: 'ซิลิโคนยาแนว / PU',
+              qtyText: '1 หลอด',
+            ),
+          ],
+        );
+
+      default: // wood_d1 / wood_d2
+        final isPair = variant == 'wood_d2';
+        final panels = isPair ? 2 : 1;
+        return VerifiedFormulaTable(
+          key: key,
+          header: 'ALUFRAME ประตูวงกบไม้ | $title',
+          cuts: [
+            const CutPieceSpec(
+              section: 'วงกบ',
+              code: 'A4-001-15',
+              name: 'เฟรมวงกบไม้ (บน)',
+              stockMm: 6400,
+              qty: 1,
+              qtyText: '1 ชิ้น',
+              angle: '45° / 45°',
+              formula: 'W',
+            ),
+            const CutPieceSpec(
+              section: 'วงกบ',
+              code: 'A4-001-15',
+              name: 'เฟรมวงกบไม้ (ข้าง)',
+              stockMm: 6400,
+              qty: 2,
+              qtyText: '2 ชิ้น',
+              angle: '45° / 45°',
+              formula: 'H',
+            ),
+            CutPieceSpec(
+              section: 'กรอบบาน',
+              code: 'A4-002-15',
+              name: 'กรอบบานวงกบไม้ (แนวตั้ง)',
+              stockMm: 6400,
+              qty: panels * 2,
+              qtyText: '${panels * 2} ชิ้น',
+              angle: '45° / 45°',
+              formula: 'H - 45',
+            ),
+            CutPieceSpec(
+              section: 'กรอบบาน',
+              code: 'A4-002-15',
+              name: 'กรอบบานวงกบไม้ (แนวนอน)',
+              stockMm: 6400,
+              qty: panels * 2,
+              qtyText: '${panels * 2} ชิ้น',
+              angle: '45° / 45°',
+              formula: isPair ? '(W - 60) / 2' : 'W - 50',
+            ),
+            CutPieceSpec(
+              section: 'บังใบ',
+              code: isPair ? 'A4-004-12' : 'A4-003-12',
+              name: isPair ? 'บังใบบานคู่ วงกบไม้' : 'บังใบบานเดี่ยว วงกบไม้',
+              stockMm: 6400,
+              qty: 1,
+              qtyText: '1 ชิ้น',
+              angle: '90° / 90°',
+              formula: 'H - 45',
+            ),
+            CutPieceSpec(
+              section: 'คิ้วกระจก',
+              code: 'A2-012-12',
+              name: 'คิ้วโมเดิร์นร่อง 13 mm. (แนวตั้ง)',
+              stockMm: 6400,
+              qty: panels * 2,
+              qtyText: '${panels * 2} ชิ้น',
+              angle: '90° / 90°',
+              formula: 'H - 195',
+            ),
+            CutPieceSpec(
+              section: 'คิ้วกระจก',
+              code: 'A2-012-12',
+              name: 'คิ้วโมเดิร์นร่อง 13 mm. (แนวนอน)',
+              stockMm: 6400,
+              qty: panels * 2,
+              qtyText: '${panels * 2} ชิ้น',
+              angle: '90° / 90°',
+              formula: isPair ? '(W - 360) / 2' : 'W - 200',
+            ),
+          ],
+          glasses: [
+            GlassPieceSpec(
+              name: 'กระจกประตูวงกบไม้ ALUFRAME',
+              qty: panels,
+              qtyText: '$panels แผ่น',
+              siteCut: false,
+              wFormula: isPair ? '(W - 372) / 2' : 'W - 206',
+              hFormula: 'H - 201',
+            ),
+          ],
+          hardware: [
+            HardwareItemSpec(
+              code: 'AF-WN-HNG',
+              name: 'บานพับประตู Aluframe',
+              qtyText: '${panels * 3} ตัว',
+            ),
+            const HardwareItemSpec(
+              code: 'AF-WN-HDL',
+              name: 'ชุดมือจับกุญแจประตู Aluframe',
+              qtyText: '1 ชุด',
+            ),
+          ],
+        );
+    }
+  }
+
+  // ===========================================================================
+  // v0.1.28 ALUFRAME Euro Folding (16434 / 16435 / 16436 / 16457R)
+  // ===========================================================================
+  static VerifiedFormulaTable _resolveAluframeFoldingTable(
+    String key,
+    PatternCardDef pattern,
+  ) {
+    final total = pattern.foldingTotalPanels ?? 4;
+    final left = pattern.foldingLeftPanels ?? 2;
+    final right = pattern.foldingRightPanels ?? 2;
+    final isSplit = left > 0 && right > 0;
+    final wDed = 76 + total * 8;
+    final glassWDed = wDed + total * 134;
+    final rollers = (total / 2).floor().clamp(1, 6);
+    final hinges = (total * 3).clamp(6, 24);
+
+    return VerifiedFormulaTable(
+      key: key,
+      header: 'ALUFRAME Folding | ${pattern.title}',
+      cuts: [
+        const CutPieceSpec(
+          section: 'เฟรมและวงกบ',
+          code: '16434',
+          name: 'เฟรมบนบานเฟี้ยม 101.6 mm. ALUFRAME',
+          stockMm: 6400,
+          qty: 1,
+          qtyText: '1 ชิ้น',
+          angle: '90° / 90°',
+          formula: 'W',
+        ),
+        const CutPieceSpec(
+          section: 'เฟรมและวงกบ',
+          code: '16436',
+          name: 'เฟรมล่างบานเฟี้ยม 101.6 mm. ALUFRAME',
+          stockMm: 6400,
+          qty: 1,
+          qtyText: '1 ชิ้น',
+          angle: '90° / 90°',
+          formula: 'W',
+        ),
+        const CutPieceSpec(
+          section: 'เฟรมและวงกบ',
+          code: '16435',
+          name: 'เฟรมข้างบานเฟี้ยม 101.6 mm. ALUFRAME',
+          stockMm: 6400,
+          qty: 2,
+          qtyText: '2 ชิ้น',
+          angle: '90° / 90°',
+          formula: 'H - 75',
+        ),
+        CutPieceSpec(
+          section: 'กรอบบานเฟี้ยม',
+          code: '16457R',
+          name: 'กรอบบานเฟี้ยม 77 mm. (แนวตั้ง)',
+          stockMm: 6400,
+          qty: total * 2,
+          qtyText: '${total * 2} ชิ้น',
+          angle: '45° / 45°',
+          formula: 'H - 122',
+        ),
+        CutPieceSpec(
+          section: 'กรอบบานเฟี้ยม',
+          code: '16457R',
+          name: 'กรอบบานเฟี้ยม 77 mm. (แนวนอน)',
+          stockMm: 6400,
+          qty: total * 2,
+          qtyText: '${total * 2} ชิ้น',
+          angle: '45° / 45°',
+          formula: '(W - $wDed) / $total',
+        ),
+        if (isSplit)
+          const CutPieceSpec(
+            section: 'ชนกลางและบังใบ',
+            code: '15892',
+            name: 'ชนกลางบานคู่ บานเฟี้ยม ALUFRAME',
+            stockMm: 6400,
+            qty: 1,
+            qtyText: '1 ชิ้น',
+            angle: '90° / 90°',
+            formula: 'H - 122',
+          ),
+        const CutPieceSpec(
+          section: 'ชนกลางและบังใบ',
+          code: '16460',
+          name: 'บังใบบานเฟี้ยม 52 mm. ALUFRAME',
+          stockMm: 6400,
+          qty: 2,
+          qtyText: '2 ชิ้น',
+          angle: '90° / 90°',
+          formula: 'H - 122',
+        ),
+        CutPieceSpec(
+          section: 'คิ้วกระจก',
+          code: 'A2-012-12',
+          name: 'คิ้วโมเดิร์นร่อง 13 mm. (แนวตั้ง)',
+          stockMm: 6400,
+          qty: total * 2,
+          qtyText: '${total * 2} ชิ้น',
+          angle: '90° / 90°',
+          formula: 'H - 256',
+        ),
+        CutPieceSpec(
+          section: 'คิ้วกระจก',
+          code: 'A2-012-12',
+          name: 'คิ้วโมเดิร์นร่อง 13 mm. (แนวนอน)',
+          stockMm: 6400,
+          qty: total * 2,
+          qtyText: '${total * 2} ชิ้น',
+          angle: '90° / 90°',
+          formula: '(W - $glassWDed) / $total',
+        ),
+        const CutPieceSpec(
+          section: 'ตบปิดซีกรุ๊ป',
+          code: 'A2-018-14',
+          name: 'ตบปิดซีกรุ๊ป ALUFRAME',
+          stockMm: 6400,
+          qty: 2,
+          qtyText: '2 ชิ้น',
+          angle: '90° / 90°',
+          formula: 'H - 122',
+        ),
+      ],
+      glasses: [
+        GlassPieceSpec(
+          name: 'กระจกบานเฟี้ยม ALUFRAME',
+          qty: total,
+          qtyText: '$total แผ่น',
+          siteCut: false,
+          wFormula: '(W - ${glassWDed + total * 6}) / $total',
+          hFormula: 'H - 262',
+        ),
+      ],
+      hardware: [
+        HardwareItemSpec(
+          code: 'AKL-SMBF001',
+          name: 'บานพับล้อบนบานเฟี้ยม',
+          qtyText: '$rollers ชิ้น',
+        ),
+        HardwareItemSpec(
+          code: 'AKL-SMBF002',
+          name: 'บานพับไกด์ล่างบานเฟี้ยม',
+          qtyText: '$rollers ชิ้น',
+        ),
+        HardwareItemSpec(
+          code: 'AKL-SMBF003',
+          name: 'บานพับบานเฟี้ยม',
+          qtyText: '$hinges ชิ้น',
+        ),
+        const HardwareItemSpec(
+          code: 'AKL-SMBF018',
+          name: 'เสื้อกุญแจบานเฟี้ยม',
+          qtyText: '1 ชิ้น',
+        ),
+        const HardwareItemSpec(
+          code: 'AKL-SMBF013',
+          name: 'ไส้กุญแจทางเดียว (37/37 มม.)',
+          qtyText: '1 ชิ้น',
+        ),
+        const HardwareItemSpec(
+          code: 'AKL-SMBF023',
+          name: 'มือจับประตูบานเฟี้ยม',
+          qtyText: '1 ชุด',
+        ),
+      ],
+    );
   }
 }

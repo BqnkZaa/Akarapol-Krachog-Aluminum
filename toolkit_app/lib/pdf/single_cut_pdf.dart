@@ -180,11 +180,14 @@ class SingleCutPdfGenerator {
           for (final s in out.sets) {
             final wStr = FormulaEvaluator.formatMm(s.sizeRow.widthMm);
             final hStr = FormulaEvaluator.formatMm(s.sizeRow.heightMm);
+            final headerLabel = s.sizeRow.hasSupplementalLights
+                ? 'ชุดที่ ${s.setIndex} — รวม ${FormulaEvaluator.formatMm(s.sizeRow.totalOverallWidthMm)} × ${FormulaEvaluator.formatMm(s.sizeRow.totalOverallHeightMm)} มม. (บานหลัก $wStr × $hStr + ${s.sizeRow.supplementalLightsSummary}) | จำนวน ${s.sizeRow.qty} ชุด'
+                : 'ชุดที่ ${s.setIndex} — $wStr × $hStr มม. | จำนวน ${s.sizeRow.qty} ชุด';
             widgets.add(
               pw.Padding(
                 padding: const pw.EdgeInsets.only(top: 6, bottom: 4),
                 child: pw.Text(
-                  'ชุดที่ ${s.setIndex} — $wStr × $hStr มม. | จำนวน ${s.sizeRow.qty} ชุด',
+                  headerLabel,
                   style: pw.TextStyle(
                       fontSize: 10, fontWeight: pw.FontWeight.bold),
                 ),

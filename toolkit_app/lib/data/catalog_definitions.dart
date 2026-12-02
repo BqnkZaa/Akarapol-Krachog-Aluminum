@@ -147,7 +147,9 @@ class CatalogDefinitions {
           final sysTitle = cs.systemTitle.trim().isEmpty
               ? 'ชุดตลาดเพิ่มเติม'
               : cs.systemTitle.trim();
-          final idx = nextSystems.indexWhere((s) => s.title == sysTitle);
+          final idx = nextSystems.indexWhere(
+            (s) => s.title.trim().toLowerCase() == sysTitle.toLowerCase(),
+          );
           if (idx >= 0) {
             final existing = nextSystems[idx];
             nextSystems[idx] = SubSystemDef(
@@ -206,7 +208,9 @@ class CatalogDefinitions {
             );
           } else {
             final nextSys = List<SubSystemDef>.from(existingB.systems);
-            final sIdx = nextSys.indexWhere((s) => s.title == sysTitle);
+            final sIdx = nextSys.indexWhere(
+              (s) => s.title.trim().toLowerCase() == sysTitle.toLowerCase(),
+            );
             if (sIdx >= 0) {
               final exSys = nextSys[sIdx];
               nextSys[sIdx] = SubSystemDef(
@@ -1437,46 +1441,65 @@ class CatalogDefinitions {
               optionGroups: marketSlidingOptions,
             ),
             PatternCardDef(
-              id: 'c1_dis_s3',
+              id: 'c1_mkt_s3',
               title: 'บานเลื่อนแบ่ง 3',
-              enabled: false,
-              disabledBadge: 'รออัปเดต',
+              subtitle: 'เลื่อนสลับ 3 บาน ชุดตลาด',
+              baseFormulaKey: 'mkt_ext:s3',
+              optionGroups: marketSlidingOptions,
             ),
             PatternCardDef(
-              id: 'c1_dis_s2_top',
+              id: 'c1_mkt_s2_top',
               title: 'บานเลื่อนแบ่ง 2 สลับ + ช่องแสงบน',
-              enabled: false,
-              disabledBadge: 'รออัปเดต',
+              subtitle: 'เลื่อนสลับ 2 บาน พร้อมช่องแสงบน',
+              baseFormulaKey: 'mkt_ext:s2_alt_top',
+              auxType: AuxDimensionType.refHeightH1,
+              auxLabel: 'H1 ความสูงส่วนชุดบานเลื่อน (มม.) · ช่องแสงบน = H − H1',
+              optionGroups: marketSlidingOptions,
             ),
             PatternCardDef(
-              id: 'c1_dis_s2_bot',
+              id: 'c1_mkt_s2_bot',
               title: 'บานเลื่อนแบ่ง 2 สลับ + ช่องแสงล่าง',
-              enabled: false,
-              disabledBadge: 'รออัปเดต',
+              subtitle: 'เลื่อนสลับ 2 บาน พร้อมช่องแสงล่าง',
+              baseFormulaKey: 'mkt_ext:s2_alt_bot',
+              auxType: AuxDimensionType.refHeightH1,
+              auxLabel: 'H1 ความสูงส่วนชุดบานเลื่อน (มม.) · ช่องแสงล่าง = H − H1',
+              optionGroups: marketSlidingOptions,
             ),
             PatternCardDef(
-              id: 'c1_dis_1s1f_top',
+              id: 'c1_mkt_1s1f_top',
               title: 'บานเลื่อน 1 ตาย 1 + ช่องแสงบน',
-              enabled: false,
-              disabledBadge: 'รออัปเดต',
+              subtitle: 'เลื่อน 1 ตาย 1 พร้อมช่องแสงบน',
+              baseFormulaKey: 'mkt_ext:1s1f_top',
+              auxType: AuxDimensionType.refHeightH1,
+              auxLabel: 'H1 ความสูงส่วนชุดบานเลื่อน (มม.) · ช่องแสงบน = H − H1',
+              optionGroups: marketSlidingOptions,
             ),
             PatternCardDef(
-              id: 'c1_dis_1s1f_bot',
+              id: 'c1_mkt_1s1f_bot',
               title: 'บานเลื่อน 1 ตาย 1 + ช่องแสงล่าง',
-              enabled: false,
-              disabledBadge: 'รออัปเดต',
+              subtitle: 'เลื่อน 1 ตาย 1 พร้อมช่องแสงล่าง',
+              baseFormulaKey: 'mkt_ext:1s1f_bot',
+              auxType: AuxDimensionType.refHeightH1,
+              auxLabel: 'H1 ความสูงส่วนชุดบานเลื่อน (มม.) · ช่องแสงล่าง = H − H1',
+              optionGroups: marketSlidingOptions,
             ),
             PatternCardDef(
-              id: 'c1_dis_s4_top',
+              id: 'c1_mkt_s4_top',
               title: 'บานเลื่อนแบ่ง 4 เปิดกลาง + ช่องแสงบน',
-              enabled: false,
-              disabledBadge: 'รออัปเดต',
+              subtitle: 'เลื่อน 4 เปิดกลาง พร้อมช่องแสงบน',
+              baseFormulaKey: 'mkt_ext:s4_ctr_top',
+              auxType: AuxDimensionType.refHeightH1,
+              auxLabel: 'H1 ความสูงส่วนชุดบานเลื่อน (มม.) · ช่องแสงบน = H − H1',
+              optionGroups: marketSlidingOptions,
             ),
             PatternCardDef(
-              id: 'c1_dis_s4_bot',
+              id: 'c1_mkt_s4_bot',
               title: 'บานเลื่อนแบ่ง 4 เปิดกลาง + ช่องแสงล่าง',
-              enabled: false,
-              disabledBadge: 'รออัปเดต',
+              subtitle: 'เลื่อน 4 เปิดกลาง พร้อมช่องแสงล่าง',
+              baseFormulaKey: 'mkt_ext:s4_ctr_bot',
+              auxType: AuxDimensionType.refHeightH1,
+              auxLabel: 'H1 ความสูงส่วนชุดบานเลื่อน (มม.) · ช่องแสงล่าง = H − H1',
+              optionGroups: marketSlidingOptions,
             ),
           ],
         ),
@@ -1536,8 +1559,33 @@ class CatalogDefinitions {
         SubSystemDef(
           id: 'c1_sys_fixed',
           title: 'บานตาย / ช่องแสง',
-          enabled: false,
-          disabledBadge: 'รออัปเดต',
+          subtitle: 'บานติดตาย / ช่องแสงแบ่ง 1–4 ช่อง ชุดตลาด',
+          patterns: [
+            PatternCardDef(
+              id: 'c1_mkt_fix1',
+              title: 'บานติดตาย / ช่องแสงเดี่ยว (1 ช่อง)',
+              subtitle: 'กรอบกล่องเรียบ + คิ้วกระจก 1 ช่อง',
+              baseFormulaKey: 'mkt_ext:fix:1',
+            ),
+            PatternCardDef(
+              id: 'c1_mkt_fix2',
+              title: 'ช่องแสงแบ่ง 2 ช่อง',
+              subtitle: 'กรอบกล่องเรียบ + เสาแบ่ง 1 ต้น',
+              baseFormulaKey: 'mkt_ext:fix:2',
+            ),
+            PatternCardDef(
+              id: 'c1_mkt_fix3',
+              title: 'ช่องแสงแบ่ง 3 ช่อง',
+              subtitle: 'กรอบกล่องเรียบ + เสาแบ่ง 2 ต้น',
+              baseFormulaKey: 'mkt_ext:fix:3',
+            ),
+            PatternCardDef(
+              id: 'c1_mkt_fix4',
+              title: 'ช่องแสงแบ่ง 4 ช่อง',
+              subtitle: 'กรอบกล่องเรียบ + เสาแบ่ง 3 ต้น',
+              baseFormulaKey: 'mkt_ext:fix:4',
+            ),
+          ],
         ),
       ],
     ),
@@ -2335,12 +2383,142 @@ class CatalogDefinitions {
           ],
         ),
         const BrandDef(
-          id: 'c2_aluframe_dis',
+          id: 'c2_aluframe_mp',
           title: 'ALUFRAME (อลูเฟรม)',
-          subtitle: 'ชุดพัฒนาอลูเฟรม',
+          subtitle: 'Modern Prime 1.2/1.5 มม. · เฟรมสลิม SEN · บานยก · วงกบไม้',
           priceBrandKey: 'ALUFRAME',
-          enabled: false,
-          disabledBadge: 'รออัปเดต',
+          systems: [
+            SubSystemDef(
+              id: 'c2_af_mp_sliding',
+              title: 'ชุดบานเลื่อน โมเดิร์น ไพร์ม (1.2 / 1.5 มม.)',
+              subtitle: 'บานเลื่อน 2/3/4 บาน และชุดประตู 1.5 มม. (A5 Series)',
+              patterns: [
+                PatternCardDef(
+                  id: 'c2_af_mp_s2',
+                  title: 'บานเลื่อนสลับ 2 บาน (1.2 มม.)',
+                  subtitle: 'เฟรม 101.6 มม. · A5-001..A5-012',
+                  baseFormulaKey: 'af_mp:s2_12',
+                ),
+                PatternCardDef(
+                  id: 'c2_af_mp_1s1f',
+                  title: 'บานเลื่อน 1 เลื่อน 1 ตาย (1.2 มม.)',
+                  subtitle: 'เฟรม 101.6 มม. · A5 Series',
+                  baseFormulaKey: 'af_mp:1s1f_12',
+                ),
+                PatternCardDef(
+                  id: 'c2_af_mp_s3',
+                  title: 'บานเลื่อนแบ่ง 3 บาน (1.2 มม.)',
+                  subtitle: 'เลื่อนสลับ 3 บาน · A5 Series',
+                  baseFormulaKey: 'af_mp:s3_12',
+                ),
+                PatternCardDef(
+                  id: 'c2_af_mp_s4',
+                  title: 'บานเลื่อนแบ่ง 4 เปิดกลาง (1.2 มม.)',
+                  subtitle: 'ชนกลาง A5-011-12R + ตบเกี่ยวสองทาง A5-009-11',
+                  baseFormulaKey: 'af_mp:s4_12',
+                ),
+                PatternCardDef(
+                  id: 'c2_af_mp_ds2',
+                  title: 'ประตูบานเลื่อน 2 บาน (1.5 มม.)',
+                  subtitle: 'ชุดประตู A5-022..A5-026 (1.5 มม.)',
+                  baseFormulaKey: 'af_mp:ds2_15',
+                ),
+                PatternCardDef(
+                  id: 'c2_af_mp_ds4',
+                  title: 'ประตูบานเลื่อน 4 บาน เปิดกลาง (1.5 มม.)',
+                  subtitle: 'ชุดประตู A5-022..A5-026 (1.5 มม.)',
+                  baseFormulaKey: 'af_mp:ds4_15',
+                ),
+              ],
+            ),
+            SubSystemDef(
+              id: 'c2_af_mp_case',
+              title: 'ชุดบานกระทุ้ง / บานเปิด / บานตาย โมเดิร์น ไพร์ม (1.2 มม.)',
+              subtitle: 'กล่องก้าน A3 Series + กรอบบานเปิด A3-013-12',
+              patterns: [
+                PatternCardDef(
+                  id: 'c2_af_mp_case1',
+                  title: 'หน้าต่างบานเปิดเดี่ยว โมเดิร์น ไพร์ม',
+                  subtitle: 'กล่องก้าน A3-001/002 + กรอบบาน A3-013-12',
+                  baseFormulaKey: 'af_mp:case1',
+                ),
+                PatternCardDef(
+                  id: 'c2_af_mp_case2',
+                  title: 'หน้าต่างบานเปิดคู่ โมเดิร์น ไพร์ม',
+                  subtitle: 'กรอบบาน A3-013-12 + ชนกลาง A2-016-12',
+                  baseFormulaKey: 'af_mp:case2',
+                ),
+                PatternCardDef(
+                  id: 'c2_af_mp_awn1',
+                  title: 'หน้าต่างบานกระทุ้งเดี่ยว โมเดิร์น ไพร์ม',
+                  subtitle: 'กล่องก้าน A3-001/002 + กรอบบาน A3-013-12',
+                  baseFormulaKey: 'af_mp:awn1',
+                ),
+                PatternCardDef(
+                  id: 'c2_af_mp_fix1',
+                  title: 'บานติดตาย / ช่องแสงเดี่ยว โมเดิร์น ไพร์ม',
+                  subtitle: 'กล่องก้าน A3-001/002 + คิ้ว A1-021-12',
+                  baseFormulaKey: 'af_mp:fix1',
+                ),
+                PatternCardDef(
+                  id: 'c2_af_mp_fix2',
+                  title: 'ช่องแสงแบ่ง 2 ช่อง โมเดิร์น ไพร์ม',
+                  subtitle: 'กล่องก้านสองทาง A3-009-12 + คิ้ว A1-021-12',
+                  baseFormulaKey: 'af_mp:fix2',
+                ),
+              ],
+            ),
+            SubSystemDef(
+              id: 'c2_af_sen',
+              title: 'ชุดเฟรมสลิมภายในรุ่น SEN (ALUFRAME)',
+              subtitle: 'เฟรมสลิม 1 ราง / 2 ราง (S1 Series)',
+              patterns: [
+                PatternCardDef(
+                  id: 'c2_af_sen_1t',
+                  title: 'บานเลื่อนสลิม SEN 1 ราง (1 บาน)',
+                  subtitle: 'เฟรมบน S1-005-24 + เสาสลิม S1-011-20',
+                  baseFormulaKey: 'af_mp:sen_1t',
+                ),
+                PatternCardDef(
+                  id: 'c2_af_sen_2t',
+                  title: 'บานเลื่อนสลิม SEN 2 ราง (2 บานสลับ)',
+                  subtitle: 'เฟรมบน S1-006-24 + เสาสลิม S1-011-20',
+                  baseFormulaKey: 'af_mp:sen_2t',
+                ),
+                PatternCardDef(
+                  id: 'c2_af_sen_4p',
+                  title: 'บานเลื่อนสลิม SEN 2 ราง (4 บานเปิดกลาง)',
+                  subtitle: 'เฟรมบน S1-006-24 + ชนกลาง S1-002/003',
+                  baseFormulaKey: 'af_mp:sen_4p',
+                ),
+              ],
+            ),
+            SubSystemDef(
+              id: 'c2_af_special',
+              title: 'บานยก & ประตูวงกบไม้ (ALUFRAME)',
+              subtitle: 'บานยก 16447R–16453R และประตูวงกบไม้ A4 Series',
+              patterns: [
+                PatternCardDef(
+                  id: 'c2_af_hung',
+                  title: 'หน้าต่างบานยก ALUFRAME',
+                  subtitle: 'เฟรม 16452R + กรอบข้าง 16447R + มือจับ 16451R',
+                  baseFormulaKey: 'af_mp:hung',
+                ),
+                PatternCardDef(
+                  id: 'c2_af_wood_d1',
+                  title: 'ประตูวงกบไม้ บานเปิดเดี่ยว (A4)',
+                  subtitle: 'เฟรม A4-001-15 + กรอบบาน A4-002-15 + บังใบ A4-003-12',
+                  baseFormulaKey: 'af_mp:wood_d1',
+                ),
+                PatternCardDef(
+                  id: 'c2_af_wood_d2',
+                  title: 'ประตูวงกบไม้ บานเปิดคู่ (A4)',
+                  subtitle: 'เฟรม A4-001-15 + กรอบบาน A4-002-15 + บังใบคู่ A4-004-12',
+                  baseFormulaKey: 'af_mp:wood_d2',
+                ),
+              ],
+            ),
+          ],
         ),
       ],
     ),
@@ -3257,6 +3435,77 @@ class CatalogDefinitions {
           subtitle: 'Smart X Folding 16 รูปแบบ',
           priceBrandKey: 'ALUMET',
           directPatterns: _buildAlumetFoldingCards(),
+        ),
+        const BrandDef(
+          id: 'c4_aluframe_fold',
+          title: 'ALUFRAME (บานเฟี้ยม)',
+          subtitle: 'ชุดบานเฟี้ยมเฟรม 101.6 มม. (16434) · 7 รูปแบบหลัก',
+          priceBrandKey: 'ALUFRAME',
+          directPatterns: [
+            PatternCardDef(
+              id: 'c4_af_fold_3_3_0',
+              title: 'บานเฟี้ยม ALUFRAME 3-3-0 (เปิดข้างเดียว 3 บาน)',
+              subtitle: 'เฟรม 16434/16435/16436 + กรอบบาน 16457R',
+              baseFormulaKey: 'af_fold:3_3_0',
+              foldingTotalPanels: 3,
+              foldingLeftPanels: 3,
+              foldingRightPanels: 0,
+            ),
+            PatternCardDef(
+              id: 'c4_af_fold_4_2_2',
+              title: 'บานเฟี้ยม ALUFRAME 4-2-2 (เปิดกลาง ซ้าย 2 · ขวา 2)',
+              subtitle: 'เฟรม 16434/16435/16436 + กรอบบาน 16457R',
+              baseFormulaKey: 'af_fold:4_2_2',
+              foldingTotalPanels: 4,
+              foldingLeftPanels: 2,
+              foldingRightPanels: 2,
+            ),
+            PatternCardDef(
+              id: 'c4_af_fold_4_3_1',
+              title: 'บานเฟี้ยม ALUFRAME 4-3-1 (ซ้าย 3 · ขวา 1)',
+              subtitle: 'เฟรม 16434/16435/16436 + กรอบบาน 16457R',
+              baseFormulaKey: 'af_fold:4_3_1',
+              foldingTotalPanels: 4,
+              foldingLeftPanels: 3,
+              foldingRightPanels: 1,
+            ),
+            PatternCardDef(
+              id: 'c4_af_fold_5_5_0',
+              title: 'บานเฟี้ยม ALUFRAME 5-5-0 (เปิดข้างเดียว 5 บาน)',
+              subtitle: 'เฟรม 16434/16435/16436 + กรอบบาน 16457R',
+              baseFormulaKey: 'af_fold:5_5_0',
+              foldingTotalPanels: 5,
+              foldingLeftPanels: 5,
+              foldingRightPanels: 0,
+            ),
+            PatternCardDef(
+              id: 'c4_af_fold_6_3_3',
+              title: 'บานเฟี้ยม ALUFRAME 6-3-3 (เปิดกลาง ซ้าย 3 · ขวา 3)',
+              subtitle: 'เฟรม 16434/16435/16436 + กรอบบาน 16457R',
+              baseFormulaKey: 'af_fold:6_3_3',
+              foldingTotalPanels: 6,
+              foldingLeftPanels: 3,
+              foldingRightPanels: 3,
+            ),
+            PatternCardDef(
+              id: 'c4_af_fold_6_5_1',
+              title: 'บานเฟี้ยม ALUFRAME 6-5-1 (ซ้าย 5 · ขวา 1)',
+              subtitle: 'เฟรม 16434/16435/16436 + กรอบบาน 16457R',
+              baseFormulaKey: 'af_fold:6_5_1',
+              foldingTotalPanels: 6,
+              foldingLeftPanels: 5,
+              foldingRightPanels: 1,
+            ),
+            PatternCardDef(
+              id: 'c4_af_fold_8_4_4',
+              title: 'บานเฟี้ยม ALUFRAME 8-4-4 (เปิดกลาง ซ้าย 4 · ขวา 4)',
+              subtitle: 'เฟรม 16434/16435/16436 + กรอบบาน 16457R',
+              baseFormulaKey: 'af_fold:8_4_4',
+              foldingTotalPanels: 8,
+              foldingLeftPanels: 4,
+              foldingRightPanels: 4,
+            ),
+          ],
         ),
         const BrandDef(
           id: 'c4_uai_fold_dis',

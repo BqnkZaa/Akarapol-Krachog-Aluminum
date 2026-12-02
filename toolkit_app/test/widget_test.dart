@@ -441,8 +441,12 @@ void main() {
     // Cross-brand & unverified sister profile codes must NEVER borrow another code's CAD!
     expect(reg.resolveProfileAsset(code: '801-03', brandKey: 'ALUMET'), isNull);
     expect(reg.resolveProfileAsset(code: 'ฉากข้อต่อ', brandKey: 'ALUMET'), isNull);
-    expect(reg.resolveProfileAsset(code: 'A1-024-17', brandKey: 'ALUFRAME'), isNull);
+    expect(reg.resolveProfileAsset(code: 'A1-999-99', brandKey: 'ALUFRAME'), isNull);
     expect(reg.resolveProfileAsset(code: 'SS-X999', brandKey: 'ALUMET'), isNull);
+    assertExistingFile(
+      reg.resolveProfileAsset(code: 'A1-024-17', brandKey: 'ALUFRAME'),
+      'aluframe_euro_prime_pdf:A1-024-17',
+    );
     assertExistingFile(
       reg.resolveProfileAsset(code: 'SB-0114', brandKey: 'ALUMET'),
       'alumet_2026_pdf:SB-0114',

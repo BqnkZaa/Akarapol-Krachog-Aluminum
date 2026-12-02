@@ -177,18 +177,72 @@ class SizeRowInput {
   final double? auxMm; // H1, H_t, W2, or W_f
   final int qty;
 
+  // Optional universal supplemental lights (v0.1.28 — works on any profile & custom pattern!)
+  final double? leftSideWidthMm;
+  final int leftSideCols;
+  final double? rightSideWidthMm;
+  final int rightSideCols;
+  final double? topTransomHeightMm;
+  final int topTransomCols;
+  final bool topTransomFullWidth;
+
   const SizeRowInput({
     required this.widthMm,
     required this.heightMm,
     this.auxMm,
     this.qty = 1,
+    this.leftSideWidthMm,
+    this.leftSideCols = 1,
+    this.rightSideWidthMm,
+    this.rightSideCols = 1,
+    this.topTransomHeightMm,
+    this.topTransomCols = 1,
+    this.topTransomFullWidth = false,
   });
+
+  bool get hasSupplementalLights =>
+      (leftSideWidthMm ?? 0) > 0 ||
+      (rightSideWidthMm ?? 0) > 0 ||
+      (topTransomHeightMm ?? 0) > 0;
+
+  double get totalOverallWidthMm =>
+      widthMm +
+      ((leftSideWidthMm ?? 0) > 0 ? leftSideWidthMm! : 0.0) +
+      ((rightSideWidthMm ?? 0) > 0 ? rightSideWidthMm! : 0.0);
+
+  double get totalOverallHeightMm =>
+      heightMm + ((topTransomHeightMm ?? 0) > 0 ? topTransomHeightMm! : 0.0);
+
+  String get supplementalLightsSummary {
+    if (!hasSupplementalLights) return '';
+    String f(double v) =>
+        (v - v.roundToDouble()).abs() < 0.05 ? v.round().toString() : v.toStringAsFixed(1);
+    final parts = <String>[];
+    if ((topTransomHeightMm ?? 0) > 0) {
+      parts.add('ช่องแสงบน ${f(topTransomHeightMm!)} มม. ($topTransomCols ช่อง)');
+    }
+    if ((leftSideWidthMm ?? 0) > 0) {
+      parts.add('ช่องแสงซ้าย ${f(leftSideWidthMm!)} มม. ($leftSideCols ช่อง)');
+    }
+    if ((rightSideWidthMm ?? 0) > 0) {
+      parts.add('ช่องแสงขวา ${f(rightSideWidthMm!)} มม. ($rightSideCols ช่อง)');
+    }
+    return parts.join(' + ');
+  }
 
   Map<String, dynamic> toJson() => {
         'widthMm': widthMm,
         'heightMm': heightMm,
         if (auxMm != null) 'auxMm': auxMm,
         'qty': qty,
+        if ((leftSideWidthMm ?? 0) > 0) 'leftSideWidthMm': leftSideWidthMm,
+        if ((leftSideWidthMm ?? 0) > 0) 'leftSideCols': leftSideCols,
+        if ((rightSideWidthMm ?? 0) > 0) 'rightSideWidthMm': rightSideWidthMm,
+        if ((rightSideWidthMm ?? 0) > 0) 'rightSideCols': rightSideCols,
+        if ((topTransomHeightMm ?? 0) > 0)
+          'topTransomHeightMm': topTransomHeightMm,
+        if ((topTransomHeightMm ?? 0) > 0) 'topTransomCols': topTransomCols,
+        if (topTransomFullWidth) 'topTransomFullWidth': true,
       };
 
   factory SizeRowInput.fromJson(Map<String, dynamic> j) => SizeRowInput(
@@ -196,6 +250,21 @@ class SizeRowInput {
         heightMm: (j['heightMm'] as num).toDouble(),
         auxMm: j['auxMm'] != null ? (j['auxMm'] as num).toDouble() : null,
         qty: (j['qty'] as num?)?.toInt() ?? 1,
+        leftSideWidthMm: j['leftSideWidthMm'] != null
+            ? (j['leftSideWidthMm'] as num).toDouble()
+            : null,
+        leftSideCols: ((j['leftSideCols'] as num?)?.toInt() ?? 1).clamp(1, 12),
+        rightSideWidthMm: j['rightSideWidthMm'] != null
+            ? (j['rightSideWidthMm'] as num).toDouble()
+            : null,
+        rightSideCols:
+            ((j['rightSideCols'] as num?)?.toInt() ?? 1).clamp(1, 12),
+        topTransomHeightMm: j['topTransomHeightMm'] != null
+            ? (j['topTransomHeightMm'] as num).toDouble()
+            : null,
+        topTransomCols:
+            ((j['topTransomCols'] as num?)?.toInt() ?? 1).clamp(1, 12),
+        topTransomFullWidth: j['topTransomFullWidth'] as bool? ?? false,
       );
 }
 
@@ -881,12 +950,18 @@ class SavedProjectItem {
 
   double get totalOpeningAreaSqM => sizeRows.fold(
         0.0,
-        (s, r) => s + ((r.widthMm * r.heightMm) / 1000000.0) * r.qty,
+        (s, r) =>
+            s +
+            ((r.totalOverallWidthMm * r.totalOverallHeightMm) / 1000000.0) *
+                r.qty,
       );
 
-  String get sizeSummaryText => sizeRows
-      .map((r) => '${r.widthMm.toStringAsFixed(1)} × ${r.heightMm.toStringAsFixed(1)} (${r.qty})')
-      .join(', ');
+  String get sizeSummaryText => sizeRows.map((r) {
+        if (!r.hasSupplementalLights) {
+          return '${r.widthMm.toStringAsFixed(1)} × ${r.heightMm.toStringAsFixed(1)} (${r.qty})';
+        }
+        return '${r.totalOverallWidthMm.toStringAsFixed(1)} × ${r.totalOverallHeightMm.toStringAsFixed(1)} (${r.qty}) [บานหลัก ${r.widthMm.toStringAsFixed(0)}×${r.heightMm.toStringAsFixed(0)} + ${r.supplementalLightsSummary}]';
+      }).join(', ');
 
   SavedProjectItem copyWith({
     int? id,

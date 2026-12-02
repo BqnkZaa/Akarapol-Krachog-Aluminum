@@ -1,0 +1,2527 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import Image from "next/image";
+import {
+  ArrowLeft,
+  Check,
+  Copy,
+  Download,
+  FileJson,
+  Layers,
+  Plus,
+  Search,
+  Sparkles,
+  Trash2,
+  Upload,
+  Wrench,
+  X,
+  CopyPlus,
+} from "lucide-react";
+
+export type CatalogProfile = {
+  brand: string;
+  code: string;
+  name: string;
+  stockMm: number;
+};
+
+export type CatalogHardware = {
+  brand: string;
+  subCategory: string;
+  code: string;
+  name: string;
+  unit: string;
+  price: number;
+};
+
+export type CatalogBrand = {
+  id: string;
+  title: string;
+  priceBrandKey: string;
+  systems: string[];
+};
+
+export type CatalogCategory = {
+  id: string;
+  title: string;
+  directSystems: string[];
+  brands: CatalogBrand[];
+};
+
+export type StudioCatalogData = {
+  profiles: CatalogProfile[];
+  hardware: CatalogHardware[];
+  categories: CatalogCategory[];
+};
+
+type CutSpec = {
+  section: string;
+  code: string;
+  name: string;
+  stockMm: number;
+  qty: number;
+  qtyText: string;
+  angle: string;
+  formula: string;
+};
+
+type GlassSpec = {
+  name: string;
+  qty: number;
+  qtyText: string;
+  siteCut: boolean;
+  wFormula: string;
+  hFormula: string;
+};
+
+type HardwareSpec = {
+  code: string;
+  name: string;
+  qtyText: string;
+};
+
+type DimMode = "WH" | "WH_H1" | "WH_LIGHTS" | "CORNER_W1W2";
+
+type StudioSystem = {
+  id: string;
+  categoryId: string;
+  brandId: string;
+  brandTitle: string;
+  priceBrandKey: string;
+  systemTitle: string;
+  patternTitle: string;
+  patternSubtitle: string;
+  dimMode: DimMode;
+  enabled: boolean;
+  cuts: CutSpec[];
+  glasses: GlassSpec[];
+  hardware: HardwareSpec[];
+  createdAt: string;
+  updatedAt: string;
+};
+
+const STORAGE_KEY = "akkaraphon_pc_formula_studio_v1";
+
+const SECTION_OPTIONS = [
+  "วงกบ / เฟรม",
+  "กรอบบาน",
+  "คิ้วกระจก / ลูกฟัก",
+  "ช่องแสงเสริม",
+  "มุ้งลวด",
+  "อื่นๆ",
+];
+
+const ANGLE_OPTIONS = ["90° / 90°", "45° / 45°", "45° / 90°", "ตัดตรงตามแบบ"];
+
+const FORMULA_TOKENS = [
+  "W",
+  "H",
+  "H1",
+  "SL",
+  "NL",
+  "SR",
+  "NR",
+  "TH",
+  "NT",
+  "W_ALL",
+  "H_ALL",
+  "วัดตามจริง",
+];
+
+// Safe pure-TS recursive descent evaluator (no eval / no Function)
+function evaluateFormula(
+  rawExpr: string,
+  vars: Record<string, number>
+): { ok: boolean; siteMeasured?: boolean; value?: number; error?: string } {
+  const trimmed = rawExpr.trim();
+  if (!trimmed) return { ok: false, error: "ว่าง" };
+  if (trimmed.includes("วัดตามจริง") || trimmed.includes("หน้างาน")) {
+    return { ok: true, siteMeasured: true };
+  }
+
+  let expr = trimmed
+    .replace(/×/g, "*")
+    .replace(/÷/g, "/")
+    .replace(/–|−/g, "-");
+
+  // Sort variable names longest-first so W_ALL matches before W, H_ALL before H, H1 before H
+  const sortedKeys = Object.keys(vars).sort((a, b) => b.length - a.length);
+  for (const key of sortedKeys) {
+    const re = new RegExp(`\\b${key}\\b`, "g");
+    expr = expr.replace(re, String(vars[key]));
+  }
+
+  const tokens: string[] = [];
+  let i = 0;
+  while (i < expr.length) {
+    const ch = expr[i];
+    if (/\s/.test(ch)) {
+      i++;
+      continue;
+    }
+    if (/[0-9.]/.test(ch)) {
+      let num = "";
+      while (i < expr.length && /[0-9.]/.test(expr[i])) {
+        num += expr[i++];
+      }
+      tokens.push(num);
+      continue;
+    }
+    if ("+-*/()".includes(ch)) {
+      tokens.push(ch);
+      i++;
+      continue;
+    }
+    return { ok: false, error: `ตัวอักษรไม่รู้จัก "${ch}"` };
+  }
+
+  let pos = 0;
+  function parseExpr(): number {
+    let left = parseTerm();
+    while (pos < tokens.length && (tokens[pos] === "+" || tokens[pos] === "-")) {
+      const op = tokens[pos++];
+      const right = parseTerm();
+      left = op === "+" ? left + right : left - right;
+    }
+    return left;
+  }
+
+  function parseTerm(): number {
+    let left = parseFactor();
+    while (pos < tokens.length && (tokens[pos] === "*" || tokens[pos] === "/")) {
+      const op = tokens[pos++];
+      const right = parseFactor();
+      if (op === "/") {
+        if (Math.abs(right) < 1e-9) throw new Error("หารด้วย 0");
+        left = left / right;
+      } else {
+        left = left * right;
+      }
+    }
+    return left;
+  }
+
+  function parseFactor(): number {
+    if (pos >= tokens.length) throw new Error("สูตรไม่สมบูรณ์");
+    const tok = tokens[pos];
+    if (tok === "+") {
+      pos++;
+      return parseFactor();
+    }
+    if (tok === "-") {
+      pos++;
+      return -parseFactor();
+    }
+    if (tok === "(") {
+      pos++;
+      const val = parseExpr();
+      if (tokens[pos] !== ")") throw new Error("วงเล็บไม่ครบ");
+      pos++;
+      return val;
+    }
+    const num = Number(tok);
+    if (Number.isNaN(num)) throw new Error(`ค่าไม่ถูกต้อง "${tok}"`);
+    pos++;
+    return num;
+  }
+
+  try {
+    const val = parseExpr();
+    if (pos !== tokens.length) {
+      return { ok: false, error: "รูปแบบสูตรไม่ถูกต้อง" };
+    }
+    if (!Number.isFinite(val)) return { ok: false, error: "ค่าผิดพลาด" };
+    return { ok: true, value: Math.round(val * 10) / 10 };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "สูตรผิดพลาด",
+    };
+  }
+}
+
+function makeStarterSystem(
+  preset: "swing_double" | "sliding_2" | "with_lights",
+  fixedId?: string
+): StudioSystem {
+  const now = fixedId ? "2026-12-02T00:00:00.000Z" : new Date().toISOString();
+  const id =
+    fixedId ?? `cust_pc_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+
+  if (preset === "swing_double") {
+    return {
+      id,
+      categoryId: "cat1_market",
+      brandId: "cat1_market",
+      brandTitle: "ชุดตลาด",
+      priceBrandKey: "MARKET",
+      systemTitle: "ประตูบานสวิง",
+      patternTitle: "ประตูบานเปิดคู่ (กำหนดเอง)",
+      patternSubtitle: "สร้างจาก PC Formula Studio",
+      dimMode: "WH",
+      enabled: true,
+      cuts: [
+        {
+          section: "วงกบ / เฟรม",
+          code: "5070",
+          name: "เฟรมวงกบประตูบน (กล่องเรียบ 4 นิ้ว)",
+          stockMm: 6400,
+          qty: 1,
+          qtyText: "1 ชิ้น",
+          angle: "90° / 90°",
+          formula: "W",
+        },
+        {
+          section: "วงกบ / เฟรม",
+          code: "5070",
+          name: "เฟรมวงกบประตูข้าง (กล่องเรียบ 4 นิ้ว)",
+          stockMm: 6400,
+          qty: 2,
+          qtyText: "2 ชิ้น",
+          angle: "90° / 90°",
+          formula: "H - 44",
+        },
+        {
+          section: "กรอบบาน",
+          code: "5013",
+          name: "เสาประตูบานเปิด (ข้าง/กลาง)",
+          stockMm: 6400,
+          qty: 4,
+          qtyText: "4 ชิ้น",
+          angle: "90° / 90°",
+          formula: "H - 54",
+        },
+        {
+          section: "กรอบบาน",
+          code: "5012",
+          name: "ขวางบน-ล่างบานเปิด",
+          stockMm: 6400,
+          qty: 4,
+          qtyText: "4 ชิ้น",
+          angle: "90° / 90°",
+          formula: "(W - 102) / 2",
+        },
+      ],
+      glasses: [
+        {
+          name: "กระจกประตูบานเปิดคู่",
+          qty: 2,
+          qtyText: "2 แผ่น",
+          siteCut: false,
+          wFormula: "((W - 102) / 2) - 80",
+          hFormula: "H - 220",
+        },
+      ],
+      hardware: [
+        { code: "HD-001", name: "ชุดมือจับล็อกประตูบานเปิด", qtyText: "1 ชุด" },
+        { code: "HD-002", name: "บานพับประตูอลูมิเนียม", qtyText: "6 ตัว" },
+      ],
+      createdAt: now,
+      updatedAt: now,
+    };
+  }
+
+  if (preset === "with_lights") {
+    return {
+      id,
+      categoryId: "cat2_pattana",
+      brandId: "c2_aluframe_mp",
+      brandTitle: "ALUFRAME (อลูเฟรม)",
+      priceBrandKey: "ALUFRAME",
+      systemTitle: "ชุดบานกระทุ้ง / บานเปิด / บานตาย โมเดิร์น ไพร์ม (1.2 มม.)",
+      patternTitle: "ประตูบานเปิดคู่ + ช่องแสงข้างและบน",
+      patternSubtitle: "รองรับตัวแปรช่องแสง SL/SR/TH",
+      dimMode: "WH_LIGHTS",
+      enabled: true,
+      cuts: [
+        {
+          section: "วงกบ / เฟรม",
+          code: "A3-001-12",
+          name: "เฟรมนอกบานหลัก (บน)",
+          stockMm: 6000,
+          qty: 1,
+          qtyText: "1 ชิ้น",
+          angle: "45° / 45°",
+          formula: "W",
+        },
+        {
+          section: "วงกบ / เฟรม",
+          code: "A3-001-12",
+          name: "เฟรมนอกบานหลัก (ข้าง)",
+          stockMm: 6000,
+          qty: 2,
+          qtyText: "2 ชิ้น",
+          angle: "45° / 45°",
+          formula: "H",
+        },
+        {
+          section: "กรอบบาน",
+          code: "A3-007-12",
+          name: "กรอบบานเปิด (ตั้ง)",
+          stockMm: 6000,
+          qty: 4,
+          qtyText: "4 ชิ้น",
+          angle: "45° / 45°",
+          formula: "H - 54",
+        },
+        {
+          section: "กรอบบาน",
+          code: "A3-007-12",
+          name: "กรอบบานเปิด (นอน)",
+          stockMm: 6000,
+          qty: 4,
+          qtyText: "4 ชิ้น",
+          angle: "45° / 45°",
+          formula: "(W - 76) / 2",
+        },
+        {
+          section: "ช่องแสงเสริม",
+          code: "A3-006-12",
+          name: "เฟรมช่องแสงบน (กว้างรวม)",
+          stockMm: 6000,
+          qty: 2,
+          qtyText: "2 ชิ้น",
+          angle: "90° / 90°",
+          formula: "W_ALL",
+        },
+        {
+          section: "ช่องแสงเสริม",
+          code: "A3-006-12",
+          name: "เฟรมช่องแสงข้างขวา (บน-ล่าง)",
+          stockMm: 6000,
+          qty: 2,
+          qtyText: "2 ชิ้น",
+          angle: "90° / 90°",
+          formula: "SR",
+        },
+      ],
+      glasses: [
+        {
+          name: "กระจกบานเปิดคู่",
+          qty: 2,
+          qtyText: "2 แผ่น",
+          siteCut: false,
+          wFormula: "((W - 76) / 2) - 110",
+          hFormula: "H - 165",
+        },
+        {
+          name: "กระจกช่องแสงบน",
+          qty: 1,
+          qtyText: "1 แผ่น",
+          siteCut: false,
+          wFormula: "W - 70",
+          hFormula: "TH - 70",
+        },
+      ],
+      hardware: [
+        { code: "AKL-CS001", name: "มือจับบานเปิด", qtyText: "1 ชุด" },
+        { code: "AKL-CS002", name: "บานพับบานเปิด", qtyText: "6 ตัว" },
+      ],
+      createdAt: now,
+      updatedAt: now,
+    };
+  }
+
+  return {
+    id,
+    categoryId: "cat2_pattana",
+    brandId: "c2_alumet",
+    brandTitle: "ALUMET (Smart X)",
+    priceBrandKey: "ALUMET",
+    systemTitle: "บานเลื่อน Smart X",
+    patternTitle: "บานเลื่อนสลับ 2 บาน (กำหนดเอง)",
+    patternSubtitle: "สร้างจาก PC Formula Studio",
+    dimMode: "WH",
+    enabled: true,
+    cuts: [
+      {
+        section: "วงกบ / เฟรม",
+        code: "SM-001",
+        name: "เฟรมบนบานเลื่อน",
+        stockMm: 6400,
+        qty: 1,
+        qtyText: "1 ชิ้น",
+        angle: "90° / 90°",
+        formula: "W - 50",
+      },
+      {
+        section: "วงกบ / เฟรม",
+        code: "SM-002",
+        name: "เฟรมล่างบานเลื่อน",
+        stockMm: 6400,
+        qty: 1,
+        qtyText: "1 ชิ้น",
+        angle: "90° / 90°",
+        formula: "W - 50",
+      },
+      {
+        section: "วงกบ / เฟรม",
+        code: "SM-003",
+        name: "เฟรมข้างบานเลื่อน",
+        stockMm: 6400,
+        qty: 2,
+        qtyText: "2 ชิ้น",
+        angle: "90° / 90°",
+        formula: "H",
+      },
+      {
+        section: "กรอบบาน",
+        code: "SM-006",
+        name: "เสาเกี่ยว + เสาข้างกรอบบาน",
+        stockMm: 6400,
+        qty: 4,
+        qtyText: "4 ชิ้น",
+        angle: "90° / 90°",
+        formula: "H - 65",
+      },
+      {
+        section: "กรอบบาน",
+        code: "SM-007",
+        name: "ขวางบน-ล่างกรอบบาน",
+        stockMm: 6400,
+        qty: 4,
+        qtyText: "4 ชิ้น",
+        angle: "90° / 90°",
+        formula: "(W / 2) - 8",
+      },
+    ],
+    glasses: [
+      {
+        name: "กระจกบานเลื่อน",
+        qty: 2,
+        qtyText: "2 แผ่น",
+        siteCut: false,
+        wFormula: "(W / 2) - 68",
+        hFormula: "H - 140",
+      },
+    ],
+    hardware: [
+      { code: "AKL-SL001", name: "ล้อบานเลื่อนคู่", qtyText: "2 คู่" },
+      { code: "AKL-SL002", name: "มือจับล็อกบานเลื่อน", qtyText: "1 ชุด" },
+    ],
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+function toAppCustomSystemJson(sys: StudioSystem) {
+  const tableMode =
+    sys.dimMode === "CORNER_W1W2" ? "cornerW1W2" : "standardMultiRow";
+  const auxType = sys.dimMode === "WH_H1" ? "refHeightH1" : "none";
+  const auxLabel = sys.dimMode === "WH_H1" ? "สูงบานหลัก H1 (มม.)" : null;
+  const effectiveBrandId =
+    sys.categoryId === "cat1_market" ? "cat1_market" : sys.brandId;
+  const effectiveBrandTitle =
+    sys.categoryId === "cat1_market" ? "ชุดตลาด" : sys.brandTitle.trim();
+  const effectivePriceKey =
+    sys.categoryId === "cat1_market"
+      ? "MARKET"
+      : (sys.priceBrandKey.trim().toUpperCase() || "CUSTOM");
+
+  return {
+    id: sys.id,
+    categoryId: sys.categoryId,
+    brandId: effectiveBrandId,
+    brandTitle: effectiveBrandTitle || "ชุดโปรไฟล์ใหม่",
+    priceBrandKey: effectivePriceKey,
+    brandLogoPath: null,
+    systemTitle: sys.systemTitle.trim() || "บานเลื่อน",
+    patternTitle: sys.patternTitle.trim() || "รูปแบบบานใหม่",
+    patternSubtitle: sys.patternSubtitle.trim(),
+    patternImagePath: null,
+    tableMode,
+    auxType,
+    auxLabel,
+    formulaTable: {
+      key: sys.id,
+      header: sys.patternTitle.trim() || "รูปแบบบานใหม่",
+      cuts: sys.cuts
+        .filter((c) => c.code.trim() !== "" || c.name.trim() !== "")
+        .map((c) => ({
+          section: c.section || "กรอบบาน",
+          code: c.code.trim(),
+          name: c.name.trim() || c.code.trim(),
+          stockMm: Number(c.stockMm) || 6400,
+          qty: Math.max(1, Number(c.qty) || 1),
+          qtyText: `${Math.max(1, Number(c.qty) || 1)} ชิ้น`,
+          angle: c.angle || "90° / 90°",
+          formula: c.formula.trim() || "วัดตามจริง",
+        })),
+      glasses: sys.glasses
+        .filter((g) => g.name.trim() !== "")
+        .map((g) => ({
+          name: g.name.trim(),
+          qty: Math.max(1, Number(g.qty) || 1),
+          qtyText: `${Math.max(1, Number(g.qty) || 1)} แผ่น`,
+          siteCut: Boolean(g.siteCut),
+          wFormula: g.siteCut ? "" : g.wFormula.trim(),
+          hFormula: g.siteCut ? "" : g.hFormula.trim(),
+        })),
+      hardware: sys.hardware
+        .filter((h) => h.code.trim() !== "" || h.name.trim() !== "")
+        .map((h) => ({
+          code: h.code.trim(),
+          name: h.name.trim() || h.code.trim(),
+          qtyText: h.qtyText.trim() || "1 ชิ้น",
+        })),
+    },
+    profileImagePaths: {},
+    enabled: sys.enabled,
+    createdAt: sys.createdAt,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+function fromAppCustomSystemJson(raw: Record<string, unknown>): StudioSystem {
+  const now = new Date().toISOString();
+  const ft = (raw.formulaTable as Record<string, unknown> | undefined) ?? {};
+  const cutsRaw = Array.isArray(ft.cuts) ? ft.cuts : [];
+  const glassesRaw = Array.isArray(ft.glasses) ? ft.glasses : [];
+  const hwRaw = Array.isArray(ft.hardware) ? ft.hardware : [];
+
+  const cuts: CutSpec[] = cutsRaw.map((item) => {
+    const c = item as Record<string, unknown>;
+    const qty = Math.max(1, Number(c.qty ?? 1) || 1);
+    return {
+      section: String(c.section ?? "กรอบบาน"),
+      code: String(c.code ?? ""),
+      name: String(c.name ?? ""),
+      stockMm: Number(c.stockMm ?? 6400) || 6400,
+      qty,
+      qtyText: String(c.qtyText ?? `${qty} ชิ้น`),
+      angle: String(c.angle ?? "90° / 90°"),
+      formula: String(c.formula ?? "W"),
+    };
+  });
+
+  const glasses: GlassSpec[] = glassesRaw.map((item) => {
+    const g = item as Record<string, unknown>;
+    const qty = Math.max(1, Number(g.qty ?? 1) || 1);
+    return {
+      name: String(g.name ?? "กระจก"),
+      qty,
+      qtyText: String(g.qtyText ?? `${qty} แผ่น`),
+      siteCut: Boolean(g.siteCut),
+      wFormula: String(g.wFormula ?? ""),
+      hFormula: String(g.hFormula ?? ""),
+    };
+  });
+
+  const hardware: HardwareSpec[] = hwRaw.map((item) => {
+    const h = item as Record<string, unknown>;
+    return {
+      code: String(h.code ?? ""),
+      name: String(h.name ?? ""),
+      qtyText: String(h.qtyText ?? "1 ชิ้น"),
+    };
+  });
+
+  const hasLightsVars =
+    cuts.some((c) => /\b(SL|SR|TH|NL|NR|NT|W_ALL|H_ALL)\b/.test(c.formula)) ||
+    glasses.some((g) =>
+      /\b(SL|SR|TH|NL|NR|NT|W_ALL|H_ALL)\b/.test(`${g.wFormula} ${g.hFormula}`)
+    );
+
+  let dimMode: DimMode = "WH";
+  if (raw.tableMode === "cornerW1W2") dimMode = "CORNER_W1W2";
+  else if (hasLightsVars) dimMode = "WH_LIGHTS";
+  else if (raw.auxType === "refHeightH1" || raw.auxType === "transomHeightHt")
+    dimMode = "WH_H1";
+
+  return {
+    id: String(raw.id ?? `cust_pc_${Date.now()}`),
+    categoryId: String(raw.categoryId ?? "cat2_pattana"),
+    brandId: String(raw.brandId ?? "cust_brand"),
+    brandTitle: String(raw.brandTitle ?? "ชุดโปรไฟล์ใหม่"),
+    priceBrandKey: String(raw.priceBrandKey ?? "CUSTOM"),
+    systemTitle: String(raw.systemTitle ?? "บานเลื่อน"),
+    patternTitle: String(raw.patternTitle ?? "รูปแบบบานใหม่"),
+    patternSubtitle: String(raw.patternSubtitle ?? ""),
+    dimMode,
+    enabled: raw.enabled === undefined ? true : Boolean(raw.enabled),
+    cuts,
+    glasses,
+    hardware,
+    createdAt: String(raw.createdAt ?? now),
+    updatedAt: String(raw.updatedAt ?? now),
+  };
+}
+
+export default function FormulaStudioClient({
+  catalog,
+}: {
+  catalog: StudioCatalogData;
+}) {
+  const [systems, setSystems] = useState<StudioSystem[]>(() => [
+    makeStarterSystem("swing_double", "cust_pc_starter_swing_double"),
+  ]);
+  const [activeId, setActiveId] = useState<string>(
+    "cust_pc_starter_swing_double"
+  );
+  const [hydrated, setHydrated] = useState(false);
+
+  // Live Test Bench Inputs
+  const [testW, setTestW] = useState("1800");
+  const [testH, setTestH] = useState("2400");
+  const [testAux, setTestAux] = useState("1800");
+  const [testSL, setTestSL] = useState("0");
+  const [testNL, setTestNL] = useState("1");
+  const [testSR, setTestSR] = useState("6000");
+  const [testNR, setTestNR] = useState("6");
+  const [testTH, setTestTH] = useState("600");
+  const [testNT, setTestNT] = useState("1");
+
+  // Modals & UI feedback
+  const [toast, setToast] = useState<string | null>(null);
+  const [copiedFlag, setCopiedFlag] = useState(false);
+  const [showImportModal, setShowImportModal] = useState(false);
+  const [importText, setImportText] = useState("");
+  const [profilePickerRowIdx, setProfilePickerRowIdx] = useState<number | null>(
+    null
+  );
+  const [profileSearch, setProfileSearch] = useState("");
+  const [profileBrandFilter, setProfileBrandFilter] = useState("ALL");
+  const [showHwPicker, setShowHwPicker] = useState(false);
+  const [hwSearch, setHwSearch] = useState("");
+  const [hwBrandFilter, setHwBrandFilter] = useState("ALL");
+  const [customSubInputOpen, setCustomSubInputOpen] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => {
+      setToast((cur) => (cur === msg ? null : cur));
+    }, 3200);
+  };
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      try {
+        const saved = window.localStorage.getItem(STORAGE_KEY);
+        if (saved) {
+          const parsed = JSON.parse(saved) as StudioSystem[];
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            setSystems(parsed);
+            setActiveId(parsed[0].id);
+            setHydrated(true);
+            return;
+          }
+        }
+      } catch {
+        // ignore invalid storage
+      }
+      setHydrated(true);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(systems));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [systems, hydrated]);
+
+  const activeSystem = useMemo(
+    () => systems.find((s) => s.id === activeId) ?? systems[0],
+    [systems, activeId]
+  );
+
+  const activeCat = useMemo(
+    () =>
+      catalog.categories.find((c) => c.id === activeSystem?.categoryId) ??
+      catalog.categories[0],
+    [catalog.categories, activeSystem?.categoryId]
+  );
+
+  const subSystemOptions = useMemo(() => {
+    if (!activeSystem) return [];
+    if (activeSystem.categoryId === "cat1_market") {
+      return activeCat.directSystems;
+    }
+    const brand = activeCat.brands.find((b) => b.id === activeSystem.brandId);
+    return brand ? brand.systems : [];
+  }, [activeCat, activeSystem]);
+
+  const testVars = useMemo<Record<string, number>>(() => {
+    const W = Number(testW) || 1800;
+    const H = Number(testH) || 2400;
+    const aux = Number(testAux) || 1800;
+    const SL = Math.max(0, Number(testSL) || 0);
+    const NL = Math.max(1, Number(testNL) || 1);
+    const SR = Math.max(0, Number(testSR) || 0);
+    const NR = Math.max(1, Number(testNR) || 1);
+    const TH = Math.max(0, Number(testTH) || 0);
+    const NT = Math.max(1, Number(testNT) || 1);
+    return {
+      W,
+      H,
+      W1: W,
+      W2: aux,
+      H1: aux,
+      H_t: Math.max(100, H - aux),
+      W_f: 800,
+      N: 2,
+      SL,
+      NL: SL > 0 ? NL : 0,
+      SR,
+      NR: SR > 0 ? NR : 0,
+      TH,
+      NT: TH > 0 ? NT : 0,
+      W_ALL: W + SL + SR,
+      H_ALL: H + TH,
+    };
+  }, [testW, testH, testAux, testSL, testNL, testSR, testNR, testTH, testNT]);
+
+  const updateActive = (updater: (cur: StudioSystem) => StudioSystem) => {
+    if (!activeSystem) return;
+    setSystems((prev) =>
+      prev.map((item) =>
+        item.id === activeSystem.id
+          ? { ...updater(item), updatedAt: new Date().toISOString() }
+          : item
+      )
+    );
+  };
+
+  const buildBackupJsonString = (scope: "all" | "single") => {
+    const list =
+      scope === "single" && activeSystem ? [activeSystem] : systems;
+    const payload = {
+      type: "akkaraphon_formulas_backup",
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      customSystems: list.map(toAppCustomSystemJson),
+      formulaOverrides: [],
+    };
+    return JSON.stringify(payload, null, 2);
+  };
+
+  const handleCopyJson = async (scope: "all" | "single") => {
+    const jsonStr = buildBackupJsonString(scope);
+    try {
+      await navigator.clipboard.writeText(jsonStr);
+      setCopiedFlag(true);
+      setTimeout(() => setCopiedFlag(false), 2000);
+      showToast(
+        scope === "single"
+          ? `คัดลอก JSON ของ "${activeSystem?.patternTitle}" แล้ว — ส่งเข้า LINE เพื่อวางลงแอปได้ทันที`
+          : `คัดลอก JSON ทั้งหมด ${systems.length} ชุดสูตรแล้ว — ส่งเข้า LINE เพื่อวางลงแอปได้ทันที`
+      );
+    } catch {
+      showToast("เบราว์เซอร์บล็อกคลิปบอร์ด กรุณากดปุ่มดาวน์โหลด .json แทน");
+    }
+  };
+
+  const handleDownloadJson = () => {
+    const jsonStr = buildBackupJsonString("all");
+    const blob = new Blob([jsonStr], { type: "application/json;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const dateTag = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+    a.href = url;
+    a.download = `akkaraphon-formulas-${dateTag}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast(`ดาวน์โหลดไฟล์สูตรทั้ง ${systems.length} ชุดเรียบร้อยแล้ว`);
+  };
+
+  const parseAndImportRawJson = (rawText: string) => {
+    const parsed = JSON.parse(rawText.trim()) as unknown;
+    let incoming: StudioSystem[] = [];
+    if (
+      parsed &&
+      typeof parsed === "object" &&
+      !Array.isArray(parsed) &&
+      (parsed as Record<string, unknown>).type === "akkaraphon_formulas_backup"
+    ) {
+      const arr = (parsed as Record<string, unknown>).customSystems;
+      if (Array.isArray(arr)) {
+        incoming = arr.map((e) =>
+          fromAppCustomSystemJson(e as Record<string, unknown>)
+        );
+      }
+    } else if (Array.isArray(parsed)) {
+      incoming = parsed.map((e) =>
+        fromAppCustomSystemJson(e as Record<string, unknown>)
+      );
+    } else if (parsed && typeof parsed === "object") {
+      incoming = [fromAppCustomSystemJson(parsed as Record<string, unknown>)];
+    }
+    if (incoming.length === 0) {
+      throw new Error("ไม่พบรายการชุดโปรไฟล์ในไฟล์ JSON นี้");
+    }
+
+    setSystems((prev) => {
+      const byId = new Map(prev.map((s) => [s.id, s]));
+      for (const item of incoming) {
+        byId.set(item.id, item);
+      }
+      return Array.from(byId.values());
+    });
+    setActiveId(incoming[0].id);
+    setShowImportModal(false);
+    setImportText("");
+    showToast(`นำเข้าชุดสูตร ${incoming.length} ชุดเรียบร้อยแล้ว`);
+  };
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      parseAndImportRawJson(text);
+    } catch {
+      showToast("อ่านไฟล์ JSON ไม่สำเร็จ กรุณาตรวจสอบรูปแบบไฟล์");
+    } finally {
+      e.target.value = "";
+    }
+  };
+
+  const allProfileBrands = useMemo(
+    () => [
+      "ALL",
+      ...Array.from(new Set(catalog.profiles.map((p) => p.brand))).sort(),
+    ],
+    [catalog.profiles]
+  );
+
+  const filteredProfiles = useMemo(() => {
+    const q = profileSearch.trim().toLowerCase();
+    return catalog.profiles
+      .filter((p) => {
+        if (profileBrandFilter !== "ALL" && p.brand !== profileBrandFilter) {
+          return false;
+        }
+        if (!q) return true;
+        return (
+          p.code.toLowerCase().includes(q) ||
+          p.name.toLowerCase().includes(q) ||
+          p.brand.toLowerCase().includes(q)
+        );
+      })
+      .slice(0, 120);
+  }, [catalog.profiles, profileSearch, profileBrandFilter]);
+
+  const allHwBrands = useMemo(
+    () => [
+      "ALL",
+      ...Array.from(
+        new Set(catalog.hardware.map((h) => h.brand).filter(Boolean))
+      ).sort(),
+    ],
+    [catalog.hardware]
+  );
+
+  const filteredHardware = useMemo(() => {
+    const q = hwSearch.trim().toLowerCase();
+    return catalog.hardware
+      .filter((h) => {
+        if (hwBrandFilter !== "ALL" && h.brand !== hwBrandFilter) return false;
+        if (!q) return true;
+        return (
+          h.code.toLowerCase().includes(q) ||
+          h.name.toLowerCase().includes(q) ||
+          h.subCategory.toLowerCase().includes(q)
+        );
+      })
+      .slice(0, 120);
+  }, [catalog.hardware, hwSearch, hwBrandFilter]);
+
+  const isKnownBrand = activeCat.brands.some(
+    (b) => b.id === activeSystem?.brandId
+  );
+  const isKnownSub =
+    activeSystem &&
+    subSystemOptions.some(
+      (s) =>
+        s.trim().toLowerCase() === activeSystem.systemTitle.trim().toLowerCase()
+    );
+
+  return (
+    <div className="min-h-screen bg-[#F8FAFC] text-slate-900">
+      {/* Top Corporate Header */}
+      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200">
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <Image
+              src="/downloads/app-logo-3d.png"
+              alt="โลโก้อัครพลกระจกอลูมิเนียม"
+              width={36}
+              height={36}
+              className="rounded-lg border border-slate-200 shrink-0"
+              priority
+            />
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <p className="text-sm font-bold text-slate-900 truncate">
+                  PC Formula Studio — สร้างสูตรตัดอลูมิเนียมบนคอมพิวเตอร์
+                </p>
+                <span className="hidden sm:inline-flex text-[11px] font-semibold px-2 py-0.5 rounded bg-blue-50 text-[#0F2557] border border-blue-200">
+                  ซิงก์ตรงเข้าแอป Android (.json)
+                </span>
+              </div>
+              <p className="text-xs text-slate-500 truncate">
+                บริษัท อัครพลกระจก อลูมิเนียม จำกัด · คลังเส้น{" "}
+                {catalog.profiles.length} รหัส · คลังอุปกรณ์{" "}
+                {catalog.hardware.length} รายการ
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <Link
+              href="/download"
+              className="hidden md:inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-medium hover:bg-slate-50 transition-colors"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>หน้าดาวน์โหลด APK</span>
+            </Link>
+
+            <button
+              type="button"
+              onClick={() => setShowImportModal(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-medium hover:bg-slate-50 transition-colors cursor-pointer"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">นำเข้า JSON</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleDownloadJson}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-medium hover:bg-slate-50 transition-colors cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">ดาวน์โหลด .json</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleCopyJson("all")}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#0F2557] text-white text-xs sm:text-sm font-semibold hover:bg-[#17357A] transition-colors shadow-xs cursor-pointer"
+            >
+              {copiedFlag ? (
+                <Check className="w-4 h-4 text-emerald-300" />
+              ) : (
+                <Copy className="w-4 h-4" />
+              )}
+              <span>คัดลอก JSON ส่งเข้าแอป</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Toast Banner */}
+      {toast && (
+        <div className="fixed bottom-5 right-5 z-50 bg-[#0F2557] text-white text-sm font-medium px-4 py-3 rounded-xl shadow-lg border border-blue-800 flex items-center gap-2 max-w-md">
+          <Check className="w-4 h-4 text-emerald-300 shrink-0" />
+          <span>{toast}</span>
+        </div>
+      )}
+
+      {/* Main 2-Pane Workspace */}
+      <main className="max-w-[1440px] mx-auto px-4 sm:px-6 py-6">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* LEFT SIDEBAR: Systems List + Quick Guide */}
+          <aside className="lg:col-span-3 space-y-4 lg:sticky lg:top-20">
+            <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3 shadow-xs">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-bold text-slate-900">
+                  ชุดสูตรที่กำลังสร้าง ({systems.length})
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = makeStarterSystem("sliding_2");
+                    setSystems((prev) => [next, ...prev]);
+                    setActiveId(next.id);
+                    setCustomSubInputOpen(false);
+                    showToast("เพิ่มชุดสูตรใหม่แล้ว");
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 text-[#0F2557] text-xs font-semibold hover:bg-blue-100 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>สร้างใหม่</span>
+                </button>
+              </div>
+
+              {/* Quick Starter Templates */}
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const s = makeStarterSystem("swing_double");
+                    setSystems((prev) => [s, ...prev]);
+                    setActiveId(s.id);
+                  }}
+                  className="text-[11px] px-2 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium cursor-pointer"
+                >
+                  + ต้นแบบบานเปิดคู่
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const s = makeStarterSystem("with_lights");
+                    setSystems((prev) => [s, ...prev]);
+                    setActiveId(s.id);
+                  }}
+                  className="text-[11px] px-2 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium cursor-pointer"
+                >
+                  + ต้นแบบมีช่องแสง
+                </button>
+              </div>
+
+              <div className="space-y-2 max-h-[340px] overflow-y-auto pr-1">
+                {systems.map((sys) => {
+                  const isActive = sys.id === activeSystem?.id;
+                  return (
+                    <div
+                      key={sys.id}
+                      onClick={() => {
+                        setActiveId(sys.id);
+                        setCustomSubInputOpen(false);
+                      }}
+                      className={`p-3 rounded-lg border transition-all cursor-pointer ${
+                        isActive
+                          ? "bg-blue-50/70 border-[#0F2557] ring-1 ring-[#0F2557]/20"
+                          : "bg-white border-slate-200 hover:border-slate-300"
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-slate-900 truncate">
+                            {sys.patternTitle || "(ยังไม่ตั้งชื่อ)"}
+                          </p>
+                          <p className="text-[11px] text-[#0F2557] truncate mt-0.5">
+                            {sys.brandTitle} · {sys.systemTitle}
+                          </p>
+                          <p className="text-[11px] text-slate-500 mt-1">
+                            เส้น {sys.cuts.length} · กระจก {sys.glasses.length}{" "}
+                            · อุปกรณ์ {sys.hardware.length}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-0.5 shrink-0">
+                          <button
+                            type="button"
+                            title="คัดลอกชุดนี้เพิ่มอีก 1 ชุด"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              const copy: StudioSystem = {
+                                ...structuredClone(sys),
+                                id: `cust_pc_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+                                patternTitle: `${sys.patternTitle} (สำเนา)`,
+                                createdAt: new Date().toISOString(),
+                                updatedAt: new Date().toISOString(),
+                              };
+                              setSystems((prev) => [copy, ...prev]);
+                              setActiveId(copy.id);
+                            }}
+                            className="p-1 text-slate-400 hover:text-[#0F2557] rounded cursor-pointer"
+                          >
+                            <CopyPlus className="w-3.5 h-3.5" />
+                          </button>
+                          {systems.length > 1 && (
+                            <button
+                              type="button"
+                              title="ลบชุดสูตรนี้"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSystems((prev) => {
+                                  const next = prev.filter(
+                                    (x) => x.id !== sys.id
+                                  );
+                                  if (activeId === sys.id && next[0]) {
+                                    setActiveId(next[0].id);
+                                  }
+                                  return next;
+                                });
+                              }}
+                              className="p-1 text-slate-400 hover:text-red-600 rounded cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* 3-Step Transfer Card */}
+            <div className="bg-[#0F2557] text-white rounded-xl p-4 space-y-3 shadow-xs">
+              <div className="flex items-center gap-2">
+                <FileJson className="w-4 h-4 text-blue-200" />
+                <h3 className="text-xs font-bold">
+                  วิธีย้ายสูตรจากคอมเข้าแอปแท็บเล็ต (30 วินาที)
+                </h3>
+              </div>
+              <ol className="text-xs text-blue-100 space-y-2 leading-relaxed list-decimal list-inside">
+                <li>
+                  พิมพ์สูตรตัดเส้น กระจก อุปกรณ์ และทดสอบค่าตัวเลขบนหน้านี้ให้เรียบร้อย
+                </li>
+                <li>
+                  กดปุ่ม <strong className="text-white">คัดลอก JSON ส่งเข้าแอป</strong>{" "}
+                  แล้ววางส่งเข้าแชท LINE ส่วนตัว (Keep Memo)
+                </li>
+                <li>
+                  เปิดแอปบนแท็บเล็ต ไปที่{" "}
+                  <strong className="text-white">
+                    จัดการ / เพิ่มชุดโปรไฟล์ใหม่
+                  </strong>{" "}
+                  → กดไอคอนนำเข้าด้านขวาบน → แตะ{" "}
+                  <strong className="text-white">วางจากคลิปบอร์ดทันที</strong>{" "}
+                  แล้วกดนำเข้า
+                </li>
+              </ol>
+              <button
+                type="button"
+                onClick={() => handleCopyJson("single")}
+                className="w-full py-2 px-3 rounded-lg bg-white/15 hover:bg-white/25 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                <span>คัดลอก JSON เฉพาะชุดที่เปิดอยู่</span>
+              </button>
+            </div>
+          </aside>
+
+          {/* MAIN WORKSPACE */}
+          {activeSystem && (
+            <section className="lg:col-span-9 space-y-5">
+              {/* 1. Metadata & Category Placement */}
+              <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4 shadow-xs">
+                <div className="flex items-center justify-between gap-3 border-b border-slate-100 pb-3">
+                  <div>
+                    <h2 className="text-base font-bold text-slate-900">
+                      1. หมวดหมู่ แบรนด์ และชื่อรูปแบบบาน
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      เลือกหมวดหลักและหมวดหมู่ย่อยให้ตรงกับแอป เพื่อให้รูปแบบบานไปแสดงรวมในหมวดที่ต้องการอัตโนมัติ
+                    </p>
+                  </div>
+                  <span className="text-[11px] font-mono text-slate-400">
+                    ID: {activeSystem.id}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  {/* Category */}
+                  <label className="block space-y-1">
+                    <span className="text-xs font-semibold text-slate-700">
+                      หมวดระบบหลัก *
+                    </span>
+                    <select
+                      value={activeSystem.categoryId}
+                      onChange={(e) => {
+                        const nextCatId = e.target.value;
+                        const catObj =
+                          catalog.categories.find((c) => c.id === nextCatId) ??
+                          catalog.categories[0];
+                        setCustomSubInputOpen(false);
+                        updateActive((cur) => {
+                          if (nextCatId === "cat1_market") {
+                            return {
+                              ...cur,
+                              categoryId: nextCatId,
+                              brandId: "cat1_market",
+                              brandTitle: "ชุดตลาด",
+                              priceBrandKey: "MARKET",
+                              systemTitle:
+                                catObj.directSystems[0] ?? "บานเลื่อน",
+                            };
+                          }
+                          const firstBrand = catObj.brands[0];
+                          return {
+                            ...cur,
+                            categoryId: nextCatId,
+                            brandId: firstBrand?.id ?? "cust_brand",
+                            brandTitle: firstBrand?.title ?? "แบรนด์ใหม่",
+                            priceBrandKey:
+                              firstBrand?.priceBrandKey ?? "CUSTOM",
+                            systemTitle:
+                              firstBrand?.systems[0] ?? "บานเลื่อน",
+                          };
+                        });
+                      }}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-[#0F2557] focus:outline-none"
+                    >
+                      {catalog.categories.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.title}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  {/* Brand (when not cat1_market) */}
+                  {activeSystem.categoryId !== "cat1_market" ? (
+                    <label className="block space-y-1">
+                      <span className="text-xs font-semibold text-slate-700">
+                        แบรนด์ผู้ผลิต *
+                      </span>
+                      <select
+                        value={isKnownBrand ? activeSystem.brandId : "__NEW__"}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          setCustomSubInputOpen(false);
+                          if (v === "__NEW__") {
+                            updateActive((cur) => ({
+                              ...cur,
+                              brandId: `cust_brand_${Date.now()}`,
+                              brandTitle: "แบรนด์ใหม่",
+                              priceBrandKey: "CUSTOM",
+                            }));
+                          } else {
+                            const b = activeCat.brands.find((x) => x.id === v);
+                            if (b) {
+                              updateActive((cur) => ({
+                                ...cur,
+                                brandId: b.id,
+                                brandTitle: b.title,
+                                priceBrandKey: b.priceBrandKey,
+                                systemTitle: b.systems[0] ?? cur.systemTitle,
+                              }));
+                            }
+                          }
+                        }}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-[#0F2557] focus:outline-none"
+                      >
+                        {activeCat.brands.map((b) => (
+                          <option key={b.id} value={b.id}>
+                            {b.title}
+                          </option>
+                        ))}
+                        <option value="__NEW__">+ สร้างแบรนด์ใหม่เอง</option>
+                      </select>
+                    </label>
+                  ) : (
+                    <div className="space-y-1">
+                      <span className="text-xs font-semibold text-slate-700">
+                        กลุ่มราคา
+                      </span>
+                      <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600">
+                        ชุดตลาด (MARKET · ALUMET)
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Sub-category / Sub-system Dropdown */}
+                  <label className="block space-y-1">
+                    <span className="text-xs font-semibold text-slate-700">
+                      หมวดหมู่ย่อย / กลุ่มบาน *
+                    </span>
+                    <select
+                      value={
+                        !customSubInputOpen && isKnownSub
+                          ? subSystemOptions.find(
+                              (s) =>
+                                s.trim().toLowerCase() ===
+                                activeSystem.systemTitle.trim().toLowerCase()
+                            ) ?? "__CUSTOM__"
+                          : "__CUSTOM__"
+                      }
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        if (v === "__CUSTOM__") {
+                          setCustomSubInputOpen(true);
+                        } else {
+                          setCustomSubInputOpen(false);
+                          updateActive((cur) => ({ ...cur, systemTitle: v }));
+                        }
+                      }}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-[#0F2557] focus:outline-none"
+                    >
+                      {subSystemOptions.map((sub) => (
+                        <option key={sub} value={sub}>
+                          {sub}
+                        </option>
+                      ))}
+                      <option value="__CUSTOM__">
+                        + พิมพ์ชื่อหมวดหมู่ย่อยใหม่...
+                      </option>
+                    </select>
+                  </label>
+                </div>
+
+                {/* Custom brand or custom sub-category text inputs when needed */}
+                {((!isKnownBrand &&
+                  activeSystem.categoryId !== "cat1_market") ||
+                  customSubInputOpen ||
+                  !isKnownSub) && (
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-1">
+                    {!isKnownBrand &&
+                      activeSystem.categoryId !== "cat1_market" && (
+                        <>
+                          <label className="block space-y-1">
+                            <span className="text-xs font-semibold text-slate-700">
+                              ชื่อแบรนด์ใหม่ *
+                            </span>
+                            <input
+                              type="text"
+                              value={activeSystem.brandTitle}
+                              onChange={(e) =>
+                                updateActive((cur) => ({
+                                  ...cur,
+                                  brandTitle: e.target.value,
+                                }))
+                              }
+                              placeholder="เช่น THAI METAL, GOLDSTAR"
+                              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-[#0F2557] focus:outline-none"
+                            />
+                          </label>
+                          <label className="block space-y-1">
+                            <span className="text-xs font-semibold text-slate-700">
+                              รหัสกลุ่มราคา (Price Brand Key)
+                            </span>
+                            <input
+                              type="text"
+                              value={activeSystem.priceBrandKey}
+                              onChange={(e) =>
+                                updateActive((cur) => ({
+                                  ...cur,
+                                  priceBrandKey: e.target.value.toUpperCase(),
+                                }))
+                              }
+                              placeholder="เช่น ALUMET, ALUFRAME, CUSTOM"
+                              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono focus:border-[#0F2557] focus:outline-none"
+                            />
+                          </label>
+                        </>
+                      )}
+                    {(customSubInputOpen || !isKnownSub) && (
+                      <label className="block space-y-1">
+                        <span className="text-xs font-semibold text-slate-700">
+                          ระบุชื่อหมวดหมู่ย่อยเอง *
+                        </span>
+                        <input
+                          type="text"
+                          value={activeSystem.systemTitle}
+                          onChange={(e) =>
+                            updateActive((cur) => ({
+                              ...cur,
+                              systemTitle: e.target.value,
+                            }))
+                          }
+                          placeholder="เช่น ประตูบานสวิง, บานเลื่อน"
+                          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-[#0F2557] focus:outline-none"
+                        />
+                      </label>
+                    )}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <label className="block space-y-1">
+                    <span className="text-xs font-semibold text-slate-700">
+                      ชื่อรูปแบบบาน *
+                    </span>
+                    <input
+                      type="text"
+                      value={activeSystem.patternTitle}
+                      onChange={(e) =>
+                        updateActive((cur) => ({
+                          ...cur,
+                          patternTitle: e.target.value,
+                        }))
+                      }
+                      placeholder="เช่น ประตูบานเปิดคู่, หน้าต่างบานเลื่อน 3 บาน"
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium focus:border-[#0F2557] focus:outline-none"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="text-xs font-semibold text-slate-700">
+                      คำอธิบายย่อย (ไม่บังคับ)
+                    </span>
+                    <input
+                      type="text"
+                      value={activeSystem.patternSubtitle}
+                      onChange={(e) =>
+                        updateActive((cur) => ({
+                          ...cur,
+                          patternSubtitle: e.target.value,
+                        }))
+                      }
+                      placeholder="เช่น เฟรม 100 มม. หนา 1.5 มม."
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-[#0F2557] focus:outline-none"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="text-xs font-semibold text-slate-700">
+                      โหมดตัวแปรขนาด
+                    </span>
+                    <select
+                      value={activeSystem.dimMode}
+                      onChange={(e) =>
+                        updateActive((cur) => ({
+                          ...cur,
+                          dimMode: e.target.value as DimMode,
+                        }))
+                      }
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-[#0F2557] focus:outline-none"
+                    >
+                      <option value="WH">กว้าง W × สูง H (มาตรฐาน)</option>
+                      <option value="WH_LIGHTS">
+                        กว้างหลัก W × สูงหลัก H + ช่องแสงซ้าย/ขวา/บน (SL/SR/TH)
+                      </option>
+                      <option value="WH_H1">
+                        กว้าง W × สูงรวม H × สูงบานหลัก H1
+                      </option>
+                      <option value="CORNER_W1W2">
+                        เข้ามุม กว้างซ้าย W1 × กว้างขวา W2 × สูง H
+                      </option>
+                    </select>
+                  </label>
+                </div>
+              </div>
+
+              {/* 2. Live Formula Test Bench */}
+              <div className="bg-blue-50/70 border border-blue-200 rounded-xl p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-[#0F2557]" />
+                    <h3 className="text-sm font-bold text-[#0F2557]">
+                      2. แผงจำลองทดสอบสูตรสด (Live Calculator — มม.)
+                    </h3>
+                  </div>
+                  <div className="text-xs font-mono text-[#0F2557] bg-white px-2.5 py-1 rounded-md border border-blue-200">
+                    ขนาดรวม: W_ALL = {testVars.W_ALL} × H_ALL = {testVars.H_ALL}{" "}
+                    มม.
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-2.5">
+                  <label className="space-y-1">
+                    <span className="text-[11px] font-semibold text-slate-700">
+                      {activeSystem.dimMode === "CORNER_W1W2"
+                        ? "กว้าง W1"
+                        : "กว้างหลัก W"}
+                    </span>
+                    <input
+                      type="number"
+                      value={testW}
+                      onChange={(e) => setTestW(e.target.value)}
+                      className="w-full rounded-lg border border-blue-200 bg-white px-2.5 py-1.5 text-sm font-mono"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-[11px] font-semibold text-slate-700">
+                      สูงหลัก H
+                    </span>
+                    <input
+                      type="number"
+                      value={testH}
+                      onChange={(e) => setTestH(e.target.value)}
+                      className="w-full rounded-lg border border-blue-200 bg-white px-2.5 py-1.5 text-sm font-mono"
+                    />
+                  </label>
+
+                  {(activeSystem.dimMode === "WH_H1" ||
+                    activeSystem.dimMode === "CORNER_W1W2") && (
+                    <label className="space-y-1">
+                      <span className="text-[11px] font-semibold text-slate-700">
+                        {activeSystem.dimMode === "CORNER_W1W2"
+                          ? "กว้าง W2"
+                          : "สูงบานหลัก H1"}
+                      </span>
+                      <input
+                        type="number"
+                        value={testAux}
+                        onChange={(e) => setTestAux(e.target.value)}
+                        className="w-full rounded-lg border border-blue-200 bg-white px-2.5 py-1.5 text-sm font-mono"
+                      />
+                    </label>
+                  )}
+
+                  {activeSystem.dimMode === "WH_LIGHTS" && (
+                    <>
+                      <label className="space-y-1">
+                        <span className="text-[11px] font-semibold text-slate-700">
+                          ช่องซ้าย SL (NL={testNL})
+                        </span>
+                        <div className="flex gap-1">
+                          <input
+                            type="number"
+                            value={testSL}
+                            onChange={(e) => setTestSL(e.target.value)}
+                            className="w-full rounded-lg border border-blue-200 bg-white px-2 py-1.5 text-sm font-mono"
+                          />
+                          <input
+                            type="number"
+                            min={1}
+                            max={12}
+                            value={testNL}
+                            onChange={(e) => setTestNL(e.target.value)}
+                            title="จำนวนช่องซ้าย (NL)"
+                            className="w-12 rounded-lg border border-blue-200 bg-white px-1.5 py-1.5 text-xs font-mono text-center"
+                          />
+                        </div>
+                      </label>
+                      <label className="space-y-1">
+                        <span className="text-[11px] font-semibold text-slate-700">
+                          ช่องขวา SR (NR={testNR})
+                        </span>
+                        <div className="flex gap-1">
+                          <input
+                            type="number"
+                            value={testSR}
+                            onChange={(e) => setTestSR(e.target.value)}
+                            className="w-full rounded-lg border border-blue-200 bg-white px-2 py-1.5 text-sm font-mono"
+                          />
+                          <input
+                            type="number"
+                            min={1}
+                            max={12}
+                            value={testNR}
+                            onChange={(e) => setTestNR(e.target.value)}
+                            title="จำนวนช่องขวา (NR)"
+                            className="w-12 rounded-lg border border-blue-200 bg-white px-1.5 py-1.5 text-xs font-mono text-center"
+                          />
+                        </div>
+                      </label>
+                      <label className="space-y-1">
+                        <span className="text-[11px] font-semibold text-slate-700">
+                          ช่องบน TH (NT={testNT})
+                        </span>
+                        <div className="flex gap-1">
+                          <input
+                            type="number"
+                            value={testTH}
+                            onChange={(e) => setTestTH(e.target.value)}
+                            className="w-full rounded-lg border border-blue-200 bg-white px-2 py-1.5 text-sm font-mono"
+                          />
+                          <input
+                            type="number"
+                            min={1}
+                            max={12}
+                            value={testNT}
+                            onChange={(e) => setTestNT(e.target.value)}
+                            title="จำนวนช่องบน (NT)"
+                            className="w-12 rounded-lg border border-blue-200 bg-white px-1.5 py-1.5 text-xs font-mono text-center"
+                          />
+                        </div>
+                      </label>
+                    </>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600">
+                  <span className="font-semibold text-slate-700">
+                    ตัวแปรที่พิมพ์ในสูตรได้:
+                  </span>
+                  {FORMULA_TOKENS.map((tok) => (
+                    <code
+                      key={tok}
+                      className="px-1.5 py-0.5 rounded bg-white border border-blue-200 text-[#0F2557] font-mono"
+                    >
+                      {tok}
+                    </code>
+                  ))}
+                </div>
+              </div>
+
+              {/* 3. Aluminum Cuts Table */}
+              <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4 shadow-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Layers className="w-4 h-4 text-[#0F2557]" />
+                    <h2 className="text-base font-bold text-slate-900">
+                      3. ตารางสูตรตัดเส้นอลูมิเนียม ({activeSystem.cuts.length}{" "}
+                      รายการ)
+                    </h2>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProfileBrandFilter(
+                          allProfileBrands.includes(activeSystem.priceBrandKey)
+                            ? activeSystem.priceBrandKey
+                            : "ALL"
+                        );
+                        setProfileSearch("");
+                        setProfilePickerRowIdx(-1);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-blue-200 bg-blue-50 text-[#0F2557] text-xs font-semibold hover:bg-blue-100 cursor-pointer"
+                    >
+                      <Search className="w-3.5 h-3.5" />
+                      <span>เลือกจากคลัง {catalog.profiles.length} รหัสเส้น</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateActive((cur) => ({
+                          ...cur,
+                          cuts: [
+                            ...cur.cuts,
+                            {
+                              section: "กรอบบาน",
+                              code: "",
+                              name: "",
+                              stockMm: 6400,
+                              qty: 2,
+                              qtyText: "2 ชิ้น",
+                              angle: "90° / 90°",
+                              formula: "H - 50",
+                            },
+                          ],
+                        }))
+                      }
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#0F2557] text-white text-xs font-semibold hover:bg-[#17357A] cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>เพิ่มแถวเส้น</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs border-collapse min-w-[820px]">
+                    <thead>
+                      <tr className="bg-slate-50 border-y border-slate-200 text-slate-600 text-left">
+                        <th className="py-2 px-2 w-[125px]">หมวด</th>
+                        <th className="py-2 px-2 w-[145px]">รหัสหน้าตัด</th>
+                        <th className="py-2 px-2">ชื่อชิ้นส่วน</th>
+                        <th className="py-2 px-2 w-[170px]">สูตรตัด (มม.)</th>
+                        <th className="py-2 px-2 w-[92px] text-right">
+                          ผลลัพธ์สด
+                        </th>
+                        <th className="py-2 px-2 w-[64px] text-center">จำนวน</th>
+                        <th className="py-2 px-2 w-[82px]">ความยาวเส้น</th>
+                        <th className="py-2 px-2 w-[108px]">มุมตัด</th>
+                        <th className="py-2 px-1 w-[32px]" />
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {activeSystem.cuts.map((cut, idx) => {
+                        const evalRes = evaluateFormula(cut.formula, testVars);
+                        return (
+                          <tr key={idx} className="hover:bg-slate-50/60">
+                            <td className="py-1.5 px-1.5">
+                              <select
+                                value={
+                                  SECTION_OPTIONS.includes(cut.section)
+                                    ? cut.section
+                                    : SECTION_OPTIONS[0]
+                                }
+                                onChange={(e) =>
+                                  updateActive((cur) => ({
+                                    ...cur,
+                                    cuts: cur.cuts.map((c, i) =>
+                                      i === idx
+                                        ? { ...c, section: e.target.value }
+                                        : c
+                                    ),
+                                  }))
+                                }
+                                className="w-full rounded border border-slate-200 bg-white px-1.5 py-1.5 text-xs"
+                              >
+                                {SECTION_OPTIONS.map((sec) => (
+                                  <option key={sec} value={sec}>
+                                    {sec}
+                                  </option>
+                                ))}
+                              </select>
+                            </td>
+                            <td className="py-1.5 px-1.5">
+                              <div className="flex gap-1">
+                                <input
+                                  type="text"
+                                  value={cut.code}
+                                  onChange={(e) =>
+                                    updateActive((cur) => ({
+                                      ...cur,
+                                      cuts: cur.cuts.map((c, i) =>
+                                        i === idx
+                                          ? { ...c, code: e.target.value }
+                                          : c
+                                      ),
+                                    }))
+                                  }
+                                  placeholder="รหัสเส้น"
+                                  className="w-full rounded border border-slate-200 px-2 py-1.5 font-mono text-xs"
+                                />
+                                <button
+                                  type="button"
+                                  title="ค้นหารหัสจากคลัง"
+                                  onClick={() => {
+                                    setProfileBrandFilter(
+                                      allProfileBrands.includes(
+                                        activeSystem.priceBrandKey
+                                      )
+                                        ? activeSystem.priceBrandKey
+                                        : "ALL"
+                                    );
+                                    setProfileSearch(cut.code);
+                                    setProfilePickerRowIdx(idx);
+                                  }}
+                                  className="px-1.5 rounded border border-slate-200 bg-slate-50 hover:bg-blue-50 text-slate-600 cursor-pointer"
+                                >
+                                  <Search className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </td>
+                            <td className="py-1.5 px-1.5">
+                              <input
+                                type="text"
+                                value={cut.name}
+                                onChange={(e) =>
+                                  updateActive((cur) => ({
+                                    ...cur,
+                                    cuts: cur.cuts.map((c, i) =>
+                                      i === idx
+                                        ? { ...c, name: e.target.value }
+                                        : c
+                                    ),
+                                  }))
+                                }
+                                placeholder="ชื่อชิ้นส่วน"
+                                className="w-full rounded border border-slate-200 px-2 py-1.5 text-xs"
+                              />
+                            </td>
+                            <td className="py-1.5 px-1.5">
+                              <input
+                                type="text"
+                                value={cut.formula}
+                                onChange={(e) =>
+                                  updateActive((cur) => ({
+                                    ...cur,
+                                    cuts: cur.cuts.map((c, i) =>
+                                      i === idx
+                                        ? { ...c, formula: e.target.value }
+                                        : c
+                                    ),
+                                  }))
+                                }
+                                placeholder="เช่น (W - 102) / 2"
+                                className={`w-full rounded border px-2 py-1.5 font-mono text-xs ${
+                                  evalRes.ok
+                                    ? "border-slate-200"
+                                    : "border-red-400 bg-red-50/40"
+                                }`}
+                              />
+                            </td>
+                            <td className="py-1.5 px-1.5 text-right font-mono tabular-nums">
+                              {evalRes.ok ? (
+                                evalRes.siteMeasured ? (
+                                  <span className="inline-block px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 text-[11px]">
+                                    วัดตามจริง
+                                  </span>
+                                ) : (
+                                  <span className="inline-block px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 font-semibold">
+                                    {evalRes.value} มม.
+                                  </span>
+                                )
+                              ) : (
+                                <span
+                                  title={evalRes.error}
+                                  className="inline-block px-1.5 py-0.5 rounded bg-red-50 text-red-700 text-[11px]"
+                                >
+                                  ผิดพลาด
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-1.5 px-1.5">
+                              <input
+                                type="number"
+                                min={1}
+                                value={cut.qty}
+                                onChange={(e) => {
+                                  const q = Math.max(
+                                    1,
+                                    Number(e.target.value) || 1
+                                  );
+                                  updateActive((cur) => ({
+                                    ...cur,
+                                    cuts: cur.cuts.map((c, i) =>
+                                      i === idx
+                                        ? { ...c, qty: q, qtyText: `${q} ชิ้น` }
+                                        : c
+                                    ),
+                                  }));
+                                }}
+                                className="w-full rounded border border-slate-200 px-1.5 py-1.5 text-center font-mono text-xs"
+                              />
+                            </td>
+                            <td className="py-1.5 px-1.5">
+                              <input
+                                type="number"
+                                step={100}
+                                value={cut.stockMm}
+                                onChange={(e) =>
+                                  updateActive((cur) => ({
+                                    ...cur,
+                                    cuts: cur.cuts.map((c, i) =>
+                                      i === idx
+                                        ? {
+                                            ...c,
+                                            stockMm:
+                                              Number(e.target.value) || 6400,
+                                          }
+                                        : c
+                                    ),
+                                  }))
+                                }
+                                className="w-full rounded border border-slate-200 px-1.5 py-1.5 text-right font-mono text-xs"
+                              />
+                            </td>
+                            <td className="py-1.5 px-1.5">
+                              <select
+                                value={
+                                  ANGLE_OPTIONS.includes(cut.angle)
+                                    ? cut.angle
+                                    : ANGLE_OPTIONS[0]
+                                }
+                                onChange={(e) =>
+                                  updateActive((cur) => ({
+                                    ...cur,
+                                    cuts: cur.cuts.map((c, i) =>
+                                      i === idx
+                                        ? { ...c, angle: e.target.value }
+                                        : c
+                                    ),
+                                  }))
+                                }
+                                className="w-full rounded border border-slate-200 bg-white px-1.5 py-1.5 text-xs"
+                              >
+                                {ANGLE_OPTIONS.map((a) => (
+                                  <option key={a} value={a}>
+                                    {a}
+                                  </option>
+                                ))}
+                              </select>
+                            </td>
+                            <td className="py-1.5 px-1 text-center">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateActive((cur) => ({
+                                    ...cur,
+                                    cuts: cur.cuts.filter((_, i) => i !== idx),
+                                  }))
+                                }
+                                className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* 4. Glass Table */}
+              <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4 shadow-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-base font-bold text-slate-900">
+                    4. ตารางสูตรตัดกระจก ({activeSystem.glasses.length} รายการ)
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateActive((cur) => ({
+                        ...cur,
+                        glasses: [
+                          ...cur.glasses,
+                          {
+                            name: "กระจกบานหลัก",
+                            qty: 1,
+                            qtyText: "1 แผ่น",
+                            siteCut: false,
+                            wFormula: "W - 120",
+                            hFormula: "H - 140",
+                          },
+                        ],
+                      }))
+                    }
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#0F2557] text-white text-xs font-semibold hover:bg-[#17357A] cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>เพิ่มรายการกระจก</span>
+                  </button>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs border-collapse min-w-[700px]">
+                    <thead>
+                      <tr className="bg-slate-50 border-y border-slate-200 text-slate-600 text-left">
+                        <th className="py-2 px-2">ชื่อรายการกระจก</th>
+                        <th className="py-2 px-2 w-[68px] text-center">จำนวน</th>
+                        <th className="py-2 px-2 w-[90px] text-center">
+                          วัดหน้างาน
+                        </th>
+                        <th className="py-2 px-2 w-[160px]">สูตรกว้าง (มม.)</th>
+                        <th className="py-2 px-2 w-[160px]">สูตรสูง (มม.)</th>
+                        <th className="py-2 px-2 w-[135px] text-right">
+                          ขนาดสด (มม.)
+                        </th>
+                        <th className="py-2 px-1 w-[32px]" />
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {activeSystem.glasses.map((g, idx) => {
+                        const wRes = evaluateFormula(g.wFormula, testVars);
+                        const hRes = evaluateFormula(g.hFormula, testVars);
+                        return (
+                          <tr key={idx}>
+                            <td className="py-1.5 px-1.5">
+                              <input
+                                type="text"
+                                value={g.name}
+                                onChange={(e) =>
+                                  updateActive((cur) => ({
+                                    ...cur,
+                                    glasses: cur.glasses.map((x, i) =>
+                                      i === idx
+                                        ? { ...x, name: e.target.value }
+                                        : x
+                                    ),
+                                  }))
+                                }
+                                className="w-full rounded border border-slate-200 px-2 py-1.5 text-xs"
+                              />
+                            </td>
+                            <td className="py-1.5 px-1.5">
+                              <input
+                                type="number"
+                                min={1}
+                                value={g.qty}
+                                onChange={(e) => {
+                                  const q = Math.max(
+                                    1,
+                                    Number(e.target.value) || 1
+                                  );
+                                  updateActive((cur) => ({
+                                    ...cur,
+                                    glasses: cur.glasses.map((x, i) =>
+                                      i === idx
+                                        ? {
+                                            ...x,
+                                            qty: q,
+                                            qtyText: `${q} แผ่น`,
+                                          }
+                                        : x
+                                    ),
+                                  }));
+                                }}
+                                className="w-full rounded border border-slate-200 px-1.5 py-1.5 text-center font-mono text-xs"
+                              />
+                            </td>
+                            <td className="py-1.5 px-1.5 text-center">
+                              <input
+                                type="checkbox"
+                                checked={g.siteCut}
+                                onChange={(e) =>
+                                  updateActive((cur) => ({
+                                    ...cur,
+                                    glasses: cur.glasses.map((x, i) =>
+                                      i === idx
+                                        ? { ...x, siteCut: e.target.checked }
+                                        : x
+                                    ),
+                                  }))
+                                }
+                                className="w-4 h-4 accent-[#0F2557]"
+                              />
+                            </td>
+                            <td className="py-1.5 px-1.5">
+                              <input
+                                type="text"
+                                disabled={g.siteCut}
+                                value={g.siteCut ? "" : g.wFormula}
+                                onChange={(e) =>
+                                  updateActive((cur) => ({
+                                    ...cur,
+                                    glasses: cur.glasses.map((x, i) =>
+                                      i === idx
+                                        ? { ...x, wFormula: e.target.value }
+                                        : x
+                                    ),
+                                  }))
+                                }
+                                placeholder="W - 120"
+                                className="w-full rounded border border-slate-200 px-2 py-1.5 font-mono text-xs disabled:bg-slate-100"
+                              />
+                            </td>
+                            <td className="py-1.5 px-1.5">
+                              <input
+                                type="text"
+                                disabled={g.siteCut}
+                                value={g.siteCut ? "" : g.hFormula}
+                                onChange={(e) =>
+                                  updateActive((cur) => ({
+                                    ...cur,
+                                    glasses: cur.glasses.map((x, i) =>
+                                      i === idx
+                                        ? { ...x, hFormula: e.target.value }
+                                        : x
+                                    ),
+                                  }))
+                                }
+                                placeholder="H - 140"
+                                className="w-full rounded border border-slate-200 px-2 py-1.5 font-mono text-xs disabled:bg-slate-100"
+                              />
+                            </td>
+                            <td className="py-1.5 px-1.5 text-right font-mono tabular-nums">
+                              {g.siteCut ? (
+                                <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 text-[11px]">
+                                  วัดตัดหน้างาน
+                                </span>
+                              ) : wRes.ok && hRes.ok ? (
+                                <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 font-semibold">
+                                  {wRes.value} × {hRes.value}
+                                </span>
+                              ) : (
+                                <span className="px-1.5 py-0.5 rounded bg-red-50 text-red-700 text-[11px]">
+                                  สูตรผิดพลาด
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-1.5 px-1 text-center">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateActive((cur) => ({
+                                    ...cur,
+                                    glasses: cur.glasses.filter(
+                                      (_, i) => i !== idx
+                                    ),
+                                  }))
+                                }
+                                className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* 5. Hardware Table */}
+              <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4 shadow-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Wrench className="w-4 h-4 text-[#0F2557]" />
+                    <h2 className="text-base font-bold text-slate-900">
+                      5. ตารางอุปกรณ์ประกอบ ({activeSystem.hardware.length}{" "}
+                      รายการ)
+                    </h2>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setHwSearch("");
+                        setHwBrandFilter("ALL");
+                        setShowHwPicker(true);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-blue-200 bg-blue-50 text-[#0F2557] text-xs font-semibold hover:bg-blue-100 cursor-pointer"
+                    >
+                      <Search className="w-3.5 h-3.5" />
+                      <span>
+                        เลือกจากคลัง {catalog.hardware.length} อุปกรณ์
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateActive((cur) => ({
+                          ...cur,
+                          hardware: [
+                            ...cur.hardware,
+                            { code: "", name: "", qtyText: "1 ชุด" },
+                          ],
+                        }))
+                      }
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#0F2557] text-white text-xs font-semibold hover:bg-[#17357A] cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>เพิ่มอุปกรณ์</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs border-collapse min-w-[540px]">
+                    <thead>
+                      <tr className="bg-slate-50 border-y border-slate-200 text-slate-600 text-left">
+                        <th className="py-2 px-2 w-[150px]">รหัสอุปกรณ์</th>
+                        <th className="py-2 px-2">ชื่อรายการอุปกรณ์</th>
+                        <th className="py-2 px-2 w-[120px]">จำนวน / หน่วย</th>
+                        <th className="py-2 px-1 w-[32px]" />
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {activeSystem.hardware.map((h, idx) => (
+                        <tr key={idx}>
+                          <td className="py-1.5 px-1.5">
+                            <input
+                              type="text"
+                              value={h.code}
+                              onChange={(e) =>
+                                updateActive((cur) => ({
+                                  ...cur,
+                                  hardware: cur.hardware.map((x, i) =>
+                                    i === idx
+                                      ? { ...x, code: e.target.value }
+                                      : x
+                                  ),
+                                }))
+                              }
+                              placeholder="เช่น AKL-SL001"
+                              className="w-full rounded border border-slate-200 px-2 py-1.5 font-mono text-xs"
+                            />
+                          </td>
+                          <td className="py-1.5 px-1.5">
+                            <input
+                              type="text"
+                              value={h.name}
+                              onChange={(e) =>
+                                updateActive((cur) => ({
+                                  ...cur,
+                                  hardware: cur.hardware.map((x, i) =>
+                                    i === idx
+                                      ? { ...x, name: e.target.value }
+                                      : x
+                                  ),
+                                }))
+                              }
+                              placeholder="ชื่ออุปกรณ์"
+                              className="w-full rounded border border-slate-200 px-2 py-1.5 text-xs"
+                            />
+                          </td>
+                          <td className="py-1.5 px-1.5">
+                            <input
+                              type="text"
+                              value={h.qtyText}
+                              onChange={(e) =>
+                                updateActive((cur) => ({
+                                  ...cur,
+                                  hardware: cur.hardware.map((x, i) =>
+                                    i === idx
+                                      ? { ...x, qtyText: e.target.value }
+                                      : x
+                                  ),
+                                }))
+                              }
+                              placeholder="เช่น 2 คู่, 1 ชุด"
+                              className="w-full rounded border border-slate-200 px-2 py-1.5 text-xs"
+                            />
+                          </td>
+                          <td className="py-1.5 px-1 text-center">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateActive((cur) => ({
+                                  ...cur,
+                                  hardware: cur.hardware.filter(
+                                    (_, i) => i !== idx
+                                  ),
+                                }))
+                              }
+                              className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </section>
+          )}
+        </div>
+      </main>
+
+      {/* Profile Picker Modal */}
+      {profilePickerRowIdx !== null && (
+        <div className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-2xl max-h-[82vh] flex flex-col">
+            <div className="p-4 border-b border-slate-200 flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  เลือกหน้าตัดอลูมิเนียมจากคลัง ({catalog.profiles.length} รหัส)
+                </h3>
+                <p className="text-xs text-slate-500">
+                  คลิกเลือกรหัสเพื่อเติมรหัส ชื่อชิ้นส่วน และความยาวเส้นอัตโนมัติ
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setProfilePickerRowIdx(null)}
+                className="p-1.5 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-3 border-b border-slate-100 flex flex-wrap gap-2">
+              <input
+                type="text"
+                autoFocus
+                value={profileSearch}
+                onChange={(e) => setProfileSearch(e.target.value)}
+                placeholder="พิมพ์ค้นหาบางคำ เช่น A5-001, 5070, 801, เฟรมบน, ALUMET..."
+                className="flex-1 min-w-[200px] rounded-lg border border-slate-300 px-3 py-1.5 text-sm focus:border-[#0F2557] focus:outline-none"
+              />
+              <select
+                value={profileBrandFilter}
+                onChange={(e) => setProfileBrandFilter(e.target.value)}
+                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold"
+              >
+                {allProfileBrands.map((b) => (
+                  <option key={b} value={b}>
+                    {b === "ALL" ? "ทุกแบรนด์" : b}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="overflow-y-auto divide-y divide-slate-100 flex-1">
+              {filteredProfiles.map((p) => (
+                <button
+                  key={`${p.brand}-${p.code}`}
+                  type="button"
+                  onClick={() => {
+                    if (profilePickerRowIdx === -1) {
+                      updateActive((cur) => ({
+                        ...cur,
+                        cuts: [
+                          ...cur.cuts,
+                          {
+                            section: "กรอบบาน",
+                            code: p.code,
+                            name: p.name,
+                            stockMm: p.stockMm,
+                            qty: 2,
+                            qtyText: "2 ชิ้น",
+                            angle: "90° / 90°",
+                            formula: "H - 50",
+                          },
+                        ],
+                      }));
+                    } else {
+                      const target = profilePickerRowIdx;
+                      updateActive((cur) => ({
+                        ...cur,
+                        cuts: cur.cuts.map((c, i) =>
+                          i === target
+                            ? {
+                                ...c,
+                                code: p.code,
+                                name: p.name,
+                                stockMm: p.stockMm,
+                              }
+                            : c
+                        ),
+                      }));
+                    }
+                    setProfilePickerRowIdx(null);
+                  }}
+                  className="w-full text-left px-4 py-2.5 hover:bg-blue-50/70 flex items-center justify-between gap-3 cursor-pointer"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-[#0F2557]">
+                        {p.brand}
+                      </span>
+                      <span className="font-mono text-xs font-bold text-slate-900">
+                        {p.code}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-600 truncate mt-0.5">
+                      {p.name}
+                    </p>
+                  </div>
+                  <span className="text-[11px] font-mono text-slate-500 shrink-0">
+                    {p.stockMm} มม.
+                  </span>
+                </button>
+              ))}
+              {filteredProfiles.length === 0 && (
+                <p className="p-8 text-center text-sm text-slate-400">
+                  ไม่พบรหัสหน้าตัดที่ค้นหา
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Hardware Picker Modal */}
+      {showHwPicker && (
+        <div className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-2xl max-h-[82vh] flex flex-col">
+            <div className="p-4 border-b border-slate-200 flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  เลือกอุปกรณ์จากคลัง ({catalog.hardware.length} รายการ)
+                </h3>
+                <p className="text-xs text-slate-500">
+                  คลิกที่รายการเพื่อเพิ่มเข้าตารางอุปกรณ์ทันที (ALUMET · VVP · RP)
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowHwPicker(false)}
+                className="p-1.5 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-3 border-b border-slate-100 flex flex-wrap gap-2">
+              <input
+                type="text"
+                autoFocus
+                value={hwSearch}
+                onChange={(e) => setHwSearch(e.target.value)}
+                placeholder="ค้นหา เช่น ล้อ, มือจับ, บานพับ, มัลติพอยท์, VVP..."
+                className="flex-1 min-w-[200px] rounded-lg border border-slate-300 px-3 py-1.5 text-sm focus:border-[#0F2557] focus:outline-none"
+              />
+              <select
+                value={hwBrandFilter}
+                onChange={(e) => setHwBrandFilter(e.target.value)}
+                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold"
+              >
+                {allHwBrands.map((b) => (
+                  <option key={b} value={b}>
+                    {b === "ALL" ? "ทุกแบรนด์" : b}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="overflow-y-auto divide-y divide-slate-100 flex-1">
+              {filteredHardware.map((h) => (
+                <button
+                  key={`${h.code}-${h.name}`}
+                  type="button"
+                  onClick={() => {
+                    updateActive((cur) => ({
+                      ...cur,
+                      hardware: [
+                        ...cur.hardware,
+                        {
+                          code: h.code,
+                          name: h.name,
+                          qtyText: `1 ${h.unit}`,
+                        },
+                      ],
+                    }));
+                    showToast(`เพิ่มอุปกรณ์ "${h.name}" แล้ว`);
+                  }}
+                  className="w-full text-left px-4 py-2.5 hover:bg-blue-50/70 flex items-center justify-between gap-3 cursor-pointer"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      {h.brand && (
+                        <span className="text-[11px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-[#0F2557]">
+                          {h.brand}
+                        </span>
+                      )}
+                      <span className="font-mono text-xs font-bold text-slate-900">
+                        {h.code}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-600 truncate mt-0.5">
+                      {h.name}
+                    </p>
+                  </div>
+                  <span className="text-xs font-mono text-emerald-700 shrink-0">
+                    ฿{h.price.toLocaleString()} / {h.unit}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Import JSON Modal */}
+      {showImportModal && (
+        <div className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-xl p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900">
+                นำเข้าสูตรจากไฟล์หรือข้อความ JSON
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowImportModal(false)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              รองรับไฟล์ JSON ที่ส่งออกจากแอปบนแท็บเล็ต (
+              <code className="font-mono">akkaraphon_formulas_backup</code>)
+              หรือชุดโปรไฟล์เดี่ยว เพื่อนำมาแก้ไขเพิ่มเติมบนคอมพิวเตอร์
+            </p>
+            <div className="flex items-center gap-2">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".json,application/json"
+                onChange={handleFileUpload}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-slate-50 text-xs font-semibold hover:bg-slate-100 cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>เลือกไฟล์ .json จากคอม</span>
+              </button>
+            </div>
+            <textarea
+              rows={7}
+              value={importText}
+              onChange={(e) => setImportText(e.target.value)}
+              placeholder='วางข้อความ JSON ที่นี่... เช่น { "type": "akkaraphon_formulas_backup", ... }'
+              className="w-full rounded-lg border border-slate-300 p-3 font-mono text-xs focus:border-[#0F2557] focus:outline-none"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowImportModal(false)}
+                className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  try {
+                    parseAndImportRawJson(importText);
+                  } catch (err) {
+                    showToast(
+                      err instanceof Error
+                        ? err.message
+                        : "รูปแบบ JSON ไม่ถูกต้อง"
+                    );
+                  }
+                }}
+                className="px-4 py-2 rounded-lg bg-[#0F2557] text-white text-xs font-semibold hover:bg-[#17357A] cursor-pointer"
+              >
+                นำเข้าสูตรทันที
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

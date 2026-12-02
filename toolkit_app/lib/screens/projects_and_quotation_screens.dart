@@ -1027,12 +1027,148 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
                                       );
                                     },
                                   ),
+                                  Builder(
+                                    builder: (_) {
+                                      final mosqNote = QuotationSpecFormatter
+                                          .detectMosquitoNote(it);
+                                      final isFixedOrShower = CatalogDefinitions
+                                              .isFixedOnlyPattern(
+                                            PatternCardDef(
+                                              id: it.patternId,
+                                              title: it.patternTitle,
+                                              baseFormulaKey: '',
+                                            ),
+                                          ) ||
+                                          it.priceBrandKey.toUpperCase() ==
+                                              'VVP' ||
+                                          it.priceBrandKey.toUpperCase() ==
+                                              'RP';
+                                      final lightNotes = it.sizeRows
+                                          .where((r) => r.hasSupplementalLights)
+                                          .map((r) =>
+                                              r.supplementalLightsSummary)
+                                          .where((s) => s.isNotEmpty)
+                                          .toList();
+                                      if (mosqNote == null &&
+                                          isFixedOrShower &&
+                                          lightNotes.isEmpty) {
+                                        return const SizedBox.shrink();
+                                      }
+                                      return Padding(
+                                        padding: const EdgeInsets.only(top: 4),
+                                        child: Wrap(
+                                          spacing: 6,
+                                          runSpacing: 4,
+                                          children: [
+                                            if (mosqNote != null ||
+                                                !isFixedOrShower)
+                                              Container(
+                                                key: ValueKey(
+                                                    'proj_item_mosq_${it.id ?? idx}'),
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                  horizontal: 7,
+                                                  vertical: 2.5,
+                                                ),
+                                                decoration: BoxDecoration(
+                                                  color: mosqNote != null
+                                                      ? const Color(0xFFECFDF5)
+                                                      : const Color(0xFFF1F5F9),
+                                                  borderRadius:
+                                                      BorderRadius.circular(6),
+                                                  border: Border.all(
+                                                    color: mosqNote != null
+                                                        ? const Color(
+                                                            0xFFA7F3D0)
+                                                        : const Color(
+                                                            0xFFCBD5E1),
+                                                  ),
+                                                ),
+                                                child: Row(
+                                                  mainAxisSize:
+                                                      MainAxisSize.min,
+                                                  children: [
+                                                    Icon(
+                                                      mosqNote != null
+                                                          ? Icons
+                                                              .grid_on_rounded
+                                                          : Icons
+                                                              .grid_off_rounded,
+                                                      size: 13,
+                                                      color: mosqNote != null
+                                                          ? const Color(
+                                                              0xFF047857)
+                                                          : ToolkitColors
+                                                              .slateMuted,
+                                                    ),
+                                                    const SizedBox(width: 4),
+                                                    Flexible(
+                                                      child: Text(
+                                                        mosqNote != null
+                                                            ? 'มุ้งลวด: $mosqNote'
+                                                            : 'มุ้งลวด: ไม่มีมุ้ง',
+                                                        style: TextStyle(
+                                                          fontSize: 11.5,
+                                                          fontWeight:
+                                                              mosqNote != null
+                                                                  ? FontWeight
+                                                                      .w700
+                                                                  : FontWeight
+                                                                      .w500,
+                                                          color: mosqNote !=
+                                                                  null
+                                                              ? const Color(
+                                                                  0xFF065F46)
+                                                              : ToolkitColors
+                                                                  .slateMuted,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                            if (lightNotes.isNotEmpty)
+                                              Container(
+                                                key: ValueKey(
+                                                    'proj_item_lights_${it.id ?? idx}'),
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                  horizontal: 7,
+                                                  vertical: 2.5,
+                                                ),
+                                                decoration: BoxDecoration(
+                                                  color:
+                                                      const Color(0xFFEEF2FF),
+                                                  borderRadius:
+                                                      BorderRadius.circular(6),
+                                                  border: Border.all(
+                                                    color:
+                                                        const Color(0xFFC7D2FE),
+                                                  ),
+                                                ),
+                                                child: Text(
+                                                  'ช่องแสงเสริม: ${lightNotes.join(' / ')}',
+                                                  style: const TextStyle(
+                                                    fontSize: 11,
+                                                    fontWeight: FontWeight.w600,
+                                                    color: Color(0xFF3730A3),
+                                                  ),
+                                                ),
+                                              ),
+                                          ],
+                                        ),
+                                      );
+                                    },
+                                  ),
                                   if (it.installLocation.isNotEmpty)
-                                    Text(
-                                      'ตำแหน่งติดตั้ง: ${it.installLocation}',
-                                      style: const TextStyle(
-                                        fontSize: 12,
-                                        color: ToolkitColors.royalBlue,
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 3),
+                                      child: Text(
+                                        'ตำแหน่งติดตั้ง: ${it.installLocation}',
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          color: ToolkitColors.royalBlue,
+                                        ),
                                       ),
                                     ),
                                   const SizedBox(height: 6),

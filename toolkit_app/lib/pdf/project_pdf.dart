@@ -353,6 +353,27 @@ class ProjectPdfGenerator {
                 ),
               );
               for (final s in it.evaluatedSets) {
+                if (s.sizeRow.hasSupplementalLights ||
+                    it.evaluatedSets.length > 1) {
+                  final wMain = FormulaEvaluator.formatMm(s.sizeRow.widthMm);
+                  final hMain = FormulaEvaluator.formatMm(s.sizeRow.heightMm);
+                  final setCaption = s.sizeRow.hasSupplementalLights
+                      ? 'ชุดที่ ${s.setIndex}: รวม ${FormulaEvaluator.formatMm(s.sizeRow.totalOverallWidthMm)} × ${FormulaEvaluator.formatMm(s.sizeRow.totalOverallHeightMm)} มม. (บานหลัก $wMain × $hMain + ${s.sizeRow.supplementalLightsSummary}) · ${s.sizeRow.qty} ชุด'
+                      : 'ชุดที่ ${s.setIndex}: $wMain × $hMain มม. · ${s.sizeRow.qty} ชุด';
+                  w.add(
+                    pw.Padding(
+                      padding: const pw.EdgeInsets.only(bottom: 2),
+                      child: pw.Text(
+                        setCaption,
+                        style: pw.TextStyle(
+                          fontSize: 8,
+                          fontWeight: pw.FontWeight.bold,
+                          color: navy,
+                        ),
+                      ),
+                    ),
+                  );
+                }
                 if (s.cuts.isEmpty) {
                   w.add(
                     pw.Padding(

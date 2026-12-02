@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { Metadata } from "next";
 import Image from "next/image";
+import Link from "next/link";
 import QRCode from "qrcode";
 import {
   Download,
@@ -12,6 +13,7 @@ import {
   ShieldCheck,
   Smartphone,
   ExternalLink,
+  Monitor,
 } from "lucide-react";
 
 export const dynamic = "force-dynamic";
@@ -35,7 +37,7 @@ type ApkMeta = {
 const DIRECT_APK_URL =
   "https://akarapol-krachog-aluminum.vercel.app/downloads/akkaraphon-toolkit.apk";
 const MIRROR_APK_URL =
-  "https://github.com/BqnkZaa/Akarapol-Krachog-Aluminum/releases/download/v0.1.27/akkaraphon-toolkit.apk";
+  "https://github.com/BqnkZaa/Akarapol-Krachog-Aluminum/releases/download/v0.1.28/akkaraphon-toolkit.apk";
 
 async function loadApkMeta(): Promise<ApkMeta> {
   const metaPath = path.join(
@@ -51,9 +53,9 @@ async function loadApkMeta(): Promise<ApkMeta> {
     return {
       appName: "อัครพลกระจกอลูมิเนียม",
       packageId: "com.akkaraphon.toolkit",
-      version: "0.1.27 (VIP Offline)",
+      version: "0.1.28 (VIP Offline)",
       fileName: "akkaraphon-toolkit.apk",
-      sizeMb: "47.28",
+      sizeMb: "48.28",
       sha256: "-",
       updatedAt: "-",
     };
@@ -74,24 +76,24 @@ export default async function DownloadLandingPage() {
 
   const capabilities = [
     {
-      icon: Layers,
-      title: "เพิ่มเส้น ALUMET ชุดท้องตลาดครบ 109 รหัสใหม่ (4 สี + รูปหน้าตัด CAD) + ราคาทางการครบทุกเล่ม",
-      desc: "ครบทั้งชุดบานเลื่อน, กระทุ้ง/บานเปิด, บานสวิง/ช่องแสง และประตูบานเปิด (อบขาว 8911 / อบดำ 8816 / เทาซาฮาร่า 8820 / ลายไม้ 15656) รวม Smart X, ICONIQ, NEX และ SS-X220–SS-X223 เป็นฐานข้อมูล ALUMET 312 รหัส พร้อมรูปหน้าตัด CAD จริงทุกเส้น",
+      icon: Ruler,
+      title: "ระบบเสริมช่องแสงซ้าย / ขวา / บน (แบ่ง 1–12 ช่อง) ใช้ได้ครบทุกโปรไฟล์และรูปแบบงาน",
+      desc: "เปิดสวิตช์กำหนดขนาดบานหลักคู่กับช่องแสงซ้าย-ขวา-บนและจำนวนช่องแบ่งได้ทันที (รองรับแบบบานใหญ่ที่มีช่องแสงหลายช่อง เช่น W-009) คำนวณเสากลาง เฟรม กระจกช่องแสง พื้นที่รวม และจัดเส้นให้อัตโนมัติครบทุกแบรนด์",
     },
     {
-      icon: FileText,
-      title: "เพิ่มตัวเลือกมุ้งจีบนิรภัย (฿3,000/ตร.ม.) ทุกโปรไฟล์ + คลังกระจกครบ 39 ขนาด (ลามิเนต 3+3 ถึง 6+6)",
-      desc: "เลือกเสริมมุ้งลวดได้ครบ 4 แบบ (มุ้งไฟเบอร์ / มุ้งจีบ / มุ้งนิรภัย / มุ้งจีบนิรภัย ฿3,000/ตร.ม.) ในทุกรูปแบบที่เปิดได้ พร้อมคลังกระจกครบ 8 ชนิด × 5–12 มม. คงสเปกกระจกและมุ้งตรงกัน 100% ตั้งแต่หน้าคำนวณ หน้าทำราคา ใบถอดของ PDF แสดงราคา จนถึงใบเสนอราคา PDF",
+      icon: Layers,
+      title: "ปลดล็อก ALUFRAME Modern Prime + Folding ครบ 142 รหัส (+รูปหน้าตัด CAD จริง) & ชุดตลาดครบทุกแบบ",
+      desc: "ปลดล็อกชุดตลาดบานเลื่อน 7 แบบ + บานตาย/ช่องแสง 4 แบบ พร้อมปลดล็อก ALUFRAME Modern Prime (บานเลื่อน / บานเปิด-กระทุ้ง / SEN สลิม / เลื่อนขึ้น-ลง / ประตูวงกบไม้) และ ALUFRAME Folding รวมฐานข้อมูล 10,094 รายการราคา",
     },
     {
       icon: Calculator,
-      title: "คัดลอกอุปกรณ์ / เส้นทั้งชุดจากรุ่นอื่นใน 1 แตะ + Dropdown ค้นหาบางคำ",
-      desc: "ตอนสร้างโปรไฟล์ใหม่หรือแก้ไขสูตร สามารถกดคัดลอกอุปกรณ์หรือเส้นอลูมิเนียมจากรูปแบบที่มีอยู่แล้วทั้ง 505 รูปแบบมาวางทีเดียว (เลือกแทนที่หรือเพิ่มต่อท้ายได้) พร้อม Dropdown พิมพ์ค้นหาบางคำและสลับสูตรตัดกระจกเอง",
+      title: "สร้างสูตรบนคอมพิวเตอร์ (PC Formula Studio) + ย้ายหมวดหมู่บานที่สร้างเองได้อิสระ",
+      desc: "พิมพ์สูตรตัดบนคอมด้วยแป้นพิมพ์ที่หน้า /formula-studio พร้อมทดสอบสูตรสดแล้วคัดลอก JSON วางเข้าแอปแท็บเล็ตใน 2 แตะ พร้อมเลือกหมวดหมู่ย่อยหรือกด 'ย้ายหมวดหมู่' ของรูปแบบที่สร้างเองได้ทันที",
     },
     {
-      icon: Ruler,
-      title: "ครบ 505 แบบมาตรฐาน (+ชาวเวอร์/บานเปลือย VVP · RP) และใบเสนอราคา PDF พร้อมรูปบาน",
-      desc: "ครอบคลุมงานอลูมิเนียม 8 แบรนด์ + ชุดชาวเวอร์ 4 แบบ + บานเปลือย 25 แบบ (คลังอุปกรณ์ 258 รายการ ALUMET / VVP / RP มีรหัสครบ 100%) และใบเสนอราคา PDF แทรกรูปผังบานประกอบอัตโนมัติทั้งแบบแจกแจงและเหมารวม",
+      icon: FileText,
+      title: "แสดงป้ายมุ้งลวดชัดเจนในหน้าโครงการ + ครบ 540 แบบมาตรฐานและใบเสนอราคา PDF พร้อมรูปบาน",
+      desc: "การ์ดทุกรายการในหน้าโครงการแสดงป้าย 'มุ้งลวด: เสริมมุ้งจีบนิรภัย / มุ้งนิรภัย / มุ้งจีบ / มุ้งไฟเบอร์ / ไม่มีมุ้ง' ชัดเจน ครอบคลุม 8 แบรนด์ + ชาวเวอร์/บานเปลือย VVP·RP และคลังอุปกรณ์ 258 รายการ",
     },
   ];
 
@@ -138,7 +140,7 @@ export default async function DownloadLandingPage() {
             </div>
           </div>
 
-          <nav className="hidden md:flex items-center gap-8 text-sm text-slate-600">
+          <nav className="hidden md:flex items-center gap-7 text-sm text-slate-600">
             <a
               href="#capabilities"
               className="hover:text-slate-900 transition-colors duration-200"
@@ -157,6 +159,13 @@ export default async function DownloadLandingPage() {
             >
               วิธีติดตั้ง
             </a>
+            <Link
+              href="/formula-studio"
+              className="inline-flex items-center gap-1.5 text-[#0F2557] font-semibold hover:text-[#17357A] transition-colors duration-200"
+            >
+              <Monitor className="w-4 h-4" />
+              <span>สร้างสูตรบนคอม (PC Studio)</span>
+            </Link>
           </nav>
 
           <a
@@ -214,7 +223,7 @@ export default async function DownloadLandingPage() {
                 </p>
 
                 {/* Primary & Secondary Actions */}
-                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 pt-1">
+                <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-3 pt-1">
                   <a
                     href="/downloads/akkaraphon-toolkit.apk"
                     download="akkaraphon-toolkit.apk"
@@ -224,12 +233,20 @@ export default async function DownloadLandingPage() {
                     <span>ดาวน์โหลดไฟล์ติดตั้ง ({meta.sizeMb} MB)</span>
                   </a>
 
+                  <Link
+                    href="/formula-studio"
+                    className="inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl bg-blue-50 border border-blue-200 text-[#0F2557] text-sm font-semibold hover:bg-blue-100 transition-colors duration-200 cursor-pointer"
+                  >
+                    <Monitor className="w-4 h-4 stroke-[1.75]" />
+                    <span>สร้างสูตรตัดบนคอม (PC Studio)</span>
+                  </Link>
+
                   <a
                     href={MIRROR_APK_URL}
                     className="inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl bg-white border border-slate-300 text-slate-700 text-sm font-medium hover:bg-slate-50 hover:border-slate-400 transition-colors duration-200 cursor-pointer"
                   >
                     <ExternalLink className="w-4 h-4 stroke-[1.75] text-slate-500" />
-                    <span>ลิงก์ดาวน์โหลดสำรอง (CDN)</span>
+                    <span>ลิงก์สำรอง (GitHub)</span>
                   </a>
                 </div>
 
@@ -237,7 +254,7 @@ export default async function DownloadLandingPage() {
                 <div className="pt-6 border-t border-slate-200 grid grid-cols-2 sm:grid-cols-4 gap-6">
                   <div>
                     <p className="text-xl font-semibold text-slate-900 tabular-nums">
-                      505
+                      540
                     </p>
                     <p className="text-xs text-slate-500 mt-0.5">
                       แบบคำนวณมาตรฐาน (+ชาวเวอร์/บานเปลือย)
@@ -253,10 +270,10 @@ export default async function DownloadLandingPage() {
                   </div>
                   <div>
                     <p className="text-xl font-semibold text-slate-900 tabular-nums">
-                      9,226
+                      10,094
                     </p>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      ฐานข้อมูลราคา 8 แบรนด์ · ALUMET 312 รหัส (รวมชุดท้องตลาด)
+                      ฐานข้อมูลราคา 8 แบรนด์ · ALUFRAME 142 · ALUMET 312 รหัส
                     </p>
                   </div>
                   <div>

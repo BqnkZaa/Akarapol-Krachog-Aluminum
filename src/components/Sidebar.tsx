@@ -55,6 +55,7 @@ const navSections: NavSection[] = [
     title: "แอปมือถือ (Android)",
     items: [
       { href: "/download", label: "ดาวน์โหลดแอป (.apk)", icon: Smartphone, exact: true },
+      { href: "/formula-studio", label: "สร้างสูตรตัดบนคอม (PC Studio)", icon: Wrench, exact: true },
     ],
   },
 ];
@@ -256,7 +257,10 @@ export default function Sidebar() {
   const pathname = usePathname();
   const [isOpen, setIsOpen] = useState(false);
 
-  if (pathname?.startsWith("/download")) {
+  if (
+    pathname?.startsWith("/download") ||
+    pathname?.startsWith("/formula-studio")
+  ) {
     return null;
   }
 

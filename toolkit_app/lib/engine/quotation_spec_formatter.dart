@@ -233,6 +233,15 @@ class QuotationSpecFormatter {
         return 'โปรไฟล์ UAI';
 
       case 'ALUFRAME':
+        if (sTitle.contains('โมเดิร์น') || item.patternId.startsWith('c2_af_mp_')) {
+          return 'โปรไฟล์ ALUFRAME รุ่น Modern Prime';
+        }
+        if (sTitle.contains('SEN') || item.patternId.startsWith('c2_af_sen_')) {
+          return 'โปรไฟล์เฟรมสลิม ALUFRAME รุ่น SEN';
+        }
+        if (sTitle.contains('บานเฟี้ยม') || item.patternId.startsWith('c4_af_fold_')) {
+          return 'โปรไฟล์บานเฟี้ยม ALUFRAME';
+        }
         return 'โปรไฟล์ยูโร ALUFRAME (อลูเฟรม)';
 
       case 'VVP':
@@ -494,9 +503,16 @@ class QuotationSpecFormatter {
       ?mosqNote,
     ];
 
+    final lightNotes = item.sizeRows
+        .where((r) => r.hasSupplementalLights)
+        .map((r) =>
+            'บานหลัก ${FormulaEvaluator.formatMm(r.widthMm)}×${FormulaEvaluator.formatMm(r.heightMm)} มม. + ${r.supplementalLightsSummary}')
+        .toList();
+
     final outLines = <String>[
       line1Parts.join(' · '),
       if (line2Parts.isNotEmpty) line2Parts.join(' · '),
+      if (lightNotes.isNotEmpty) 'ชุดช่องแสงเสริม: ${lightNotes.join(' / ')}',
       if (item.installLocation.trim().isNotEmpty)
         'ตำแหน่งติดตั้ง: ${item.installLocation.trim()}',
     ];
@@ -512,14 +528,14 @@ class QuotationSpecFormatter {
       final r = item.sizeRows.first;
       final wPart = (isCorner && r.auxMm != null)
           ? '${FormulaEvaluator.formatMm(r.widthMm)}+${FormulaEvaluator.formatMm(r.auxMm!)}'
-          : FormulaEvaluator.formatMm(r.widthMm);
-      return '$wPart × ${FormulaEvaluator.formatMm(r.heightMm)} มม.';
+          : FormulaEvaluator.formatMm(r.totalOverallWidthMm);
+      return '$wPart × ${FormulaEvaluator.formatMm(r.totalOverallHeightMm)} มม.';
     }
     return item.sizeRows.map((r) {
       final wPart = (isCorner && r.auxMm != null)
           ? '${FormulaEvaluator.formatMm(r.widthMm)}+${FormulaEvaluator.formatMm(r.auxMm!)}'
-          : FormulaEvaluator.formatMm(r.widthMm);
-      return '$wPart × ${FormulaEvaluator.formatMm(r.heightMm)} มม. (${r.qty} ชุด)';
+          : FormulaEvaluator.formatMm(r.totalOverallWidthMm);
+      return '$wPart × ${FormulaEvaluator.formatMm(r.totalOverallHeightMm)} มม. (${r.qty} ชุด)';
     }).join('\n');
   }
 }

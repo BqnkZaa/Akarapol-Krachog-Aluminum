@@ -124,6 +124,7 @@ class AluproImageRegistry {
     'c2_smartplus': 'assets/brands/brand_smartplus.png',
     'c2_uai': 'assets/brands/brand_uai.png',
     'c2_aluframe_dis': 'assets/brands/brand_aluframe.png',
+    'c2_aluframe_mp': 'assets/brands/brand_aluframe.png',
     'c3_orm_pano': 'assets/brands/brand_orm.png',
     'c3_fuji': 'assets/brands/brand_fuji.png',
     'c3_alumet_iconiq': 'assets/brands/brand_alumet.png',
@@ -135,6 +136,7 @@ class AluproImageRegistry {
     'c4_schimmer_fold': 'assets/brands/brand_schimmer.png',
     'c4_smartplus_fold': 'assets/brands/brand_smartplus.png',
     'c4_alumet_fold': 'assets/brands/brand_alumet.png',
+    'c4_aluframe_fold': 'assets/brands/brand_aluframe.png',
     'c4_uai_fold_dis': 'assets/brands/brand_uai.png',
     'c5_vvp': 'assets/brands/brand_vvp.png',
     'c5_rp': 'assets/brands/brand_rp_steelglass.png',
@@ -158,6 +160,43 @@ class AluproImageRegistry {
     'c2_nex_fix4_card': 'assets/profiles/nex_pat_fix4.png',
     'c2_alu_hang1_card': 'assets/profiles/alumet_pat_hang1.png',
     'c2_alu_hang2_card': 'assets/profiles/alumet_pat_hang2.png',
+    // Unlocked Market Sliding & Fixed patterns (v0.1.28 — dedicated MARKET assets)
+    'c1_mkt_s3': 'assets/profiles/mkt_pat_s3.png',
+    'c1_mkt_s2_top': 'assets/profiles/mkt_pat_s2_top.png',
+    'c1_mkt_s2_bot': 'assets/profiles/mkt_pat_s2_bot.png',
+    'c1_mkt_1s1f_top': 'assets/profiles/mkt_pat_1s1f_top.png',
+    'c1_mkt_1s1f_bot': 'assets/profiles/mkt_pat_1s1f_bot.png',
+    'c1_mkt_s4_top': 'assets/profiles/mkt_pat_s4_top.png',
+    'c1_mkt_s4_bot': 'assets/profiles/mkt_pat_s4_bot.png',
+    'c1_mkt_fix1': 'assets/profiles/mkt_pat_fix1.png',
+    'c1_mkt_fix2': 'assets/profiles/mkt_pat_fix2.png',
+    'c1_mkt_fix3': 'assets/profiles/mkt_pat_fix3.png',
+    'c1_mkt_fix4': 'assets/profiles/mkt_pat_fix4.png',
+    // ALUFRAME Modern Prime & Folding patterns (v0.1.28 — dedicated ALUFRAME assets)
+    'c2_af_mp_s2': 'assets/profiles/af_pat_s2.png',
+    'c2_af_mp_1s1f': 'assets/profiles/af_pat_1s1f.png',
+    'c2_af_mp_s3': 'assets/profiles/af_pat_s3.png',
+    'c2_af_mp_s4': 'assets/profiles/af_pat_s4.png',
+    'c2_af_mp_ds2': 'assets/profiles/af_pat_ds2.png',
+    'c2_af_mp_ds4': 'assets/profiles/af_pat_ds4.png',
+    'c2_af_mp_case1': 'assets/profiles/af_pat_case1.png',
+    'c2_af_mp_case2': 'assets/profiles/af_pat_case2.png',
+    'c2_af_mp_awn1': 'assets/profiles/af_pat_awn1.png',
+    'c2_af_mp_fix1': 'assets/profiles/af_pat_fix1.png',
+    'c2_af_mp_fix2': 'assets/profiles/af_pat_fix2.png',
+    'c2_af_sen_1t': 'assets/profiles/af_pat_sen_1t.png',
+    'c2_af_sen_2t': 'assets/profiles/af_pat_sen_2t.png',
+    'c2_af_sen_4p': 'assets/profiles/af_pat_sen_4p.png',
+    'c2_af_hung': 'assets/profiles/af_pat_hung.png',
+    'c2_af_wood_d1': 'assets/profiles/af_pat_wood_d1.png',
+    'c2_af_wood_d2': 'assets/profiles/af_pat_wood_d2.png',
+    'c4_af_fold_3_3_0': 'assets/profiles/af_pat_fold_3_3_0.png',
+    'c4_af_fold_4_2_2': 'assets/profiles/af_pat_fold_4_2_2.png',
+    'c4_af_fold_4_3_1': 'assets/profiles/af_pat_fold_4_3_1.png',
+    'c4_af_fold_5_5_0': 'assets/profiles/af_pat_fold_5_5_0.png',
+    'c4_af_fold_6_3_3': 'assets/profiles/af_pat_fold_6_3_3.png',
+    'c4_af_fold_6_5_1': 'assets/profiles/af_pat_fold_6_5_1.png',
+    'c4_af_fold_8_4_4': 'assets/profiles/af_pat_fold_8_4_4.png',
   };
 
   static const Map<String, String> _customProfileOverrides = {
@@ -278,11 +317,18 @@ class AluproImageRegistry {
         return upper.startsWith('F7');
       case 'ALUFRAME':
         return cleanCode.startsWith('156') ||
+            cleanCode.startsWith('158') ||
             cleanCode.startsWith('159') ||
             cleanCode.startsWith('160') ||
+            cleanCode.startsWith('164') ||
             cleanCode == '42029' ||
             upper.startsWith('A1-') ||
-            upper.startsWith('A2-');
+            upper.startsWith('A2-') ||
+            upper.startsWith('A3-') ||
+            upper.startsWith('A4-') ||
+            upper.startsWith('A5-') ||
+            upper.startsWith('A6-') ||
+            upper.startsWith('S1-');
       default:
         return false;
     }
