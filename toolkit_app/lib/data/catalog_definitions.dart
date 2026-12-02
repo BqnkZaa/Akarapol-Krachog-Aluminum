@@ -29,11 +29,16 @@ class CatalogDefinitions {
   }) {
     if (categoryId == 'cat5_shower') return true;
     final sys = (systemId ?? '').toLowerCase();
-    if (sys.contains('fixed') || sys.endsWith('_fix') || sys.contains('_fix_')) {
+    if (sys.contains('fixed') ||
+        sys.endsWith('_fix') ||
+        sys.contains('_fix_') ||
+        sys.contains('autodoor')) {
       return true;
     }
     final pid = pattern.id.toLowerCase();
-    if (pid.startsWith('c5_') || pid.contains('_fix')) {
+    if (pid.startsWith('c5_') ||
+        pid.contains('_fix') ||
+        pid.contains('_auto_')) {
       return true;
     }
     final title = pattern.title.toLowerCase();
@@ -1712,8 +1717,8 @@ class CatalogDefinitions {
             ),
             PatternCardDef(
               id: 'c1_mkt_swg_17',
-              title: 'ประตูสวิงเดี่ยวกลาง + ติดตายซ้าย-ขวา (ลูกฟักล่างข้าง)',
-              subtitle: 'สวิงเดี่ยว + บานติดตายซ้าย-ขวาเสริมลูกฟักล่าง',
+              title: 'ประตูสวิงเดี่ยว + บานติดตายข้าง 2 ช่อง (ลูกฟักล่าง)',
+              subtitle: 'สวิงเดี่ยวซ้าย + บานติดตายขวา 2 ช่องเสริมลูกฟักล่าง',
               baseFormulaKey: 'mkt_swg_ext:17',
             ),
             PatternCardDef(
@@ -1726,8 +1731,8 @@ class CatalogDefinitions {
             ),
             PatternCardDef(
               id: 'c1_mkt_swg_19',
-              title: 'ประตูสวิงคู่ + ช่องแสงบนเหนือประตู + ติดตายข้าง 4 ช่อง',
-              subtitle: 'ผนังหน้าร้าน 6 ช่อง (สวิงคู่ + ช่องแสงบนประตู + ติดตาย 4)',
+              title: 'ประตูสวิงคู่ + ช่องแสงบนเหนือประตู + ติดตายข้าง 6 ช่อง',
+              subtitle: 'ผนังหน้าร้าน 8 ช่อง (ติดตายซ้าย 3 + สวิงคู่พร้อมช่องแสงบน + ติดตายขวา 3)',
               baseFormulaKey: 'mkt_swg_ext:19',
               auxType: AuxDimensionType.refHeightH1,
               auxLabel: 'H1 ความสูงประตูสวิง (มม.) · ช่องแสงบน = H − H1',
@@ -2733,7 +2738,7 @@ class CatalogDefinitions {
                 PatternCardDef(
                   id: 'c2_af_mp_s4_top',
                   title: 'บานเลื่อนแบ่ง 4 เปิดกลาง + ช่องแสงบน',
-                  subtitle: 'โมเดิร์น ไพร์ม A5 Series + ช่องแสงบน 4 ช่อง',
+                  subtitle: 'โมเดิร์น ไพร์ม A5 Series + ช่องแสงบน 3 ช่อง',
                   baseFormulaKey: 'af_mp_ext:sld:4:top',
                   auxType: AuxDimensionType.refHeightH1,
                   auxLabel: 'H1 ความสูงส่วนบานเลื่อน (มม.) · ช่องแสงบน = H − H1',
@@ -2741,7 +2746,7 @@ class CatalogDefinitions {
                 PatternCardDef(
                   id: 'c2_af_mp_s4_bot',
                   title: 'บานเลื่อนแบ่ง 4 เปิดกลาง + ช่องแสงล่าง',
-                  subtitle: 'โมเดิร์น ไพร์ม A5 Series + ช่องแสงล่าง 4 ช่อง',
+                  subtitle: 'โมเดิร์น ไพร์ม A5 Series + ช่องแสงล่าง 3 ช่อง',
                   baseFormulaKey: 'af_mp_ext:sld:4:bot',
                   auxType: AuxDimensionType.refHeightH1,
                   auxLabel: 'H1 ความสูงส่วนบานเลื่อน (มม.) · ช่องแสงล่าง = H − H1',
@@ -3588,7 +3593,7 @@ class CatalogDefinitions {
                 PatternCardDef(
                   id: 'c3_af_s4_top_card',
                   title: 'บานเลื่อนแบ่ง 4 เปิดกลาง + ช่องแสงบน',
-                  subtitle: 'ยูโร ไพร์ม A1 Series + ช่องแสงบน 4 ช่อง',
+                  subtitle: 'ยูโร ไพร์ม A1 Series + ช่องแสงบน 3 ช่อง',
                   baseFormulaKey: 'af_euro_ext:sld:4:top',
                   auxType: AuxDimensionType.refHeightH1,
                   auxLabel: 'H1 ความสูงส่วนบานเลื่อน (มม.) · ช่องแสงบน = H − H1',
@@ -3596,7 +3601,7 @@ class CatalogDefinitions {
                 PatternCardDef(
                   id: 'c3_af_s4_bot_card',
                   title: 'บานเลื่อนแบ่ง 4 เปิดกลาง + ช่องแสงล่าง',
-                  subtitle: 'ยูโร ไพร์ม A1 Series + ช่องแสงล่าง 4 ช่อง',
+                  subtitle: 'ยูโร ไพร์ม A1 Series + ช่องแสงล่าง 3 ช่อง',
                   baseFormulaKey: 'af_euro_ext:sld:4:bot',
                   auxType: AuxDimensionType.refHeightH1,
                   auxLabel: 'H1 ความสูงส่วนบานเลื่อน (มม.) · ช่องแสงล่าง = H − H1',
@@ -3820,12 +3825,12 @@ class CatalogDefinitions {
             ),
             PatternCardDef(
               id: 'c4_af_fold_5_5_0',
-              title: 'บานเฟี้ยม ALUFRAME 5 บาน (5-5-0 / 5-3-2)',
+              title: 'บานเฟี้ยม ALUFRAME 5-5-0 (เปิดข้างเดียว 5 บาน)',
               subtitle: 'เฟรม 16434/16435/16436 + กรอบบาน 16457R',
               baseFormulaKey: 'af_fold:5_5_0',
               foldingTotalPanels: 5,
-              foldingLeftPanels: 3,
-              foldingRightPanels: 2,
+              foldingLeftPanels: 5,
+              foldingRightPanels: 0,
             ),
             PatternCardDef(
               id: 'c4_af_fold_6_3_3',

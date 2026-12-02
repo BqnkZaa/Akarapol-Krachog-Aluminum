@@ -1299,7 +1299,7 @@ class V0131AlbumFormulaBuilders {
         break;
       case '19':
         doors = 2;
-        fixedBays = 4;
+        fixedBays = 6;
         topBays = 1;
         topOverDoorOnly = true;
         break;

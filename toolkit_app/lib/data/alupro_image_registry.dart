@@ -179,6 +179,8 @@ class AluproImageRegistry {
     'c2_af_hung': 'assets/profiles/af_pat_hung.png',
     'c2_af_wood_d1': 'assets/profiles/af_pat_wood_d1.png',
     'c2_af_wood_d2': 'assets/profiles/af_pat_wood_d2.png',
+    'c4_af_fold_4_3_1': 'assets/profiles/af_pat_fold_4_3_1.png',
+    'c4_af_fold_5_5_0': 'assets/profiles/af_pat_fold_5_5_0.png',
   };
 
   static const Map<String, String> _customProfileOverrides = {

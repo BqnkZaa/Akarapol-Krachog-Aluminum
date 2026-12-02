@@ -2285,8 +2285,16 @@ export default function FormulaStudioClient({
                     </h3>
                   </div>
                   <div className="text-xs font-mono text-[#0F2557] bg-white px-2.5 py-1 rounded-md border border-blue-200">
-                    ขนาดรวม: W_ALL = {testVars.W_ALL} × H_ALL = {testVars.H_ALL}{" "}
-                    มม.
+                    {activeSystem.dimMode === "WH_LIGHTS" ? (
+                      <>
+                        ขนาดรวม: W_ALL = {testVars.W_ALL} × H_ALL ={" "}
+                        {testVars.H_ALL} มม.
+                      </>
+                    ) : (
+                      <>
+                        ขนาดทดสอบ: W = {testVars.W} × H = {testVars.H} มม.
+                      </>
+                    )}
                   </div>
                 </div>
 

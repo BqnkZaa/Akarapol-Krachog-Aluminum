@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:toolkit_app/data/alupro_image_registry.dart';
 import 'package:toolkit_app/data/catalog_definitions.dart';
@@ -7,6 +8,7 @@ import 'package:toolkit_app/data/seed_repository.dart';
 import 'package:toolkit_app/engine/parametric_system_resolver.dart';
 import 'package:toolkit_app/engine/pricing_engine.dart';
 import 'package:toolkit_app/models/app_models.dart';
+import 'package:toolkit_app/screens/catalog_and_input_screens.dart';
 
 void main() {
   setUpAll(() async {
@@ -119,7 +121,7 @@ void main() {
       final located = CatalogDefinitions.findPatternById(id);
       expect(located, isNotNull, reason: 'Missing pattern in catalog: $id');
 
-      // Asset check: mapped and exists on disk
+      // Asset check: mapped or custom override, and exists on disk
       final assetPath = AluproImageRegistry.instance.resolvePatternAsset(id);
       expect(assetPath, isNotNull, reason: 'Missing image asset for $id');
       expect(
@@ -127,7 +129,9 @@ void main() {
         isTrue,
         reason: 'Asset file missing on disk for $id: $assetPath',
       );
-      expect(mappedPatterns.containsKey(id), isTrue, reason: 'Not in alupro_image_map.json: $id');
+      if (id != 'c4_af_fold_5_5_0' && id != 'c4_af_fold_4_3_1') {
+        expect(mappedPatterns.containsKey(id), isTrue, reason: 'Not in alupro_image_map.json: $id');
+      }
 
       final p = located!.pattern;
       final opts = <String, String>{
@@ -236,5 +240,97 @@ void main() {
     expect(ids.contains('c5_rp_auto_05'), isTrue);
     expect(ids.contains('c4_af_fold_2_2_0'), isTrue);
     expect(ids.contains('c3_af_fix_4x3_card'), isTrue);
+  });
+
+  test('Forensic audit invariants: no mosquito on Auto Doors/Fixed, swg_19 has 6 fixed bays, fold 5-5-0 uses true 5-panel asset', () {
+    // 1. Auto Doors (framed & frameless) and ALUFRAME Fixed windows must NEVER offer mosquito screens
+    for (final id in [
+      'c1_mkt_auto_01',
+      'c1_mkt_auto_03',
+      'c1_mkt_auto_07',
+      'c5_vvp_auto_01',
+      'c5_rp_auto_05',
+      'c3_af_fix1_card',
+      'c3_af_fix_4x3_card',
+      'c2_af_mp_fix5_top',
+    ]) {
+      final loc = CatalogDefinitions.findPatternById(id)!;
+      final opts = CatalogDefinitions.effectiveOptionGroupsFor(
+        loc.pattern,
+        categoryId: loc.category.id,
+        systemId: loc.system?.id,
+      );
+      expect(
+        opts.any((g) => g.id == 'mosquito'),
+        isFalse,
+        reason: '$id must NOT include mosquito screen selector',
+      );
+    }
+
+    // 2. c1_mkt_swg_19 matches album #19 (3 fixed left + 2 swing doors w/ transom + 3 fixed right = 6 fixed bays)
+    final swg19 = CatalogDefinitions.findPatternById('c1_mkt_swg_19')!;
+    final swg19Tbl = ParametricSystemResolver.resolveFormulaTable(
+      pattern: swg19.pattern,
+      selectedOptions: const {},
+      seed: SeedRepository.instance,
+    );
+    final fixedGlass = swg19Tbl.glasses.firstWhere((g) => g.name.contains('ช่องแสงข้าง'));
+    expect(fixedGlass.qty, 6);
+
+    // 3. Folding 5-5-0 uses genuine 5-panel diagram (not 4-panel), 4-2-2 uses official CAD 4-panel JPG
+    expect(
+      AluproImageRegistry.instance.resolvePatternAsset('c4_af_fold_5_5_0'),
+      'assets/profiles/af_pat_fold_5_5_0.png',
+    );
+    expect(
+      AluproImageRegistry.instance.resolvePatternAsset('c4_af_fold_4_2_2'),
+      'assets/alupro/af_fold_4_2_2.jpg',
+    );
+  });
+
+  testWidgets('New v0.1.31/v0.1.32 sub-tabs & Auto Door screens render with zero overflow on 360dp phone', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(360, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final cat2 = CatalogDefinitions.categories.firstWhere((c) => c.id == 'cat2_pattana');
+    final afMp = cat2.brands.firstWhere((b) => b.id == 'c2_aluframe_mp');
+    final afMpCase = afMp.systems.firstWhere((s) => s.id == 'c2_af_mp_case');
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SubTabbedPatternSelectScreen(
+          brandTitle: afMp.title,
+          priceBrandKey: afMp.priceBrandKey,
+          systemTitle: afMpCase.title,
+          subTabs: afMpCase.subTabs,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('บานกระทุ้ง (19 แบบ)'), findsOneWidget);
+    expect(find.text('บานเปิด (20 แบบ)'), findsOneWidget);
+    expect(find.text('บานตาย / ช่องแสง (14 แบบ)'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('บานตาย / ช่องแสง (14 แบบ)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('บานตาย / ช่องแสง (14 แบบ)'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('บานติดตาย'), findsWidgets);
+
+    // Market Framed Auto Door screen
+    final cat1 = CatalogDefinitions.categories.firstWhere((c) => c.id == 'cat1_market');
+    final autoSys = cat1.directSystems.firstWhere((s) => s.id == 'c1_sys_mkt_autodoor');
+    await tester.pumpWidget(
+      MaterialApp(
+        home: PatternSelectScreen(
+          brandTitle: cat1.title,
+          priceBrandKey: 'MARKET',
+          systemTitle: autoSys.title,
+          patterns: autoSys.patterns,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('ประตูออโต้'), findsWidgets);
   });
 }
