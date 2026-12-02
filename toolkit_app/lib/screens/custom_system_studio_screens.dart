@@ -1133,6 +1133,7 @@ class _EditableCutRow {
   final TextEditingController nameCtrl;
   final TextEditingController formulaCtrl;
   final TextEditingController qtyCtrl;
+  final TextEditingController qtyFormulaCtrl;
   final TextEditingController stockMmCtrl;
   String angle;
   final TextEditingController initPriceCtrl;
@@ -1144,6 +1145,7 @@ class _EditableCutRow {
     String name = '',
     String formula = 'W',
     int qty = 1,
+    String? qtyFormula,
     int stockMm = 6400,
     this.angle = '90° / 90°',
     String initPrice = '',
@@ -1152,6 +1154,7 @@ class _EditableCutRow {
         nameCtrl = TextEditingController(text: name),
         formulaCtrl = TextEditingController(text: formula),
         qtyCtrl = TextEditingController(text: qty.toString()),
+        qtyFormulaCtrl = TextEditingController(text: qtyFormula ?? ''),
         stockMmCtrl = TextEditingController(text: stockMm.toString()),
         initPriceCtrl = TextEditingController(text: initPrice);
 
@@ -1160,6 +1163,7 @@ class _EditableCutRow {
     nameCtrl.dispose();
     formulaCtrl.dispose();
     qtyCtrl.dispose();
+    qtyFormulaCtrl.dispose();
     stockMmCtrl.dispose();
     initPriceCtrl.dispose();
   }
@@ -1168,6 +1172,7 @@ class _EditableCutRow {
 class _EditableGlassRow {
   final TextEditingController nameCtrl;
   final TextEditingController qtyCtrl;
+  final TextEditingController qtyFormulaCtrl;
   bool siteCut;
   final TextEditingController wFormulaCtrl;
   final TextEditingController hFormulaCtrl;
@@ -1175,17 +1180,20 @@ class _EditableGlassRow {
   _EditableGlassRow({
     String name = 'กระจกบานหลัก',
     int qty = 2,
+    String? qtyFormula,
     this.siteCut = false,
     String wFormula = '(W / 2) - 68',
     String hFormula = 'H - 140',
   })  : nameCtrl = TextEditingController(text: name),
         qtyCtrl = TextEditingController(text: qty.toString()),
+        qtyFormulaCtrl = TextEditingController(text: qtyFormula ?? ''),
         wFormulaCtrl = TextEditingController(text: wFormula),
         hFormulaCtrl = TextEditingController(text: hFormula);
 
   void dispose() {
     nameCtrl.dispose();
     qtyCtrl.dispose();
+    qtyFormulaCtrl.dispose();
     wFormulaCtrl.dispose();
     hFormulaCtrl.dispose();
   }
@@ -1630,9 +1638,12 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
   final TextEditingController _testHCtrl = TextEditingController(text: '2050');
   final TextEditingController _testAuxCtrl =
       TextEditingController(text: '1650');
-  final TextEditingController _testSlCtrl = TextEditingController(text: '0');
-  final TextEditingController _testSrCtrl = TextEditingController(text: '6000');
+  final TextEditingController _testSlCtrl = TextEditingController(text: '3000');
+  final TextEditingController _testSrCtrl = TextEditingController(text: '4000');
   final TextEditingController _testThCtrl = TextEditingController(text: '600');
+  final TextEditingController _testNlCtrl = TextEditingController(text: '3');
+  final TextEditingController _testNrCtrl = TextEditingController(text: '4');
+  final TextEditingController _testNtCtrl = TextEditingController(text: '1');
 
   final List<_EditableCutRow> _cuts = [];
   final List<_EditableGlassRow> _glasses = [];
@@ -1729,11 +1740,13 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
 
     final hasLightVarsInInit = init != null &&
         (init.formulaTable.cuts.any((c) =>
-                RegExp(r'\b(SL|SR|TH|NL|NR|NT|W_ALL|H_ALL)\b')
-                    .hasMatch(c.formula)) ||
+                RegExp(r'\b(SL|SR|TH|NL|NR|NT|W_ALL|H_ALL)\b').hasMatch(
+                  '${c.formula} ${c.qtyFormula ?? ''}',
+                )) ||
             init.formulaTable.glasses.any((g) =>
-                RegExp(r'\b(SL|SR|TH|NL|NR|NT|W_ALL|H_ALL)\b')
-                    .hasMatch('${g.wFormula} ${g.hFormula}')));
+                RegExp(r'\b(SL|SR|TH|NL|NR|NT|W_ALL|H_ALL)\b').hasMatch(
+                  '${g.wFormula} ${g.hFormula} ${g.qtyFormula ?? ''}',
+                )));
     if (init?.tableMode == InputTableMode.cornerW1W2) {
       _dimMode = 'CORNER_W1W2';
     } else if (hasLightVarsInInit) {
@@ -1754,6 +1767,7 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
             name: c.name,
             formula: c.formula,
             qty: c.qty,
+            qtyFormula: c.qtyFormula,
             stockMm: c.stockMm,
             angle: c.angle,
             imagePath: init.profileImagePaths[c.code],
@@ -1765,6 +1779,7 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
           _EditableGlassRow(
             name: g.name,
             qty: g.qty,
+            qtyFormula: g.qtyFormula,
             siteCut: g.siteCut,
             wFormula: g.wFormula,
             hFormula: g.hFormula,
@@ -1848,6 +1863,9 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
     _testSlCtrl.dispose();
     _testSrCtrl.dispose();
     _testThCtrl.dispose();
+    _testNlCtrl.dispose();
+    _testNrCtrl.dispose();
+    _testNtCtrl.dispose();
     for (final c in _cuts) {
       c.dispose();
     }
@@ -1873,8 +1891,17 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
     final h = double.tryParse(_testHCtrl.text.trim()) ?? 2050.0;
     final aux = double.tryParse(_testAuxCtrl.text.trim()) ?? 1650.0;
     final sl = double.tryParse(_testSlCtrl.text.trim()) ?? 0.0;
-    final sr = double.tryParse(_testSrCtrl.text.trim()) ?? 6000.0;
-    final th = double.tryParse(_testThCtrl.text.trim()) ?? 600.0;
+    final sr = double.tryParse(_testSrCtrl.text.trim()) ?? 0.0;
+    final th = double.tryParse(_testThCtrl.text.trim()) ?? 0.0;
+    final nl = sl > 0
+        ? (int.tryParse(_testNlCtrl.text.trim()) ?? 1).clamp(1, 99).toDouble()
+        : 0.0;
+    final nr = sr > 0
+        ? (int.tryParse(_testNrCtrl.text.trim()) ?? 1).clamp(1, 99).toDouble()
+        : 0.0;
+    final nt = th > 0
+        ? (int.tryParse(_testNtCtrl.text.trim()) ?? 1).clamp(1, 99).toDouble()
+        : 0.0;
     return {
       'W': w,
       'H': h,
@@ -1886,11 +1913,11 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
       'N': 2.0,
       'DripLen': w,
       'SL': sl,
-      'NL': sl > 0 ? 1.0 : 0.0,
+      'NL': nl,
       'SR': sr,
-      'NR': sr > 0 ? 6.0 : 0.0,
+      'NR': nr,
       'TH': th,
-      'NT': th > 0 ? 1.0 : 0.0,
+      'NT': nt,
       'W_ALL': w + sl + sr,
       'H_ALL': h + th,
     };
@@ -1980,6 +2007,7 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
           ? 'วัดตามจริง'
           : c.formulaCtrl.text.trim();
 
+      final qtyFormula = c.qtyFormulaCtrl.text.trim();
       cutSpecs.add(
         CutPieceSpec(
           section: c.section,
@@ -1987,9 +2015,10 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
           name: name,
           stockMm: stockMm,
           qty: qty,
-          qtyText: '$qty ชิ้น',
+          qtyText: qtyFormula.isNotEmpty ? '$qtyFormula ชิ้น' : '$qty ชิ้น',
           angle: c.angle,
           formula: formula,
+          qtyFormula: qtyFormula.isNotEmpty ? qtyFormula : null,
         ),
       );
 
@@ -2028,14 +2057,16 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
       final name = g.nameCtrl.text.trim();
       if (name.isEmpty) continue;
       final qty = (int.tryParse(g.qtyCtrl.text.trim()) ?? 1).clamp(1, 99);
+      final qtyFormula = g.qtyFormulaCtrl.text.trim();
       glassSpecs.add(
         GlassPieceSpec(
           name: name,
           qty: qty,
-          qtyText: '$qty แผ่น',
+          qtyText: qtyFormula.isNotEmpty ? '$qtyFormula แผ่น' : '$qty แผ่น',
           siteCut: g.siteCut,
           wFormula: g.siteCut ? '' : g.wFormulaCtrl.text.trim(),
           hFormula: g.siteCut ? '' : g.hFormulaCtrl.text.trim(),
+          qtyFormula: qtyFormula.isNotEmpty ? qtyFormula : null,
         ),
       );
     }
@@ -2173,6 +2204,7 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
               name: c.name,
               formula: c.formula,
               qty: c.qty,
+              qtyFormula: c.qtyFormula,
               stockMm: c.stockMm,
               angle: c.angle,
             ),
@@ -2518,12 +2550,24 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
               ),
               if (_dimMode == 'WH_LIGHTS') ...[
                 const SizedBox(height: 6),
-                const Text(
-                  'ตัวแปรที่ใช้ในสูตรได้: W, H (บานหลัก), SL/NL (กว้าง/จำนวนช่องแสงซ้าย), SR/NR (ขวา), TH/NT (บน), W_ALL, H_ALL — หรือหากไม่เขียน SL/SR/TH ในสูตร แอปจะคำนวณช่องแสงเสริมให้อัตโนมัติเมื่อลูกค้าเปิดสวิตช์ตอนคำนวณ',
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    color: ToolkitColors.royalBlue,
-                    height: 1.35,
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(9),
+                  decoration: BoxDecoration(
+                    color: ToolkitColors.softBlueBg,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: ToolkitColors.royalBlue.withValues(alpha: 0.25),
+                    ),
+                  ),
+                  child: const Text(
+                    'กรอกจำนวนช่องแสงซ้าย (NL), ขวา (NR), บน (NT) ได้ไม่จำกัด (1–99 ช่อง) และตั้ง "สูตรจำนวนชิ้น" ให้ปรับอัตโนมัติ (เช่น เสาแบ่งช่องซ้าย = NL - 1, กระจกซ้าย = NL)\n'
+                    '• เคล็ดลับ: หากเขียนเฉพาะสูตรบานหลัก (W × H) เวลาใช้งานจริงเพียงเปิดสวิตช์ "เพิ่มช่องแสงเสริม" แอปจะแบ่งช่องแสงซ้าย/ขวา/บนให้อัตโนมัติ',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: ToolkitColors.deepNavy,
+                      height: 1.4,
+                    ),
                   ),
                 ),
               ],
@@ -2661,6 +2705,7 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
                     children: [
                       Expanded(
                         child: TextField(
+                          key: const ValueKey('editor_test_sl'),
                           controller: _testSlCtrl,
                           keyboardType: TextInputType.number,
                           decoration: const InputDecoration(
@@ -2676,6 +2721,7 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
                       const SizedBox(width: 8),
                       Expanded(
                         child: TextField(
+                          key: const ValueKey('editor_test_sr'),
                           controller: _testSrCtrl,
                           keyboardType: TextInputType.number,
                           decoration: const InputDecoration(
@@ -2691,10 +2737,78 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
                       const SizedBox(width: 8),
                       Expanded(
                         child: TextField(
+                          key: const ValueKey('editor_test_th'),
                           controller: _testThCtrl,
                           keyboardType: TextInputType.number,
                           decoration: const InputDecoration(
                             labelText: 'ช่องบน TH',
+                            filled: true,
+                            fillColor: Colors.white,
+                            isDense: true,
+                            border: OutlineInputBorder(),
+                          ),
+                          onChanged: (_) => setState(() {}),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          key: const ValueKey('editor_test_nl'),
+                          controller: _testNlCtrl,
+                          keyboardType: TextInputType.number,
+                          inputFormatters: [
+                            FilteringTextInputFormatter.digitsOnly,
+                            LengthLimitingTextInputFormatter(2),
+                          ],
+                          decoration: const InputDecoration(
+                            labelText: 'จำนวนช่องซ้าย NL',
+                            hintText: '1–99',
+                            filled: true,
+                            fillColor: Colors.white,
+                            isDense: true,
+                            border: OutlineInputBorder(),
+                          ),
+                          onChanged: (_) => setState(() {}),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          key: const ValueKey('editor_test_nr'),
+                          controller: _testNrCtrl,
+                          keyboardType: TextInputType.number,
+                          inputFormatters: [
+                            FilteringTextInputFormatter.digitsOnly,
+                            LengthLimitingTextInputFormatter(2),
+                          ],
+                          decoration: const InputDecoration(
+                            labelText: 'จำนวนช่องขวา NR',
+                            hintText: '1–99',
+                            filled: true,
+                            fillColor: Colors.white,
+                            isDense: true,
+                            border: OutlineInputBorder(),
+                          ),
+                          onChanged: (_) => setState(() {}),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          key: const ValueKey('editor_test_nt'),
+                          controller: _testNtCtrl,
+                          keyboardType: TextInputType.number,
+                          inputFormatters: [
+                            FilteringTextInputFormatter.digitsOnly,
+                            LengthLimitingTextInputFormatter(2),
+                          ],
+                          decoration: const InputDecoration(
+                            labelText: 'จำนวนช่องบน NT',
+                            hintText: '1–99',
                             filled: true,
                             fillColor: Colors.white,
                             isDense: true,
@@ -2949,14 +3063,22 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
   ) {
     final evalRes = FormulaEvaluator.evaluate(row.formulaCtrl.text, vars);
     final rawFormula = row.formulaCtrl.text.trim();
+    final rawQtyFormula = row.qtyFormulaCtrl.text.trim();
+    final evalQty = rawQtyFormula.isNotEmpty
+        ? FormulaEvaluator.evaluateNumber(rawQtyFormula, vars).round()
+        : (int.tryParse(row.qtyCtrl.text.trim()) ?? 1).clamp(1, 999);
+    final qtySuffix = rawQtyFormula.isNotEmpty
+        ? (evalQty <= 0 ? ' · 0 ชิ้น (ไม่ตัด)' : ' · × $evalQty ชิ้น')
+        : '';
     final isExplicitSite = rawFormula.contains('วัดตามจริง');
     final previewText = isExplicitSite
-        ? 'วัดตัดหน้างาน'
+        ? 'วัดตัดหน้างาน$qtySuffix'
         : (!evalRes.isSiteMeasured && evalRes.valueMm != null
-            ? 'ระยะตัดสด = ${FormulaEvaluator.formatMm(evalRes.valueMm!)} มม.'
+            ? 'ระยะตัดสด = ${FormulaEvaluator.formatMm(evalRes.valueMm!)} มม.$qtySuffix'
             : 'ตรวจสอบตัวแปรในสูตร');
     final previewOk =
         isExplicitSite || (!evalRes.isSiteMeasured && evalRes.valueMm != null);
+    final showDynamicQty = _dimMode == 'WH_LIGHTS' || rawQtyFormula.isNotEmpty;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -3054,6 +3176,16 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
                 'H',
                 if (_dimMode == 'WH_H1') 'H1',
                 if (_dimMode == 'CORNER_W1W2') ...['W1', 'W2'],
+                if (_dimMode == 'WH_LIGHTS') ...[
+                  'SL',
+                  'NL',
+                  'SR',
+                  'NR',
+                  'TH',
+                  'NT',
+                  'W_ALL',
+                  'H_ALL',
+                ],
                 '+',
                 '-',
                 '/ 2',
@@ -3153,6 +3285,72 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
             ),
           ],
         ),
+        if (showDynamicQty) ...[
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF8FAFC),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                color: ToolkitColors.royalBlue.withValues(alpha: 0.22),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  key: ValueKey('custom_cut_qty_formula_$idx'),
+                  controller: row.qtyFormulaCtrl,
+                  onChanged: (_) => setState(() {}),
+                  style: const TextStyle(fontSize: 12.5),
+                  decoration: const InputDecoration(
+                    labelText: 'สูตรจำนวนชิ้นตามช่องแสง (เว้นว่าง = คงที่ตามช่องด้านบน)',
+                    hintText: 'เช่น NL - 1 หรือ NR - 1 หรือ NL * 2',
+                    labelStyle: TextStyle(fontSize: 11.5),
+                    isDense: true,
+                    filled: true,
+                    fillColor: Colors.white,
+                    border: OutlineInputBorder(),
+                    contentPadding:
+                        EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (final preset in const [
+                        ('', 'คงที่'),
+                        ('NL', 'ช่องซ้าย (NL)'),
+                        ('NL - 1', 'เสาแบ่งซ้าย (NL-1)'),
+                        ('NR', 'ช่องขวา (NR)'),
+                        ('NR - 1', 'เสาแบ่งขวา (NR-1)'),
+                        ('NT', 'ช่องบน (NT)'),
+                        ('NT - 1', 'เสาแบ่งบน (NT-1)'),
+                      ])
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: ChoiceChip(
+                            visualDensity: VisualDensity.compact,
+                            label: Text(
+                              preset.$2,
+                              style: const TextStyle(fontSize: 11),
+                            ),
+                            selected: row.qtyFormulaCtrl.text.trim() == preset.$1,
+                            onSelected: (_) => setState(
+                              () => row.qtyFormulaCtrl.text = preset.$1,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
         const SizedBox(height: 8),
         Row(
           children: [
@@ -3253,9 +3451,17 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
   ) {
     final gw = FormulaEvaluator.evaluateNumber(row.wFormulaCtrl.text, vars);
     final gh = FormulaEvaluator.evaluateNumber(row.hFormulaCtrl.text, vars);
+    final rawQtyFormula = row.qtyFormulaCtrl.text.trim();
+    final evalQty = rawQtyFormula.isNotEmpty
+        ? FormulaEvaluator.evaluateNumber(rawQtyFormula, vars).round()
+        : (int.tryParse(row.qtyCtrl.text.trim()) ?? 1).clamp(1, 99);
+    final qtyTag = rawQtyFormula.isNotEmpty
+        ? (evalQty <= 0 ? ' · 0 แผ่น' : ' · × $evalQty แผ่น')
+        : '';
     final preview = row.siteCut
-        ? 'วัดตัดหน้างาน'
-        : '${FormulaEvaluator.formatMm(gw)} × ${FormulaEvaluator.formatMm(gh)} มม.';
+        ? 'วัดตัดหน้างาน$qtyTag'
+        : '${FormulaEvaluator.formatMm(gw)} × ${FormulaEvaluator.formatMm(gh)} มม.$qtyTag';
+    final showDynamicQty = _dimMode == 'WH_LIGHTS' || rawQtyFormula.isNotEmpty;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -3316,6 +3522,69 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
             ),
           ],
         ),
+        if (showDynamicQty) ...[
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF8FAFC),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                color: ToolkitColors.royalBlue.withValues(alpha: 0.22),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  key: ValueKey('custom_glass_qty_formula_$idx'),
+                  controller: row.qtyFormulaCtrl,
+                  onChanged: (_) => setState(() {}),
+                  style: const TextStyle(fontSize: 12.5),
+                  decoration: const InputDecoration(
+                    labelText: 'สูตรจำนวนแผ่นตามช่องแสง (เว้นว่าง = คงที่)',
+                    hintText: 'เช่น NL หรือ NR หรือ NT',
+                    labelStyle: TextStyle(fontSize: 11.5),
+                    isDense: true,
+                    filled: true,
+                    fillColor: Colors.white,
+                    border: OutlineInputBorder(),
+                    contentPadding:
+                        EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (final preset in const [
+                        ('', 'คงที่'),
+                        ('NL', 'ช่องซ้าย (NL)'),
+                        ('NR', 'ช่องขวา (NR)'),
+                        ('NT', 'ช่องบน (NT)'),
+                      ])
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: ChoiceChip(
+                            visualDensity: VisualDensity.compact,
+                            label: Text(
+                              preset.$2,
+                              style: const TextStyle(fontSize: 11),
+                            ),
+                            selected: row.qtyFormulaCtrl.text.trim() == preset.$1,
+                            onSelected: (_) => setState(
+                              () => row.qtyFormulaCtrl.text = preset.$1,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
         SwitchListTile(
           dense: true,
           contentPadding: EdgeInsets.zero,
@@ -3334,7 +3603,7 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
                   controller: row.wFormulaCtrl,
                   decoration: const InputDecoration(
                     labelText: 'สูตรกว้างกระจก (มม.)',
-                    hintText: '(W / 2) - 68',
+                    hintText: '(W / 2) - 68 หรือ (SL / NL) - 65',
                     isDense: true,
                     border: OutlineInputBorder(),
                   ),
@@ -3347,7 +3616,7 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
                   controller: row.hFormulaCtrl,
                   decoration: const InputDecoration(
                     labelText: 'สูตรสูงกระจก (มม.)',
-                    hintText: 'H - 140',
+                    hintText: 'H - 140 หรือ H_ALL - 80',
                     isDense: true,
                     border: OutlineInputBorder(),
                   ),
@@ -3643,6 +3912,7 @@ class _FormulaOverrideEditorScreenState
           name: c.name,
           formula: c.formula,
           qty: c.qty,
+          qtyFormula: c.qtyFormula,
           stockMm: c.stockMm,
           angle: c.angle,
         ),
@@ -3653,6 +3923,7 @@ class _FormulaOverrideEditorScreenState
         _EditableGlassRow(
           name: g.name,
           qty: g.qty,
+          qtyFormula: g.qtyFormula,
           siteCut: g.siteCut,
           wFormula: g.wFormula,
           hFormula: g.hFormula,
@@ -3712,6 +3983,7 @@ class _FormulaOverrideEditorScreenState
       final qty = (int.tryParse(c.qtyCtrl.text.trim()) ?? 1).clamp(1, 999);
       final stockMm =
           (int.tryParse(c.stockMmCtrl.text.trim()) ?? 6400).clamp(500, 12000);
+      final qtyFormula = c.qtyFormulaCtrl.text.trim();
       cutSpecs.add(
         CutPieceSpec(
           section: c.section,
@@ -3719,11 +3991,12 @@ class _FormulaOverrideEditorScreenState
           name: name.isEmpty ? code : name,
           stockMm: stockMm,
           qty: qty,
-          qtyText: '$qty ชิ้น',
+          qtyText: qtyFormula.isNotEmpty ? '$qtyFormula ชิ้น' : '$qty ชิ้น',
           angle: c.angle,
           formula: c.formulaCtrl.text.trim().isEmpty
               ? 'วัดตามจริง'
               : c.formulaCtrl.text.trim(),
+          qtyFormula: qtyFormula.isNotEmpty ? qtyFormula : null,
         ),
       );
     }
@@ -3733,14 +4006,16 @@ class _FormulaOverrideEditorScreenState
       final name = g.nameCtrl.text.trim();
       if (name.isEmpty) continue;
       final qty = (int.tryParse(g.qtyCtrl.text.trim()) ?? 1).clamp(1, 99);
+      final qtyFormula = g.qtyFormulaCtrl.text.trim();
       glassSpecs.add(
         GlassPieceSpec(
           name: name,
           qty: qty,
-          qtyText: '$qty แผ่น',
+          qtyText: qtyFormula.isNotEmpty ? '$qtyFormula แผ่น' : '$qty แผ่น',
           siteCut: g.siteCut,
           wFormula: g.siteCut ? '' : g.wFormulaCtrl.text.trim(),
           hFormula: g.siteCut ? '' : g.hFormulaCtrl.text.trim(),
+          qtyFormula: qtyFormula.isNotEmpty ? qtyFormula : null,
         ),
       );
     }
@@ -3862,6 +4137,7 @@ class _FormulaOverrideEditorScreenState
               name: c.name,
               formula: c.formula,
               qty: c.qty,
+              qtyFormula: c.qtyFormula,
               stockMm: c.stockMm,
               angle: c.angle,
             ),

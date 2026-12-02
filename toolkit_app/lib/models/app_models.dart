@@ -280,17 +280,17 @@ class SizeRowInput {
         leftSideWidthMm: j['leftSideWidthMm'] != null
             ? (j['leftSideWidthMm'] as num).toDouble()
             : null,
-        leftSideCols: ((j['leftSideCols'] as num?)?.toInt() ?? 1).clamp(1, 12),
+        leftSideCols: ((j['leftSideCols'] as num?)?.toInt() ?? 1).clamp(1, 99),
         rightSideWidthMm: j['rightSideWidthMm'] != null
             ? (j['rightSideWidthMm'] as num).toDouble()
             : null,
         rightSideCols:
-            ((j['rightSideCols'] as num?)?.toInt() ?? 1).clamp(1, 12),
+            ((j['rightSideCols'] as num?)?.toInt() ?? 1).clamp(1, 99),
         topTransomHeightMm: j['topTransomHeightMm'] != null
             ? (j['topTransomHeightMm'] as num).toDouble()
             : null,
         topTransomCols:
-            ((j['topTransomCols'] as num?)?.toInt() ?? 1).clamp(1, 12),
+            ((j['topTransomCols'] as num?)?.toInt() ?? 1).clamp(1, 99),
         topTransomFullWidth: j['topTransomFullWidth'] as bool? ?? false,
       );
 }
@@ -305,6 +305,7 @@ class CutPieceSpec {
   final String angle;
   final String formula;
   final String? brandOverride;
+  final String? qtyFormula;
 
   const CutPieceSpec({
     required this.section,
@@ -316,6 +317,7 @@ class CutPieceSpec {
     required this.angle,
     required this.formula,
     this.brandOverride,
+    this.qtyFormula,
   });
 
   factory CutPieceSpec.fromJson(Map<String, dynamic> j) => CutPieceSpec(
@@ -328,6 +330,9 @@ class CutPieceSpec {
         angle: j['angle'] as String? ?? '90° / 90°',
         formula: j['formula'] as String? ?? 'วัดตามจริง',
         brandOverride: j['brandOverride'] as String?,
+        qtyFormula: (j['qtyFormula'] as String?)?.trim().isNotEmpty == true
+            ? (j['qtyFormula'] as String).trim()
+            : null,
       );
 
   CutPieceSpec copyWith({
@@ -340,6 +345,7 @@ class CutPieceSpec {
     String? angle,
     String? formula,
     String? brandOverride,
+    String? qtyFormula,
   }) =>
       CutPieceSpec(
         section: section ?? this.section,
@@ -351,6 +357,7 @@ class CutPieceSpec {
         angle: angle ?? this.angle,
         formula: formula ?? this.formula,
         brandOverride: brandOverride ?? this.brandOverride,
+        qtyFormula: qtyFormula ?? this.qtyFormula,
       );
 
   Map<String, dynamic> toJson() => {
@@ -364,6 +371,8 @@ class CutPieceSpec {
         'formula': formula,
         if (brandOverride != null && brandOverride!.trim().isNotEmpty)
           'brandOverride': brandOverride!.trim(),
+        if (qtyFormula != null && qtyFormula!.trim().isNotEmpty)
+          'qtyFormula': qtyFormula!.trim(),
       };
 }
 
@@ -374,6 +383,7 @@ class GlassPieceSpec {
   final bool siteCut;
   final String wFormula;
   final String hFormula;
+  final String? qtyFormula;
 
   const GlassPieceSpec({
     required this.name,
@@ -382,6 +392,7 @@ class GlassPieceSpec {
     required this.siteCut,
     this.wFormula = '',
     this.hFormula = '',
+    this.qtyFormula,
   });
 
   factory GlassPieceSpec.fromJson(Map<String, dynamic> j) => GlassPieceSpec(
@@ -391,6 +402,9 @@ class GlassPieceSpec {
         siteCut: j['siteCut'] as bool? ?? true,
         wFormula: j['wFormula'] as String? ?? '',
         hFormula: j['hFormula'] as String? ?? '',
+        qtyFormula: (j['qtyFormula'] as String?)?.trim().isNotEmpty == true
+            ? (j['qtyFormula'] as String).trim()
+            : null,
       );
 
   Map<String, dynamic> toJson() => {
@@ -400,6 +414,8 @@ class GlassPieceSpec {
         'siteCut': siteCut,
         'wFormula': wFormula,
         'hFormula': hFormula,
+        if (qtyFormula != null && qtyFormula!.trim().isNotEmpty)
+          'qtyFormula': qtyFormula!.trim(),
       };
 }
 

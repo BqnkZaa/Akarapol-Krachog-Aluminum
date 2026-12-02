@@ -1,4 +1,6 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../data/alupro_image_registry.dart';
 import '../data/app_database.dart';
 import '../data/catalog_definitions.dart';
@@ -1062,12 +1064,18 @@ class _MutableSizeRow {
   final TextEditingController auxCtrl;
   final TextEditingController qtyCtrl;
   final TextEditingController leftWCtrl;
-  int leftCols;
+  final TextEditingController leftColsCtrl;
   final TextEditingController rightWCtrl;
-  int rightCols;
+  final TextEditingController rightColsCtrl;
   final TextEditingController topHCtrl;
-  int topCols;
+  final TextEditingController topColsCtrl;
   bool topFullWidth;
+
+  int get leftCols =>
+      (int.tryParse(leftColsCtrl.text.trim()) ?? 1).clamp(1, 99);
+  int get rightCols =>
+      (int.tryParse(rightColsCtrl.text.trim()) ?? 1).clamp(1, 99);
+  int get topCols => (int.tryParse(topColsCtrl.text.trim()) ?? 1).clamp(1, 99);
 
   _MutableSizeRow({
     String w = '',
@@ -1075,19 +1083,28 @@ class _MutableSizeRow {
     String aux = '',
     String qty = '1',
     String leftW = '',
-    this.leftCols = 1,
+    int leftCols = 1,
     String rightW = '',
-    this.rightCols = 1,
+    int rightCols = 1,
     String topH = '',
-    this.topCols = 1,
+    int topCols = 1,
     this.topFullWidth = false,
   })  : wCtrl = TextEditingController(text: w),
         hCtrl = TextEditingController(text: h),
         auxCtrl = TextEditingController(text: aux),
         qtyCtrl = TextEditingController(text: qty),
         leftWCtrl = TextEditingController(text: leftW),
+        leftColsCtrl = TextEditingController(
+          text: leftCols.clamp(1, 99).toString(),
+        ),
         rightWCtrl = TextEditingController(text: rightW),
-        topHCtrl = TextEditingController(text: topH);
+        rightColsCtrl = TextEditingController(
+          text: rightCols.clamp(1, 99).toString(),
+        ),
+        topHCtrl = TextEditingController(text: topH),
+        topColsCtrl = TextEditingController(
+          text: topCols.clamp(1, 99).toString(),
+        );
 
   void dispose() {
     wCtrl.dispose();
@@ -1095,8 +1112,11 @@ class _MutableSizeRow {
     auxCtrl.dispose();
     qtyCtrl.dispose();
     leftWCtrl.dispose();
+    leftColsCtrl.dispose();
     rightWCtrl.dispose();
+    rightColsCtrl.dispose();
     topHCtrl.dispose();
+    topColsCtrl.dispose();
   }
 }
 
@@ -1181,6 +1201,7 @@ class _SizeAndSpecInputScreenState extends State<SizeAndSpecInputScreen> {
         'pricing_glass_key',
         'pricing_include_glass',
         'pricing_include_hw',
+        'supp_light_brand',
       ]) {
         if (carryOver.containsKey(k)) {
           _selectedOpts[k] = carryOver[k]!;
@@ -1370,9 +1391,17 @@ class _SizeAndSpecInputScreenState extends State<SizeAndSpecInputScreen> {
       final cust = SeedRepository.instance.customSystems
           .where((s) => s.id == _pattern.id)
           .firstOrNull;
+      final lightVarRe = RegExp(r'\b(?:SL|SR|TH|NL|NR|NT|W_ALL|H_ALL)\b');
       if (cust != null &&
-          cust.formulaTable.cuts.any((c) =>
-              RegExp(r'\b(?:SL|SR|TH|W_ALL|H_ALL)\b').hasMatch(c.formula))) {
+          (cust.formulaTable.cuts.any((c) =>
+                  lightVarRe.hasMatch(c.formula) ||
+                  (c.qtyFormula != null &&
+                      lightVarRe.hasMatch(c.qtyFormula!))) ||
+              cust.formulaTable.glasses.any((g) =>
+                  lightVarRe.hasMatch(g.wFormula) ||
+                  lightVarRe.hasMatch(g.hFormula) ||
+                  (g.qtyFormula != null &&
+                      lightVarRe.hasMatch(g.qtyFormula!))))) {
         _enableSupplementalLights = true;
       }
       final initialCount =
@@ -2094,18 +2123,22 @@ class _SizeAndSpecInputScreenState extends State<SizeAndSpecInputScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                _enableSupplementalLights
-                    ? 'ขนาดชุดบานหลัก + ช่องแสงเสริม (มม.)'
-                    : 'รายการขนาดงาน (มม.)',
-                style: const TextStyle(
-                  fontSize: 14.5,
-                  fontWeight: FontWeight.w700,
-                  color: ToolkitColors.slateDark,
+              Expanded(
+                child: Text(
+                  _enableSupplementalLights
+                      ? 'ขนาดชุดบานหลัก + ช่องแสงเสริม (มม.)'
+                      : 'รายการขนาดงาน (มม.)',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w700,
+                    color: ToolkitColors.slateDark,
+                  ),
                 ),
               ),
+              const SizedBox(width: 8),
               Text(
                 '${_rows.length} แถว',
                 style: const TextStyle(
@@ -2212,6 +2245,14 @@ class _SizeAndSpecInputScreenState extends State<SizeAndSpecInputScreen> {
   }
 
   Widget _buildSupplementalLightsToggle() {
+    final upperBrand = _priceBrandKey.trim().toUpperCase();
+    final isFrameless = upperBrand == 'VVP' || upperBrand == 'RP';
+    final selectedSuppBrand =
+        (_selectedOpts['supp_light_brand']?.trim().toUpperCase().isNotEmpty ==
+                true)
+            ? _selectedOpts['supp_light_brand']!.trim().toUpperCase()
+            : 'MARKET';
+
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
       decoration: BoxDecoration(
@@ -2225,24 +2266,65 @@ class _SizeAndSpecInputScreenState extends State<SizeAndSpecInputScreen> {
               : ToolkitColors.cardBorder,
         ),
       ),
-      child: SwitchListTile(
-        key: const ValueKey('switch_supplemental_lights'),
-        contentPadding: EdgeInsets.zero,
-        dense: true,
-        value: _enableSupplementalLights,
-        title: const Text(
-          'เพิ่มช่องแสงเสริม (ซ้าย / ขวา หลายช่อง / บน)',
-          style: TextStyle(
-            fontSize: 12.5,
-            fontWeight: FontWeight.w700,
-            color: ToolkitColors.deepNavy,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SwitchListTile(
+            key: const ValueKey('switch_supplemental_lights'),
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            value: _enableSupplementalLights,
+            title: const Text(
+              'เพิ่มช่องแสงเสริม (ซ้าย / ขวา กี่ช่องก็ได้ / บน)',
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: ToolkitColors.deepNavy,
+              ),
+            ),
+            subtitle: const Text(
+              'กรอกขนาดชุดบานหลักแยกจากช่องแสงข้างและช่องแสงบน พิมพ์จำนวนช่องได้อิสระ 1–99 ช่อง',
+              style: TextStyle(fontSize: 11, color: ToolkitColors.slateMuted),
+            ),
+            onChanged: (v) => setState(() => _enableSupplementalLights = v),
           ),
-        ),
-        subtitle: const Text(
-          'กรอกขนาดชุดบานหลักแยกจากช่องแสงข้างและช่องแสงบน (ใช้ได้ทุกโปรไฟล์)',
-          style: TextStyle(fontSize: 11, color: ToolkitColors.slateMuted),
-        ),
-        onChanged: (v) => setState(() => _enableSupplementalLights = v),
+          if (_enableSupplementalLights && isFrameless) ...[
+            const Divider(height: 8),
+            const Text(
+              'โปรไฟล์กรอบช่องแสงเสริม (ชุดบานเปลือย VVP / RP):',
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+                color: ToolkitColors.deepNavy,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                for (final item in const [
+                  ('MARKET', 'กล่องชุดตลาด (แนะนำ)'),
+                  ('ALUMET', 'ALUMET'),
+                  ('ALUFRAME', 'ALUFRAME'),
+                ])
+                  ChoiceChip(
+                    key: ValueKey('supp_brand_${item.$1}'),
+                    label: Text(
+                      item.$2,
+                      style: const TextStyle(fontSize: 11.5),
+                    ),
+                    selected: selectedSuppBrand == item.$1,
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (_) => setState(
+                      () => _selectedOpts['supp_light_brand'] = item.$1,
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 6),
+          ],
+        ],
       ),
     );
   }
@@ -2256,32 +2338,68 @@ class _SizeAndSpecInputScreenState extends State<SizeAndSpecInputScreen> {
     final totalW = mainW + (lW > 0 ? lW : 0) + (rW > 0 ? rW : 0);
     final totalH = mainH + (tH > 0 ? tH : 0);
 
-    Widget colsPicker({
+    Widget colsStepper({
       required Key fieldKey,
-      required int value,
-      required ValueChanged<int> onChanged,
+      required String keyPrefix,
+      required TextEditingController ctrl,
     }) {
-      return DropdownButtonFormField<int>(
+      void step(int delta) {
+        final cur = (int.tryParse(ctrl.text.trim()) ?? 1).clamp(1, 99);
+        final next = (cur + delta).clamp(1, 99);
+        setState(() {
+          ctrl.text = next.toString();
+          ctrl.selection = TextSelection.collapsed(offset: ctrl.text.length);
+        });
+      }
+
+      return TextField(
         key: fieldKey,
-        initialValue: value,
-        isExpanded: true,
-        isDense: true,
-        decoration: const InputDecoration(
+        controller: ctrl,
+        onChanged: (_) => setState(() {}),
+        keyboardType: TextInputType.number,
+        textAlign: TextAlign.center,
+        inputFormatters: [
+          FilteringTextInputFormatter.digitsOnly,
+          LengthLimitingTextInputFormatter(2),
+        ],
+        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+        decoration: InputDecoration(
           labelText: 'จำนวนช่อง',
-          labelStyle: TextStyle(fontSize: 11),
-          contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-          border: OutlineInputBorder(),
-        ),
-        items: List.generate(
-          12,
-          (i) => DropdownMenuItem(
-            value: i + 1,
-            child: Text('${i + 1} ช่อง', style: const TextStyle(fontSize: 12.5)),
+          hintText: '1–99',
+          labelStyle: const TextStyle(fontSize: 11),
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 2,
+            vertical: 9,
+          ),
+          border: const OutlineInputBorder(),
+          isDense: true,
+          prefixIconConstraints: const BoxConstraints(
+            minWidth: 26,
+            minHeight: 32,
+          ),
+          suffixIconConstraints: const BoxConstraints(
+            minWidth: 26,
+            minHeight: 32,
+          ),
+          prefixIcon: InkWell(
+            key: ValueKey('${keyPrefix}_dec_$rowIdx'),
+            onTap: () => step(-1),
+            child: const Icon(
+              Icons.remove_rounded,
+              size: 16,
+              color: ToolkitColors.slateMuted,
+            ),
+          ),
+          suffixIcon: InkWell(
+            key: ValueKey('${keyPrefix}_inc_$rowIdx'),
+            onTap: () => step(1),
+            child: const Icon(
+              Icons.add_rounded,
+              size: 16,
+              color: ToolkitColors.royalBlue,
+            ),
           ),
         ),
-        onChanged: (v) {
-          if (v != null) setState(() => onChanged(v));
-        },
       );
     }
 
@@ -2291,7 +2409,9 @@ class _SizeAndSpecInputScreenState extends State<SizeAndSpecInputScreen> {
       decoration: BoxDecoration(
         color: const Color(0xFFF8FAFC),
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: ToolkitColors.royalBlue.withValues(alpha: 0.25)),
+        border: Border.all(
+          color: ToolkitColors.royalBlue.withValues(alpha: 0.25),
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -2321,10 +2441,10 @@ class _SizeAndSpecInputScreenState extends State<SizeAndSpecInputScreen> {
               const SizedBox(width: 6),
               Expanded(
                 flex: 2,
-                child: colsPicker(
+                child: colsStepper(
                   fieldKey: ValueKey('supp_left_cols_$rowIdx'),
-                  value: r.leftCols,
-                  onChanged: (v) => r.leftCols = v,
+                  keyPrefix: 'supp_left_cols',
+                  ctrl: r.leftColsCtrl,
                 ),
               ),
             ],
@@ -2355,10 +2475,10 @@ class _SizeAndSpecInputScreenState extends State<SizeAndSpecInputScreen> {
               const SizedBox(width: 6),
               Expanded(
                 flex: 2,
-                child: colsPicker(
+                child: colsStepper(
                   fieldKey: ValueKey('supp_right_cols_$rowIdx'),
-                  value: r.rightCols,
-                  onChanged: (v) => r.rightCols = v,
+                  keyPrefix: 'supp_right_cols',
+                  ctrl: r.rightColsCtrl,
                 ),
               ),
             ],
@@ -2389,10 +2509,10 @@ class _SizeAndSpecInputScreenState extends State<SizeAndSpecInputScreen> {
               const SizedBox(width: 6),
               Expanded(
                 flex: 2,
-                child: colsPicker(
+                child: colsStepper(
                   fieldKey: ValueKey('supp_top_cols_$rowIdx'),
-                  value: r.topCols,
-                  onChanged: (v) => r.topCols = v,
+                  keyPrefix: 'supp_top_cols',
+                  ctrl: r.topColsCtrl,
                 ),
               ),
             ],
@@ -2403,20 +2523,37 @@ class _SizeAndSpecInputScreenState extends State<SizeAndSpecInputScreen> {
             runSpacing: 4,
             children: [
               ChoiceChip(
-                label: const Text('ช่องแสงบนเฉพาะเหนือบานหลัก',
-                    style: TextStyle(fontSize: 11.5)),
+                label: const Text(
+                  'ช่องแสงบนเฉพาะเหนือบานหลัก',
+                  style: TextStyle(fontSize: 11.5),
+                ),
                 selected: !r.topFullWidth,
                 visualDensity: VisualDensity.compact,
                 onSelected: (_) => setState(() => r.topFullWidth = false),
               ),
               ChoiceChip(
-                label: const Text('ช่องแสงบนคลุมเต็มความกว้างรวม',
-                    style: TextStyle(fontSize: 11.5)),
+                label: const Text(
+                  'ช่องแสงบนคลุมเต็มความกว้างรวม',
+                  style: TextStyle(fontSize: 11.5),
+                ),
                 selected: r.topFullWidth,
                 visualDensity: VisualDensity.compact,
                 onSelected: (_) => setState(() => r.topFullWidth = true),
               ),
             ],
+          ),
+          const SizedBox(height: 8),
+          _SupplementalLightsElevationPreview(
+            key: ValueKey('supp_elevation_preview_$rowIdx'),
+            mainW: mainW,
+            mainH: mainH,
+            leftW: lW,
+            leftCols: r.leftCols,
+            rightW: rW,
+            rightCols: r.rightCols,
+            topH: tH,
+            topCols: r.topCols,
+            topFullWidth: r.topFullWidth,
           ),
           if (totalW > 0 && totalH > 0) ...[
             const SizedBox(height: 6),
@@ -2723,5 +2860,361 @@ class _SizeAndSpecInputScreenState extends State<SizeAndSpecInputScreen> {
         ],
       ),
     );
+  }
+}
+
+class _SupplementalLightsElevationPreview extends StatelessWidget {
+  final double mainW;
+  final double mainH;
+  final double leftW;
+  final int leftCols;
+  final double rightW;
+  final int rightCols;
+  final double topH;
+  final int topCols;
+  final bool topFullWidth;
+
+  const _SupplementalLightsElevationPreview({
+    super.key,
+    required this.mainW,
+    required this.mainH,
+    required this.leftW,
+    required this.leftCols,
+    required this.rightW,
+    required this.rightCols,
+    required this.topH,
+    required this.topCols,
+    required this.topFullWidth,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final hasL = leftW > 0;
+    final hasR = rightW > 0;
+    final hasT = topH > 0;
+    final chips = <String>[
+      if (hasL) 'ซ้าย $leftCols ช่อง',
+      'บานหลัก',
+      if (hasT) 'บน $topCols ช่อง',
+      if (hasR) 'ขวา $rightCols ช่อง',
+    ];
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: ToolkitColors.cardBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.grid_view_rounded,
+                size: 14,
+                color: ToolkitColors.royalBlue,
+              ),
+              const SizedBox(width: 4),
+              const Expanded(
+                child: Text(
+                  'ผังแบ่งช่องแสง (อัปเดตสดตามตัวเลข)',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: ToolkitColors.deepNavy,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 2),
+          Text(
+            chips.join(' · '),
+            style: const TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w600,
+              color: ToolkitColors.royalBlue,
+            ),
+          ),
+          const SizedBox(height: 6),
+          SizedBox(
+            height: 86,
+            width: double.infinity,
+            child: CustomPaint(
+              painter: _SupplementalLightsElevationPainter(
+                mainW: mainW,
+                mainH: mainH,
+                leftW: leftW,
+                leftCols: leftCols.clamp(1, 99),
+                rightW: rightW,
+                rightCols: rightCols.clamp(1, 99),
+                topH: topH,
+                topCols: topCols.clamp(1, 99),
+                topFullWidth: topFullWidth,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SupplementalLightsElevationPainter extends CustomPainter {
+  final double mainW;
+  final double mainH;
+  final double leftW;
+  final int leftCols;
+  final double rightW;
+  final int rightCols;
+  final double topH;
+  final int topCols;
+  final bool topFullWidth;
+
+  const _SupplementalLightsElevationPainter({
+    required this.mainW,
+    required this.mainH,
+    required this.leftW,
+    required this.leftCols,
+    required this.rightW,
+    required this.rightCols,
+    required this.topH,
+    required this.topCols,
+    required this.topFullWidth,
+  });
+
+  void _paintCenteredLabel(
+    Canvas canvas,
+    Rect rect,
+    String text, {
+    Color color = ToolkitColors.deepNavy,
+    double fontSize = 9.5,
+    FontWeight fontWeight = FontWeight.w700,
+    bool withPill = false,
+  }) {
+    if (rect.width < 18 || rect.height < 12) return;
+    final tp = TextPainter(
+      text: TextSpan(
+        text: text,
+        style: TextStyle(
+          color: color,
+          fontSize: fontSize,
+          fontWeight: fontWeight,
+        ),
+      ),
+      textAlign: TextAlign.center,
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+      ellipsis: '…',
+    )..layout(maxWidth: math.max(8, rect.width - 4));
+    final offset = Offset(
+      rect.center.dx - tp.width / 2,
+      rect.center.dy - tp.height / 2,
+    );
+    if (withPill) {
+      final bgRect = RRect.fromRectAndRadius(
+        Rect.fromLTWH(
+          offset.dx - 4,
+          offset.dy - 1.5,
+          tp.width + 8,
+          tp.height + 3,
+        ),
+        const Radius.circular(4),
+      );
+      canvas.drawRRect(
+        bgRect,
+        Paint()..color = Colors.white.withValues(alpha: 0.9),
+      );
+    }
+    tp.paint(canvas, offset);
+  }
+
+  void _paintBaySection(
+    Canvas canvas,
+    Rect rect,
+    int cols,
+    String badgeText, {
+    required Color fillColor,
+    required Color strokeColor,
+  }) {
+    final fillPaint = Paint()..color = fillColor;
+    final framePaint = Paint()
+      ..color = strokeColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5;
+    final mullionPaint = Paint()
+      ..color = strokeColor.withValues(alpha: 0.72)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.05;
+
+    canvas.drawRect(rect, fillPaint);
+    // Draw evenly spaced vertical mullions (cap visual lines at 16 so 50+ bays stay readable)
+    final visualCols = cols.clamp(1, 16);
+    if (visualCols > 1) {
+      final bayW = rect.width / visualCols;
+      for (int i = 1; i < visualCols; i++) {
+        final x = rect.left + bayW * i;
+        canvas.drawLine(
+          Offset(x, rect.top),
+          Offset(x, rect.bottom),
+          mullionPaint,
+        );
+      }
+    }
+    canvas.drawRect(rect, framePaint);
+    _paintCenteredLabel(
+      canvas,
+      rect,
+      badgeText,
+      color: strokeColor,
+      fontSize: rect.width < 52 ? 8.5 : 9.5,
+      withPill: cols > 1,
+    );
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final padX = 6.0;
+    final padY = 4.0;
+    final fullRect = Rect.fromLTWH(
+      padX,
+      padY,
+      math.max(10, size.width - padX * 2),
+      math.max(10, size.height - padY * 2),
+    );
+
+    final hasL = leftW > 0;
+    final hasR = rightW > 0;
+    final hasT = topH > 0;
+
+    final effMainW = mainW > 0 ? mainW : 1800.0;
+    final effMainH = mainH > 0 ? mainH : 2200.0;
+    final effLW = hasL ? leftW : 0.0;
+    final effRW = hasR ? rightW : 0.0;
+    final effTH = hasT ? topH : 0.0;
+
+    // Normalize horizontal visual shares with readable minimum width for each active section
+    final rawTotalW = effMainW + effLW + effRW;
+    double shareL = hasL ? math.max(0.18, effLW / rawTotalW) : 0.0;
+    double shareM = math.max(0.24, effMainW / rawTotalW);
+    double shareR = hasR ? math.max(0.18, effRW / rawTotalW) : 0.0;
+    final shareSum = shareL + shareM + shareR;
+    shareL /= shareSum;
+    shareM /= shareSum;
+    shareR /= shareSum;
+
+    final drawW = fullRect.width;
+    final drawH = fullRect.height;
+    final topRatio = hasT
+        ? (effTH / (effMainH + effTH)).clamp(0.24, 0.38)
+        : 0.0;
+    final topPx = drawH * topRatio;
+
+    final leftPx = drawW * shareL;
+    final mainPx = drawW * shareM;
+
+    final x0 = fullRect.left;
+    final x1 = x0 + leftPx;
+    final x2 = x1 + mainPx;
+    final y0 = fullRect.top;
+    final yTop = y0 + topPx;
+    final yBot = fullRect.bottom;
+
+    // 1. Left sidelight
+    if (hasL) {
+      final lRect = Rect.fromLTRB(
+        x0,
+        topFullWidth && hasT ? yTop : y0,
+        x1,
+        yBot,
+      );
+      _paintBaySection(
+        canvas,
+        lRect,
+        leftCols,
+        'ซ้าย $leftCols',
+        fillColor: const Color(0xFFE0F2FE),
+        strokeColor: ToolkitColors.deepNavy,
+      );
+    }
+
+    // 2. Right sidelight
+    if (hasR) {
+      final rRect = Rect.fromLTRB(
+        x2,
+        topFullWidth && hasT ? yTop : y0,
+        fullRect.right,
+        yBot,
+      );
+      _paintBaySection(
+        canvas,
+        rRect,
+        rightCols,
+        'ขวา $rightCols',
+        fillColor: const Color(0xFFE0F2FE),
+        strokeColor: ToolkitColors.deepNavy,
+      );
+    }
+
+    // 3. Top transom
+    if (hasT) {
+      final tRect = topFullWidth
+          ? Rect.fromLTRB(x0, y0, fullRect.right, yTop)
+          : Rect.fromLTRB(x1, y0, x2, yTop);
+      _paintBaySection(
+        canvas,
+        tRect,
+        topCols,
+        'บน $topCols',
+        fillColor: const Color(0xFFDBEAFE),
+        strokeColor: ToolkitColors.royalBlue,
+      );
+    }
+
+    // 4. Center main opening (door/window)
+    final mRect = Rect.fromLTRB(x1, hasT ? yTop : y0, x2, yBot);
+    canvas.drawRect(mRect, Paint()..color = const Color(0xFFEEF2FF));
+    // Subtle center stile divider to visually read as main door/window
+    final midX = mRect.center.dx;
+    canvas.drawLine(
+      Offset(midX, mRect.top + 3),
+      Offset(midX, mRect.bottom - 3),
+      Paint()
+        ..color = ToolkitColors.royalBlue.withValues(alpha: 0.35)
+        ..strokeWidth = 1.0,
+    );
+    canvas.drawRect(
+      mRect,
+      Paint()
+        ..color = ToolkitColors.royalBlue
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.8,
+    );
+    _paintCenteredLabel(
+      canvas,
+      mRect,
+      'บานหลัก',
+      color: ToolkitColors.royalBlue,
+      fontSize: 10,
+      withPill: true,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _SupplementalLightsElevationPainter old) {
+    return mainW != old.mainW ||
+        mainH != old.mainH ||
+        leftW != old.leftW ||
+        leftCols != old.leftCols ||
+        rightW != old.rightW ||
+        rightCols != old.rightCols ||
+        topH != old.topH ||
+        topCols != old.topCols ||
+        topFullWidth != old.topFullWidth;
   }
 }

@@ -37,7 +37,7 @@ type ApkMeta = {
 const DIRECT_APK_URL =
   "https://akarapol-krachog-aluminum.vercel.app/downloads/akkaraphon-toolkit.apk";
 const MIRROR_APK_URL =
-  "https://github.com/BqnkZaa/Akarapol-Krachog-Aluminum/releases/download/v0.1.29/akkaraphon-toolkit.apk";
+  "https://github.com/BqnkZaa/Akarapol-Krachog-Aluminum/releases/download/v0.1.30/akkaraphon-toolkit.apk";
 
 async function loadApkMeta(): Promise<ApkMeta> {
   const metaPath = path.join(
@@ -53,9 +53,9 @@ async function loadApkMeta(): Promise<ApkMeta> {
     return {
       appName: "อัครพลกระจกอลูมิเนียม",
       packageId: "com.akkaraphon.toolkit",
-      version: "0.1.29 (VIP Offline)",
+      version: "0.1.30 (VIP Offline)",
       fileName: "akkaraphon-toolkit.apk",
-      sizeMb: "48.28",
+      sizeMb: "48.45",
       sha256: "-",
       updatedAt: "-",
     };
@@ -77,13 +77,13 @@ export default async function DownloadLandingPage() {
   const capabilities = [
     {
       icon: Ruler,
-      title: "ระบบเสริมช่องแสงซ้าย / ขวา / บน (แบ่ง 1–12 ช่อง) ใช้ได้ครบทุกโปรไฟล์และรูปแบบงาน",
-      desc: "เปิดสวิตช์กำหนดขนาดบานหลักคู่กับช่องแสงซ้าย-ขวา-บนและจำนวนช่องแบ่งได้ทันที (รองรับแบบบานใหญ่ที่มีช่องแสงหลายช่อง เช่น W-009) คำนวณเสากลาง เฟรม กระจกช่องแสง พื้นที่รวม และจัดเส้นให้อัตโนมัติครบทุกแบรนด์",
+      title: "เพิ่มช่องแสงซ้าย / ขวา / บน กี่ช่องก็ได้ (1–99 ช่อง) + ผังรูปแบ่งช่องสด & รองรับบานเปลือย VVP/RP",
+      desc: "พิมพ์จำนวนช่องแสงซ้าย-ขวา-บนได้ไม่จำกัด (1–99 ช่อง) พร้อมแสดงผังรูปแบ่งช่องด้านหน้าอัปเดตสดทันที เลือกใช้กรอบกล่องตลาด / ALUMET / ALUFRAME ร่วมกับประตูบานเปลือย VVP·RP และปรับสูตรจำนวนชิ้นตามช่องแสงได้ทั้งในแอปและหน้าเว็บคอมพิวเตอร์",
     },
     {
       icon: Layers,
-      title: "ปลดล็อก ALUFRAME Modern Prime + Folding ครบ 142 รหัส (+รูปหน้าตัด CAD จริง) & ชุดตลาดครบทุกแบบ",
-      desc: "ปลดล็อกชุดตลาดบานเลื่อน 7 แบบ + บานตาย/ช่องแสง 4 แบบ พร้อมปลดล็อก ALUFRAME Modern Prime (บานเลื่อน / บานเปิด-กระทุ้ง / SEN สลิม / เลื่อนขึ้น-ลง / ประตูวงกบไม้) และ ALUFRAME Folding รวมฐานข้อมูล 10,094 รายการราคา",
+      title: "ชื่อโปรไฟล์ ALUFRAME ตรงตามแผ่นพับโรงงาน 100% ครบ 142 รหัส (+รูปหน้าตัด CAD จริง)",
+      desc: "ปรับชื่อไทยทุกเส้นของ ALUFRAME Euro Prime & Modern Prime ให้ตรงตามแผ่นพับโรงงานทุกตัวอักษรทั้งในคลังราคาและสูตรตัด (เทียบเท่าความละเอียดของ ALUMET) พร้อมระบบเลือกคลังหน้าตัดบนแท็บเล็ตที่กรองแบรนด์อัตโนมัติ เรียงตามรหัส และไม่โดนคีย์บอร์ดบัง",
     },
     {
       icon: Calculator,

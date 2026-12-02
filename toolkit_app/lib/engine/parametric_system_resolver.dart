@@ -39,6 +39,9 @@ class ParametricSystemResolver {
 
       final evaluatedCuts = <EvaluatedCutItem>[];
       for (final c in table.cuts) {
+        final effectiveQtyPerSet =
+            _resolveDynamicQty(c.qty, c.qtyFormula, vars);
+        if (effectiveQtyPerSet <= 0) continue;
         final useFloor = isAlumetCornerFloor && c.formula.contains('/ 3');
         final res = FormulaEvaluator.evaluate(
           c.formula,
@@ -56,8 +59,8 @@ class ParametricSystemResolver {
             estimatedTotalMm: res.estimatedMm != null
                 ? res.estimatedMm! * row.qty
                 : null,
-            qtyPerSet: c.qty,
-            totalQty: c.qty * row.qty,
+            qtyPerSet: effectiveQtyPerSet,
+            totalQty: effectiveQtyPerSet * row.qty,
             angle: c.angle,
             brandOverride: c.brandOverride,
           ),
@@ -66,12 +69,15 @@ class ParametricSystemResolver {
 
       final evaluatedGlasses = <EvaluatedGlassItem>[];
       for (final g in table.glasses) {
+        final effectivePanelsPerSet =
+            _resolveDynamicQty(g.qty, g.qtyFormula, vars);
+        if (effectivePanelsPerSet <= 0) continue;
         if (g.siteCut) {
           evaluatedGlasses.add(
             EvaluatedGlassItem(
               name: g.name,
               siteCut: true,
-              totalPanels: g.qty * row.qty,
+              totalPanels: effectivePanelsPerSet * row.qty,
               setIndex: i + 1,
             ),
           );
@@ -84,7 +90,7 @@ class ParametricSystemResolver {
               siteCut: false,
               widthMm: gw,
               heightMm: gh,
-              totalPanels: g.qty * row.qty,
+              totalPanels: effectivePanelsPerSet * row.qty,
               setIndex: i + 1,
             ),
           );
@@ -93,13 +99,15 @@ class ParametricSystemResolver {
 
       if (row.hasSupplementalLights) {
         final usesExplicitLightVars = table.cuts.any((c) =>
-                RegExp(r'\b(?:SL|SR|TH|W_ALL|H_ALL)\b').hasMatch(c.formula)) ||
+                RegExp(r'\b(?:SL|SR|TH|NL|NR|NT|W_ALL|H_ALL)\b')
+                    .hasMatch('${c.formula} ${c.qtyFormula ?? ''}')) ||
             table.glasses.any((g) =>
-                RegExp(r'\b(?:SL|SR|TH|W_ALL|H_ALL)\b')
-                    .hasMatch('${g.wFormula} ${g.hFormula}'));
+                RegExp(r'\b(?:SL|SR|TH|NL|NR|NT|W_ALL|H_ALL)\b').hasMatch(
+                    '${g.wFormula} ${g.hFormula} ${g.qtyFormula ?? ''}'));
         if (!usesExplicitLightVars) {
           _appendSupplementalLightPieces(
             priceBrandKey: priceBrandKey,
+            supplementalBrandOverride: selectedOptions['supp_light_brand'],
             row: row,
             setIndex: i + 1,
             cuts: evaluatedCuts,
@@ -204,16 +212,42 @@ class ParametricSystemResolver {
     return vars;
   }
 
+  static int _resolveDynamicQty(
+    int fallbackQty,
+    String? qtyFormula,
+    Map<String, double> vars,
+  ) {
+    final expr = qtyFormula?.trim() ?? '';
+    if (expr.isEmpty) return fallbackQty;
+    final val = FormulaEvaluator.evaluateNumber(expr, vars);
+    if (val.isNaN || val.isInfinite) return fallbackQty;
+    final rounded = val.round();
+    if (rounded <= 0) return 0;
+    return rounded.clamp(0, 999);
+  }
+
   /// Appends exact aluminum frame, mullion dividers, glazing beads, and glass
   /// dimensions for any user-enabled supplemental left/right sidelights & top transom.
   static void _appendSupplementalLightPieces({
     required String priceBrandKey,
+    String? supplementalBrandOverride,
     required SizeRowInput row,
     required int setIndex,
     required List<EvaluatedCutItem> cuts,
     required List<EvaluatedGlassItem> glasses,
   }) {
-    final brand = priceBrandKey.trim().toUpperCase();
+    final baseBrand = priceBrandKey.trim().toUpperCase();
+    final overrideClean = (supplementalBrandOverride ?? '').trim().toUpperCase();
+    final bool isFramelessBase = baseBrand == 'VVP' || baseBrand == 'RP';
+    final String effectiveBrand;
+    if (overrideClean.isNotEmpty && overrideClean != 'AUTO') {
+      effectiveBrand = overrideClean;
+    } else if (isFramelessBase) {
+      effectiveBrand = 'MARKET';
+    } else {
+      effectiveBrand = baseBrand;
+    }
+
     // Pick verified priced fixed-frame / mullion / glazing-bead profile codes per brand
     late final String frameHorizCode;
     late final String frameVertCode;
@@ -222,8 +256,9 @@ class ParametricSystemResolver {
     late final String frameLabel;
     late final String mullionLabel;
     late final String beadLabel;
+    String resolvedProfileBrand = effectiveBrand;
 
-    switch (brand) {
+    switch (effectiveBrand) {
       case 'ALUMET':
         frameHorizCode = 'SF-X109';
         frameVertCode = 'SF-X110';
@@ -297,6 +332,7 @@ class ParametricSystemResolver {
         beadLabel = 'คิ้วช่องแสง UAI';
         break;
       default:
+        resolvedProfileBrand = 'ALUMET';
         frameHorizCode = 'SF-X109';
         frameVertCode = 'SF-X110';
         mullionCode = 'SF-X107';
@@ -306,6 +342,9 @@ class ParametricSystemResolver {
         beadLabel = 'คิ้วกระจกช่องแสงเสริม';
         break;
     }
+
+    final String? cutBrandOverride =
+        resolvedProfileBrand != baseBrand ? resolvedProfileBrand : null;
 
     final qtyMult = row.qty > 0 ? row.qty : 1;
     const frameDed = 60.0;
@@ -319,7 +358,7 @@ class ParametricSystemResolver {
       required int cols,
     }) {
       if (zoneW <= 0 || zoneH <= 0) return;
-      final safeCols = cols.clamp(1, 12);
+      final safeCols = cols.clamp(1, 99);
       final innerH = (zoneH - frameDed).clamp(50.0, zoneH);
       final bayW = ((zoneW - frameDed - (safeCols - 1) * mullionThick) / safeCols)
           .clamp(50.0, zoneW);
@@ -338,6 +377,7 @@ class ParametricSystemResolver {
           qtyPerSet: 2,
           totalQty: 2 * qtyMult,
           angle: '90° / 90°',
+          brandOverride: cutBrandOverride,
         ),
         EvaluatedCutItem(
           section: section,
@@ -349,6 +389,7 @@ class ParametricSystemResolver {
           qtyPerSet: 2,
           totalQty: 2 * qtyMult,
           angle: '90° / 90°',
+          brandOverride: cutBrandOverride,
         ),
         if (safeCols > 1)
           EvaluatedCutItem(
@@ -361,6 +402,7 @@ class ParametricSystemResolver {
             qtyPerSet: safeCols - 1,
             totalQty: (safeCols - 1) * qtyMult,
             angle: '90° / 90°',
+            brandOverride: cutBrandOverride,
           ),
         EvaluatedCutItem(
           section: section,
@@ -372,6 +414,7 @@ class ParametricSystemResolver {
           qtyPerSet: safeCols * 2,
           totalQty: safeCols * 2 * qtyMult,
           angle: '90° / 90°',
+          brandOverride: cutBrandOverride,
         ),
         EvaluatedCutItem(
           section: section,
@@ -383,6 +426,7 @@ class ParametricSystemResolver {
           qtyPerSet: safeCols * 2,
           totalQty: safeCols * 2 * qtyMult,
           angle: '90° / 90°',
+          brandOverride: cutBrandOverride,
         ),
       ]);
 

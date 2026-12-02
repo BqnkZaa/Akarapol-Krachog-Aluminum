@@ -63,6 +63,7 @@ type CutSpec = {
   stockMm: number;
   qty: number;
   qtyText: string;
+  qtyFormula?: string;
   angle: string;
   formula: string;
 };
@@ -71,6 +72,7 @@ type GlassSpec = {
   name: string;
   qty: number;
   qtyText: string;
+  qtyFormula?: string;
   siteCut: boolean;
   wFormula: string;
   hFormula: string;
@@ -539,26 +541,36 @@ function toAppCustomSystemJson(sys: StudioSystem) {
       header: sys.patternTitle.trim() || "รูปแบบบานใหม่",
       cuts: sys.cuts
         .filter((c) => c.code.trim() !== "" || c.name.trim() !== "")
-        .map((c) => ({
-          section: c.section || "กรอบบาน",
-          code: c.code.trim(),
-          name: c.name.trim() || c.code.trim(),
-          stockMm: Number(c.stockMm) || 6400,
-          qty: Math.max(1, Number(c.qty) || 1),
-          qtyText: `${Math.max(1, Number(c.qty) || 1)} ชิ้น`,
-          angle: c.angle || "90° / 90°",
-          formula: c.formula.trim() || "วัดตามจริง",
-        })),
+        .map((c) => {
+          const qf = c.qtyFormula?.trim() ?? "";
+          const q = Math.max(1, Number(c.qty) || 1);
+          return {
+            section: c.section || "กรอบบาน",
+            code: c.code.trim(),
+            name: c.name.trim() || c.code.trim(),
+            stockMm: Number(c.stockMm) || 6400,
+            qty: q,
+            qtyText: qf ? `${qf} ชิ้น` : `${q} ชิ้น`,
+            ...(qf ? { qtyFormula: qf } : {}),
+            angle: c.angle || "90° / 90°",
+            formula: c.formula.trim() || "วัดตามจริง",
+          };
+        }),
       glasses: sys.glasses
         .filter((g) => g.name.trim() !== "")
-        .map((g) => ({
-          name: g.name.trim(),
-          qty: Math.max(1, Number(g.qty) || 1),
-          qtyText: `${Math.max(1, Number(g.qty) || 1)} แผ่น`,
-          siteCut: Boolean(g.siteCut),
-          wFormula: g.siteCut ? "" : g.wFormula.trim(),
-          hFormula: g.siteCut ? "" : g.hFormula.trim(),
-        })),
+        .map((g) => {
+          const qf = g.qtyFormula?.trim() ?? "";
+          const q = Math.max(1, Number(g.qty) || 1);
+          return {
+            name: g.name.trim(),
+            qty: q,
+            qtyText: qf ? `${qf} แผ่น` : `${q} แผ่น`,
+            ...(qf ? { qtyFormula: qf } : {}),
+            siteCut: Boolean(g.siteCut),
+            wFormula: g.siteCut ? "" : g.wFormula.trim(),
+            hFormula: g.siteCut ? "" : g.hFormula.trim(),
+          };
+        }),
       hardware: sys.hardware
         .filter((h) => h.code.trim() !== "" || h.name.trim() !== "")
         .map((h) => ({
@@ -584,6 +596,10 @@ function fromAppCustomSystemJson(raw: Record<string, unknown>): StudioSystem {
   const cuts: CutSpec[] = cutsRaw.map((item) => {
     const c = item as Record<string, unknown>;
     const qty = Math.max(1, Number(c.qty ?? 1) || 1);
+    const qtyFormula =
+      typeof c.qtyFormula === "string" && c.qtyFormula.trim()
+        ? c.qtyFormula.trim()
+        : undefined;
     return {
       section: String(c.section ?? "กรอบบาน"),
       code: String(c.code ?? ""),
@@ -591,6 +607,7 @@ function fromAppCustomSystemJson(raw: Record<string, unknown>): StudioSystem {
       stockMm: Number(c.stockMm ?? 6400) || 6400,
       qty,
       qtyText: String(c.qtyText ?? `${qty} ชิ้น`),
+      qtyFormula,
       angle: String(c.angle ?? "90° / 90°"),
       formula: String(c.formula ?? "W"),
     };
@@ -599,10 +616,15 @@ function fromAppCustomSystemJson(raw: Record<string, unknown>): StudioSystem {
   const glasses: GlassSpec[] = glassesRaw.map((item) => {
     const g = item as Record<string, unknown>;
     const qty = Math.max(1, Number(g.qty ?? 1) || 1);
+    const qtyFormula =
+      typeof g.qtyFormula === "string" && g.qtyFormula.trim()
+        ? g.qtyFormula.trim()
+        : undefined;
     return {
       name: String(g.name ?? "กระจก"),
       qty,
       qtyText: String(g.qtyText ?? `${qty} แผ่น`),
+      qtyFormula,
       siteCut: Boolean(g.siteCut),
       wFormula: String(g.wFormula ?? ""),
       hFormula: String(g.hFormula ?? ""),
@@ -619,9 +641,15 @@ function fromAppCustomSystemJson(raw: Record<string, unknown>): StudioSystem {
   });
 
   const hasLightsVars =
-    cuts.some((c) => /\b(SL|SR|TH|NL|NR|NT|W_ALL|H_ALL)\b/.test(c.formula)) ||
+    cuts.some((c) =>
+      /\b(SL|SR|TH|NL|NR|NT|W_ALL|H_ALL)\b/.test(
+        `${c.formula} ${c.qtyFormula ?? ""}`
+      )
+    ) ||
     glasses.some((g) =>
-      /\b(SL|SR|TH|NL|NR|NT|W_ALL|H_ALL)\b/.test(`${g.wFormula} ${g.hFormula}`)
+      /\b(SL|SR|TH|NL|NR|NT|W_ALL|H_ALL)\b/.test(
+        `${g.wFormula} ${g.hFormula} ${g.qtyFormula ?? ""}`
+      )
     );
 
   let dimMode: DimMode = "WH";
@@ -904,7 +932,13 @@ export default function FormulaStudioClient({
           p.brand.toLowerCase().includes(q)
         );
       })
-      .slice(0, 120);
+      .sort((a, b) =>
+        a.code.localeCompare(b.code, undefined, {
+          numeric: true,
+          sensitivity: "base",
+        })
+      )
+      .slice(0, 160);
   }, [catalog.profiles, profileSearch, profileBrandFilter]);
 
   const allHwBrands = useMemo(
@@ -1554,10 +1588,10 @@ export default function FormulaStudioClient({
                           <input
                             type="number"
                             min={1}
-                            max={12}
+                            max={99}
                             value={testNL}
                             onChange={(e) => setTestNL(e.target.value)}
-                            title="จำนวนช่องซ้าย (NL)"
+                            title="จำนวนช่องซ้าย (NL — 1 ถึง 99 ช่อง)"
                             className="w-12 rounded-lg border border-blue-200 bg-white px-1.5 py-1.5 text-xs font-mono text-center"
                           />
                         </div>
@@ -1576,10 +1610,10 @@ export default function FormulaStudioClient({
                           <input
                             type="number"
                             min={1}
-                            max={12}
+                            max={99}
                             value={testNR}
                             onChange={(e) => setTestNR(e.target.value)}
-                            title="จำนวนช่องขวา (NR)"
+                            title="จำนวนช่องขวา (NR — 1 ถึง 99 ช่อง)"
                             className="w-12 rounded-lg border border-blue-200 bg-white px-1.5 py-1.5 text-xs font-mono text-center"
                           />
                         </div>
@@ -1598,10 +1632,10 @@ export default function FormulaStudioClient({
                           <input
                             type="number"
                             min={1}
-                            max={12}
+                            max={99}
                             value={testNT}
                             onChange={(e) => setTestNT(e.target.value)}
-                            title="จำนวนช่องบน (NT)"
+                            title="จำนวนช่องบน (NT — 1 ถึง 99 ช่อง)"
                             className="w-12 rounded-lg border border-blue-200 bg-white px-1.5 py-1.5 text-xs font-mono text-center"
                           />
                         </div>
@@ -1847,6 +1881,29 @@ export default function FormulaStudioClient({
                                 }}
                                 className="w-full rounded border border-slate-200 px-1.5 py-1.5 text-center font-mono text-xs"
                               />
+                              {(activeSystem.dimMode === "WH_LIGHTS" ||
+                                Boolean(cut.qtyFormula?.trim())) && (
+                                <input
+                                  type="text"
+                                  value={cut.qtyFormula ?? ""}
+                                  onChange={(e) =>
+                                    updateActive((cur) => ({
+                                      ...cur,
+                                      cuts: cur.cuts.map((c, i) =>
+                                        i === idx
+                                          ? {
+                                              ...c,
+                                              qtyFormula: e.target.value,
+                                            }
+                                          : c
+                                      ),
+                                    }))
+                                  }
+                                  placeholder="สูตรจำนวน (เช่น NL-1)"
+                                  title="สูตรคำนวณจำนวนชิ้นตามช่องแสง เช่น NL, NL-1, NR-1 (เว้นว่าง = ใช้ตัวเลขคงที่)"
+                                  className="mt-1 w-full rounded border border-blue-200 bg-blue-50/40 px-1.5 py-1 text-center font-mono text-[10.5px] text-[#0F2557]"
+                                />
+                              )}
                             </td>
                             <td className="py-1.5 px-1.5">
                               <input
@@ -2014,6 +2071,29 @@ export default function FormulaStudioClient({
                                 }}
                                 className="w-full rounded border border-slate-200 px-1.5 py-1.5 text-center font-mono text-xs"
                               />
+                              {(activeSystem.dimMode === "WH_LIGHTS" ||
+                                Boolean(g.qtyFormula?.trim())) && (
+                                <input
+                                  type="text"
+                                  value={g.qtyFormula ?? ""}
+                                  onChange={(e) =>
+                                    updateActive((cur) => ({
+                                      ...cur,
+                                      glasses: cur.glasses.map((x, i) =>
+                                        i === idx
+                                          ? {
+                                              ...x,
+                                              qtyFormula: e.target.value,
+                                            }
+                                          : x
+                                      ),
+                                    }))
+                                  }
+                                  placeholder="สูตรแผ่น (เช่น NL)"
+                                  title="สูตรคำนวณจำนวนแผ่นตามช่องแสง เช่น NL, NR, NT (เว้นว่าง = ใช้ตัวเลขคงที่)"
+                                  className="mt-1 w-full rounded border border-blue-200 bg-blue-50/40 px-1.5 py-1 text-center font-mono text-[10.5px] text-[#0F2557]"
+                                />
+                              )}
                             </td>
                             <td className="py-1.5 px-1.5 text-center">
                               <input

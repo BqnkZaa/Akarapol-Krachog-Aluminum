@@ -11,6 +11,49 @@ import 'theme_tokens.dart';
 
 final NumberFormat _pickerBahtFmt = NumberFormat('#,##0', 'en_US');
 
+final RegExp _naturalCodeTokenRe = RegExp(r'(\d+|\D+)');
+
+/// Natural alphanumeric comparator so profile codes sort as
+/// `A1-001-15` < `A1-002-15` < `A1-011-14R` < `A1-014-14` < `A2-001-15`.
+int compareCatalogCodesNaturally(String a, String b) {
+  final ta = _naturalCodeTokenRe
+      .allMatches(a.trim().toUpperCase())
+      .map((m) => m.group(0)!)
+      .toList();
+  final tb = _naturalCodeTokenRe
+      .allMatches(b.trim().toUpperCase())
+      .map((m) => m.group(0)!)
+      .toList();
+  final len = ta.length < tb.length ? ta.length : tb.length;
+  for (int i = 0; i < len; i++) {
+    final pa = ta[i];
+    final pb = tb[i];
+    if (pa == pb) continue;
+    final na = int.tryParse(pa);
+    final nb = int.tryParse(pb);
+    if (na != null && nb != null) {
+      final c = na.compareTo(nb);
+      if (c != 0) return c;
+      if (pa.length != pb.length) return pa.length.compareTo(pb.length);
+    } else {
+      return pa.compareTo(pb);
+    }
+  }
+  if (ta.length != tb.length) return ta.length.compareTo(tb.length);
+  return a.compareTo(b);
+}
+
+double _keyboardSafePickerHeight(BuildContext context) {
+  final media = MediaQuery.of(context);
+  final kbInset = media.viewInsets.bottom;
+  final topPad = media.padding.top;
+  final usable = (media.size.height - topPad - kbInset).clamp(220.0, 2000.0);
+  if (kbInset > 0) {
+    return (usable * 0.94).clamp(220.0, usable);
+  }
+  return (media.size.height * 0.85).clamp(280.0, usable);
+}
+
 class CatalogProfileOption {
   final String brand;
   final String code;
@@ -128,7 +171,7 @@ List<CatalogProfileOption> buildCatalogProfileOptions({
 
   out.sort((a, b) {
     final bc = a.brand.compareTo(b.brand);
-    return bc != 0 ? bc : a.code.compareTo(b.code);
+    return bc != 0 ? bc : compareCatalogCodesNaturally(a.code, b.code);
   });
   return out;
 }
@@ -171,6 +214,7 @@ class _ProfileCatalogPickerBody extends StatefulWidget {
 class _ProfileCatalogPickerBodyState extends State<_ProfileCatalogPickerBody> {
   late final List<CatalogProfileOption> _allOptions;
   late final List<String> _orderedBrands;
+  String? _matchedCurrentBrand;
   final TextEditingController _searchCtrl = TextEditingController();
   String _selectedBrand = 'ทั้งหมด';
   String _query = '';
@@ -184,11 +228,18 @@ class _ProfileCatalogPickerBodyState extends State<_ProfileCatalogPickerBody> {
     );
     final distinctBrands = _allOptions.map((o) => o.brand).toSet().toList()
       ..sort();
+    final curUpper = widget.currentBrandKey.trim().toUpperCase();
+    for (final b in distinctBrands) {
+      if (curUpper.isNotEmpty && b.toUpperCase() == curUpper) {
+        _matchedCurrentBrand = b;
+        break;
+      }
+    }
+    _selectedBrand = _matchedCurrentBrand ?? 'ทั้งหมด';
     _orderedBrands = <String>[
+      ?_matchedCurrentBrand,
       'ทั้งหมด',
-      if (distinctBrands.contains(widget.currentBrandKey))
-        widget.currentBrandKey,
-      ...distinctBrands.where((b) => b != widget.currentBrandKey),
+      ...distinctBrands.where((b) => b != _matchedCurrentBrand),
     ];
   }
 
@@ -203,124 +254,154 @@ class _ProfileCatalogPickerBodyState extends State<_ProfileCatalogPickerBody> {
     final q = _query.trim().toLowerCase();
     final qCompact = q.replaceAll(RegExp(r'[\s\-_]+'), '');
     final qTokens = q.split(RegExp(r'\s+')).where((t) => t.isNotEmpty).toList();
-    final filtered = _allOptions.where((o) {
+
+    bool matchesQuery(CatalogProfileOption o) {
+      if (q.isEmpty) return true;
+      final hay = '${o.code} ${o.name} ${o.brand}'.toLowerCase();
+      final hayCompact = hay.replaceAll(RegExp(r'[\s\-_]+'), '');
+      final tokenHit = qTokens.every((t) => hay.contains(t));
+      final compactHit = qCompact.isNotEmpty && hayCompact.contains(qCompact);
+      return tokenHit || compactHit;
+    }
+
+    var filtered = _allOptions.where((o) {
       if (_selectedBrand != 'ทั้งหมด' && o.brand != _selectedBrand) {
         return false;
       }
-      if (q.isNotEmpty) {
-        final hay = '${o.code} ${o.name} ${o.brand}'.toLowerCase();
-        final hayCompact = hay.replaceAll(RegExp(r'[\s\-_]+'), '');
-        final tokenHit = qTokens.every((t) => hay.contains(t));
-        final compactHit = qCompact.isNotEmpty && hayCompact.contains(qCompact);
-        return tokenHit || compactHit;
-      }
-      return true;
+      return matchesQuery(o);
     }).toList();
-    if (_selectedBrand == 'ทั้งหมด' && widget.currentBrandKey.isNotEmpty) {
-      final cur = widget.currentBrandKey.toUpperCase();
-      filtered.sort((a, b) {
-        final aCur = a.brand.toUpperCase() == cur ? 0 : 1;
-        final bCur = b.brand.toUpperCase() == cur ? 0 : 1;
-        if (aCur != bCur) return aCur.compareTo(bCur);
-        return 0;
-      });
+
+    // Auto-expand cross-brand when user searches a code not in the active brand (e.g. SS-X110)
+    bool autoExpandedCrossBrand = false;
+    if (q.isNotEmpty && _selectedBrand != 'ทั้งหมด' && filtered.isEmpty) {
+      final crossMatches = _allOptions.where(matchesQuery).toList();
+      if (crossMatches.isNotEmpty) {
+        filtered = crossMatches;
+        autoExpandedCrossBrand = true;
+      }
     }
 
-    return SizedBox(
-      height: MediaQuery.sizeOf(context).height * 0.85,
-      child: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 8, 6),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'เลือกหน้าตัดอลูมิเนียมจากแคตตาล็อก',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
-                          color: ToolkitColors.slateDark,
+    final curUpper = (_matchedCurrentBrand ?? widget.currentBrandKey)
+        .trim()
+        .toUpperCase();
+    filtered.sort((a, b) {
+      if ((_selectedBrand == 'ทั้งหมด' || autoExpandedCrossBrand) &&
+          curUpper.isNotEmpty) {
+        final aCur = a.brand.toUpperCase() == curUpper ? 0 : 1;
+        final bCur = b.brand.toUpperCase() == curUpper ? 0 : 1;
+        if (aCur != bCur) return aCur.compareTo(bCur);
+      }
+      final bc = a.brand.compareTo(b.brand);
+      if (bc != 0) return bc;
+      return compareCatalogCodesNaturally(a.code, b.code);
+    });
+
+    final kbInset = MediaQuery.viewInsetsOf(context).bottom;
+    return Padding(
+      padding: EdgeInsets.only(bottom: kbInset),
+      child: SizedBox(
+        height: _keyboardSafePickerHeight(context),
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 8, 6),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'เลือกหน้าตัดอลูมิเนียมจากแคตตาล็อก',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                            color: ToolkitColors.slateDark,
+                          ),
                         ),
-                      ),
-                      Text(
-                        'เลือกเปลี่ยนข้ามแบรนด์ได้ · พบ ${filtered.length} หน้าตัด',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: ToolkitColors.slateMuted,
+                        Text(
+                          autoExpandedCrossBrand
+                              ? 'ไม่พบใน $_selectedBrand · แสดงผลข้ามแบรนด์ทั้งหมด ${filtered.length} หน้าตัด'
+                              : (_selectedBrand == 'ทั้งหมด'
+                                  ? 'แสดงทุกแบรนด์ · พบ ${filtered.length} หน้าตัด'
+                                  : 'แบรนด์ $_selectedBrand · พบ ${filtered.length} หน้าตัด (แตะ "ทั้งหมด" เพื่อเลือกข้ามแบรนด์)'),
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: ToolkitColors.slateMuted,
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
-                ),
-                IconButton(
-                  onPressed: () => Navigator.pop(context),
-                  icon: const Icon(Icons.close_rounded),
-                ),
-              ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14),
-            child: TextField(
-              key: const ValueKey('catalog_profile_search'),
-              controller: _searchCtrl,
-              decoration: InputDecoration(
-                prefixIcon: const Icon(Icons.search_rounded, size: 20),
-                suffixIcon: _query.isNotEmpty
-                    ? IconButton(
-                        onPressed: () {
-                          _searchCtrl.clear();
-                          setState(() => _query = '');
-                        },
-                        icon: const Icon(Icons.clear_rounded, size: 18),
-                      )
-                    : null,
-                hintText:
-                    'ค้นหารหัสหรือชื่อ เช่น PS-0106, SS-X110, เฟรมข้าง...',
-                border: const OutlineInputBorder(),
-                isDense: true,
-              ),
-              onChanged: (v) => setState(() => _query = v),
-            ),
-          ),
-          const SizedBox(height: 8),
-          SizedBox(
-            height: 36,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-              itemCount: _orderedBrands.length,
-              separatorBuilder: (_, _) => const SizedBox(width: 6),
-              itemBuilder: (_, i) {
-                final b = _orderedBrands[i];
-                final sel = _selectedBrand == b;
-                final lbl =
-                    b == widget.currentBrandKey ? '$b (แบรนด์ปัจจุบัน)' : b;
-                return ChoiceChip(
-                  visualDensity: VisualDensity.compact,
-                  label: Text(lbl, style: const TextStyle(fontSize: 12)),
-                  selected: sel,
-                  selectedColor: ToolkitColors.softBlueBg,
-                  onSelected: (_) => setState(() => _selectedBrand = b),
-                );
-              },
-            ),
-          ),
-          const Divider(height: 12),
-          Expanded(
-            child: filtered.isEmpty
-                ? const Center(
-                    child: Text(
-                      'ไม่พบหน้าตัดที่ค้นหา ลองคำค้นอื่นหรือพิมพ์กรอกรหัสเอง',
-                      style: TextStyle(color: ToolkitColors.slateMuted),
+                      ],
                     ),
-                  )
-                : ListView.separated(
-                    padding: const EdgeInsets.fromLTRB(14, 0, 14, 18),
+                  ),
+                  IconButton(
+                    onPressed: () => Navigator.pop(context),
+                    icon: const Icon(Icons.close_rounded),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              child: TextField(
+                key: const ValueKey('catalog_profile_search'),
+                controller: _searchCtrl,
+                decoration: InputDecoration(
+                  prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                  suffixIcon: _query.isNotEmpty
+                      ? IconButton(
+                          onPressed: () {
+                            _searchCtrl.clear();
+                            setState(() => _query = '');
+                          },
+                          icon: const Icon(Icons.clear_rounded, size: 18),
+                        )
+                      : null,
+                  hintText:
+                      'ค้นหารหัสหรือชื่อ เช่น A1-001, SS-X110, เฟรมข้าง...',
+                  border: const OutlineInputBorder(),
+                  isDense: true,
+                ),
+                onChanged: (v) => setState(() => _query = v),
+              ),
+            ),
+            const SizedBox(height: 8),
+            SizedBox(
+              height: 36,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                itemCount: _orderedBrands.length,
+                separatorBuilder: (_, _) => const SizedBox(width: 6),
+                itemBuilder: (_, i) {
+                  final b = _orderedBrands[i];
+                  final sel = _selectedBrand == b && !autoExpandedCrossBrand;
+                  final lbl = b == _matchedCurrentBrand
+                      ? '$b (แบรนด์ปัจจุบัน)'
+                      : b;
+                  return ChoiceChip(
+                    key: ValueKey('profile_brand_chip_$b'),
+                    visualDensity: VisualDensity.compact,
+                    label: Text(lbl, style: const TextStyle(fontSize: 12)),
+                    selected: sel,
+                    selectedColor: ToolkitColors.softBlueBg,
+                    onSelected: (_) => setState(() => _selectedBrand = b),
+                  );
+                },
+              ),
+            ),
+            const Divider(height: 12),
+            Expanded(
+              child: filtered.isEmpty
+                  ? const Center(
+                      child: Text(
+                        'ไม่พบหน้าตัดที่ค้นหา ลองคำค้นอื่นหรือพิมพ์กรอกรหัสเอง',
+                        style: TextStyle(color: ToolkitColors.slateMuted),
+                      ),
+                    )
+                  : ListView.separated(
+                      keyboardDismissBehavior:
+                          ScrollViewKeyboardDismissBehavior.onDrag,
+                      padding: const EdgeInsets.fromLTRB(14, 0, 14, 18),
                     itemCount: filtered.length,
                     separatorBuilder: (_, _) => const Divider(height: 1),
                     itemBuilder: (_, i) {
@@ -442,6 +523,7 @@ class _ProfileCatalogPickerBodyState extends State<_ProfileCatalogPickerBody> {
           ),
         ],
       ),
+      ),
     );
   }
 }
@@ -554,9 +636,12 @@ class _HardwareCatalogPickerBodyState
           h.brand.toLowerCase().contains(q);
     }).toList();
 
-    return SizedBox(
-      height: MediaQuery.sizeOf(context).height * 0.85,
-      child: Column(
+    final kbInset = MediaQuery.viewInsetsOf(context).bottom;
+    return Padding(
+      padding: EdgeInsets.only(bottom: kbInset),
+      child: SizedBox(
+        height: _keyboardSafePickerHeight(context),
+        child: Column(
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 8, 6),
@@ -790,6 +875,7 @@ class _HardwareCatalogPickerBodyState
                   ),
           ),
         ],
+      ),
       ),
     );
   }
@@ -1875,7 +1961,7 @@ List<CatalogProfileOption> searchCatalogProfiles({
         final pa = a.brand.toUpperCase() == pref ? 0 : 1;
         final pb = b.brand.toUpperCase() == pref ? 0 : 1;
         if (pa != pb) return pa.compareTo(pb);
-        return a.code.compareTo(b.code);
+        return compareCatalogCodesNaturally(a.code, b.code);
       });
     return sorted.take(limit).toList();
   }
@@ -1918,7 +2004,7 @@ List<CatalogProfileOption> searchCatalogProfiles({
   scored.sort((a, b) {
     final sc = b.score.compareTo(a.score);
     if (sc != 0) return sc;
-    return a.opt.code.compareTo(b.opt.code);
+    return compareCatalogCodesNaturally(a.opt.code, b.opt.code);
   });
 
   return scored.take(limit).map((e) => e.opt).toList();
@@ -2303,12 +2389,16 @@ class _ProfileAutocompleteFieldsState extends State<ProfileAutocompleteFields> {
                                     children: [
                                       Row(
                                         children: [
-                                          Text(
-                                            opt.code,
-                                            style: const TextStyle(
-                                              fontSize: 12.5,
-                                              fontWeight: FontWeight.w800,
-                                              color: ToolkitColors.royalBlue,
+                                          Flexible(
+                                            child: Text(
+                                              opt.code,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                fontSize: 12.5,
+                                                fontWeight: FontWeight.w800,
+                                                color: ToolkitColors.royalBlue,
+                                              ),
                                             ),
                                           ),
                                           const SizedBox(width: 6),
