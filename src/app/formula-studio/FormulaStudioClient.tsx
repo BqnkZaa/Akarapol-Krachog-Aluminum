@@ -18,6 +18,9 @@ import {
   Wrench,
   X,
   CopyPlus,
+  RotateCcw,
+  BookOpen,
+  CheckCircle2,
 } from "lucide-react";
 
 export type CatalogProfile = {
@@ -104,7 +107,50 @@ type StudioSystem = {
   updatedAt: string;
 };
 
+type BuiltinTablePayload = {
+  cuts: CutSpec[];
+  glasses: GlassSpec[];
+  hardware: HardwareSpec[];
+};
+
+type BuiltinPatternEntry = {
+  id: string;
+  categoryId: string;
+  categoryTitle: string;
+  brandId: string;
+  brandTitle: string;
+  priceBrandKey: string;
+  systemTitle: string;
+  title: string;
+  subtitle: string;
+  dimMode: DimMode;
+  foldingPanels?: number;
+  tableRef: string;
+  tableKey: string;
+  tableHeader: string;
+};
+
+type BuiltinCatalogPayload = {
+  patternCount: number;
+  uniqueTableCount: number;
+  patterns: BuiltinPatternEntry[];
+  tables: Record<string, BuiltinTablePayload>;
+};
+
+type BuiltinOverrideRecord = {
+  patternId: string;
+  tableKey: string;
+  tableHeader: string;
+  cuts: CutSpec[];
+  glasses: GlassSpec[];
+  hardware: HardwareSpec[];
+  updatedAt: string;
+};
+
 const STORAGE_KEY = "akkaraphon_pc_formula_studio_v1";
+const OVERRIDES_STORAGE_KEY = "akkaraphon_pc_formula_overrides_v1";
+const STARTER_ID = "cust_pc_starter_swing_double";
+const STARTER_TS = "2026-12-02T00:00:00.000Z";
 
 const SECTION_OPTIONS = [
   "วงกบ / เฟรม",
@@ -144,6 +190,7 @@ function evaluateFormula(
   }
 
   let expr = trimmed
+    .replace(/\s*\(ค่าคงที่\)/g, "")
     .replace(/×/g, "*")
     .replace(/÷/g, "/")
     .replace(/–|−/g, "-");
@@ -677,18 +724,153 @@ function fromAppCustomSystemJson(raw: Record<string, unknown>): StudioSystem {
   };
 }
 
+function normalizeCutSpecs(rawList: unknown[]): CutSpec[] {
+  return rawList.map((item) => {
+    const c = item as Record<string, unknown>;
+    const qty = Math.max(1, Number(c.qty ?? 1) || 1);
+    const qtyFormula =
+      typeof c.qtyFormula === "string" && c.qtyFormula.trim()
+        ? c.qtyFormula.trim()
+        : undefined;
+    return {
+      section: String(c.section ?? "กรอบบาน"),
+      code: String(c.code ?? ""),
+      name: String(c.name ?? ""),
+      stockMm: Number(c.stockMm ?? 6400) || 6400,
+      qty,
+      qtyText: String(c.qtyText ?? `${qty} ชิ้น`),
+      qtyFormula,
+      angle: String(c.angle ?? "90° / 90°"),
+      formula: String(c.formula ?? "W"),
+    };
+  });
+}
+
+function normalizeGlassSpecs(rawList: unknown[]): GlassSpec[] {
+  return rawList.map((item) => {
+    const g = item as Record<string, unknown>;
+    const qty = Math.max(1, Number(g.qty ?? 1) || 1);
+    const qtyFormula =
+      typeof g.qtyFormula === "string" && g.qtyFormula.trim()
+        ? g.qtyFormula.trim()
+        : undefined;
+    return {
+      name: String(g.name ?? "กระจก"),
+      qty,
+      qtyText: String(g.qtyText ?? `${qty} แผ่น`),
+      qtyFormula,
+      siteCut: Boolean(g.siteCut),
+      wFormula: String(g.wFormula ?? ""),
+      hFormula: String(g.hFormula ?? ""),
+    };
+  });
+}
+
+function normalizeHwSpecs(rawList: unknown[]): HardwareSpec[] {
+  return rawList.map((item) => {
+    const h = item as Record<string, unknown>;
+    return {
+      code: String(h.code ?? ""),
+      name: String(h.name ?? ""),
+      qtyText: String(h.qtyText ?? "1 ชิ้น"),
+    };
+  });
+}
+
+function toAppFormulaOverrideJson(ov: BuiltinOverrideRecord) {
+  return {
+    patternId: ov.patternId,
+    formulaTable: {
+      key: ov.tableKey || ov.patternId,
+      header: ov.tableHeader || ov.patternId,
+      cuts: ov.cuts
+        .filter((c) => c.code.trim() !== "" || c.name.trim() !== "")
+        .map((c) => {
+          const qf = c.qtyFormula?.trim() ?? "";
+          const q = Math.max(1, Number(c.qty) || 1);
+          return {
+            section: c.section || "กรอบบาน",
+            code: c.code.trim() || c.name.trim(),
+            name: c.name.trim() || c.code.trim(),
+            stockMm: Number(c.stockMm) || 6400,
+            qty: q,
+            qtyText: qf ? `${qf} ชิ้น` : `${q} ชิ้น`,
+            ...(qf ? { qtyFormula: qf } : {}),
+            angle: c.angle || "90° / 90°",
+            formula: c.formula.trim() || "วัดตามจริง",
+          };
+        }),
+      glasses: ov.glasses
+        .filter((g) => g.name.trim() !== "")
+        .map((g) => {
+          const qf = g.qtyFormula?.trim() ?? "";
+          const q = Math.max(1, Number(g.qty) || 1);
+          return {
+            name: g.name.trim(),
+            qty: q,
+            qtyText: qf ? `${qf} แผ่น` : `${q} แผ่น`,
+            ...(qf ? { qtyFormula: qf } : {}),
+            siteCut: Boolean(g.siteCut),
+            wFormula: g.siteCut ? "" : g.wFormula.trim(),
+            hFormula: g.siteCut ? "" : g.hFormula.trim(),
+          };
+        }),
+      hardware: ov.hardware
+        .filter((h) => h.code.trim() !== "" || h.name.trim() !== "")
+        .map((h) => ({
+          code: h.code.trim(),
+          name: h.name.trim() || h.code.trim(),
+          qtyText: h.qtyText.trim() || "1 ชิ้น",
+        })),
+    },
+    updatedAt: ov.updatedAt || new Date().toISOString(),
+  };
+}
+
+function fromAppFormulaOverrideJson(
+  raw: Record<string, unknown>
+): BuiltinOverrideRecord | null {
+  const patternId = String(raw.patternId ?? "").trim();
+  if (!patternId) return null;
+  const ft = (raw.formulaTable as Record<string, unknown> | undefined) ?? {};
+  return {
+    patternId,
+    tableKey: String(ft.key ?? patternId),
+    tableHeader: String(ft.header ?? patternId),
+    cuts: normalizeCutSpecs(Array.isArray(ft.cuts) ? ft.cuts : []),
+    glasses: normalizeGlassSpecs(Array.isArray(ft.glasses) ? ft.glasses : []),
+    hardware: normalizeHwSpecs(Array.isArray(ft.hardware) ? ft.hardware : []),
+    updatedAt: String(raw.updatedAt ?? new Date().toISOString()),
+  };
+}
+
 export default function FormulaStudioClient({
   catalog,
 }: {
   catalog: StudioCatalogData;
 }) {
-  const [systems, setSystems] = useState<StudioSystem[]>(() => [
-    makeStarterSystem("swing_double", "cust_pc_starter_swing_double"),
-  ]);
-  const [activeId, setActiveId] = useState<string>(
-    "cust_pc_starter_swing_double"
+  const [workspaceMode, setWorkspaceMode] = useState<"builtins" | "custom">(
+    "builtins"
   );
+  const [systems, setSystems] = useState<StudioSystem[]>(() => [
+    makeStarterSystem("swing_double", STARTER_ID),
+  ]);
+  const [activeId, setActiveId] = useState<string>(STARTER_ID);
   const [hydrated, setHydrated] = useState(false);
+
+  // Built-in 540 App Patterns & In-Place Overrides State
+  const [builtinsData, setBuiltinsData] =
+    useState<BuiltinCatalogPayload | null>(null);
+  const [builtinsLoading, setBuiltinsLoading] = useState(true);
+  const [builtinsError, setBuiltinsError] = useState<string | null>(null);
+  const [activeBuiltinId, setActiveBuiltinId] = useState<string>("c3_af_s2_card");
+  const [builtinOverrides, setBuiltinOverrides] = useState<
+    Record<string, BuiltinOverrideRecord>
+  >({});
+  const [builtinSearch, setBuiltinSearch] = useState("");
+  const [builtinCatFilter, setBuiltinCatFilter] = useState("ALL");
+  const [builtinBrandFilter, setBuiltinBrandFilter] = useState("ALL");
+  const [builtinEditedOnly, setBuiltinEditedOnly] = useState(false);
 
   // Live Test Bench Inputs
   const [testW, setTestW] = useState("1800");
@@ -721,7 +903,7 @@ export default function FormulaStudioClient({
     setToast(msg);
     setTimeout(() => {
       setToast((cur) => (cur === msg ? null : cur));
-    }, 3200);
+    }, 3500);
   };
 
   useEffect(() => {
@@ -733,8 +915,20 @@ export default function FormulaStudioClient({
           if (Array.isArray(parsed) && parsed.length > 0) {
             setSystems(parsed);
             setActiveId(parsed[0].id);
-            setHydrated(true);
-            return;
+          }
+        }
+      } catch {
+        // ignore invalid storage
+      }
+      try {
+        const savedOv = window.localStorage.getItem(OVERRIDES_STORAGE_KEY);
+        if (savedOv) {
+          const parsedOv = JSON.parse(savedOv) as Record<
+            string,
+            BuiltinOverrideRecord
+          >;
+          if (parsedOv && typeof parsedOv === "object") {
+            setBuiltinOverrides(parsedOv);
           }
         }
       } catch {
@@ -746,6 +940,34 @@ export default function FormulaStudioClient({
   }, []);
 
   useEffect(() => {
+    let cancelled = false;
+    fetch("/data/formula-studio-builtins.json")
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json() as Promise<BuiltinCatalogPayload>;
+      })
+      .then((data) => {
+        if (cancelled) return;
+        setBuiltinsData(data);
+        setBuiltinsLoading(false);
+        if (
+          data.patterns.length > 0 &&
+          !data.patterns.some((p) => p.id === "c3_af_s2_card")
+        ) {
+          setActiveBuiltinId(data.patterns[0].id);
+        }
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setBuiltinsError("โหลดคลังสูตรมาตรฐานไม่สำเร็จ กรุณารีเฟรชหน้าเว็บ");
+        setBuiltinsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
     if (!hydrated) return;
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(systems));
@@ -754,10 +976,134 @@ export default function FormulaStudioClient({
     }
   }, [systems, hydrated]);
 
-  const activeSystem = useMemo(
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      window.localStorage.setItem(
+        OVERRIDES_STORAGE_KEY,
+        JSON.stringify(builtinOverrides)
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [builtinOverrides, hydrated]);
+
+  const builtinOverrideCount = useMemo(
+    () => Object.keys(builtinOverrides).length,
+    [builtinOverrides]
+  );
+
+  const isUntouchedStarter = useMemo(
+    () =>
+      systems.length === 1 &&
+      systems[0].id === STARTER_ID &&
+      systems[0].updatedAt === STARTER_TS,
+    [systems]
+  );
+
+  const builtinBrandOptions = useMemo(() => {
+    if (!builtinsData) return ["ALL"];
+    const set = new Set<string>();
+    for (const p of builtinsData.patterns) {
+      if (builtinCatFilter !== "ALL" && p.categoryId !== builtinCatFilter) {
+        continue;
+      }
+      set.add(p.brandTitle);
+    }
+    return ["ALL", ...Array.from(set).sort()];
+  }, [builtinsData, builtinCatFilter]);
+
+  const filteredBuiltins = useMemo(() => {
+    if (!builtinsData) return [];
+    const q = builtinSearch.trim().toLowerCase();
+    const tokens = q.split(/\s+/).filter(Boolean);
+    return builtinsData.patterns.filter((p) => {
+      if (builtinCatFilter !== "ALL" && p.categoryId !== builtinCatFilter) {
+        return false;
+      }
+      if (builtinBrandFilter !== "ALL" && p.brandTitle !== builtinBrandFilter) {
+        return false;
+      }
+      if (builtinEditedOnly && !builtinOverrides[p.id]) {
+        return false;
+      }
+      if (tokens.length === 0) return true;
+      const hay =
+        `${p.title} ${p.subtitle} ${p.brandTitle} ${p.priceBrandKey} ${p.systemTitle} ${p.categoryTitle} ${p.id} ${p.tableKey}`.toLowerCase();
+      return tokens.every((t) => hay.includes(t));
+    });
+  }, [
+    builtinsData,
+    builtinSearch,
+    builtinCatFilter,
+    builtinBrandFilter,
+    builtinEditedOnly,
+    builtinOverrides,
+  ]);
+
+  const activeBuiltin = useMemo(() => {
+    if (!builtinsData || builtinsData.patterns.length === 0) return null;
+    return (
+      builtinsData.patterns.find((p) => p.id === activeBuiltinId) ??
+      builtinsData.patterns[0]
+    );
+  }, [builtinsData, activeBuiltinId]);
+
+  const activeBuiltinIsEdited = Boolean(
+    activeBuiltin && builtinOverrides[activeBuiltin.id]
+  );
+
+  const activeCustomSystem = useMemo(
     () => systems.find((s) => s.id === activeId) ?? systems[0],
     [systems, activeId]
   );
+
+  // Unified activeSystem view: drives Live Calculator, Cuts/Glass/Hardware tables & Modals in BOTH modes!
+  const activeSystem = useMemo<StudioSystem | null>(() => {
+    if (workspaceMode === "builtins") {
+      if (!activeBuiltin || !builtinsData) return null;
+      const ov = builtinOverrides[activeBuiltin.id];
+      const factory = builtinsData.tables[activeBuiltin.tableRef];
+      const cuts = ov ? ov.cuts : factory?.cuts ?? [];
+      const glasses = ov ? ov.glasses : factory?.glasses ?? [];
+      const hardware = ov ? ov.hardware : factory?.hardware ?? [];
+      const hasLightsVars =
+        cuts.some((c) =>
+          /\b(SL|SR|TH|NL|NR|NT|W_ALL|H_ALL)\b/.test(
+            `${c.formula} ${c.qtyFormula ?? ""}`
+          )
+        ) ||
+        glasses.some((g) =>
+          /\b(SL|SR|TH|NL|NR|NT|W_ALL|H_ALL)\b/.test(
+            `${g.wFormula} ${g.hFormula} ${g.qtyFormula ?? ""}`
+          )
+        );
+      return {
+        id: activeBuiltin.id,
+        categoryId: activeBuiltin.categoryId,
+        brandId: activeBuiltin.brandId,
+        brandTitle: activeBuiltin.brandTitle,
+        priceBrandKey: activeBuiltin.priceBrandKey,
+        systemTitle: activeBuiltin.systemTitle,
+        patternTitle: activeBuiltin.title,
+        patternSubtitle: activeBuiltin.subtitle,
+        dimMode: hasLightsVars ? "WH_LIGHTS" : activeBuiltin.dimMode,
+        enabled: true,
+        cuts,
+        glasses,
+        hardware,
+        createdAt: STARTER_TS,
+        updatedAt: ov?.updatedAt ?? STARTER_TS,
+      };
+    }
+    return activeCustomSystem ?? null;
+  }, [
+    workspaceMode,
+    activeBuiltin,
+    builtinsData,
+    builtinOverrides,
+    activeCustomSystem,
+  ]);
 
   const activeCat = useMemo(
     () =>
@@ -785,6 +1131,10 @@ export default function FormulaStudioClient({
     const NR = Math.max(1, Number(testNR) || 1);
     const TH = Math.max(0, Number(testTH) || 0);
     const NT = Math.max(1, Number(testNT) || 1);
+    const N =
+      workspaceMode === "builtins" && activeBuiltin?.foldingPanels
+        ? activeBuiltin.foldingPanels
+        : 2;
     return {
       W,
       H,
@@ -792,8 +1142,8 @@ export default function FormulaStudioClient({
       W2: aux,
       H1: aux,
       H_t: Math.max(100, H - aux),
-      W_f: 800,
-      N: 2,
+      W_f: Math.round(W * 0.35),
+      N,
       SL,
       NL: SL > 0 ? NL : 0,
       SR,
@@ -803,10 +1153,39 @@ export default function FormulaStudioClient({
       W_ALL: W + SL + SR,
       H_ALL: H + TH,
     };
-  }, [testW, testH, testAux, testSL, testNL, testSR, testNR, testTH, testNT]);
+  }, [
+    testW,
+    testH,
+    testAux,
+    testSL,
+    testNL,
+    testSR,
+    testNR,
+    testTH,
+    testNT,
+    workspaceMode,
+    activeBuiltin,
+  ]);
 
   const updateActive = (updater: (cur: StudioSystem) => StudioSystem) => {
     if (!activeSystem) return;
+    if (workspaceMode === "builtins" && activeBuiltin) {
+      const next = updater(activeSystem);
+      const record: BuiltinOverrideRecord = {
+        patternId: activeBuiltin.id,
+        tableKey: activeBuiltin.tableKey || activeBuiltin.id,
+        tableHeader: activeBuiltin.tableHeader || activeBuiltin.title,
+        cuts: next.cuts,
+        glasses: next.glasses,
+        hardware: next.hardware,
+        updatedAt: new Date().toISOString(),
+      };
+      setBuiltinOverrides((prev) => ({
+        ...prev,
+        [activeBuiltin.id]: record,
+      }));
+      return;
+    }
     setSystems((prev) =>
       prev.map((item) =>
         item.id === activeSystem.id
@@ -816,30 +1195,106 @@ export default function FormulaStudioClient({
     );
   };
 
+  const resetActiveBuiltinToFactory = () => {
+    if (!activeBuiltin) return;
+    setBuiltinOverrides((prev) => {
+      const next = { ...prev };
+      delete next[activeBuiltin.id];
+      return next;
+    });
+    showToast(`คืนค่าสูตรมาตรฐานโรงงานของ "${activeBuiltin.title}" แล้ว`);
+  };
+
+  const cloneActiveBuiltinToCustom = () => {
+    if (!activeSystem || !activeBuiltin) return;
+    const now = new Date().toISOString();
+    const cloned: StudioSystem = {
+      ...structuredClone(activeSystem),
+      id: `cust_pc_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+      patternTitle: `${activeBuiltin.title} (คัดลอกใหม่)`,
+      createdAt: now,
+      updatedAt: now,
+    };
+    setSystems((prev) =>
+      isUntouchedStarter ? [cloned] : [cloned, ...prev]
+    );
+    setActiveId(cloned.id);
+    setWorkspaceMode("custom");
+    showToast(`โคลน "${activeBuiltin.title}" เป็นชุดใหม่ในแท็บสร้างสูตรใหม่แล้ว`);
+  };
+
   const buildBackupJsonString = (scope: "all" | "single") => {
-    const list =
-      scope === "single" && activeSystem ? [activeSystem] : systems;
+    if (scope === "single") {
+      if (workspaceMode === "builtins" && activeBuiltin && activeSystem) {
+        const ov: BuiltinOverrideRecord = builtinOverrides[activeBuiltin.id] ?? {
+          patternId: activeBuiltin.id,
+          tableKey: activeBuiltin.tableKey || activeBuiltin.id,
+          tableHeader: activeBuiltin.tableHeader || activeBuiltin.title,
+          cuts: activeSystem.cuts,
+          glasses: activeSystem.glasses,
+          hardware: activeSystem.hardware,
+          updatedAt: new Date().toISOString(),
+        };
+        return JSON.stringify(
+          {
+            type: "akkaraphon_formulas_backup",
+            version: 1,
+            exportedAt: new Date().toISOString(),
+            customSystems: [],
+            formulaOverrides: [toAppFormulaOverrideJson(ov)],
+          },
+          null,
+          2
+        );
+      }
+      const list = activeCustomSystem ? [activeCustomSystem] : [];
+      return JSON.stringify(
+        {
+          type: "akkaraphon_formulas_backup",
+          version: 1,
+          exportedAt: new Date().toISOString(),
+          customSystems: list.map(toAppCustomSystemJson),
+          formulaOverrides: [],
+        },
+        null,
+        2
+      );
+    }
+
+    const overridesList = Object.values(builtinOverrides);
+    const exportCustomSystems =
+      overridesList.length > 0 && isUntouchedStarter ? [] : systems;
     const payload = {
       type: "akkaraphon_formulas_backup",
       version: 1,
       exportedAt: new Date().toISOString(),
-      customSystems: list.map(toAppCustomSystemJson),
-      formulaOverrides: [],
+      customSystems: exportCustomSystems.map(toAppCustomSystemJson),
+      formulaOverrides: overridesList.map(toAppFormulaOverrideJson),
     };
     return JSON.stringify(payload, null, 2);
   };
 
   const handleCopyJson = async (scope: "all" | "single") => {
     const jsonStr = buildBackupJsonString(scope);
+    const ovCount = Object.keys(builtinOverrides).length;
+    const sysCount = ovCount > 0 && isUntouchedStarter ? 0 : systems.length;
     try {
       await navigator.clipboard.writeText(jsonStr);
       setCopiedFlag(true);
       setTimeout(() => setCopiedFlag(false), 2000);
-      showToast(
-        scope === "single"
-          ? `คัดลอก JSON ของ "${activeSystem?.patternTitle}" แล้ว — ส่งเข้า LINE เพื่อวางลงแอปได้ทันที`
-          : `คัดลอก JSON ทั้งหมด ${systems.length} ชุดสูตรแล้ว — ส่งเข้า LINE เพื่อวางลงแอปได้ทันที`
-      );
+      if (scope === "single") {
+        showToast(
+          `คัดลอก JSON ของ "${activeSystem?.patternTitle}" แล้ว — วางลงแอปแท็บเล็ตได้เลย`
+        );
+      } else {
+        const parts = [
+          ovCount > 0 ? `สูตรแก้ไขของเดิม ${ovCount} แบบ` : null,
+          sysCount > 0 ? `ชุดสร้างใหม่ ${sysCount} ชุด` : null,
+        ].filter(Boolean);
+        showToast(
+          `คัดลอก JSON ส่งเข้าแอปแล้ว (${parts.join(" · ") || "พร้อมนำเข้า"})`
+        );
+      }
     } catch {
       showToast("เบราว์เซอร์บล็อกคลิปบอร์ด กรุณากดปุ่มดาวน์โหลด .json แทน");
     }
@@ -847,6 +1302,8 @@ export default function FormulaStudioClient({
 
   const handleDownloadJson = () => {
     const jsonStr = buildBackupJsonString("all");
+    const ovCount = Object.keys(builtinOverrides).length;
+    const sysCount = ovCount > 0 && isUntouchedStarter ? 0 : systems.length;
     const blob = new Blob([jsonStr], { type: "application/json;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -855,46 +1312,87 @@ export default function FormulaStudioClient({
     a.download = `akkaraphon-formulas-${dateTag}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    showToast(`ดาวน์โหลดไฟล์สูตรทั้ง ${systems.length} ชุดเรียบร้อยแล้ว`);
+    showToast(
+      `ดาวน์โหลดไฟล์สูตรแล้ว (แก้ของเดิม ${ovCount} แบบ · ชุดใหม่ ${sysCount} ชุด)`
+    );
   };
 
   const parseAndImportRawJson = (rawText: string) => {
     const parsed = JSON.parse(rawText.trim()) as unknown;
-    let incoming: StudioSystem[] = [];
+    let incomingSystems: StudioSystem[] = [];
+    let incomingOverrides: BuiltinOverrideRecord[] = [];
+
     if (
       parsed &&
       typeof parsed === "object" &&
       !Array.isArray(parsed) &&
       (parsed as Record<string, unknown>).type === "akkaraphon_formulas_backup"
     ) {
-      const arr = (parsed as Record<string, unknown>).customSystems;
-      if (Array.isArray(arr)) {
-        incoming = arr.map((e) =>
+      const obj = parsed as Record<string, unknown>;
+      if (Array.isArray(obj.customSystems)) {
+        incomingSystems = obj.customSystems.map((e) =>
           fromAppCustomSystemJson(e as Record<string, unknown>)
         );
       }
+      if (Array.isArray(obj.formulaOverrides)) {
+        incomingOverrides = obj.formulaOverrides
+          .map((e) => fromAppFormulaOverrideJson(e as Record<string, unknown>))
+          .filter((x): x is BuiltinOverrideRecord => x !== null);
+      }
     } else if (Array.isArray(parsed)) {
-      incoming = parsed.map((e) =>
+      incomingSystems = parsed.map((e) =>
         fromAppCustomSystemJson(e as Record<string, unknown>)
       );
     } else if (parsed && typeof parsed === "object") {
-      incoming = [fromAppCustomSystemJson(parsed as Record<string, unknown>)];
-    }
-    if (incoming.length === 0) {
-      throw new Error("ไม่พบรายการชุดโปรไฟล์ในไฟล์ JSON นี้");
+      const obj = parsed as Record<string, unknown>;
+      if (typeof obj.patternId === "string" && obj.formulaTable) {
+        const ov = fromAppFormulaOverrideJson(obj);
+        if (ov) incomingOverrides = [ov];
+      } else {
+        incomingSystems = [fromAppCustomSystemJson(obj)];
+      }
     }
 
-    setSystems((prev) => {
-      const byId = new Map(prev.map((s) => [s.id, s]));
-      for (const item of incoming) {
-        byId.set(item.id, item);
-      }
-      return Array.from(byId.values());
-    });
-    setActiveId(incoming[0].id);
+    if (incomingSystems.length === 0 && incomingOverrides.length === 0) {
+      throw new Error("ไม่พบรายการชุดโปรไฟล์หรือสูตรแก้ไขในไฟล์ JSON นี้");
+    }
+
+    if (incomingSystems.length > 0) {
+      setSystems((prev) => {
+        const base =
+          prev.length === 1 &&
+          prev[0].id === STARTER_ID &&
+          prev[0].updatedAt === STARTER_TS
+            ? []
+            : prev;
+        const byId = new Map(base.map((s) => [s.id, s]));
+        for (const item of incomingSystems) {
+          byId.set(item.id, item);
+        }
+        return Array.from(byId.values());
+      });
+      setActiveId(incomingSystems[0].id);
+    }
+
+    if (incomingOverrides.length > 0) {
+      setBuiltinOverrides((prev) => {
+        const next = { ...prev };
+        for (const ov of incomingOverrides) {
+          next[ov.patternId] = ov;
+        }
+        return next;
+      });
+      setActiveBuiltinId(incomingOverrides[0].patternId);
+      setWorkspaceMode("builtins");
+    } else if (incomingSystems.length > 0) {
+      setWorkspaceMode("custom");
+    }
+
     setShowImportModal(false);
     setImportText("");
-    showToast(`นำเข้าชุดสูตร ${incoming.length} ชุดเรียบร้อยแล้ว`);
+    showToast(
+      `นำเข้าสำเร็จ: สูตรแก้ไขของเดิม ${incomingOverrides.length} แบบ · ชุดสร้างใหม่ ${incomingSystems.length} ชุด`
+    );
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1000,7 +1498,8 @@ export default function FormulaStudioClient({
                 </span>
               </div>
               <p className="text-xs text-slate-500 truncate">
-                บริษัท อัครพลกระจก อลูมิเนียม จำกัด · คลังเส้น{" "}
+                บริษัท อัครพลกระจก อลูมิเนียม จำกัด · สูตรเดิมในแอป{" "}
+                {builtinsData?.patternCount ?? 540} แบบ · คลังเส้น{" "}
                 {catalog.profiles.length} รหัส · คลังอุปกรณ์{" "}
                 {catalog.hardware.length} รายการ
               </p>
@@ -1045,6 +1544,11 @@ export default function FormulaStudioClient({
                 <Copy className="w-4 h-4" />
               )}
               <span>คัดลอก JSON ส่งเข้าแอป</span>
+              {builtinOverrideCount > 0 && (
+                <span className="ml-0.5 px-1.5 py-0.5 rounded-md bg-emerald-500 text-white text-[10px] font-bold">
+                  แก้ {builtinOverrideCount}
+                </span>
+              )}
             </button>
           </div>
         </div>
@@ -1061,8 +1565,188 @@ export default function FormulaStudioClient({
       {/* Main 2-Pane Workspace */}
       <main className="max-w-[1440px] mx-auto px-4 sm:px-6 py-6">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* LEFT SIDEBAR: Systems List + Quick Guide */}
+          {/* LEFT SIDEBAR: Mode Switcher + Built-in 540 Browser / Custom Systems List + Quick Guide */}
           <aside className="lg:col-span-3 space-y-4 lg:sticky lg:top-20">
+            {/* 2-Mode Workspace Switcher */}
+            <div className="bg-white border border-slate-200 rounded-xl p-1.5 shadow-xs grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() => setWorkspaceMode("builtins")}
+                className={`px-2.5 py-2 rounded-lg text-xs font-bold transition-colors flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
+                  workspaceMode === "builtins"
+                    ? "bg-[#0F2557] text-white shadow-xs"
+                    : "text-slate-600 hover:bg-slate-100"
+                }`}
+              >
+                <span className="inline-flex items-center gap-1">
+                  <BookOpen className="w-3.5 h-3.5" />
+                  <span>แก้สูตรเดิมในแอป</span>
+                </span>
+                <span
+                  className={`text-[10.5px] font-medium ${
+                    workspaceMode === "builtins"
+                      ? "text-blue-200"
+                      : "text-slate-400"
+                  }`}
+                >
+                  {builtinsData?.patternCount ?? 540} แบบ
+                  {builtinOverrideCount > 0
+                    ? ` · แก้แล้ว ${builtinOverrideCount}`
+                    : ""}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setWorkspaceMode("custom")}
+                className={`px-2.5 py-2 rounded-lg text-xs font-bold transition-colors flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
+                  workspaceMode === "custom"
+                    ? "bg-[#0F2557] text-white shadow-xs"
+                    : "text-slate-600 hover:bg-slate-100"
+                }`}
+              >
+                <span className="inline-flex items-center gap-1">
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>สร้างสูตรใหม่</span>
+                </span>
+                <span
+                  className={`text-[10.5px] font-medium ${
+                    workspaceMode === "custom"
+                      ? "text-blue-200"
+                      : "text-slate-400"
+                  }`}
+                >
+                  {systems.length} ชุดในรายการ
+                </span>
+              </button>
+            </div>
+
+            {workspaceMode === "builtins" ? (
+              <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3 shadow-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-sm font-bold text-slate-900">
+                    สูตรมาตรฐานในแอป ({filteredBuiltins.length})
+                  </h2>
+                  {builtinOverrideCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setBuiltinEditedOnly((v) => !v)}
+                      className={`text-[11px] px-2 py-0.5 rounded-full font-semibold border transition-colors cursor-pointer ${
+                        builtinEditedOnly
+                          ? "bg-emerald-600 text-white border-emerald-600"
+                          : "bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100"
+                      }`}
+                    >
+                      แก้แล้ว ({builtinOverrideCount})
+                    </button>
+                  )}
+                </div>
+
+                {/* Search + Category + Brand Filters */}
+                <div className="space-y-2">
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={builtinSearch}
+                      onChange={(e) => setBuiltinSearch(e.target.value)}
+                      placeholder="ค้นหาชื่อรุ่น / ยี่ห้อ เช่น ยูโร, บานเลื่อน..."
+                      className="w-full rounded-lg border border-slate-300 pl-8 pr-2.5 py-1.5 text-xs focus:border-[#0F2557] focus:outline-none"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <select
+                      value={builtinCatFilter}
+                      onChange={(e) => {
+                        setBuiltinCatFilter(e.target.value);
+                        setBuiltinBrandFilter("ALL");
+                      }}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-[11.5px] font-medium focus:border-[#0F2557] focus:outline-none"
+                    >
+                      <option value="ALL">ทุกหมวดระบบ</option>
+                      {catalog.categories.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.title}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={builtinBrandFilter}
+                      onChange={(e) => setBuiltinBrandFilter(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-[11.5px] font-medium focus:border-[#0F2557] focus:outline-none"
+                    >
+                      {builtinBrandOptions.map((b) => (
+                        <option key={b} value={b}>
+                          {b === "ALL" ? "ทุกยี่ห้อ" : b}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {builtinsLoading ? (
+                  <p className="py-8 text-center text-xs text-slate-500">
+                    กำลังโหลดสูตรมาตรฐานทั้งหมด 540 แบบ...
+                  </p>
+                ) : builtinsError ? (
+                  <p className="py-6 text-center text-xs text-red-600">
+                    {builtinsError}
+                  </p>
+                ) : (
+                  <div className="space-y-1.5 max-h-[380px] overflow-y-auto pr-1">
+                    {filteredBuiltins.slice(0, 150).map((pat) => {
+                      const isActive = pat.id === activeBuiltin?.id;
+                      const isEdited = Boolean(builtinOverrides[pat.id]);
+                      const tbl =
+                        builtinOverrides[pat.id] ??
+                        builtinsData?.tables[pat.tableRef];
+                      return (
+                        <button
+                          key={pat.id}
+                          type="button"
+                          onClick={() => setActiveBuiltinId(pat.id)}
+                          className={`w-full text-left p-2.5 rounded-lg border transition-all cursor-pointer ${
+                            isActive
+                              ? "bg-blue-50/80 border-[#0F2557] ring-1 ring-[#0F2557]/20"
+                              : "bg-white border-slate-200 hover:border-slate-300"
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-1.5">
+                            <p className="text-xs font-bold text-slate-900 leading-snug line-clamp-2">
+                              {pat.title}
+                            </p>
+                            {isEdited && (
+                              <span className="shrink-0 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                                <CheckCircle2 className="w-2.5 h-2.5" />
+                                แก้แล้ว
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-[#0F2557] truncate mt-0.5 font-medium">
+                            {pat.brandTitle} · {pat.systemTitle}
+                          </p>
+                          <p className="text-[10.5px] text-slate-500 mt-0.5">
+                            เส้น {tbl?.cuts.length ?? 0} · กระจก{" "}
+                            {tbl?.glasses.length ?? 0} · อุปกรณ์{" "}
+                            {tbl?.hardware.length ?? 0}
+                          </p>
+                        </button>
+                      );
+                    })}
+                    {filteredBuiltins.length > 150 && (
+                      <p className="text-[11px] text-center text-slate-500 py-2">
+                        แสดง 150 รายการแรกจาก {filteredBuiltins.length} แบบ —
+                        เลือกยี่ห้อหรือพิมพ์ค้นหาเพิ่มเติมเพื่อเจาะจงรุ่น
+                      </p>
+                    )}
+                    {filteredBuiltins.length === 0 && (
+                      <p className="py-8 text-center text-xs text-slate-400">
+                        ไม่พบรุ่นที่ตรงกับคำค้นหา
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+            ) : (
             <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3 shadow-xs">
               <div className="flex items-center justify-between">
                 <h2 className="text-sm font-bold text-slate-900">
@@ -1187,6 +1871,7 @@ export default function FormulaStudioClient({
                 })}
               </div>
             </div>
+            )}
 
             {/* 3-Step Transfer Card */}
             <div className="bg-[#0F2557] text-white rounded-xl p-4 space-y-3 shadow-xs">
@@ -1226,9 +1911,84 @@ export default function FormulaStudioClient({
           </aside>
 
           {/* MAIN WORKSPACE */}
+          {workspaceMode === "builtins" && builtinsLoading && (
+            <section className="lg:col-span-9 bg-white border border-slate-200 rounded-xl p-10 text-center text-sm text-slate-500">
+              กำลังโหลดตารางสูตรมาตรฐานทั้ง 540 แบบจากระบบ...
+            </section>
+          )}
           {activeSystem && (
             <section className="lg:col-span-9 space-y-5">
-              {/* 1. Metadata & Category Placement */}
+              {/* 1. Built-in Override Header OR Custom Metadata Card */}
+              {workspaceMode === "builtins" && activeBuiltin ? (
+                <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3 shadow-xs">
+                  <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-3">
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-50 text-[#0F2557] border border-blue-200 text-[11px] font-bold">
+                          <BookOpen className="w-3 h-3" />
+                          <span>โหมดแก้ไขสูตรเดิมในแอป</span>
+                        </span>
+                        {activeBuiltinIsEdited ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 text-[11px] font-bold">
+                            <CheckCircle2 className="w-3 h-3" />
+                            <span>แก้ไขแล้ว · พร้อมส่งทับสูตรเดิมในแอป</span>
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[11px] font-semibold">
+                            สูตรมาตรฐานโรงงาน (ยังไม่แก้ไข)
+                          </span>
+                        )}
+                      </div>
+                      <h2 className="text-lg font-bold text-slate-900">
+                        {activeBuiltin.title}
+                      </h2>
+                      <p className="text-xs text-[#0F2557] font-semibold">
+                        {activeBuiltin.categoryTitle} ›{" "}
+                        {activeBuiltin.brandTitle} › {activeBuiltin.systemTitle}
+                        {activeBuiltin.subtitle
+                          ? ` (${activeBuiltin.subtitle})`
+                          : ""}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {activeBuiltinIsEdited && (
+                        <button
+                          type="button"
+                          onClick={resetActiveBuiltinToFactory}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-amber-300 bg-amber-50 text-amber-800 text-xs font-semibold hover:bg-amber-100 cursor-pointer"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          <span>คืนค่าสูตรเดิมโรงงาน</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleCopyJson("single")}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-blue-200 bg-blue-50 text-[#0F2557] text-xs font-semibold hover:bg-blue-100 cursor-pointer"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>คัดลอกเฉพาะสูตรนี้</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={cloneActiveBuiltinToCustom}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-50 cursor-pointer"
+                      >
+                        <CopyPlus className="w-3.5 h-3.5" />
+                        <span>โคลนสร้างรุ่นใหม่</span>
+                      </button>
+                    </div>
+                  </div>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    พิมพ์แก้รหัสเส้น ชื่อชิ้นส่วน สูตรระยะตัด จำนวน กระจก หรืออุปกรณ์ด้านล่างได้เลย —
+                    ระบบบันทึกอัตโนมัติในเบราว์เซอร์ เมื่อไล่แก้ครบทุกตัวที่ต้องการแล้วกด{" "}
+                    <strong className="text-[#0F2557]">
+                      คัดลอก JSON ส่งเข้าแอป
+                    </strong>{" "}
+                    ด้านบนเพื่อนำไปวางทับของเดิมในแท็บเล็ตทันที (ไม่ต้องลง APK ใหม่)
+                  </p>
+                </div>
+              ) : (
               <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4 shadow-xs">
                 <div className="flex items-center justify-between gap-3 border-b border-slate-100 pb-3">
                   <div>
@@ -1513,6 +2273,7 @@ export default function FormulaStudioClient({
                   </label>
                 </div>
               </div>
+              )}
 
               {/* 2. Live Formula Test Bench */}
               <div className="bg-blue-50/70 border border-blue-200 rounded-xl p-4 space-y-3">
@@ -1738,11 +2499,7 @@ export default function FormulaStudioClient({
                           <tr key={idx} className="hover:bg-slate-50/60">
                             <td className="py-1.5 px-1.5">
                               <select
-                                value={
-                                  SECTION_OPTIONS.includes(cut.section)
-                                    ? cut.section
-                                    : SECTION_OPTIONS[0]
-                                }
+                                value={cut.section || SECTION_OPTIONS[0]}
                                 onChange={(e) =>
                                   updateActive((cur) => ({
                                     ...cur,
@@ -1755,6 +2512,12 @@ export default function FormulaStudioClient({
                                 }
                                 className="w-full rounded border border-slate-200 bg-white px-1.5 py-1.5 text-xs"
                               >
+                                {cut.section &&
+                                  !SECTION_OPTIONS.includes(cut.section) && (
+                                    <option value={cut.section}>
+                                      {cut.section}
+                                    </option>
+                                  )}
                                 {SECTION_OPTIONS.map((sec) => (
                                   <option key={sec} value={sec}>
                                     {sec}
@@ -1929,11 +2692,7 @@ export default function FormulaStudioClient({
                             </td>
                             <td className="py-1.5 px-1.5">
                               <select
-                                value={
-                                  ANGLE_OPTIONS.includes(cut.angle)
-                                    ? cut.angle
-                                    : ANGLE_OPTIONS[0]
-                                }
+                                value={cut.angle || ANGLE_OPTIONS[0]}
                                 onChange={(e) =>
                                   updateActive((cur) => ({
                                     ...cur,
@@ -1946,6 +2705,12 @@ export default function FormulaStudioClient({
                                 }
                                 className="w-full rounded border border-slate-200 bg-white px-1.5 py-1.5 text-xs"
                               >
+                                {cut.angle &&
+                                  !ANGLE_OPTIONS.includes(cut.angle) && (
+                                    <option value={cut.angle}>
+                                      {cut.angle}
+                                    </option>
+                                  )}
                                 {ANGLE_OPTIONS.map((a) => (
                                   <option key={a} value={a}>
                                     {a}
