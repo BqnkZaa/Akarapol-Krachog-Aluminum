@@ -3,6 +3,7 @@ import '../data/seed_repository.dart';
 import '../models/app_models.dart';
 import 'bin_packer.dart';
 import 'formula_evaluator.dart';
+import 'v0131_album_formula_builders.dart';
 
 class ParametricSystemResolver {
   ParametricSystemResolver._();
@@ -659,8 +660,15 @@ class ParametricSystemResolver {
         hardware: hw,
       );
     }
-    if (pattern.baseFormulaKey.startsWith('c5_fl:')) {
-      final t = _resolveFramelessDoorTable(pattern, selectedOptions);
+    if (pattern.baseFormulaKey.startsWith('c5_fl:') ||
+        pattern.baseFormulaKey.startsWith('c5_auto:')) {
+      final t = pattern.baseFormulaKey.startsWith('c5_auto:')
+          ? V0131AlbumFormulaBuilders.tryResolve(
+              key: pattern.baseFormulaKey,
+              pattern: pattern,
+              selectedOptions: selectedOptions,
+            )!
+          : _resolveFramelessDoorTable(pattern, selectedOptions);
       final hw = List<HardwareItemSpec>.from(t.hardware);
       _ensureCompleteHardwareAndCodes(
         pattern: pattern,
@@ -696,21 +704,26 @@ class ParametricSystemResolver {
       }
     }
 
-    final base = key.startsWith('alu_ext:')
-        ? _resolveAlumetExtendedTable(key, pattern.title)
-        : (key.startsWith('smx_hang:')
-            ? _resolveSmartXHangingTable(key, pattern.title, selectedOptions)
-            : (key.startsWith('mkt_ext:')
-                ? _resolveMarketExtendedTable(
-                    key,
-                    pattern.title,
-                    selectedOptions,
-                  )
-                : (key.startsWith('af_mp:')
-                    ? _resolveAluframeModernPrimeTable(key, pattern.title)
-                    : (key.startsWith('af_fold:')
-                        ? _resolveAluframeFoldingTable(key, pattern)
-                        : seed.getFormulaTable(key)))));
+    final base = V0131AlbumFormulaBuilders.tryResolve(
+          key: key,
+          pattern: pattern,
+          selectedOptions: selectedOptions,
+        ) ??
+        (key.startsWith('alu_ext:')
+            ? _resolveAlumetExtendedTable(key, pattern.title)
+            : (key.startsWith('smx_hang:')
+                ? _resolveSmartXHangingTable(key, pattern.title, selectedOptions)
+                : (key.startsWith('mkt_ext:')
+                    ? _resolveMarketExtendedTable(
+                        key,
+                        pattern.title,
+                        selectedOptions,
+                      )
+                    : (key.startsWith('af_mp:')
+                        ? _resolveAluframeModernPrimeTable(key, pattern.title)
+                        : (key.startsWith('af_fold:')
+                            ? _resolveAluframeFoldingTable(key, pattern)
+                            : seed.getFormulaTable(key))))));
     if (base == null) {
       throw StateError('Formula table not found for key: $key (${pattern.id})');
     }
@@ -813,7 +826,8 @@ class ParametricSystemResolver {
         cuts: cuts,
         glasses: glasses,
       );
-    } else if (pattern.id.startsWith('c3_af_s')) {
+    } else if (pattern.id.startsWith('c3_af_s') &&
+        !key.startsWith('af_euro_ext:')) {
       _applyCat3AluframeSlidingModifiers(
         patternId: pattern.id,
         opts: selectedOptions,

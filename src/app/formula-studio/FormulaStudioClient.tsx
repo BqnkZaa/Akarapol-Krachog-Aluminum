@@ -1499,7 +1499,7 @@ export default function FormulaStudioClient({
               </div>
               <p className="text-xs text-slate-500 truncate">
                 บริษัท อัครพลกระจก อลูมิเนียม จำกัด · สูตรเดิมในแอป{" "}
-                {builtinsData?.patternCount ?? 540} แบบ · คลังเส้น{" "}
+                {builtinsData?.patternCount ?? 700} แบบ · คลังเส้น{" "}
                 {catalog.profiles.length} รหัส · คลังอุปกรณ์{" "}
                 {catalog.hardware.length} รายการ
               </p>
@@ -1589,7 +1589,7 @@ export default function FormulaStudioClient({
                       : "text-slate-400"
                   }`}
                 >
-                  {builtinsData?.patternCount ?? 540} แบบ
+                  {builtinsData?.patternCount ?? 700} แบบ
                   {builtinOverrideCount > 0
                     ? ` · แก้แล้ว ${builtinOverrideCount}`
                     : ""}
@@ -1685,7 +1685,7 @@ export default function FormulaStudioClient({
 
                 {builtinsLoading ? (
                   <p className="py-8 text-center text-xs text-slate-500">
-                    กำลังโหลดสูตรมาตรฐานทั้งหมด 540 แบบ...
+                    กำลังโหลดสูตรมาตรฐานทั้งหมด 700 แบบ...
                   </p>
                 ) : builtinsError ? (
                   <p className="py-6 text-center text-xs text-red-600">
@@ -1913,7 +1913,7 @@ export default function FormulaStudioClient({
           {/* MAIN WORKSPACE */}
           {workspaceMode === "builtins" && builtinsLoading && (
             <section className="lg:col-span-9 bg-white border border-slate-200 rounded-xl p-10 text-center text-sm text-slate-500">
-              กำลังโหลดตารางสูตรมาตรฐานทั้ง 540 แบบจากระบบ...
+              กำลังโหลดตารางสูตรมาตรฐานทั้ง 700 แบบจากระบบ...
             </section>
           )}
           {activeSystem && (

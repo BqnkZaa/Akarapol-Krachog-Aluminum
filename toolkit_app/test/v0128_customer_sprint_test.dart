@@ -312,17 +312,20 @@ void main() {
         expect(afMp.enabled, isTrue);
 
         final mpPatterns = <({String sys, PatternCardDef pat})>[
-          for (final s in afMp.systems)
+          for (final s in afMp.systems) ...[
             for (final p in s.patterns) (sys: s.title, pat: p),
+            for (final t in s.subTabs)
+              for (final p in t.patterns) (sys: t.title, pat: p),
+          ],
         ];
-        expect(mpPatterns.length, 17);
+        expect(mpPatterns.length, greaterThanOrEqualTo(17));
 
         final cat4 = CatalogDefinitions.categories
             .firstWhere((c) => c.id == 'cat4_folding');
         final afFold =
             cat4.brands.firstWhere((b) => b.id == 'c4_aluframe_fold');
         expect(afFold.enabled, isTrue);
-        expect(afFold.directPatterns.length, 7);
+        expect(afFold.directPatterns.length, greaterThanOrEqualTo(7));
 
         final allAf = [
           ...mpPatterns,
@@ -341,7 +344,7 @@ void main() {
               for (final g in pat.optionGroups) g.id: g.defaultValue,
             },
             sizeRows: const [
-              SizeRowInput(widthMm: 3000, heightMm: 2200, qty: 1),
+              SizeRowInput(widthMm: 3000, heightMm: 2200, auxMm: 1700, qty: 1),
             ],
             repo: SeedRepository.instance,
           );

@@ -1501,22 +1501,311 @@ class CatalogDefinitions {
               auxLabel: 'H1 ความสูงส่วนชุดบานเลื่อน (มม.) · ช่องแสงล่าง = H − H1',
               optionGroups: marketSlidingOptions,
             ),
+            PatternCardDef(
+              id: 'c1_mkt_s2_awn1',
+              title: 'บานเลื่อน 2 บาน + บานกระทุ้ง 1 ข้าง',
+              subtitle: 'เลื่อนสลับ 2 บาน + บานกระทุ้งยูเนี่ยน 1 ช่อง',
+              baseFormulaKey: 'mkt_sld_ext:2s_1a',
+              optionGroups: marketSlidingOptions,
+            ),
+            PatternCardDef(
+              id: 'c1_mkt_s4_top2',
+              title: 'บานเลื่อนแบ่ง 4 เปิดกลาง + ช่องแสงบน 2 ช่อง',
+              subtitle: 'เลื่อน 4 เปิดกลาง พร้อมช่องแสงบนแบ่ง 2 ช่อง',
+              baseFormulaKey: 'mkt_sld_ext:s4_top2',
+              auxType: AuxDimensionType.refHeightH1,
+              auxLabel: 'H1 ความสูงส่วนชุดบานเลื่อน (มม.) · ช่องแสงบน = H − H1',
+              optionGroups: marketSlidingOptions,
+            ),
+            PatternCardDef(
+              id: 'c1_mkt_s4_louv_top3',
+              title: 'บานเลื่อน 4 บานลูกฟักล่าง + ช่องแสงบน 3 ช่อง',
+              subtitle: 'เลื่อน 4 เปิดกลางลูกฟัก/เกล็ดล่าง + ช่องแสงบน 3 ช่อง',
+              baseFormulaKey: 'mkt_sld_ext:s4_louv_top3',
+              auxType: AuxDimensionType.refHeightH1,
+              auxLabel: 'H1 ความสูงส่วนชุดบานเลื่อน (มม.) · ช่องแสงบน = H − H1',
+              optionGroups: marketSlidingOptions,
+            ),
+            PatternCardDef(
+              id: 'c1_mkt_s4_louv',
+              title: 'บานเลื่อนแบ่ง 4 เปิดกลาง + ลูกฟักล่าง',
+              subtitle: 'เลื่อน 4 เปิดกลาง พร้อมอกไก่แบ่งลูกฟัก/เกล็ดล่าง',
+              baseFormulaKey: 'mkt_sld_ext:s4_louv',
+              optionGroups: marketSlidingOptions,
+            ),
+            PatternCardDef(
+              id: 'c1_mkt_s3_grid',
+              title: 'บานเลื่อนแบ่ง 3 บาน ลูกฟักแบ่งช่อง (Grid)',
+              subtitle: 'เลื่อน 3 บาน พร้อมซอยลูกฟักแบ่งกระจกหลายช่อง',
+              baseFormulaKey: 'mkt_sld_ext:s3_grid',
+              optionGroups: marketSlidingOptions,
+            ),
+            PatternCardDef(
+              id: 'c1_mkt_s3_top3',
+              title: 'บานเลื่อนแบ่ง 3 บาน + ช่องแสงบน 3 ช่อง',
+              subtitle: 'เลื่อนสลับ 3 บาน พร้อมช่องแสงบน 3 ช่อง',
+              baseFormulaKey: 'mkt_sld_ext:s3_top3',
+              auxType: AuxDimensionType.refHeightH1,
+              auxLabel: 'H1 ความสูงส่วนชุดบานเลื่อน (มม.) · ช่องแสงบน = H − H1',
+              optionGroups: marketSlidingOptions,
+            ),
+            PatternCardDef(
+              id: 'c1_mkt_s3_1f2s',
+              title: 'บานเลื่อนแบ่ง 3 บาน (ตาย 1 + เลื่อน 2)',
+              subtitle: 'บานตายข้าง 1 บาน + บานเลื่อน 2 บาน',
+              baseFormulaKey: 'mkt_sld_ext:s3_1f2s',
+              optionGroups: marketSlidingOptions,
+            ),
+            PatternCardDef(
+              id: 'c1_mkt_1c_1f_2s',
+              title: 'บานเปิด 1 + บานตาย 1 + บานเลื่อน 2 บาน',
+              subtitle: 'ชุดรวมบานเปิดยูเนี่ยน 1 + บานตาย 1 + บานเลื่อน 2',
+              baseFormulaKey: 'mkt_sld_ext:1c_1f_2s',
+              optionGroups: marketSlidingOptions,
+            ),
+            PatternCardDef(
+              id: 'c1_mkt_1c_2s_1f_top4',
+              title: 'บานเปิด 1 + เลื่อน 2 + ตาย 1 + ช่องแสงบน 4 ช่อง',
+              subtitle: 'ชุดรวม 4 ช่องเต็มหน้ากว้าง พร้อมช่องแสงบน 4 ช่อง',
+              baseFormulaKey: 'mkt_sld_ext:1c_2s_1f_top4',
+              auxType: AuxDimensionType.refHeightH1,
+              auxLabel: 'H1 ความสูงส่วนชุดบานเลื่อน (มม.) · ช่องแสงบน = H − H1',
+              optionGroups: marketSlidingOptions,
+            ),
+            PatternCardDef(
+              id: 'c1_mkt_s4_2a_tb',
+              title: 'บานเลื่อน 4 บานกลาง + กระทุ้งซ้าย-ขวา (ช่องแสงบน-ล่าง)',
+              subtitle: 'เลื่อน 4 เปิดกลาง + กระทุ้งข้างซ้าย-ขวาพร้อมช่องแสงบน-ล่าง',
+              baseFormulaKey: 'mkt_sld_ext:s4_2a_tb',
+              optionGroups: marketSlidingOptions,
+            ),
           ],
         ),
         SubSystemDef(
           id: 'c1_sys_swing',
           title: 'ประตูบานสวิง',
-          subtitle: 'บานสวิงเดี่ยวและบานสวิงคู่',
+          subtitle: 'บานสวิงเดี่ยว บานสวิงคู่ บานข้าง ช่องแสงบน ลูกฟัก และเกล็ด (24 แบบ)',
           patterns: [
             PatternCardDef(
               id: 'c1_pat_swing1',
-              title: 'บานสวิงเดี่ยว',
+              title: 'บานสวิงเดี่ยว (มาตรฐาน)',
+              subtitle: 'ประตูสวิงเดี่ยว 1 บาน สูตรพื้นฐานชุดตลาด',
               baseFormulaKey: 'c1_swing_1_v2',
             ),
             PatternCardDef(
               id: 'c1_pat_swing2',
-              title: 'บานสวิงคู่',
+              title: 'บานสวิงคู่ (มาตรฐาน)',
+              subtitle: 'ประตูสวิงคู่ 2 บาน สูตรพื้นฐานชุดตลาด',
               baseFormulaKey: 'c1_swing_2_v2',
+            ),
+            PatternCardDef(
+              id: 'c1_mkt_swg_01',
+              title: 'ประตูสวิงเดี่ยว + บานติดตาย 1 ข้าง',
+              subtitle: 'สวิงเดี่ยว 1 บาน + ช่องแสงข้าง 1 ช่อง',
+              baseFormulaKey: 'mkt_swg_ext:01',
+            ),
+            PatternCardDef(
+              id: 'c1_mkt_swg_02',
+              title: 'ประตูสวิงเดี่ยวกลาง + บานติดตายซ้าย-ขวา',
+              subtitle: 'สวิงเดี่ยว 1 บาน + ช่องแสงซ้าย-ขวา 2 ช่อง',
+              baseFormulaKey: 'mkt_swg_ext:02',
+            ),
+            PatternCardDef(
+              id: 'c1_mkt_swg_03',
+              title: 'ประตูสวิงเดี่ยว + ช่องแสงบน',
+              subtitle: 'สวิงเดี่ยว 1 บาน + ช่องแสงบน 1 ช่อง',
+              baseFormulaKey: 'mkt_swg_ext:03',
+              auxType: AuxDimensionType.refHeightH1,
+              auxLabel: 'H1 ความสูงประตูสวิง (มม.) · ช่องแสงบน = H − H1',
+            ),
+            PatternCardDef(
+              id: 'c1_mkt_swg_04',
+              title: 'ประตูสวิงเดี่ยว + ติดตาย 1 ข้าง + ช่องแสงบน 2 ช่อง',
+              subtitle: 'สวิงเดี่ยว + ติดตาย 1 ข้าง + ช่องแสงบน 2 ช่อง',
+              baseFormulaKey: 'mkt_swg_ext:04',
+              auxType: AuxDimensionType.refHeightH1,
+              auxLabel: 'H1 ความสูงประตูสวิง (มม.) · ช่องแสงบน = H − H1',
+            ),
+            PatternCardDef(
+              id: 'c1_mkt_swg_05',
+              title: 'ประตูสวิงเดี่ยว + ติดตายซ้าย-ขวา + ช่องแสงบน 3 ช่อง',
+              subtitle: 'สวิงเดี่ยวกลาง + ติดตายซ้าย-ขวา + ช่องแสงบน 3 ช่อง',
+              baseFormulaKey: 'mkt_swg_ext:05',
+              auxType: AuxDimensionType.refHeightH1,
+              auxLabel: 'H1 ความสูงประตูสวิง (มม.) · ช่องแสงบน = H − H1',
+            ),
+            PatternCardDef(
+              id: 'c1_mkt_swg_06',
+              title: 'ประตูสวิงคู่ + ช่องแสงบน 2 ช่อง',
+              subtitle: 'สวิงคู่ 2 บาน + ช่องแสงบนแบ่ง 2 ช่อง',
+              baseFormulaKey: 'mkt_swg_ext:06',
+              auxType: AuxDimensionType.refHeightH1,
+              auxLabel: 'H1 ความสูงประตูสวิง (มม.) · ช่องแสงบน = H − H1',
+            ),
+            PatternCardDef(
+              id: 'c1_mkt_swg_07',
+              title: 'ประตูสวิงคู่ + ติดตายซ้าย-ขวา + ช่องแสงบน 4 ช่อง',
+              subtitle: 'สวิงคู่กลาง + ติดตายซ้าย-ขวา + ช่องแสงบน 4 ช่อง',
+              baseFormulaKey: 'mkt_swg_ext:07',
+              auxType: AuxDimensionType.refHeightH1,
+              auxLabel: 'H1 ความสูงประตูสวิง (มม.) · ช่องแสงบน = H − H1',
+            ),
+            PatternCardDef(
+              id: 'c1_mkt_swg_08',
+              title: 'ประตูสวิงคู่มีขวางกลาง + ช่องแสงบน',
+              subtitle: 'สวิงคู่ 2 บาน เสริมอกไก่ขวางกลาง + ช่องแสงบน 1 ช่อง',
+              baseFormulaKey: 'mkt_swg_ext:08',
+              auxType: AuxDimensionType.refHeightH1,
+              auxLabel: 'H1 ความสูงประตูสวิง (มม.) · ช่องแสงบน = H − H1',
+            ),
+            PatternCardDef(
+              id: 'c1_mkt_swg_09',
+              title: 'ประตูสวิงคู่ + บานติดตาย 1 ข้าง',
+              subtitle: 'สวิงคู่ 2 บาน + บานติดตายข้าง 1 ช่อง',
+              baseFormulaKey: 'mkt_swg_ext:09',
+            ),
+            PatternCardDef(
+              id: 'c1_mkt_swg_10',
+              title: 'ประตูสวิงเดี่ยว + ผนังติดตายข้าง 2 ช่อง',
+              subtitle: 'สวิงเดี่ยว 1 บาน + ผนังติดตายต่อข้าง 2 ช่อง',
+              baseFormulaKey: 'mkt_swg_ext:10',
+            ),
+            PatternCardDef(
+              id: 'c1_mkt_swg_11',
+              title: 'ประตูสวิงเดี่ยว + ผนังติดตายข้าง 3 ช่อง',
+              subtitle: 'สวิงเดี่ยว 1 บาน + ผนังติดตายต่อข้าง 3 ช่อง',
+              baseFormulaKey: 'mkt_swg_ext:11',
+            ),
+            PatternCardDef(
+              id: 'c1_mkt_swg_12',
+              title: 'ประตูสวิงเดี่ยว + ผนังติดตายข้าง 4 ช่อง',
+              subtitle: 'สวิงเดี่ยว 1 บาน + ผนังติดตายต่อข้าง 4 ช่อง',
+              baseFormulaKey: 'mkt_swg_ext:12',
+            ),
+            PatternCardDef(
+              id: 'c1_mkt_swg_13',
+              title: 'ประตูสวิงเดี่ยว ครึ่งกระจก-ครึ่งลูกฟักล่าง',
+              subtitle: 'สวิงเดี่ยว มีขวางกลาง + ลูกฟัก/เกล็ดครึ่งล่าง',
+              baseFormulaKey: 'mkt_swg_ext:13',
+            ),
+            PatternCardDef(
+              id: 'c1_mkt_swg_14',
+              title: 'ประตูสวิงคู่ ครึ่งกระจก-ครึ่งลูกฟัก + ช่องแสงบน',
+              subtitle: 'สวิงคู่ มีขวางกลาง + ลูกฟักล่าง + ช่องแสงบน',
+              baseFormulaKey: 'mkt_swg_ext:14',
+              auxType: AuxDimensionType.refHeightH1,
+              auxLabel: 'H1 ความสูงประตูสวิง (มม.) · ช่องแสงบน = H − H1',
+            ),
+            PatternCardDef(
+              id: 'c1_mkt_swg_15',
+              title: 'ประตูสวิงเดี่ยว บานทึบลูกฟักเต็มบาน + ช่องแสงบน',
+              subtitle: 'สวิงเดี่ยว ลูกฟักอลูมิเนียมเต็มบาน + ช่องแสงบน',
+              baseFormulaKey: 'mkt_swg_ext:15',
+              auxType: AuxDimensionType.refHeightH1,
+              auxLabel: 'H1 ความสูงประตูสวิง (มม.) · ช่องแสงบน = H − H1',
+            ),
+            PatternCardDef(
+              id: 'c1_mkt_swg_16',
+              title: 'ประตูสวิงเดี่ยว บานทึบลูกฟักเต็มบาน',
+              subtitle: 'สวิงเดี่ยว ลูกฟักอลูมิเนียมเต็มบาน ไม่มีช่องแสง',
+              baseFormulaKey: 'mkt_swg_ext:16',
+            ),
+            PatternCardDef(
+              id: 'c1_mkt_swg_17',
+              title: 'ประตูสวิงเดี่ยวกลาง + ติดตายซ้าย-ขวา (ลูกฟักล่างข้าง)',
+              subtitle: 'สวิงเดี่ยว + บานติดตายซ้าย-ขวาเสริมลูกฟักล่าง',
+              baseFormulaKey: 'mkt_swg_ext:17',
+            ),
+            PatternCardDef(
+              id: 'c1_mkt_swg_18',
+              title: 'ประตูสวิงเดี่ยว ครึ่งกระจก-ครึ่งเกล็ด + ช่องแสงบน',
+              subtitle: 'สวิงเดี่ยว ขวางกลาง + เกล็ด/ลูกฟักล่าง + ช่องแสงบน',
+              baseFormulaKey: 'mkt_swg_ext:18',
+              auxType: AuxDimensionType.refHeightH1,
+              auxLabel: 'H1 ความสูงประตูสวิง (มม.) · ช่องแสงบน = H − H1',
+            ),
+            PatternCardDef(
+              id: 'c1_mkt_swg_19',
+              title: 'ประตูสวิงคู่ + ช่องแสงบนเหนือประตู + ติดตายข้าง 4 ช่อง',
+              subtitle: 'ผนังหน้าร้าน 6 ช่อง (สวิงคู่ + ช่องแสงบนประตู + ติดตาย 4)',
+              baseFormulaKey: 'mkt_swg_ext:19',
+              auxType: AuxDimensionType.refHeightH1,
+              auxLabel: 'H1 ความสูงประตูสวิง (มม.) · ช่องแสงบน = H − H1',
+            ),
+            PatternCardDef(
+              id: 'c1_mkt_swg_20',
+              title: 'ประตูสวิงเดี่ยว + ช่องแสงบนเหนือประตู + ติดตายข้าง 4 ช่อง',
+              subtitle: 'ผนังหน้าร้าน 5 ช่อง (สวิงเดี่ยว + ช่องแสงบนประตู + ติดตาย 4)',
+              baseFormulaKey: 'mkt_swg_ext:20',
+              auxType: AuxDimensionType.refHeightH1,
+              auxLabel: 'H1 ความสูงประตูสวิง (มม.) · ช่องแสงบน = H − H1',
+            ),
+            PatternCardDef(
+              id: 'c1_mkt_swg_21',
+              title: 'ประตูสวิงเดี่ยว แบ่งช่องตาราง (Grid) + ช่องแสงบน',
+              subtitle: 'สวิงเดี่ยว ซอยลูกฟักตารางในบาน + ช่องแสงบน',
+              baseFormulaKey: 'mkt_swg_ext:21',
+              auxType: AuxDimensionType.refHeightH1,
+              auxLabel: 'H1 ความสูงประตูสวิง (มม.) · ช่องแสงบน = H − H1',
+            ),
+            PatternCardDef(
+              id: 'c1_mkt_swg_22',
+              title: 'ประตูสวิงคู่ + ช่องแสงบน 1 ช่องเต็ม',
+              subtitle: 'สวิงคู่ 2 บาน + ช่องแสงบนเต็มความกว้าง 1 ช่อง',
+              baseFormulaKey: 'mkt_swg_ext:22',
+              auxType: AuxDimensionType.refHeightH1,
+              auxLabel: 'H1 ความสูงประตูสวิง (มม.) · ช่องแสงบน = H − H1',
+            ),
+          ],
+        ),
+        SubSystemDef(
+          id: 'c1_sys_mkt_autodoor',
+          title: 'ประตูออโต้แบบมีเฟรม',
+          subtitle: 'ประตูบานเลื่อนอัตโนมัติพร้อมเฟรมอลูมิเนียมชุดตลาด (7 แบบ)',
+          patterns: [
+            PatternCardDef(
+              id: 'c1_mkt_auto_01',
+              title: 'ประตูออโต้บานคู่มีเฟรม (ลูกฟัก/เกล็ดล่าง)',
+              subtitle: 'เลื่อนอัตโนมัติ 2 บาน + อกไก่แบ่งลูกฟักล่าง',
+              baseFormulaKey: 'mkt_auto:01',
+            ),
+            PatternCardDef(
+              id: 'c1_mkt_auto_02',
+              title: 'ประตูออโต้บานเดี่ยวมีเฟรม (ลูกฟัก/เกล็ดล่าง)',
+              subtitle: 'เลื่อนอัตโนมัติ 1 บาน + อกไก่แบ่งลูกฟักล่าง',
+              baseFormulaKey: 'mkt_auto:02',
+            ),
+            PatternCardDef(
+              id: 'c1_mkt_auto_03',
+              title: 'ประตูออโต้ 4 ช่อง (ตาย 1 + เลื่อนคู่ + ตาย 1) + ช่องแสงบน 3 ช่อง',
+              subtitle: 'ประตูออโต้หน้าร้านมีเฟรม + บานข้าง + ช่องแสงบน 3 ช่อง',
+              baseFormulaKey: 'mkt_auto:03',
+              auxType: AuxDimensionType.refHeightH1,
+              auxLabel: 'H1 ความสูงชุดประตูออโต้ (มม.) · ช่องแสงบน = H − H1',
+            ),
+            PatternCardDef(
+              id: 'c1_mkt_auto_04',
+              title: 'ประตูออโต้ 4 ช่อง (ตาย 1 + เลื่อนคู่ + ตาย 1)',
+              subtitle: 'ประตูออโต้หน้าร้านมีเฟรม เลื่อนกลาง 2 บาน + บานตายซ้าย-ขวา',
+              baseFormulaKey: 'mkt_auto:04',
+            ),
+            PatternCardDef(
+              id: 'c1_mkt_auto_05',
+              title: 'ประตูออโต้บานคู่มีเฟรม (กระจกเต็มบาน)',
+              subtitle: 'เลื่อนอัตโนมัติ 2 บาน กระจกเต็มบาน พร้อมมอเตอร์และเซนเซอร์',
+              baseFormulaKey: 'mkt_auto:05',
+            ),
+            PatternCardDef(
+              id: 'c1_mkt_auto_06',
+              title: 'ประตูออโต้บานเดี่ยวมีเฟรม (กระจกเต็มบาน)',
+              subtitle: 'เลื่อนอัตโนมัติ 1 บาน กระจกเต็มบาน พร้อมมอเตอร์และเซนเซอร์',
+              baseFormulaKey: 'mkt_auto:06',
+            ),
+            PatternCardDef(
+              id: 'c1_mkt_auto_07',
+              title: 'ประตูออโต้ 2 ช่อง (เลื่อนเดี่ยว + บานตาย 1 ข้าง)',
+              subtitle: 'เลื่อนอัตโนมัติ 1 บาน + บานติดตายข้างมีเฟรม 1 ช่อง',
+              baseFormulaKey: 'mkt_auto:07',
             ),
           ],
         ),
@@ -2382,22 +2671,46 @@ class CatalogDefinitions {
             ),
           ],
         ),
-        const BrandDef(
+        BrandDef(
           id: 'c2_aluframe_mp',
           title: 'ALUFRAME (อลูเฟรม)',
-          subtitle: 'Modern Prime 1.2/1.5 มม. · เฟรมสลิม SEN · บานยก · วงกบไม้',
+          subtitle: 'Modern Prime 1.2/1.5 มม. · ครบชุดบานเลื่อน กระทุ้ง เปิด ตาย · SEN · บานยก · วงกบไม้',
           priceBrandKey: 'ALUFRAME',
           systems: [
             SubSystemDef(
               id: 'c2_af_mp_sliding',
               title: 'ชุดบานเลื่อน โมเดิร์น ไพร์ม (1.2 / 1.5 มม.)',
-              subtitle: 'บานเลื่อน 2/3/4 บาน และชุดประตู 1.5 มม. (A5 Series)',
-              patterns: [
+              subtitle: 'บานเลื่อน 2/3/4/6 บาน พร้อมช่องแสงบน-ล่าง เกล็ดล่าง และชุดประตู 1.5 มม. (14 แบบ)',
+              patterns: const [
                 PatternCardDef(
                   id: 'c2_af_mp_s2',
                   title: 'บานเลื่อนสลับ 2 บาน (1.2 มม.)',
                   subtitle: 'เฟรม 101.6 มม. · A5-001..A5-012',
                   baseFormulaKey: 'af_mp:s2_12',
+                ),
+                PatternCardDef(
+                  id: 'c2_af_mp_s2_top',
+                  title: 'บานเลื่อนสลับ 2 บาน + ช่องแสงบน',
+                  subtitle: 'โมเดิร์น ไพร์ม A5 Series + ช่องแสงบน',
+                  baseFormulaKey: 'af_mp_ext:sld:2:top',
+                  auxType: AuxDimensionType.refHeightH1,
+                  auxLabel: 'H1 ความสูงส่วนบานเลื่อน (มม.) · ช่องแสงบน = H − H1',
+                ),
+                PatternCardDef(
+                  id: 'c2_af_mp_s2_bot',
+                  title: 'บานเลื่อนสลับ 2 บาน + ช่องแสงล่าง',
+                  subtitle: 'โมเดิร์น ไพร์ม A5 Series + ช่องแสงล่าง',
+                  baseFormulaKey: 'af_mp_ext:sld:2:bot',
+                  auxType: AuxDimensionType.refHeightH1,
+                  auxLabel: 'H1 ความสูงส่วนบานเลื่อน (มม.) · ช่องแสงล่าง = H − H1',
+                ),
+                PatternCardDef(
+                  id: 'c2_af_mp_s2_tb',
+                  title: 'บานเลื่อนสลับ 2 บาน + ช่องแสงบน-ล่าง',
+                  subtitle: 'โมเดิร์น ไพร์ม A5 Series + ช่องแสงบนและล่าง',
+                  baseFormulaKey: 'af_mp_ext:sld:2:tb',
+                  auxType: AuxDimensionType.refHeightH1,
+                  auxLabel: 'H1 ความสูงส่วนบานเลื่อน (มม.) · ช่องแสงบน+ล่าง = H − H1',
                 ),
                 PatternCardDef(
                   id: 'c2_af_mp_1s1f',
@@ -2418,6 +2731,42 @@ class CatalogDefinitions {
                   baseFormulaKey: 'af_mp:s4_12',
                 ),
                 PatternCardDef(
+                  id: 'c2_af_mp_s4_top',
+                  title: 'บานเลื่อนแบ่ง 4 เปิดกลาง + ช่องแสงบน',
+                  subtitle: 'โมเดิร์น ไพร์ม A5 Series + ช่องแสงบน 4 ช่อง',
+                  baseFormulaKey: 'af_mp_ext:sld:4:top',
+                  auxType: AuxDimensionType.refHeightH1,
+                  auxLabel: 'H1 ความสูงส่วนบานเลื่อน (มม.) · ช่องแสงบน = H − H1',
+                ),
+                PatternCardDef(
+                  id: 'c2_af_mp_s4_bot',
+                  title: 'บานเลื่อนแบ่ง 4 เปิดกลาง + ช่องแสงล่าง',
+                  subtitle: 'โมเดิร์น ไพร์ม A5 Series + ช่องแสงล่าง 4 ช่อง',
+                  baseFormulaKey: 'af_mp_ext:sld:4:bot',
+                  auxType: AuxDimensionType.refHeightH1,
+                  auxLabel: 'H1 ความสูงส่วนบานเลื่อน (มม.) · ช่องแสงล่าง = H − H1',
+                ),
+                PatternCardDef(
+                  id: 'c2_af_mp_s4_tb',
+                  title: 'บานเลื่อนแบ่ง 4 เปิดกลาง + ช่องแสงบน-ล่าง',
+                  subtitle: 'โมเดิร์น ไพร์ม A5 Series + ช่องแสงบนและล่าง',
+                  baseFormulaKey: 'af_mp_ext:sld:4:tb',
+                  auxType: AuxDimensionType.refHeightH1,
+                  auxLabel: 'H1 ความสูงส่วนบานเลื่อน (มม.) · ช่องแสงบน+ล่าง = H − H1',
+                ),
+                PatternCardDef(
+                  id: 'c2_af_mp_s6',
+                  title: 'บานเลื่อนแบ่ง 6 เปิดกลาง (โมเดิร์น ไพร์ม)',
+                  subtitle: 'เลื่อน 6 บาน เปิดกลาง · A5 Series',
+                  baseFormulaKey: 'af_mp_ext:sld:6:none',
+                ),
+                PatternCardDef(
+                  id: 'c2_af_mp_s6_louver',
+                  title: 'บานเลื่อนแบ่ง 6 เปิดกลาง บานเกล็ดทึบ (Louver เต็มบาน)',
+                  subtitle: 'เลื่อน 6 บาน เปิดกลาง แผงลูกฟัก/บานเกล็ดทึบเต็มบาน',
+                  baseFormulaKey: 'af_mp_ext:sld:6:none:louver',
+                ),
+                PatternCardDef(
                   id: 'c2_af_mp_ds2',
                   title: 'ประตูบานเลื่อน 2 บาน (1.5 มม.)',
                   subtitle: 'ชุดประตู A5-022..A5-026 (1.5 มม.)',
@@ -2434,37 +2783,25 @@ class CatalogDefinitions {
             SubSystemDef(
               id: 'c2_af_mp_case',
               title: 'ชุดบานกระทุ้ง / บานเปิด / บานตาย โมเดิร์น ไพร์ม (1.2 มม.)',
-              subtitle: 'กล่องก้าน A3 Series + กรอบบานเปิด A3-013-12',
-              patterns: [
-                PatternCardDef(
-                  id: 'c2_af_mp_case1',
-                  title: 'หน้าต่างบานเปิดเดี่ยว โมเดิร์น ไพร์ม',
-                  subtitle: 'กล่องก้าน A3-001/002 + กรอบบาน A3-013-12',
-                  baseFormulaKey: 'af_mp:case1',
+              subtitle: 'ครบทั้งบานกระทุ้ง 19 แบบ · บานเปิด 20 แบบ · บานตาย 14 แบบ (A3 Series)',
+              subTabs: [
+                SubSystemDef(
+                  id: 'c2_af_mp_tab_awn',
+                  title: 'บานกระทุ้ง (19 แบบ)',
+                  subtitle: 'บานกระทุ้ง 1–5 ช่อง พร้อมรุ่นไม่มีช่องแสง / บน / ล่าง / บน-ล่าง',
+                  patterns: _buildAluframeAwningPatterns(isEuro: false),
                 ),
-                PatternCardDef(
-                  id: 'c2_af_mp_case2',
-                  title: 'หน้าต่างบานเปิดคู่ โมเดิร์น ไพร์ม',
-                  subtitle: 'กรอบบาน A3-013-12 + ชนกลาง A2-016-12',
-                  baseFormulaKey: 'af_mp:case2',
+                SubSystemDef(
+                  id: 'c2_af_mp_tab_case',
+                  title: 'บานเปิด (20 แบบ)',
+                  subtitle: 'บานเปิด 1–5 ช่อง พร้อมรุ่นไม่มีช่องแสง / บน / ล่าง / บน-ล่าง',
+                  patterns: _buildAluframeCasementPatterns(isEuro: false),
                 ),
-                PatternCardDef(
-                  id: 'c2_af_mp_awn1',
-                  title: 'หน้าต่างบานกระทุ้งเดี่ยว โมเดิร์น ไพร์ม',
-                  subtitle: 'กล่องก้าน A3-001/002 + กรอบบาน A3-013-12',
-                  baseFormulaKey: 'af_mp:awn1',
-                ),
-                PatternCardDef(
-                  id: 'c2_af_mp_fix1',
-                  title: 'บานติดตาย / ช่องแสงเดี่ยว โมเดิร์น ไพร์ม',
-                  subtitle: 'กล่องก้าน A3-001/002 + คิ้ว A1-021-12',
-                  baseFormulaKey: 'af_mp:fix1',
-                ),
-                PatternCardDef(
-                  id: 'c2_af_mp_fix2',
-                  title: 'ช่องแสงแบ่ง 2 ช่อง โมเดิร์น ไพร์ม',
-                  subtitle: 'กล่องก้านสองทาง A3-009-12 + คิ้ว A1-021-12',
-                  baseFormulaKey: 'af_mp:fix2',
+                SubSystemDef(
+                  id: 'c2_af_mp_tab_fix',
+                  title: 'บานตาย / ช่องแสง (14 แบบ)',
+                  subtitle: 'บานติดตาย 1–5 ช่อง ช่องแสงบน และตาราง 3 แถว (1×3 ถึง 4×3)',
+                  patterns: _buildAluframeFixedPatterns(isEuro: false),
                 ),
               ],
             ),
@@ -3198,18 +3535,43 @@ class CatalogDefinitions {
         BrandDef(
           id: 'c3_aluframe_euro',
           title: 'ALUFRAME (อลูเฟรม)',
-          subtitle: 'ระบบบานเลื่อนและบานเปิด/กระทุ้งยูโร ALUFRAME',
+          subtitle: 'ระบบบานเลื่อน บานกระทุ้ง บานเปิด และบานตายยูโร ALUFRAME (Euro Prime)',
           priceBrandKey: 'ALUFRAME',
           systems: [
             SubSystemDef(
               id: 'c3_af_sliding',
-              title: 'บานเลื่อน ALUFRAME',
-              patterns: [
+              title: 'บานเลื่อน ALUFRAME (Euro Prime)',
+              subtitle: 'ครบชุดบานเลื่อน 2/3/4/6 บาน พร้อมช่องแสงบน-ล่าง และเกล็ดล่าง (13 แบบ)',
+              patterns: const [
                 PatternCardDef(
                   id: 'c3_af_s2_card',
                   title: 'บานเลื่อนสลับ 2 บาน',
                   baseFormulaKey: 'c3_af_s2',
                   optionGroups: aluframeSlidingOptions,
+                ),
+                PatternCardDef(
+                  id: 'c3_af_s2_top_card',
+                  title: 'บานเลื่อนสลับ 2 บาน + ช่องแสงบน',
+                  subtitle: 'ยูโร ไพร์ม A1 Series + ช่องแสงบน',
+                  baseFormulaKey: 'af_euro_ext:sld:2:top',
+                  auxType: AuxDimensionType.refHeightH1,
+                  auxLabel: 'H1 ความสูงส่วนบานเลื่อน (มม.) · ช่องแสงบน = H − H1',
+                ),
+                PatternCardDef(
+                  id: 'c3_af_s2_bot_card',
+                  title: 'บานเลื่อนสลับ 2 บาน + ช่องแสงล่าง',
+                  subtitle: 'ยูโร ไพร์ม A1 Series + ช่องแสงล่าง',
+                  baseFormulaKey: 'af_euro_ext:sld:2:bot',
+                  auxType: AuxDimensionType.refHeightH1,
+                  auxLabel: 'H1 ความสูงส่วนบานเลื่อน (มม.) · ช่องแสงล่าง = H − H1',
+                ),
+                PatternCardDef(
+                  id: 'c3_af_s2_tb_card',
+                  title: 'บานเลื่อนสลับ 2 บาน + ช่องแสงบน-ล่าง',
+                  subtitle: 'ยูโร ไพร์ม A1 Series + ช่องแสงบนและล่าง',
+                  baseFormulaKey: 'af_euro_ext:sld:2:tb',
+                  auxType: AuxDimensionType.refHeightH1,
+                  auxLabel: 'H1 ความสูงส่วนบานเลื่อน (มม.) · ช่องแสงบน+ล่าง = H − H1',
                 ),
                 PatternCardDef(
                   id: 'c3_af_s3_card',
@@ -3222,6 +3584,30 @@ class CatalogDefinitions {
                   title: 'บานเลื่อนแบ่ง 4 เปิดกลาง',
                   baseFormulaKey: 'c3_af_s2',
                   optionGroups: aluframeSlidingOptions,
+                ),
+                PatternCardDef(
+                  id: 'c3_af_s4_top_card',
+                  title: 'บานเลื่อนแบ่ง 4 เปิดกลาง + ช่องแสงบน',
+                  subtitle: 'ยูโร ไพร์ม A1 Series + ช่องแสงบน 4 ช่อง',
+                  baseFormulaKey: 'af_euro_ext:sld:4:top',
+                  auxType: AuxDimensionType.refHeightH1,
+                  auxLabel: 'H1 ความสูงส่วนบานเลื่อน (มม.) · ช่องแสงบน = H − H1',
+                ),
+                PatternCardDef(
+                  id: 'c3_af_s4_bot_card',
+                  title: 'บานเลื่อนแบ่ง 4 เปิดกลาง + ช่องแสงล่าง',
+                  subtitle: 'ยูโร ไพร์ม A1 Series + ช่องแสงล่าง 4 ช่อง',
+                  baseFormulaKey: 'af_euro_ext:sld:4:bot',
+                  auxType: AuxDimensionType.refHeightH1,
+                  auxLabel: 'H1 ความสูงส่วนบานเลื่อน (มม.) · ช่องแสงล่าง = H − H1',
+                ),
+                PatternCardDef(
+                  id: 'c3_af_s4_tb_card',
+                  title: 'บานเลื่อนแบ่ง 4 เปิดกลาง + ช่องแสงบน-ล่าง',
+                  subtitle: 'ยูโร ไพร์ม A1 Series + ช่องแสงบนและล่าง',
+                  baseFormulaKey: 'af_euro_ext:sld:4:tb',
+                  auxType: AuxDimensionType.refHeightH1,
+                  auxLabel: 'H1 ความสูงส่วนบานเลื่อน (มม.) · ช่องแสงบน+ล่าง = H − H1',
                 ),
                 PatternCardDef(
                   id: 'c3_af_s4_std_card',
@@ -3238,6 +3624,12 @@ class CatalogDefinitions {
                   optionGroups: aluframeSlidingOptions,
                 ),
                 PatternCardDef(
+                  id: 'c3_af_s6_louver_card',
+                  title: 'บานเลื่อนแบ่ง 6 เปิดกลาง บานเกล็ดทึบ (Louver เต็มบาน)',
+                  subtitle: 'ยูโร ไพร์ม A1 Series 3 ราง + แผงลูกฟัก/บานเกล็ดทึบเต็มบาน',
+                  baseFormulaKey: 'af_euro_ext:sld:6:none:louver',
+                ),
+                PatternCardDef(
                   id: 'c3_af_s4_flush_card',
                   title: 'บานเลื่อน 4 บาน รางฝังพื้น',
                   warningBadge: 'รางตบรอยืนยัน',
@@ -3248,78 +3640,26 @@ class CatalogDefinitions {
             ),
             SubSystemDef(
               id: 'c3_af_casement_hub',
-              title: 'บานกระทุ้ง / บานเปิด',
+              title: 'บานกระทุ้ง / บานเปิด / บานตาย (Euro Prime)',
+              subtitle: 'ครบทั้งบานกระทุ้ง 19 แบบ · บานเปิด 20 แบบ · บานตาย 14 แบบ (A2 Series)',
               subTabs: [
                 SubSystemDef(
-                  id: 'c3_af_tab_win',
-                  title: 'หน้าต่าง',
-                  patterns: [
-                    PatternCardDef(
-                      id: 'c3_af_w1_card',
-                      title: 'บานเดี่ยวไม่มีช่องแสง',
-                      baseFormulaKey: 'c3_af_w1',
-                      tableMode: InputTableMode.singleSet,
-                      optionGroups: [
-                        OptionGroupDef(
-                          id: 'frame_style',
-                          title: 'รูปแบบวงกบ',
-                          choices: [
-                            OptionChoice(id: 'std', label: 'วงกบมาตรฐาน'),
-                            OptionChoice(id: 'plaster', label: 'วงกบซับปลอก'),
-                          ],
-                          defaultValue: 'std',
-                        ),
-                      ],
-                    ),
-                    PatternCardDef(
-                      id: 'c3_af_w1_top_card',
-                      title: 'บานเดี่ยวพร้อมช่องแสงบน',
-                      baseFormulaKey: 'c3_af_w1_top',
-                      tableMode: InputTableMode.singleSet,
-                      auxType: AuxDimensionType.refHeightH1,
-                      auxLabel: 'H1 ความสูงส่วนบานกระทุ้ง/เปิด (มม.)',
-                    ),
-                  ],
+                  id: 'c3_af_tab_awn2',
+                  title: 'บานกระทุ้ง (19 แบบ)',
+                  subtitle: 'บานกระทุ้ง 1–5 ช่อง พร้อมรุ่นไม่มีช่องแสง / บน / ล่าง / บน-ล่าง',
+                  patterns: _buildAluframeAwningPatterns(isEuro: true),
                 ),
                 SubSystemDef(
                   id: 'c3_af_tab_case2',
-                  title: 'บานเปิดคู่',
-                  patterns: [
-                    PatternCardDef(
-                      id: 'c3_af_case2_card',
-                      title: 'บานเปิดคู่ไม่มีช่องแสง',
-                      baseFormulaKey: 'c3_af_case2',
-                      tableMode: InputTableMode.singleSet,
-                    ),
-                    PatternCardDef(
-                      id: 'c3_af_case2_top_card',
-                      title: 'บานเปิดคู่พร้อมช่องแสงบน',
-                      baseFormulaKey: 'c3_af_awn2_top',
-                      tableMode: InputTableMode.singleSet,
-                      auxType: AuxDimensionType.refHeightH1,
-                      auxLabel: 'H1 ความสูงส่วนบานเปิดคู่ (มม.)',
-                    ),
-                  ],
+                  title: 'บานเปิด (20 แบบ)',
+                  subtitle: 'บานเปิด 1–5 ช่อง พร้อมรุ่นไม่มีช่องแสง / บน / ล่าง / บน-ล่าง',
+                  patterns: _buildAluframeCasementPatterns(isEuro: true),
                 ),
                 SubSystemDef(
-                  id: 'c3_af_tab_awn2',
-                  title: 'บานกระทุ้ง',
-                  patterns: [
-                    PatternCardDef(
-                      id: 'c3_af_awn2_card',
-                      title: 'บานกระทุ้งคู่ไม่มีช่องแสง',
-                      baseFormulaKey: 'c3_af_awn2',
-                      tableMode: InputTableMode.singleSet,
-                    ),
-                    PatternCardDef(
-                      id: 'c3_af_awn2_top_card',
-                      title: 'บานกระทุ้งคู่พร้อมช่องแสงบน',
-                      baseFormulaKey: 'c3_af_awn2_top',
-                      tableMode: InputTableMode.singleSet,
-                      auxType: AuxDimensionType.refHeightH1,
-                      auxLabel: 'H1 ความสูงส่วนบานกระทุ้งคู่ (มม.)',
-                    ),
-                  ],
+                  id: 'c3_af_tab_fix',
+                  title: 'บานตาย / ช่องแสง (14 แบบ)',
+                  subtitle: 'บานติดตาย 1–5 ช่อง ช่องแสงบน และตาราง 3 แถว (1×3 ถึง 4×3)',
+                  patterns: _buildAluframeFixedPatterns(isEuro: true),
                 ),
               ],
             ),
@@ -3439,9 +3779,18 @@ class CatalogDefinitions {
         const BrandDef(
           id: 'c4_aluframe_fold',
           title: 'ALUFRAME (บานเฟี้ยม)',
-          subtitle: 'ชุดบานเฟี้ยมเฟรม 101.6 มม. (16434) · 7 รูปแบบหลัก',
+          subtitle: 'ชุดบานเฟี้ยมเฟรม 101.6 มม. (16434) · 8 รูปแบบ (2–8 บาน)',
           priceBrandKey: 'ALUFRAME',
           directPatterns: [
+            PatternCardDef(
+              id: 'c4_af_fold_2_2_0',
+              title: 'บานเฟี้ยม ALUFRAME 2-2-0 (เปิดข้างเดียว 2 บาน)',
+              subtitle: 'เฟรม 16434/16435/16436 + กรอบบาน 16457R',
+              baseFormulaKey: 'af_fold:2_2_0',
+              foldingTotalPanels: 2,
+              foldingLeftPanels: 2,
+              foldingRightPanels: 0,
+            ),
             PatternCardDef(
               id: 'c4_af_fold_3_3_0',
               title: 'บานเฟี้ยม ALUFRAME 3-3-0 (เปิดข้างเดียว 3 บาน)',
@@ -3471,12 +3820,12 @@ class CatalogDefinitions {
             ),
             PatternCardDef(
               id: 'c4_af_fold_5_5_0',
-              title: 'บานเฟี้ยม ALUFRAME 5-5-0 (เปิดข้างเดียว 5 บาน)',
+              title: 'บานเฟี้ยม ALUFRAME 5 บาน (5-5-0 / 5-3-2)',
               subtitle: 'เฟรม 16434/16435/16436 + กรอบบาน 16457R',
               baseFormulaKey: 'af_fold:5_5_0',
               foldingTotalPanels: 5,
-              foldingLeftPanels: 5,
-              foldingRightPanels: 0,
+              foldingLeftPanels: 3,
+              foldingRightPanels: 2,
             ),
             PatternCardDef(
               id: 'c4_af_fold_6_3_3',
@@ -3524,19 +3873,19 @@ class CatalogDefinitions {
     CategoryDef(
       id: 'cat5_shower',
       title: 'บานเปลือย / Shower',
-      subtitle: 'ชุดฉากกั้นอาบน้ำ (4 แบบ) & ประตูบานเปลือย (25 แบบ) — VVP / RP Steel Glass',
+      subtitle: 'ชุดฉากกั้นอาบน้ำ (4 แบบ) · ประตูบานเปลือย (25 แบบ) · ประตูออโต้บานเปลือย (5 แบบ)',
       brands: [
         BrandDef(
           id: 'c5_vvp',
           title: 'VVP',
-          subtitle: 'โช้คฝังพื้น · ตัวหนีบกระจก · บานพับชาวเวอร์ VVP (4+25 แบบ)',
+          subtitle: 'โช้คฝังพื้น · บานเปลือย · ประตูออโต้บานเปลือย · ชาวเวอร์ VVP (4+25+5 แบบ)',
           priceBrandKey: 'VVP',
           systems: _buildCat5BrandSystems(brandPrefix: 'c5_vvp', brandKey: 'VVP'),
         ),
         BrandDef(
           id: 'c5_rp',
           title: 'RP Steel Glass',
-          subtitle: 'อุปกรณ์สเตนเลสชาวเวอร์ & บานเปลือย RP Steel Glass (4+25 แบบ)',
+          subtitle: 'ชาวเวอร์ · บานเปลือย · ประตูออโต้บานเปลือย RP Steel Glass (4+25+5 แบบ)',
           priceBrandKey: 'RP',
           systems: _buildCat5BrandSystems(brandPrefix: 'c5_rp', brandKey: 'RP'),
         ),
@@ -3749,6 +4098,348 @@ class CatalogDefinitions {
           ),
         ],
       ),
+      SubSystemDef(
+        id: '${brandPrefix}_auto_sys',
+        title: 'ชุดประตูออโต้บานเปลือย (Auto Door · 5 แบบ)',
+        subtitle: 'ประตูบานเลื่อนอัตโนมัติกระจกเทมเปอร์เปลือย พร้อมรางมอเตอร์ เซนเซอร์ และตัวหนีบ $brandKey',
+        patterns: [
+          PatternCardDef(
+            id: '${brandPrefix}_auto_01',
+            title: 'ประตูออโต้บานเปลือย 7 ช่อง (ติดตายซ้าย 2 + เลื่อนคู่ + ติดตายขวา 3)',
+            subtitle: '2F + DD(Auto) + 3F · มอเตอร์ออโต้บานคู่ + ตัวหนีบกระจก $brandKey',
+            baseFormulaKey: 'c5_auto:$brandKey:01',
+          ),
+          PatternCardDef(
+            id: '${brandPrefix}_auto_02',
+            title: 'ประตูออโต้บานเปลือย 6 ช่อง (ติดตายซ้าย 2 + เลื่อนคู่ + ติดตายขวา 2)',
+            subtitle: '2F + DD(Auto) + 2F · มอเตอร์ออโต้บานคู่ + ตัวหนีบกระจก $brandKey',
+            baseFormulaKey: 'c5_auto:$brandKey:02',
+          ),
+          PatternCardDef(
+            id: '${brandPrefix}_auto_03',
+            title: 'ประตูออโต้บานเปลือย 4 ช่อง (ติดตายซ้าย 1 + เลื่อนคู่ + ติดตายขวา 1)',
+            subtitle: 'F + DD(Auto) + F · มอเตอร์ออโต้บานคู่ + ตัวหนีบกระจก $brandKey',
+            baseFormulaKey: 'c5_auto:$brandKey:03',
+          ),
+          PatternCardDef(
+            id: '${brandPrefix}_auto_04',
+            title: 'ประตูออโต้บานเปลือย 2 ช่อง (เลื่อนเดี่ยว + บานติดตาย 1 ข้าง)',
+            subtitle: 'D(Auto) + F · มอเตอร์ออโต้บานเดี่ยว + ตัวหนีบกระจก $brandKey',
+            baseFormulaKey: 'c5_auto:$brandKey:04',
+          ),
+          PatternCardDef(
+            id: '${brandPrefix}_auto_05',
+            title: 'ประตูออโต้บานเปลือย 7 ช่อง (ติดตายซ้าย 1 + เลื่อนคู่ + ติดตายขวา 4)',
+            subtitle: 'F + DD(Auto) + 4F · มอเตอร์ออโต้บานคู่ + ตัวหนีบกระจก $brandKey',
+            baseFormulaKey: 'c5_auto:$brandKey:05',
+          ),
+        ],
+      ),
     ];
+  }
+
+  static List<PatternCardDef> _buildAluframeAwningPatterns({
+    required bool isEuro,
+  }) {
+    final seriesLabel = isEuro ? 'ยูโร ไพร์ม' : 'โมเดิร์น ไพร์ม';
+    final keyPrefix = isEuro ? 'af_euro_ext' : 'af_mp_ext';
+    final subBase = isEuro
+        ? 'กล่องก้าน A2 Series + กรอบบานเปิด 78 mm. A2-010-15'
+        : 'กล่องก้าน A3 Series + กรอบบาน A3-013-12';
+    final out = <PatternCardDef>[];
+
+    for (int cols = 1; cols <= 5; cols++) {
+      final variants = cols == 2
+          ? const ['none', 'top', 'bot']
+          : const ['none', 'top', 'bot', 'tb'];
+      for (final tb in variants) {
+        final String id;
+        if (isEuro) {
+          id = tb == 'none'
+              ? 'c3_af_awn${cols}_card'
+              : 'c3_af_awn${cols}_${tb}_card';
+        } else {
+          id = tb == 'none' ? 'c2_af_mp_awn$cols' : 'c2_af_mp_awn${cols}_$tb';
+        }
+
+        // Preserve exact existing ground-truth cards and keys
+        if (isEuro && cols == 2 && tb == 'none') {
+          out.add(
+            const PatternCardDef(
+              id: 'c3_af_awn2_card',
+              title: 'บานกระทุ้ง 2 ช่อง (ไม่มีช่องแสง)',
+              subtitle: 'ยูโร ไพร์ม · สูตรมาตรฐาน A2 Series',
+              baseFormulaKey: 'c3_af_awn2',
+              tableMode: InputTableMode.singleSet,
+            ),
+          );
+          continue;
+        }
+        if (isEuro && cols == 2 && tb == 'top') {
+          out.add(
+            const PatternCardDef(
+              id: 'c3_af_awn2_top_card',
+              title: 'บานกระทุ้ง 2 ช่อง + ช่องแสงบน',
+              subtitle: 'ยูโร ไพร์ม · สูตรมาตรฐาน A2 Series',
+              baseFormulaKey: 'c3_af_awn2_top',
+              tableMode: InputTableMode.singleSet,
+              auxType: AuxDimensionType.refHeightH1,
+              auxLabel: 'H1 ความสูงส่วนบานกระทุ้งคู่ (มม.)',
+            ),
+          );
+          continue;
+        }
+        if (!isEuro && cols == 1 && tb == 'none') {
+          out.add(
+            const PatternCardDef(
+              id: 'c2_af_mp_awn1',
+              title: 'หน้าต่างบานกระทุ้งเดี่ยว โมเดิร์น ไพร์ม',
+              subtitle: 'กล่องก้าน A3-001/002 + กรอบบาน A3-013-12',
+              baseFormulaKey: 'af_mp:awn1',
+            ),
+          );
+          continue;
+        }
+
+        final tbLabel = switch (tb) {
+          'top' => ' + ช่องแสงบน',
+          'bot' => ' + ช่องแสงล่าง',
+          'tb' => ' + ช่องแสงบน-ล่าง',
+          _ => '',
+        };
+        final auxLabel = switch (tb) {
+          'top' => 'H1 ความสูงส่วนบานกระทุ้ง (มม.) · ช่องแสงบน = H − H1',
+          'bot' => 'H1 ความสูงส่วนบานกระทุ้ง (มม.) · ช่องแสงล่าง = H − H1',
+          'tb' => 'H1 ความสูงส่วนบานกระทุ้ง (มม.) · ช่องแสงบน+ล่าง = H − H1',
+          _ => null,
+        };
+        out.add(
+          PatternCardDef(
+            id: id,
+            title: 'บานกระทุ้ง $cols ช่อง$tbLabel ($seriesLabel)',
+            subtitle: subBase,
+            baseFormulaKey: '$keyPrefix:awn:$cols:$tb',
+            auxType: tb == 'none'
+                ? AuxDimensionType.none
+                : AuxDimensionType.refHeightH1,
+            auxLabel: auxLabel,
+          ),
+        );
+      }
+    }
+    return out;
+  }
+
+  static List<PatternCardDef> _buildAluframeCasementPatterns({
+    required bool isEuro,
+  }) {
+    final seriesLabel = isEuro ? 'ยูโร ไพร์ม' : 'โมเดิร์น ไพร์ม';
+    final keyPrefix = isEuro ? 'af_euro_ext' : 'af_mp_ext';
+    final subBase = isEuro
+        ? 'กล่องก้าน A2 Series + กรอบบานเปิด 78 mm. A2-010-15'
+        : 'กล่องก้าน A3 Series + กรอบบาน A3-013-12';
+    final out = <PatternCardDef>[];
+
+    for (int cols = 1; cols <= 5; cols++) {
+      for (final tb in const ['none', 'top', 'bot', 'tb']) {
+        // Preserve exact existing ground-truth cards and keys
+        if (isEuro && cols == 1 && tb == 'none') {
+          out.add(
+            const PatternCardDef(
+              id: 'c3_af_w1_card',
+              title: 'บานเปิดเดี่ยว 1 ช่อง (ไม่มีช่องแสง)',
+              subtitle: 'ยูโร ไพร์ม · เลือกวงกบมาตรฐานหรือวงกบซับปลอก',
+              baseFormulaKey: 'c3_af_w1',
+              tableMode: InputTableMode.singleSet,
+              optionGroups: [
+                OptionGroupDef(
+                  id: 'frame_style',
+                  title: 'รูปแบบวงกบ',
+                  choices: [
+                    OptionChoice(id: 'std', label: 'วงกบมาตรฐาน'),
+                    OptionChoice(id: 'plaster', label: 'วงกบซับปลอก'),
+                  ],
+                  defaultValue: 'std',
+                ),
+              ],
+            ),
+          );
+          continue;
+        }
+        if (isEuro && cols == 1 && tb == 'top') {
+          out.add(
+            const PatternCardDef(
+              id: 'c3_af_w1_top_card',
+              title: 'บานเปิดเดี่ยว 1 ช่อง + ช่องแสงบน',
+              subtitle: 'ยูโร ไพร์ม · สูตรมาตรฐาน A2 Series',
+              baseFormulaKey: 'c3_af_w1_top',
+              tableMode: InputTableMode.singleSet,
+              auxType: AuxDimensionType.refHeightH1,
+              auxLabel: 'H1 ความสูงส่วนบานกระทุ้ง/เปิด (มม.)',
+            ),
+          );
+          continue;
+        }
+        if (isEuro && cols == 2 && tb == 'none') {
+          out.add(
+            const PatternCardDef(
+              id: 'c3_af_case2_card',
+              title: 'บานเปิดคู่ 2 ช่อง (ไม่มีช่องแสง)',
+              subtitle: 'ยูโร ไพร์ม · สูตรมาตรฐาน A2 Series',
+              baseFormulaKey: 'c3_af_case2',
+              tableMode: InputTableMode.singleSet,
+            ),
+          );
+          continue;
+        }
+        if (isEuro && cols == 2 && tb == 'top') {
+          out.add(
+            const PatternCardDef(
+              id: 'c3_af_case2_top_card',
+              title: 'บานเปิดคู่ 2 ช่อง + ช่องแสงบน',
+              subtitle: 'ยูโร ไพร์ม · สูตรมาตรฐาน A2 Series',
+              baseFormulaKey: 'c3_af_awn2_top',
+              tableMode: InputTableMode.singleSet,
+              auxType: AuxDimensionType.refHeightH1,
+              auxLabel: 'H1 ความสูงส่วนบานเปิดคู่ (มม.)',
+            ),
+          );
+          continue;
+        }
+        if (!isEuro && cols == 1 && tb == 'none') {
+          out.add(
+            const PatternCardDef(
+              id: 'c2_af_mp_case1',
+              title: 'หน้าต่างบานเปิดเดี่ยว โมเดิร์น ไพร์ม',
+              subtitle: 'กล่องก้าน A3-001/002 + กรอบบาน A3-013-12',
+              baseFormulaKey: 'af_mp:case1',
+            ),
+          );
+          continue;
+        }
+        if (!isEuro && cols == 2 && tb == 'none') {
+          out.add(
+            const PatternCardDef(
+              id: 'c2_af_mp_case2',
+              title: 'หน้าต่างบานเปิดคู่ โมเดิร์น ไพร์ม',
+              subtitle: 'กรอบบาน A3-013-12 + ชนกลาง A2-016-12',
+              baseFormulaKey: 'af_mp:case2',
+            ),
+          );
+          continue;
+        }
+
+        final String id;
+        if (isEuro) {
+          id = tb == 'none'
+              ? 'c3_af_case${cols}_card'
+              : 'c3_af_case${cols}_${tb}_card';
+        } else {
+          id = tb == 'none' ? 'c2_af_mp_case$cols' : 'c2_af_mp_case${cols}_$tb';
+        }
+
+        final tbLabel = switch (tb) {
+          'top' => ' + ช่องแสงบน',
+          'bot' => ' + ช่องแสงล่าง',
+          'tb' => ' + ช่องแสงบน-ล่าง',
+          _ => '',
+        };
+        final auxLabel = switch (tb) {
+          'top' => 'H1 ความสูงส่วนบานเปิด (มม.) · ช่องแสงบน = H − H1',
+          'bot' => 'H1 ความสูงส่วนบานเปิด (มม.) · ช่องแสงล่าง = H − H1',
+          'tb' => 'H1 ความสูงส่วนบานเปิด (มม.) · ช่องแสงบน+ล่าง = H − H1',
+          _ => null,
+        };
+        out.add(
+          PatternCardDef(
+            id: id,
+            title: 'บานเปิด $cols ช่อง$tbLabel ($seriesLabel)',
+            subtitle: subBase,
+            baseFormulaKey: '$keyPrefix:case:$cols:$tb',
+            auxType: tb == 'none'
+                ? AuxDimensionType.none
+                : AuxDimensionType.refHeightH1,
+            auxLabel: auxLabel,
+          ),
+        );
+      }
+    }
+    return out;
+  }
+
+  static List<PatternCardDef> _buildAluframeFixedPatterns({
+    required bool isEuro,
+  }) {
+    final seriesLabel = isEuro ? 'ยูโร ไพร์ม' : 'โมเดิร์น ไพร์ม';
+    final keyPrefix = isEuro ? 'af_euro_ext' : 'af_mp_ext';
+    final subBase = isEuro
+        ? 'กล่องก้าน A2 Series + คิ้วกระจก A1-021-12'
+        : 'กล่องก้าน A3 Series + คิ้วกระจก A1-021-12';
+    final out = <PatternCardDef>[];
+
+    // Row 1: 1..5 vertical bays
+    for (int cols = 1; cols <= 5; cols++) {
+      if (!isEuro && cols == 1) {
+        out.add(
+          const PatternCardDef(
+            id: 'c2_af_mp_fix1',
+            title: 'บานติดตาย / ช่องแสงเดี่ยว โมเดิร์น ไพร์ม',
+            subtitle: 'กล่องก้าน A3-001/002 + คิ้ว A1-021-12',
+            baseFormulaKey: 'af_mp:fix1',
+          ),
+        );
+        continue;
+      }
+      if (!isEuro && cols == 2) {
+        out.add(
+          const PatternCardDef(
+            id: 'c2_af_mp_fix2',
+            title: 'ช่องแสงแบ่ง 2 ช่อง โมเดิร์น ไพร์ม',
+            subtitle: 'กล่องก้านสองทาง A3-009-12 + คิ้ว A1-021-12',
+            baseFormulaKey: 'af_mp:fix2',
+          ),
+        );
+        continue;
+      }
+      out.add(
+        PatternCardDef(
+          id: isEuro ? 'c3_af_fix${cols}_card' : 'c2_af_mp_fix$cols',
+          title: cols == 1
+              ? 'บานติดตาย / ช่องแสงเดี่ยว 1 ช่อง ($seriesLabel)'
+              : 'บานติดตาย / ช่องแสงแบ่ง $cols ช่อง ($seriesLabel)',
+          subtitle: subBase,
+          baseFormulaKey: '$keyPrefix:fix:$cols:1',
+        ),
+      );
+    }
+
+    // Row 2: 1..5 bays + top transom
+    for (int cols = 1; cols <= 5; cols++) {
+      out.add(
+        PatternCardDef(
+          id: isEuro ? 'c3_af_fix${cols}_top_card' : 'c2_af_mp_fix${cols}_top',
+          title: 'บานติดตาย $cols ช่อง + ช่องแสงบน ($seriesLabel)',
+          subtitle: subBase,
+          baseFormulaKey: '$keyPrefix:fix:$cols:1:top',
+          auxType: AuxDimensionType.refHeightH1,
+          auxLabel: 'H1 ความสูงส่วนบานล่าง (มม.) · ช่องแสงบน = H − H1',
+        ),
+      );
+    }
+
+    // Row 3: 3-row partition grids (1x3 .. 4x3)
+    for (int cols = 1; cols <= 4; cols++) {
+      out.add(
+        PatternCardDef(
+          id: isEuro
+              ? 'c3_af_fix_${cols}x3_card'
+              : 'c2_af_mp_fix_${cols}x3',
+          title: 'ผนังช่องแสงแบ่งตาราง $cols×3 ช่อง ($seriesLabel)',
+          subtitle: '$subBase · แบ่ง 3 ชั้นเท่ากัน',
+          baseFormulaKey: '$keyPrefix:fix:$cols:3',
+        ),
+      );
+    }
+    return out;
   }
 }

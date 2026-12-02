@@ -37,7 +37,7 @@ type ApkMeta = {
 const DIRECT_APK_URL =
   "https://akarapol-krachog-aluminum.vercel.app/downloads/akkaraphon-toolkit.apk";
 const MIRROR_APK_URL =
-  "https://github.com/BqnkZaa/Akarapol-Krachog-Aluminum/releases/download/v0.1.30/akkaraphon-toolkit.apk";
+  "https://github.com/BqnkZaa/Akarapol-Krachog-Aluminum/releases/download/v0.1.31/akkaraphon-toolkit.apk";
 
 async function loadApkMeta(): Promise<ApkMeta> {
   const metaPath = path.join(
@@ -53,9 +53,9 @@ async function loadApkMeta(): Promise<ApkMeta> {
     return {
       appName: "อัครพลกระจกอลูมิเนียม",
       packageId: "com.akkaraphon.toolkit",
-      version: "0.1.30 (VIP Offline)",
+      version: "0.1.31 (VIP Offline)",
       fileName: "akkaraphon-toolkit.apk",
-      sizeMb: "48.45",
+      sizeMb: "49.22",
       sha256: "-",
       updatedAt: "-",
     };
@@ -76,24 +76,24 @@ export default async function DownloadLandingPage() {
 
   const capabilities = [
     {
+      icon: Layers,
+      title: "เพิ่มแบบบานมาตรฐานใหม่ครบทั้ง 9 อัลบั้ม — รวม 700 แบบมาตรฐานพร้อมรูปผังบานจริง",
+      desc: "ครบทุกหมวดตามแคตตาล็อกลูกค้า: ALUFRAME Euro & Modern Prime (กระทุ้ง 19 · เปิด 20 · เลื่อน 2–6 บานพร้อมช่องแสง/เกล็ดทึบ · บานตาย 14 · บานเฟี้ยม 2–8 บาน), ชุดตลาด (เลื่อน 20 · สวิง 24 · ประตูออโต้มีเฟรม 7 แบบ) และประตูออโต้บานเปลือย VVP·RP อีก 5 แบบ",
+    },
+    {
       icon: Ruler,
       title: "เพิ่มช่องแสงซ้าย / ขวา / บน กี่ช่องก็ได้ (1–99 ช่อง) + ผังรูปแบ่งช่องสด & รองรับบานเปลือย VVP/RP",
       desc: "พิมพ์จำนวนช่องแสงซ้าย-ขวา-บนได้ไม่จำกัด (1–99 ช่อง) พร้อมแสดงผังรูปแบ่งช่องด้านหน้าอัปเดตสดทันที เลือกใช้กรอบกล่องตลาด / ALUMET / ALUFRAME ร่วมกับประตูบานเปลือย VVP·RP และปรับสูตรจำนวนชิ้นตามช่องแสงได้ทั้งในแอปและหน้าเว็บคอมพิวเตอร์",
     },
     {
-      icon: Layers,
-      title: "ชื่อโปรไฟล์ ALUFRAME ตรงตามแผ่นพับโรงงาน 100% ครบ 142 รหัส (+รูปหน้าตัด CAD จริง)",
-      desc: "ปรับชื่อไทยทุกเส้นของ ALUFRAME Euro Prime & Modern Prime ให้ตรงตามแผ่นพับโรงงานทุกตัวอักษรทั้งในคลังราคาและสูตรตัด (เทียบเท่าความละเอียดของ ALUMET) พร้อมระบบเลือกคลังหน้าตัดบนแท็บเล็ตที่กรองแบรนด์อัตโนมัติ เรียงตามรหัส และไม่โดนคีย์บอร์ดบัง",
-    },
-    {
       icon: Calculator,
-      title: "ไล่แก้ไขสูตรเดิมทั้ง 540 แบบ & สร้างสูตรใหม่บนคอมพิวเตอร์ (PC Formula Studio)",
-      desc: "เปิดหน้า /formula-studio บนคอมเพื่อเลือกยี่ห้อ/รุ่นที่มีอยู่แล้วในแอปทั้ง 540 แบบ ไล่แก้สูตรตัดเส้น กระจก อุปกรณ์ หรือสร้างชุดสูตรใหม่ด้วยคีย์บอร์ด แล้วคัดลอก JSON วางทับเข้าแอปแท็บเล็ตได้ทันทีโดยไม่ต้องลง APK ใหม่",
+      title: "ไล่แก้ไขสูตรเดิมทั้ง 700 แบบ & สร้างสูตรใหม่บนคอมพิวเตอร์ (PC Formula Studio)",
+      desc: "เปิดหน้า /formula-studio บนคอมเพื่อเลือกยี่ห้อ/รุ่นที่มีอยู่แล้วในแอปทั้ง 700 แบบ ไล่แก้สูตรตัดเส้น กระจก อุปกรณ์ หรือสร้างชุดสูตรใหม่ด้วยคีย์บอร์ด แล้วคัดลอก JSON วางทับเข้าแอปแท็บเล็ตได้ทันที",
     },
     {
       icon: FileText,
-      title: "แสดงป้ายมุ้งลวดชัดเจนในหน้าโครงการ + ครบ 540 แบบมาตรฐานและใบเสนอราคา PDF พร้อมรูปบาน",
-      desc: "การ์ดทุกรายการในหน้าโครงการแสดงป้าย 'มุ้งลวด: เสริมมุ้งจีบนิรภัย / มุ้งนิรภัย / มุ้งจีบ / มุ้งไฟเบอร์ / ไม่มีมุ้ง' ชัดเจน ครอบคลุม 8 แบรนด์ + ชาวเวอร์/บานเปลือย VVP·RP และคลังอุปกรณ์ 258 รายการ",
+      title: "ชื่อโปรไฟล์ ALUFRAME ตรงแผ่นพับ 142 รหัส + ป้ายมุ้งลวดในหน้าโครงการและใบเสนอราคา PDF",
+      desc: "ชื่อไทยตรงโรงงานครบทั้ง ALUMET และ ALUFRAME พร้อมรูปหน้าตัด CAD จริง ป้ายมุ้งลวดชัดเจนในหน้าโครงการ ครอบคลุม 8 แบรนด์ + ชาวเวอร์/บานเปลือย/ออโต้ VVP·RP และคลังอุปกรณ์ 258 รายการ",
     },
   ];
 
@@ -254,10 +254,10 @@ export default async function DownloadLandingPage() {
                 <div className="pt-6 border-t border-slate-200 grid grid-cols-2 sm:grid-cols-4 gap-6">
                   <div>
                     <p className="text-xl font-semibold text-slate-900 tabular-nums">
-                      540
+                      700
                     </p>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      แบบคำนวณมาตรฐาน (+ชาวเวอร์/บานเปลือย)
+                      แบบคำนวณมาตรฐาน (+ชาวเวอร์/บานเปลือย/ออโต้)
                     </p>
                   </div>
                   <div>

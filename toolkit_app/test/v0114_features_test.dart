@@ -53,10 +53,12 @@ void main() {
         expect(brandImg, isNotNull, reason: 'Brand logo for ${brand.id}');
         expect(File(brandImg!).existsSync(), isTrue, reason: brandImg);
 
-        expect(brand.systems.length, 2);
+        expect(brand.systems.length, 3);
         final showerSys = brand.systems[0];
         final framelessSys = brand.systems[1];
+        final autoDoorSys = brand.systems[2];
         expect(showerSys.patterns.length, 4);
+        expect(autoDoorSys.patterns.length, 5);
 
         final allFrameless =
             framelessSys.subTabs.expand((t) => t.patterns).toList();

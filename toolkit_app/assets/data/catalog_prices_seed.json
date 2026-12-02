@@ -107974,6 +107974,66 @@
       "brand": "OTHER",
       "subCategory": "",
       "visibleInCatalog": false
+    },
+    {
+      "rateKey": "HW|AUTO-OP-1|ชุดรางและมอเตอร์ประตูออโต้ (บานเดี่ยว)",
+      "category": "HARDWARE",
+      "code": "AUTO-OP-1",
+      "name": "ชุดรางและมอเตอร์ประตูออโต้ (บานเดี่ยว)",
+      "unit": "ชุด",
+      "price": 18500.0,
+      "isEstimated": true,
+      "visibleInCatalog": false
+    },
+    {
+      "rateKey": "HW|AUTO-OP-2|ชุดรางและมอเตอร์ประตูออโต้ (บานคู่)",
+      "category": "HARDWARE",
+      "code": "AUTO-OP-2",
+      "name": "ชุดรางและมอเตอร์ประตูออโต้ (บานคู่)",
+      "unit": "ชุด",
+      "price": 22500.0,
+      "isEstimated": true,
+      "visibleInCatalog": false
+    },
+    {
+      "rateKey": "HW|AUTO-SNS|เซนเซอร์เปิดประตูอัตโนมัติ (หน้า-หลัง)",
+      "category": "HARDWARE",
+      "code": "AUTO-SNS",
+      "name": "เซนเซอร์เปิดประตูอัตโนมัติ (หน้า-หลัง)",
+      "unit": "ตัว",
+      "price": 1800.0,
+      "isEstimated": true,
+      "visibleInCatalog": false
+    },
+    {
+      "rateKey": "HW|AUTO-CLMP|ชุดตัวหนีบแขวนกระจกบานเปลือยออโต้",
+      "category": "HARDWARE",
+      "code": "AUTO-CLMP",
+      "name": "ชุดตัวหนีบแขวนกระจกบานเปลือยออโต้",
+      "unit": "ชุด",
+      "price": 1200.0,
+      "isEstimated": true,
+      "visibleInCatalog": false
+    },
+    {
+      "rateKey": "HW|AUTO-GUIDE|ตัวประคองพื้นบานเลื่อนออโต้",
+      "category": "HARDWARE",
+      "code": "AUTO-GUIDE",
+      "name": "ตัวประคองพื้นบานเลื่อนออโต้",
+      "unit": "ตัว",
+      "price": 250.0,
+      "isEstimated": true,
+      "visibleInCatalog": false
+    },
+    {
+      "rateKey": "HW|MKT-LOUV-SET|ชุดใบเกล็ด / แผ่นลูกฟักอลูมิเนียมชุดตลาด",
+      "category": "HARDWARE",
+      "code": "MKT-LOUV-SET",
+      "name": "ชุดใบเกล็ด / แผ่นลูกฟักอลูมิเนียมชุดตลาด",
+      "unit": "ชุด",
+      "price": 650.0,
+      "isEstimated": true,
+      "visibleInCatalog": false
     }
   ]
 }
