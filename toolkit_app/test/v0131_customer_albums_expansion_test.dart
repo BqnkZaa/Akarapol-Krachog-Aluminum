@@ -7,7 +7,10 @@ import 'package:toolkit_app/data/catalog_definitions.dart';
 import 'package:toolkit_app/data/seed_repository.dart';
 import 'package:toolkit_app/engine/parametric_system_resolver.dart';
 import 'package:toolkit_app/engine/pricing_engine.dart';
+import 'package:toolkit_app/engine/quotation_spec_formatter.dart';
 import 'package:toolkit_app/models/app_models.dart';
+import 'package:toolkit_app/pdf/project_pdf.dart';
+import 'package:toolkit_app/pdf/single_cut_pdf.dart';
 import 'package:toolkit_app/screens/catalog_and_input_screens.dart';
 
 void main() {
@@ -332,5 +335,145 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.textContaining('ประตูออโต้'), findsWidgets);
+  });
+
+  test('E2E PDF (SingleCut + Project), Hardware SKU Pricing, QuotationSpecFormatter & PC Override Round-Trip', () async {
+    final allHwRates = SeedRepository.instance.hardwareRates;
+    const sampleIds = [
+      'c1_mkt_auto_03',
+      'c5_vvp_auto_01',
+      'c5_rp_auto_05',
+      'c3_af_s6_louver_card',
+      'c1_mkt_swg_19',
+      'c4_af_fold_2_2_0',
+    ];
+    final projectItems = <SavedProjectItem>[];
+
+    for (var i = 0; i < sampleIds.length; i++) {
+      final id = sampleIds[i];
+      final loc = CatalogDefinitions.findPatternById(id)!;
+      final out = ParametricSystemResolver.calculate(
+        brandTitle: loc.brand?.title ?? loc.category.title,
+        priceBrandKey: loc.brand?.priceBrandKey ?? 'MARKET',
+        systemTitle: loc.system?.title ?? loc.category.title,
+        pattern: loc.pattern,
+        selectedOptions: {
+          for (final g in loc.pattern.optionGroups) g.id: g.defaultValue,
+        },
+        sizeRows: const [
+          SizeRowInput(widthMm: 3000, heightMm: 2200, auxMm: 1800, qty: 1),
+        ],
+      );
+
+      // 1. Every hardware item matches a real non-zero hardware rate (including hidden Auto Door rates)
+      for (final hw in out.hardware) {
+        expect(hw.code, isNot('GEN-ACC-01'), reason: 'Generic GEN-ACC-01 leaked on $id');
+        final matched = PricingEngine.matchHardwareRate(
+          hw: hw,
+          mergedHwRates: allHwRates,
+        );
+        expect(matched, isNotNull, reason: 'Unmatched hardware rate ${hw.code} on $id');
+        expect(matched!.factoryPrice, greaterThan(0), reason: 'Zero hardware price ${hw.code} on $id');
+      }
+
+      // 2. SingleCutPdfGenerator generates clean non-empty PDF bytes even on 0-aluminum or 0-glass patterns
+      final cutPdfBytes = await SingleCutPdfGenerator.generate(
+        out,
+        testFontsDir: 'assets/fonts',
+      );
+      expect(cutPdfBytes.length, greaterThan(2000), reason: 'Empty SingleCutPdf on $id');
+
+      projectItems.add(
+        SavedProjectItem(
+          id: i + 1,
+          projectId: 99,
+          sortIndex: i,
+          brandTitle: out.brandTitle,
+          priceBrandKey: out.priceBrandKey,
+          systemTitle: out.systemTitle,
+          patternId: out.patternId,
+          patternTitle: out.patternTitle,
+          selectedOptions: out.selectedOptions,
+          sizeRows: out.sets.map((s) => s.sizeRow).toList(),
+          evaluatedSets: out.sets,
+          hardware: out.hardware,
+        ),
+      );
+    }
+
+    // 3. QuotationSpecFormatter renders exact Auto Door series names
+    expect(
+      QuotationSpecFormatter.formatProfileSeriesName(projectItems[0]),
+      'โปรไฟล์ชุดตลาด ประตูออโต้มีเฟรม (ALUMET)',
+    );
+    expect(
+      QuotationSpecFormatter.formatProfileSeriesName(projectItems[1]),
+      'ชุดประตูออโต้บานเปลือยกระจกเทมเปอร์ VVP',
+    );
+    expect(
+      QuotationSpecFormatter.formatProfileSeriesName(projectItems[2]),
+      'ชุดประตูออโต้บานเปลือยกระจกเทมเปอร์ RP Steel Glass',
+    );
+
+    // 4. ProjectPdfGenerator builds cleanly with all mixed edge-case patterns
+    final proj = SavedProject(
+      id: 99,
+      name: 'ทดสอบอัลบั้มทั้ง 9 ชุด v0.1.33',
+      createdAt: DateTime(2026, 12, 3),
+      updatedAt: DateTime(2026, 12, 3),
+      items: projectItems,
+    );
+    final projPdfBytes = await ProjectPdfGenerator.generate(
+      proj,
+      const ProjectPdfOptions(),
+      testFontsDir: 'assets/fonts',
+    );
+    expect(projPdfBytes.length, greaterThan(5000));
+
+    // 5. PC Formula Studio 2-way override round-trip on BOTH Cat 5 Auto Door & Framed Auto Door
+    final vvpAuto = CatalogDefinitions.findPatternById('c5_vvp_auto_01')!;
+    final baseVvp = ParametricSystemResolver.resolveFormulaTable(
+      pattern: vvpAuto.pattern,
+      selectedOptions: const {},
+      seed: SeedRepository.instance,
+    );
+    final editedVvp = VerifiedFormulaTable(
+      key: baseVvp.key,
+      header: '${baseVvp.header} (Edited)',
+      cuts: baseVvp.cuts,
+      glasses: [
+        const GlassPieceSpec(
+          name: 'กระจกเทมเปอร์ออโต้ (ปรับสูตรจาก PC)',
+          qty: 2,
+          qtyText: '2 แผ่น',
+          siteCut: false,
+          wFormula: '(W / 7) + 40',
+          hFormula: 'H - 30',
+        ),
+      ],
+      hardware: baseVvp.hardware,
+    );
+    try {
+      SeedRepository.instance.setFormulaOverridesInMemory({
+        'c5_vvp_auto_01': PatternFormulaOverride(
+          patternId: 'c5_vvp_auto_01',
+          formulaTable: editedVvp,
+          updatedAt: DateTime(2026, 12, 3),
+        ),
+      });
+      final calcOv = ParametricSystemResolver.calculate(
+        brandTitle: 'VVP',
+        priceBrandKey: 'VVP',
+        systemTitle: 'ชุดประตูออโต้บานเปลือย',
+        pattern: vvpAuto.pattern,
+        selectedOptions: const {},
+        sizeRows: const [SizeRowInput(widthMm: 3500, heightMm: 2200, qty: 1)],
+      );
+      expect(calcOv.sets.first.glasses, hasLength(1));
+      expect(calcOv.sets.first.glasses.first.widthMm, closeTo(540.0, 0.1));
+      expect(calcOv.sets.first.glasses.first.heightMm, closeTo(2170.0, 0.1));
+    } finally {
+      SeedRepository.instance.setFormulaOverridesInMemory(const {});
+    }
   });
 }

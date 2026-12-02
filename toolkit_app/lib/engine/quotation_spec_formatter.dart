@@ -127,6 +127,9 @@ class QuotationSpecFormatter {
         if (sTitle.contains('รางแขวน')) {
           return 'โปรไฟล์ชุดตลาด รางแขวนบน (ALUMET)';
         }
+        if (sTitle.contains('ออโต้') || item.patternId.contains('_auto_')) {
+          return 'โปรไฟล์ชุดตลาด ประตูออโต้มีเฟรม (ALUMET)';
+        }
         final fMode = opts['frame_mode'];
         if (fMode == 'plain') {
           return 'โปรไฟล์ชุดตลาด ALUMET (เฟรมไม่ติดกล่อง)';
@@ -248,11 +251,17 @@ class QuotationSpecFormatter {
         if (sTitle.contains('ชาวเวอร์') || item.patternId.contains('_shw_')) {
           return 'ชุดฉากกั้นอาบน้ำกระจกเทมเปอร์ VVP';
         }
+        if (sTitle.contains('ออโต้') || item.patternId.contains('_auto_')) {
+          return 'ชุดประตูออโต้บานเปลือยกระจกเทมเปอร์ VVP';
+        }
         return 'ชุดประตูบานเปลือยฟิตติ้ง VVP';
 
       case 'RP':
         if (sTitle.contains('ชาวเวอร์') || item.patternId.contains('_shw_')) {
           return 'ชุดฉากกั้นอาบน้ำสเตนเลส RP Steel Glass';
+        }
+        if (sTitle.contains('ออโต้') || item.patternId.contains('_auto_')) {
+          return 'ชุดประตูออโต้บานเปลือยกระจกเทมเปอร์ RP Steel Glass';
         }
         return 'ชุดประตูบานเปลือยฟิตติ้ง RP Steel Glass';
 

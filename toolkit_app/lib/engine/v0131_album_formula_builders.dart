@@ -1585,19 +1585,19 @@ class V0131AlbumFormulaBuilders {
       glasses: glasses,
       hardware: [
         HardwareItemSpec(
-          code: 'FC 34',
-          name: 'โช้คฝังพื้นประตูสวิง VVP FC 34',
+          code: 'MKT-SW-CLS',
+          name: 'โช้คบานสวิง + แกนหมุนบน-ล่าง',
           qtyText: '$doors ชุด',
         ),
         HardwareItemSpec(
-          code: '',
-          name: 'มือจับ',
+          code: 'MKT-SW-HDL',
+          name: 'มือจับบานสวิง (คู่)',
           qtyText: '$doors คู่',
         ),
-        HardwareItemSpec(
-          code: '',
-          name: 'ชุดล็อก',
-          qtyText: '$doors ชุด',
+        const HardwareItemSpec(
+          code: 'MKT-SW-LCK',
+          name: 'ชุดกุญแจบานสวิง',
+          qtyText: '1 ชุด',
         ),
         if (hasBottomLouver || isFullSlat || isHalfSlat || fixedHasBottomLouver)
           HardwareItemSpec(
