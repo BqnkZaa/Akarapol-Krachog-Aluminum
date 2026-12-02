@@ -381,14 +381,7 @@ class MaterialMutationHelper {
       final oldRow = item.sizeRows[i];
       final requested = i < newRowQtys.length ? newRowQtys[i] : oldRow.qty;
       final clamped = requested.clamp(1, 9999);
-      nextRows.add(
-        SizeRowInput(
-          widthMm: oldRow.widthMm,
-          heightMm: oldRow.heightMm,
-          auxMm: oldRow.auxMm,
-          qty: clamped,
-        ),
-      );
+      nextRows.add(oldRow.copyWith(qty: clamped));
     }
 
     final oldTotalUnits = item.totalUnits > 0 ? item.totalUnits : 1;
@@ -396,7 +389,10 @@ class MaterialMutationHelper {
     final oldArea = item.totalOpeningAreaSqM;
     final newArea = nextRows.fold<double>(
       0.0,
-      (s, r) => s + ((r.widthMm * r.heightMm) / 1000000.0) * r.qty,
+      (s, r) =>
+          s +
+          ((r.totalOverallWidthMm * r.totalOverallHeightMm) / 1000000.0) *
+              r.qty,
     );
 
     final nextSets = <EvaluatedSetResult>[];
@@ -405,12 +401,7 @@ class MaterialMutationHelper {
       final oldQty = s.sizeRow.qty > 0 ? s.sizeRow.qty : 1;
       final nextRow = i < nextRows.length
           ? nextRows[i]
-          : SizeRowInput(
-              widthMm: s.sizeRow.widthMm,
-              heightMm: s.sizeRow.heightMm,
-              auxMm: s.sizeRow.auxMm,
-              qty: oldQty,
-            );
+          : s.sizeRow.copyWith(qty: oldQty);
       final newQty = nextRow.qty;
 
       final nextCuts = s.cuts.map((c) {

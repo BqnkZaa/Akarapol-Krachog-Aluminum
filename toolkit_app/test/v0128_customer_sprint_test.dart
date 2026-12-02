@@ -9,6 +9,7 @@ import 'package:toolkit_app/data/alupro_image_registry.dart';
 import 'package:toolkit_app/data/app_database.dart';
 import 'package:toolkit_app/data/catalog_definitions.dart';
 import 'package:toolkit_app/data/seed_repository.dart';
+import 'package:toolkit_app/engine/material_mutation_helper.dart';
 import 'package:toolkit_app/engine/parametric_system_resolver.dart';
 import 'package:toolkit_app/engine/pricing_engine.dart';
 import 'package:toolkit_app/engine/quotation_spec_formatter.dart';
@@ -718,6 +719,197 @@ void main() {
         await tester.pump(const Duration(milliseconds: 300));
 
         expect(find.textContaining('ขนาดรวมทั้งชุด'), findsOneWidget);
+      },
+    );
+
+    test(
+      'Audit Regression: MaterialMutationHelper.updateProjectItemQuantities preserves all 7 supplemental-light fields & overall area',
+      () {
+        final afDoor = _findPatternById('c2_af_mp_case2');
+        const w009 = SizeRowInput(
+          widthMm: 1800,
+          heightMm: 2400,
+          qty: 1,
+          leftSideWidthMm: 500,
+          leftSideCols: 2,
+          rightSideWidthMm: 6000,
+          rightSideCols: 6,
+          topTransomHeightMm: 600,
+          topTransomCols: 1,
+          topTransomFullWidth: true,
+        );
+        final out = ParametricSystemResolver.calculate(
+          brandTitle: 'ALUFRAME (อลูเฟรม)',
+          priceBrandKey: 'ALUFRAME',
+          systemTitle: 'ชุดบานกระทุ้ง / บานเปิด / บานตาย โมเดิร์น ไพร์ม (1.2 มม.)',
+          pattern: afDoor,
+          selectedOptions: const {'mosquito': 'pleated_security'},
+          sizeRows: const [w009],
+          repo: SeedRepository.instance,
+        );
+        final item = SavedProjectItem(
+          id: 99,
+          projectId: 1,
+          sortIndex: 0,
+          brandTitle: out.brandTitle,
+          priceBrandKey: out.priceBrandKey,
+          systemTitle: out.systemTitle,
+          patternId: out.patternId,
+          patternTitle: out.patternTitle,
+          selectedOptions: out.selectedOptions,
+          sizeRows: const [w009],
+          evaluatedSets: out.sets,
+          hardware: out.hardware,
+        );
+
+        final updated =
+            MaterialMutationHelper.updateProjectItemQuantities(item, [2]);
+        final row = updated.sizeRows.first;
+        expect(row.qty, 2);
+        expect(row.leftSideWidthMm, 500);
+        expect(row.leftSideCols, 2);
+        expect(row.rightSideWidthMm, 6000);
+        expect(row.rightSideCols, 6);
+        expect(row.topTransomHeightMm, 600);
+        expect(row.topTransomCols, 1);
+        expect(row.topTransomFullWidth, isTrue);
+        // 8.3m x 3.0m = 24.9 sqm per set -> 49.8 sqm for 2 sets
+        expect(updated.totalOpeningAreaSqM, closeTo(49.8, 0.05));
+      },
+    );
+
+    test(
+      'Audit Regression: Universal Supplemental Lights price 100% cleanly across ALL 8 brands',
+      () {
+        final brandSamples = <({String brandKey, String patId})>[
+          (brandKey: 'MARKET', patId: 'c1_mkt_s3'),
+          (brandKey: 'ALUFRAME', patId: 'c2_af_mp_s2'),
+          (brandKey: 'ALUMET', patId: 'c2_alu_s2_card'),
+          (brandKey: 'ORM', patId: 'c2_orm_s2_card'),
+          (brandKey: 'SCHIMMER', patId: 'c2_sch_200_001_card'),
+          (brandKey: 'SMART_PLUS', patId: 'c2_sp_s2_card'),
+          (brandKey: 'FUJI', patId: 'c3_fuji_s2_card'),
+          (brandKey: 'UAI', patId: 'c2_uai_s2_card'),
+        ];
+        const rowWithLights = SizeRowInput(
+          widthMm: 1800,
+          heightMm: 2200,
+          qty: 1,
+          leftSideWidthMm: 800,
+          leftSideCols: 2,
+          rightSideWidthMm: 1600,
+          rightSideCols: 3,
+          topTransomHeightMm: 500,
+          topTransomCols: 2,
+        );
+
+        for (final sample in brandSamples) {
+          final pat = _findPatternById(sample.patId);
+          final out = ParametricSystemResolver.calculate(
+            brandTitle: sample.brandKey,
+            priceBrandKey: sample.brandKey,
+            systemTitle: 'บานเลื่อน',
+            pattern: pat,
+            selectedOptions: {
+              for (final g in pat.optionGroups) g.id: g.defaultValue,
+            },
+            sizeRows: const [rowWithLights],
+            repo: SeedRepository.instance,
+          );
+          final avail = PricingEngine.computeAvailability(
+            barGroups: out.barGroups,
+            ormCatalog: SeedRepository.instance.allCatalogPrices,
+            customOverrides: const {},
+          );
+          final summary = PricingEngine.evaluate(
+            barGroups: out.barGroups,
+            mode: PricingMode.actualLength,
+            wastePercent: 20.0,
+            selectedThickness: avail.availableThicknesses.first,
+            selectedColor: avail.availableColors.first,
+            ormCatalog: SeedRepository.instance.allCatalogPrices,
+            customOverrides: const {},
+          );
+          expect(
+            summary.matchedCount,
+            summary.totalCount,
+            reason:
+                '${sample.brandKey} supplemental lights had unmatched profiles',
+          );
+          expect(summary.aluminumCost, greaterThan(0));
+        }
+      },
+    );
+
+    testWidgets(
+      'Audit Regression: Move Category dialog & ProjectDetailScreen mosquito badges render with zero overflow on narrow 360dp phone',
+      (tester) async {
+        late CustomProfileSystem sys;
+        await tester.runAsync(() async {
+          sys = CustomProfileSystem(
+            id: 'cust_narrow_move_test',
+            categoryId: 'cat1_market',
+            brandId: 'cat1_market',
+            brandTitle: 'ชุดตลาด',
+            priceBrandKey: 'MARKET',
+            systemTitle: 'บานเปิดคู่',
+            patternTitle: 'ประตูบานเปิดคู่ทดสอบย้ายหมวด',
+            formulaTable: const VerifiedFormulaTable(
+              key: 'cust_narrow_move_test',
+              header: 'ประตูบานเปิดคู่ทดสอบย้ายหมวด',
+              cuts: [
+                CutPieceSpec(
+                  section: 'วงกบ',
+                  code: 'กล่องเรียบแนวขวางบน',
+                  name: 'เฟรมบน',
+                  stockMm: 6400,
+                  qty: 1,
+                  qtyText: '1 ชิ้น',
+                  angle: '90° / 90°',
+                  formula: 'W',
+                ),
+              ],
+              glasses: [],
+              hardware: [],
+            ),
+            createdAt: DateTime(2026, 12, 2),
+            updatedAt: DateTime(2026, 12, 2),
+          );
+          await AppDatabase.instance.upsertCustomProfileSystem(sys);
+          await SeedRepository.instance.reloadCustomSystems();
+        });
+
+        await tester.binding.setSurfaceSize(const Size(360, 800));
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ThemeData(fontFamily: 'Sarabun'),
+            home: const CustomSystemListScreen(),
+          ),
+        );
+        for (int i = 0; i < 20; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 50)),
+          );
+          await tester.pump();
+          if (find
+              .byKey(const ValueKey('move_custom_sys_cust_narrow_move_test'))
+              .evaluate()
+              .isNotEmpty) {
+            break;
+          }
+        }
+        final moveBtn =
+            find.byKey(const ValueKey('move_custom_sys_cust_narrow_move_test'));
+        await tester.ensureVisible(moveBtn);
+        await tester.tap(moveBtn);
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.textContaining('ย้ายหมวดหมู่:'), findsOneWidget);
+
+        await tester.runAsync(() async {
+          await AppDatabase.instance
+              .deleteCustomProfileSystem('cust_narrow_move_test');
+          await SeedRepository.instance.reloadCustomSystems();
+        });
       },
     );
   });

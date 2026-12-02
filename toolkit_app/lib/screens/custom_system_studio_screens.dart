@@ -521,6 +521,7 @@ class _CustomSystemListScreenState extends State<CustomSystemListScreen> {
                   DropdownButtonFormField<String>(
                     key: ValueKey('mv_cat_$selectedCatId'),
                     initialValue: selectedCatId,
+                    isExpanded: true,
                     decoration: const InputDecoration(
                       labelText: 'หมวดระบบหลัก',
                       border: OutlineInputBorder(),
@@ -534,6 +535,7 @@ class _CustomSystemListScreenState extends State<CustomSystemListScreen> {
                           value: CatalogDefinitions.categories[i].id,
                           child: Text(
                             '${i + 1}. ${CatalogDefinitions.categories[i].title}',
+                            overflow: TextOverflow.ellipsis,
                             style: const TextStyle(fontSize: 13),
                           ),
                         ),
@@ -566,6 +568,7 @@ class _CustomSystemListScreenState extends State<CustomSystemListScreen> {
                       initialValue: catBrands.any((b) => b.id == selectedBrandId)
                           ? selectedBrandId
                           : '__KEEP__',
+                      isExpanded: true,
                       decoration: const InputDecoration(
                         labelText: 'แบรนด์ผู้ผลิต',
                         border: OutlineInputBorder(),
@@ -613,6 +616,7 @@ class _CustomSystemListScreenState extends State<CustomSystemListScreen> {
                     key: ValueKey(
                         'mv_sub_${selectedCatId}_${selectedBrandId}_$selectedSub'),
                     initialValue: selectedSub,
+                    isExpanded: true,
                     decoration: const InputDecoration(
                       labelText: 'หมวดหมู่ย่อย / กลุ่มบาน',
                       border: OutlineInputBorder(),

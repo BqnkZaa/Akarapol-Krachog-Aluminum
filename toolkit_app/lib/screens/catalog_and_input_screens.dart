@@ -2011,6 +2011,9 @@ class _SizeAndSpecInputScreenState extends State<SizeAndSpecInputScreen> {
             const SizedBox(height: 12),
             TextField(
               controller: row.wCtrl,
+              onChanged: (_) {
+                if (_enableSupplementalLights) setState(() {});
+              },
               keyboardType:
                   const TextInputType.numberWithOptions(decimal: true),
               decoration: InputDecoration(
@@ -2041,6 +2044,9 @@ class _SizeAndSpecInputScreenState extends State<SizeAndSpecInputScreen> {
             ],
             TextField(
               controller: row.hCtrl,
+              onChanged: (_) {
+                if (_enableSupplementalLights) setState(() {});
+              },
               keyboardType:
                   const TextInputType.numberWithOptions(decimal: true),
               decoration: const InputDecoration(
@@ -2258,6 +2264,7 @@ class _SizeAndSpecInputScreenState extends State<SizeAndSpecInputScreen> {
       return DropdownButtonFormField<int>(
         key: fieldKey,
         initialValue: value,
+        isExpanded: true,
         isDense: true,
         decoration: const InputDecoration(
           labelText: 'จำนวนช่อง',
@@ -2443,6 +2450,9 @@ class _SizeAndSpecInputScreenState extends State<SizeAndSpecInputScreen> {
   }) {
     return TextField(
       controller: ctrl,
+      onChanged: (_) {
+        if (_enableSupplementalLights) setState(() {});
+      },
       keyboardType: integer
           ? TextInputType.number
           : const TextInputType.numberWithOptions(decimal: true),

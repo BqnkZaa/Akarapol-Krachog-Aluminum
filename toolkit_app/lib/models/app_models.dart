@@ -200,6 +200,33 @@ class SizeRowInput {
     this.topTransomFullWidth = false,
   });
 
+  SizeRowInput copyWith({
+    double? widthMm,
+    double? heightMm,
+    double? auxMm,
+    int? qty,
+    double? leftSideWidthMm,
+    int? leftSideCols,
+    double? rightSideWidthMm,
+    int? rightSideCols,
+    double? topTransomHeightMm,
+    int? topTransomCols,
+    bool? topTransomFullWidth,
+  }) =>
+      SizeRowInput(
+        widthMm: widthMm ?? this.widthMm,
+        heightMm: heightMm ?? this.heightMm,
+        auxMm: auxMm ?? this.auxMm,
+        qty: qty ?? this.qty,
+        leftSideWidthMm: leftSideWidthMm ?? this.leftSideWidthMm,
+        leftSideCols: leftSideCols ?? this.leftSideCols,
+        rightSideWidthMm: rightSideWidthMm ?? this.rightSideWidthMm,
+        rightSideCols: rightSideCols ?? this.rightSideCols,
+        topTransomHeightMm: topTransomHeightMm ?? this.topTransomHeightMm,
+        topTransomCols: topTransomCols ?? this.topTransomCols,
+        topTransomFullWidth: topTransomFullWidth ?? this.topTransomFullWidth,
+      );
+
   bool get hasSupplementalLights =>
       (leftSideWidthMm ?? 0) > 0 ||
       (rightSideWidthMm ?? 0) > 0 ||

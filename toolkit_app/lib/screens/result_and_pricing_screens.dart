@@ -639,7 +639,10 @@ class _ResultScreenState extends State<ResultScreen>
       final allGlasses = _workingOut.sets.expand((s) => s.glasses).toList();
       final openingSqM = widget.sizeRows.fold<double>(
         0.0,
-        (s, r) => s + ((r.widthMm * r.heightMm) / 1000000.0) * r.qty,
+        (s, r) =>
+            s +
+            ((r.totalOverallWidthMm * r.totalOverallHeightMm) / 1000000.0) *
+                r.qty,
       );
       final glassRate = mergedGlass
               .where((r) => r.rateKey == selGlassKey)
@@ -794,14 +797,18 @@ class _ResultScreenState extends State<ResultScreen>
                     0.0,
                     (sum, s) =>
                         sum +
-                        ((s.sizeRow.widthMm * s.sizeRow.heightMm) / 1000000.0) *
+                        ((s.sizeRow.totalOverallWidthMm *
+                                s.sizeRow.totalOverallHeightMm) /
+                            1000000.0) *
                             s.sizeRow.qty,
                   ),
                   fallbackOpeningAreaSqM: out.sets.fold(
                     0.0,
                     (sum, s) =>
                         sum +
-                        ((s.sizeRow.widthMm * s.sizeRow.heightMm) / 1000000.0) *
+                        ((s.sizeRow.totalOverallWidthMm *
+                                s.sizeRow.totalOverallHeightMm) /
+                            1000000.0) *
                             s.sizeRow.qty *
                             0.88,
                   ),
@@ -950,16 +957,21 @@ class _ResultScreenState extends State<ResultScreen>
               tilePadding:
                   const EdgeInsets.symmetric(horizontal: 15, vertical: 4),
               title: Text(
-                'ชุดที่ ${s.setIndex} — $wStr × $hStr มม. | จำนวน ${s.sizeRow.qty} ชุด',
+                s.sizeRow.hasSupplementalLights
+                    ? 'ชุดที่ ${s.setIndex} — รวม ${FormulaEvaluator.formatMm(s.sizeRow.totalOverallWidthMm)} × ${FormulaEvaluator.formatMm(s.sizeRow.totalOverallHeightMm)} มม. | จำนวน ${s.sizeRow.qty} ชุด'
+                    : 'ชุดที่ ${s.setIndex} — $wStr × $hStr มม. | จำนวน ${s.sizeRow.qty} ชุด',
                 style: const TextStyle(
                   fontSize: 14.5,
                   fontWeight: FontWeight.w700,
                   color: ToolkitColors.slateDark,
                 ),
               ),
-              subtitle: const Text(
-                'แตะชิ้นส่วนใดก็ได้เพื่อเปลี่ยนรหัส / แก้ระยะตัด / ลบ',
-                style: TextStyle(fontSize: 11.5, color: ToolkitColors.royalBlue),
+              subtitle: Text(
+                s.sizeRow.hasSupplementalLights
+                    ? 'บานหลัก $wStr × $hStr + ${s.sizeRow.supplementalLightsSummary} · แตะชิ้นส่วนเพื่อแก้ไข'
+                    : 'แตะชิ้นส่วนใดก็ได้เพื่อเปลี่ยนรหัส / แก้ระยะตัด / ลบ',
+                style: const TextStyle(
+                    fontSize: 11.5, color: ToolkitColors.royalBlue),
               ),
               children: [
                 ...grouped.entries.map((entry) {
