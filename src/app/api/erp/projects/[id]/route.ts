@@ -26,6 +26,26 @@ export async function GET(
   if (!project) {
     return NextResponse.json({ error: "ไม่พบโปรเจกต์นี้" }, { status: 404 });
   }
+
+  // P0-4 RBAC: Strip all financial/cost/profit/sales data for STAFF role
+  if (auth.user.role === "STAFF") {
+    return NextResponse.json({
+      project: {
+        ...project,
+        materialCost: 0,
+        glassCost: 0,
+        hardwareCost: 0,
+        laborCost: 0,
+        profitPercent: 0,
+        sellingSubtotal: 0,
+        grandTotal: 0,
+        pricingConfigJson: "{}",
+        costSummaryJson: "{}",
+        documents: [],
+      },
+    });
+  }
+
   return NextResponse.json({ project });
 }
 

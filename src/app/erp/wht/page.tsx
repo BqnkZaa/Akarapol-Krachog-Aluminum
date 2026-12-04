@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Plus, Printer, FileCheck2, Trash2 } from "lucide-react";
+import { Plus, Printer, FileCheck2, Trash2, Edit3, Copy, CheckCircle2 } from "lucide-react";
 import { formatMoney, formatThaiDate, round2 } from "@/lib/erp-calc";
 import { WHT_FORM_TYPES, WHT_INCOME_TYPES } from "@/components/erp/erp-labels";
 
@@ -12,11 +12,14 @@ interface WhtRow {
   formType: string;
   payeeName: string;
   payeeTaxId: string;
+  payeeAddress: string;
   paymentDate: string;
+  incomeTypeCode: string;
   incomeDescription: string;
   amountPaid: number;
   whtRate: number;
   whtAmount: number;
+  payerCondition: string;
 }
 
 interface ContactOption {
@@ -30,7 +33,9 @@ export default function ErpWhtPage() {
   const [certs, setCerts] = useState<WhtRow[]>([]);
   const [contacts, setContacts] = useState<ContactOption[]>([]);
   const [formFilter, setFormFilter] = useState("ALL");
-  const [showNew, setShowNew] = useState(false);
+  const [showForm, setShowForm] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [toast, setToast] = useState("");
 
   const [formType, setFormType] = useState("PND3");
   const [paymentDate, setPaymentDate] = useState(() => new Date().toISOString().slice(0, 10));
@@ -60,10 +65,44 @@ export default function ErpWhtPage() {
 
   const computedWht = round2(amountPaid * (whtRate / 100));
 
-  async function handleCreate(e: React.FormEvent) {
+  function openNew() {
+    setEditingId(null);
+    setFormType("PND3");
+    setPaymentDate(new Date().toISOString().slice(0, 10));
+    setPayeeContactId("");
+    setPayeeName("");
+    setPayeeTaxId("");
+    setPayeeAddress("");
+    setIncomeTypeCode("40_8_SERVICE");
+    setIncomeDescription("ค่าจ้างทำของ / ค่าบริการติดตั้ง");
+    setAmountPaid(0);
+    setWhtRate(3);
+    setPayerCondition("WITHHOLD");
+    setShowForm(true);
+  }
+
+  function populateFrom(c: WhtRow, asEdit: boolean) {
+    setEditingId(asEdit ? c.id : null);
+    setFormType(c.formType);
+    setPaymentDate(asEdit ? c.paymentDate : new Date().toISOString().slice(0, 10));
+    setPayeeContactId("");
+    setPayeeName(c.payeeName);
+    setPayeeTaxId(c.payeeTaxId);
+    setPayeeAddress(c.payeeAddress);
+    setIncomeTypeCode(c.incomeTypeCode || "40_8_SERVICE");
+    setIncomeDescription(c.incomeDescription);
+    setAmountPaid(c.amountPaid);
+    setWhtRate(c.whtRate);
+    setPayerCondition(c.payerCondition || "WITHHOLD");
+    setShowForm(true);
+  }
+
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    const res = await fetch("/api/erp/wht", {
-      method: "POST",
+    const url = editingId ? `/api/erp/wht/${editingId}` : "/api/erp/wht";
+    const method = editingId ? "PATCH" : "POST";
+    const res = await fetch(url, {
+      method,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         formType,
@@ -81,11 +120,10 @@ export default function ErpWhtPage() {
       }),
     });
     if (res.ok) {
-      setShowNew(false);
-      setPayeeName("");
-      setPayeeTaxId("");
-      setPayeeAddress("");
-      setAmountPaid(0);
+      setShowForm(false);
+      setEditingId(null);
+      setToast(editingId ? "แก้ไขหนังสือรับรอง 50 ทวิ เรียบร้อยแล้ว" : "ออกหนังสือรับรอง 50 ทวิ เรียบร้อยแล้ว");
+      setTimeout(() => setToast(""), 3500);
       await load();
     }
   }
@@ -102,12 +140,12 @@ export default function ErpWhtPage() {
         <div>
           <h1 className="text-2xl font-bold text-slate-900">หนังสือรับรองหักภาษี ณ ที่จ่าย (50 ทวิ)</h1>
           <p className="text-sm text-slate-500">
-            ออกหนังสือรับรองตามมาตรา 50 ทวิ (ภ.ง.ด.3 / ภ.ง.ด.53 / ภ.ง.ด.1ก) พร้อมพิมพ์ A4 PDF มาตรฐานกรมสรรพากร
+            ออก / แก้ไข / คัดลอก หนังสือรับรองตามมาตรา 50 ทวิ (ภ.ง.ด.3 / ภ.ง.ด.53 / ภ.ง.ด.1ก) พิมพ์ A4 PDF มาตรฐานกรมสรรพากร
           </p>
         </div>
         <button
           type="button"
-          onClick={() => setShowNew((v) => !v)}
+          onClick={openNew}
           className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold shadow-sm"
         >
           <Plus className="w-4 h-4" />
@@ -115,9 +153,18 @@ export default function ErpWhtPage() {
         </button>
       </div>
 
-      {showNew && (
-        <form onSubmit={handleCreate} className="bg-white rounded-2xl border border-blue-200 p-6 space-y-4 shadow-sm">
-          <h2 className="text-sm font-bold text-slate-900">ออกหนังสือรับรองหัก ณ ที่จ่าย (50 ทวิ)</h2>
+      {toast && (
+        <div className="flex items-center gap-2 rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-3 text-sm font-semibold text-emerald-800">
+          <CheckCircle2 className="w-4 h-4" />
+          {toast}
+        </div>
+      )}
+
+      {showForm && (
+        <form onSubmit={handleSubmit} className="bg-white rounded-2xl border border-blue-200 p-6 space-y-4 shadow-sm">
+          <h2 className="text-sm font-bold text-slate-900">
+            {editingId ? "แก้ไขหนังสือรับรอง 50 ทวิ" : "ออกหนังสือรับรองหัก ณ ที่จ่าย (50 ทวิ)"}
+          </h2>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">ประเภทแบบยื่นภาษี</label>
@@ -262,14 +309,21 @@ export default function ErpWhtPage() {
               ภาษีที่หักและนำส่งไว้: <span className="font-mono">฿{formatMoney(computedWht)}</span>
             </p>
             <div className="flex gap-2">
-              <button type="button" onClick={() => setShowNew(false)} className="px-4 py-2 text-sm text-slate-600">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowForm(false);
+                  setEditingId(null);
+                }}
+                className="px-4 py-2 text-sm text-slate-600"
+              >
                 ยกเลิก
               </button>
               <button
                 type="submit"
                 className="px-5 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold"
               >
-                บันทึกและออก 50 ทวิ
+                {editingId ? "บันทึกการแก้ไข" : "บันทึกและออก 50 ทวิ"}
               </button>
             </div>
           </div>
@@ -308,7 +362,7 @@ export default function ErpWhtPage() {
               <th className="px-4 py-3">ผู้ถูกหักภาษี / ประเภทเงินได้</th>
               <th className="px-4 py-3 text-right">จำนวนเงินที่จ่าย</th>
               <th className="px-4 py-3 text-right">ภาษีที่หักไว้</th>
-              <th className="px-4 py-3 text-right">พิมพ์ 50 ทวิ</th>
+              <th className="px-4 py-3 text-right">จัดการ / พิมพ์ 50 ทวิ</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
@@ -341,18 +395,35 @@ export default function ErpWhtPage() {
                   <td className="px-4 py-3 text-right font-mono font-bold text-amber-800">
                     ฿{formatMoney(c.whtAmount)} ({c.whtRate}%)
                   </td>
-                  <td className="px-4 py-3 text-right whitespace-nowrap space-x-1.5">
+                  <td className="px-4 py-3 text-right whitespace-nowrap space-x-1">
                     <Link
                       href={`/erp/print/wht/${c.id}`}
                       target="_blank"
                       className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold"
                     >
                       <Printer className="w-3.5 h-3.5" />
-                      พิมพ์ 50 ทวิ PDF
+                      50 ทวิ PDF
                     </Link>
                     <button
                       type="button"
+                      onClick={() => populateFrom(c, true)}
+                      title="แก้ไข"
+                      className="p-1.5 rounded-lg text-blue-700 hover:bg-blue-50"
+                    >
+                      <Edit3 className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => populateFrom(c, false)}
+                      title="คัดลอกออกใบใหม่ให้คนเดิม"
+                      className="p-1.5 rounded-lg text-slate-600 hover:bg-slate-100"
+                    >
+                      <Copy className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => handleDelete(c)}
+                      title="ยกเลิก"
                       className="p-1.5 rounded-lg text-slate-400 hover:text-red-600"
                     >
                       <Trash2 className="w-4 h-4" />

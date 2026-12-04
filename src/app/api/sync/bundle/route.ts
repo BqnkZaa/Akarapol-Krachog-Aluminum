@@ -7,7 +7,14 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { requireApiAuth } from "@/lib/auth";
-import { calculateDocumentTotals, calculateExpenseTotals, round2, thaiBahtText } from "@/lib/erp-calc";
+import {
+  calculateDocumentTotals,
+  calculateExpenseTotals,
+  calculatePayrollItem,
+  round2,
+  thaiBahtText,
+} from "@/lib/erp-calc";
+import { nextDocNumber } from "@/lib/erp-sequence";
 
 export const dynamic = "force-dynamic";
 
@@ -49,6 +56,11 @@ export async function POST(request: Request) {
       expenses: 0,
       whtCerts: 0,
     };
+    const rekeyedNumbers: Record<string, string> = {};
+    const rekeyedDocIds: string[] = [];
+    const rekeyedExpIds: string[] = [];
+    const rekeyedWhtIds: string[] = [];
+    const rekeyedRunIds: string[] = [];
 
     // 1. Projects (all roles can push field measurements)
     if (Array.isArray(mutations.projects)) {
@@ -209,14 +221,27 @@ export async function POST(request: Request) {
       }
     }
 
-    // 4. Sales & PO Documents (OWNER & OFFICE)
+    // 4. Sales & PO Documents (OWNER & OFFICE) — P0-2 Auto-Rekey prevents offline docNumber P2002 collisions!
     if (canOffice && Array.isArray(mutations.documents)) {
       for (const d of mutations.documents) {
         const id = String(d.id ?? "").trim();
-        const docNumber = String(d.docNumber ?? "").trim();
+        let docNumber = String(d.docNumber ?? "").trim();
+        const docType = String(d.docType ?? "QT");
+        const issueDate = String(d.issueDate ?? new Date().toISOString().slice(0, 10));
         if (!id || !docNumber) continue;
         const existing = await prisma.erpDocument.findUnique({ where: { id }, select: { updatedAt: true } });
         if (!isIncomingNewer(d.updatedAt, existing?.updatedAt ?? null)) continue;
+
+        const conflict = await prisma.erpDocument.findUnique({
+          where: { docNumber },
+          select: { id: true },
+        });
+        if (conflict && conflict.id !== id) {
+          const oldNum = docNumber;
+          docNumber = await nextDocNumber(docType, issueDate);
+          rekeyedNumbers[oldNum] = docNumber;
+          rekeyedDocIds.push(id);
+        }
 
         const rawItems = Array.isArray(d.items) ? d.items : [];
         const calc = calculateDocumentTotals({
@@ -234,10 +259,10 @@ export async function POST(request: Request) {
         });
 
         const docData = {
-          docType: String(d.docType ?? "QT"),
+          docType,
           docNumber,
           status: String(d.status ?? "PENDING"),
-          issueDate: String(d.issueDate ?? new Date().toISOString().slice(0, 10)),
+          issueDate,
           dueDate: String(d.dueDate ?? ""),
           referenceNo: String(d.referenceNo ?? ""),
           parentDocId: d.parentDocId ? String(d.parentDocId) : null,
@@ -305,14 +330,26 @@ export async function POST(request: Request) {
       }
     }
 
-    // 5. Expenses & WHT 50 Tawi (OWNER & OFFICE)
+    // 5. Expenses & WHT 50 Tawi (OWNER & OFFICE) — with P0-2 Auto-Rekey protection
     if (canOffice && Array.isArray(mutations.expenses)) {
       for (const e of mutations.expenses) {
         const id = String(e.id ?? "").trim();
-        const expNumber = String(e.expNumber ?? "").trim();
+        let expNumber = String(e.expNumber ?? "").trim();
+        const expenseDate = String(e.expenseDate ?? new Date().toISOString().slice(0, 10));
         if (!id || !expNumber) continue;
         const existing = await prisma.erpExpense.findUnique({ where: { id }, select: { updatedAt: true } });
         if (!isIncomingNewer(e.updatedAt, existing?.updatedAt ?? null)) continue;
+
+        const conflict = await prisma.erpExpense.findUnique({
+          where: { expNumber },
+          select: { id: true },
+        });
+        if (conflict && conflict.id !== id) {
+          const oldNum = expNumber;
+          expNumber = await nextDocNumber("EXP", expenseDate);
+          rekeyedNumbers[oldNum] = expNumber;
+          rekeyedExpIds.push(id);
+        }
 
         const calc = calculateExpenseTotals({
           amount: Number(e.amountBeforeVat ?? e.totalAmount) || 0,
@@ -323,7 +360,7 @@ export async function POST(request: Request) {
 
         const data = {
           expNumber,
-          expenseDate: String(e.expenseDate ?? new Date().toISOString().slice(0, 10)),
+          expenseDate,
           vendorContactId: e.vendorContactId ? String(e.vendorContactId) : null,
           vendorName: String(e.vendorName ?? ""),
           vendorTaxId: String(e.vendorTaxId ?? ""),
@@ -357,10 +394,22 @@ export async function POST(request: Request) {
     if (canOffice && Array.isArray(mutations.whtCerts)) {
       for (const w of mutations.whtCerts) {
         const id = String(w.id ?? "").trim();
-        const certNumber = String(w.certNumber ?? "").trim();
+        let certNumber = String(w.certNumber ?? "").trim();
+        const paymentDate = String(w.paymentDate ?? new Date().toISOString().slice(0, 10));
         if (!id || !certNumber) continue;
         const existing = await prisma.erpWhtCertificate.findUnique({ where: { id }, select: { updatedAt: true } });
         if (!isIncomingNewer(w.updatedAt, existing?.updatedAt ?? null)) continue;
+
+        const conflict = await prisma.erpWhtCertificate.findUnique({
+          where: { certNumber },
+          select: { id: true },
+        });
+        if (conflict && conflict.id !== id) {
+          const oldNum = certNumber;
+          certNumber = await nextDocNumber("WT", paymentDate);
+          rekeyedNumbers[oldNum] = certNumber;
+          rekeyedWhtIds.push(id);
+        }
 
         const amountPaid = round2(Number(w.amountPaid) || 0);
         const whtRate = round2(Number(w.whtRate) || 3);
@@ -375,7 +424,7 @@ export async function POST(request: Request) {
           payeeName: String(w.payeeName ?? ""),
           payeeTaxId: String(w.payeeTaxId ?? ""),
           payeeAddress: String(w.payeeAddress ?? ""),
-          paymentDate: String(w.paymentDate ?? new Date().toISOString().slice(0, 10)),
+          paymentDate,
           incomeTypeCode: String(w.incomeTypeCode ?? "40_8_SERVICE"),
           incomeDescription: String(w.incomeDescription ?? "ค่าจ้างทำของ / ค่าบริการติดตั้ง"),
           amountPaid,
@@ -398,14 +447,19 @@ export async function POST(request: Request) {
       }
     }
 
-    // 6. Employees & Payroll (canPayroll only)
+    // 6. Employees & Payroll Runs (canPayroll only) — with P0-2 unique collision protection
     if (canPayroll && Array.isArray(mutations.employees)) {
       for (const emp of mutations.employees) {
         const id = String(emp.id ?? "").trim();
-        const empCode = String(emp.empCode ?? "").trim();
+        let empCode = String(emp.empCode ?? "").trim();
         if (!id || !empCode) continue;
         const existing = await prisma.erpEmployee.findUnique({ where: { id }, select: { updatedAt: true } });
         if (!isIncomingNewer(emp.updatedAt, existing?.updatedAt ?? null)) continue;
+
+        const codeConflict = await prisma.erpEmployee.findUnique({ where: { empCode }, select: { id: true } });
+        if (codeConflict && codeConflict.id !== id) {
+          empCode = `${empCode}-${id.slice(-3).toUpperCase()}`;
+        }
 
         const data = {
           empCode,
@@ -435,11 +489,159 @@ export async function POST(request: Request) {
       }
     }
 
+    // Two-way Payroll Runs push from Android APK (P1-3)
+    if (canPayroll && Array.isArray(mutations.payrollRuns)) {
+      const companyCfg = await prisma.erpCompanyProfile.findUnique({ where: { id: "default" } });
+      const ssoRate = companyCfg?.ssoRatePercent ?? 5;
+      const halfCap = round2((companyCfg?.ssoMonthlyCap ?? 750) / 2);
+
+      for (const run of mutations.payrollRuns) {
+        const id = String(run.id ?? "").trim();
+        let runCode = String(run.runCode ?? "").trim();
+        const periodEnd = String(run.periodEnd ?? new Date().toISOString().slice(0, 10));
+        if (!id || !runCode) continue;
+        const existing = await prisma.erpPayrollRun.findUnique({ where: { id }, select: { updatedAt: true } });
+        if (!isIncomingNewer(run.updatedAt, existing?.updatedAt ?? null)) continue;
+
+        const codeConflict = await prisma.erpPayrollRun.findUnique({ where: { runCode }, select: { id: true } });
+        if (codeConflict && codeConflict.id !== id) {
+          const oldCode = runCode;
+          runCode = await nextDocNumber("PR", periodEnd);
+          rekeyedNumbers[oldCode] = runCode;
+          rekeyedRunIds.push(id);
+        }
+
+        const rawItems = Array.isArray(run.items) ? (run.items as Array<Record<string, unknown>>) : [];
+        let totalGross = 0;
+        let totalAdditions = 0;
+        let totalDeductions = 0;
+        let totalSso = 0;
+        let totalNetPay = 0;
+
+        const computedItems: Array<{
+          employeeId: string;
+          empCode: string;
+          employeeName: string;
+          nickname: string;
+          department: string;
+          wageType: string;
+          paymentMethod: string;
+          bankName: string;
+          bankAccountNo: string;
+          workDays: number;
+          wageRate: number;
+          basePay: number;
+          otAmount: number;
+          allowanceAmount: number;
+          otherAddAmount: number;
+          advanceDeduct: number;
+          absenceDeduct: number;
+          otherDeduct: number;
+          ssoEnabled: boolean;
+          ssoManualOverride: boolean;
+          ssoEmployee: number;
+          ssoEmployer: number;
+          grossPay: number;
+          netPay: number;
+          note: string;
+        }> = [];
+        for (const it of rawItems) {
+          const empId = String(it.employeeId ?? "");
+          if (!empId) continue;
+          const empExists = await prisma.erpEmployee.findUnique({ where: { id: empId }, select: { id: true } });
+          if (!empExists) continue;
+
+          const calc = calculatePayrollItem({
+            wageType: String(it.wageType ?? "DAILY"),
+            workDays: Number(it.workDays) || 0,
+            wageRate: Number(it.wageRate) || 0,
+            otAmount: Number(it.otAmount) || 0,
+            allowanceAmount: Number(it.allowanceAmount) || 0,
+            otherAddAmount: Number(it.otherAddAmount) || 0,
+            advanceDeduct: Number(it.advanceDeduct) || 0,
+            absenceDeduct: Number(it.absenceDeduct) || 0,
+            otherDeduct: Number(it.otherDeduct) || 0,
+            ssoEnabled: it.ssoEnabled !== false,
+            ssoRatePercent: ssoRate,
+            ssoCapForRun: halfCap,
+            ssoManualOverride: Boolean(it.ssoManualOverride),
+            ssoManualAmount: Number(it.ssoEmployee) || 0,
+          });
+          totalGross = round2(totalGross + calc.grossPay);
+          totalAdditions = round2(totalAdditions + calc.totalAdditions);
+          totalDeductions = round2(totalDeductions + calc.totalDeductions);
+          totalSso = round2(totalSso + calc.ssoEmployee);
+          totalNetPay = round2(totalNetPay + calc.netPay);
+          computedItems.push({
+            employeeId: empId,
+            empCode: String(it.empCode ?? ""),
+            employeeName: String(it.employeeName ?? ""),
+            nickname: String(it.nickname ?? ""),
+            department: String(it.department ?? ""),
+            wageType: String(it.wageType ?? "DAILY"),
+            paymentMethod: it.paymentMethod === "CASH" ? "CASH" : "TRANSFER",
+            bankName: String(it.bankName ?? ""),
+            bankAccountNo: String(it.bankAccountNo ?? ""),
+            workDays: Number(it.workDays) || 0,
+            wageRate: Number(it.wageRate) || 0,
+            basePay: calc.basePay,
+            otAmount: Number(it.otAmount) || 0,
+            allowanceAmount: Number(it.allowanceAmount) || 0,
+            otherAddAmount: Number(it.otherAddAmount) || 0,
+            advanceDeduct: Number(it.advanceDeduct) || 0,
+            absenceDeduct: Number(it.absenceDeduct) || 0,
+            otherDeduct: Number(it.otherDeduct) || 0,
+            ssoEnabled: it.ssoEnabled !== false,
+            ssoManualOverride: Boolean(it.ssoManualOverride),
+            ssoEmployee: calc.ssoEmployee,
+            ssoEmployer: calc.ssoEmployer,
+            grossPay: calc.grossPay,
+            netPay: calc.netPay,
+            note: String(it.note ?? ""),
+          });
+        }
+
+        const runData = {
+          runCode,
+          title: String(run.title ?? runCode),
+          cycleType: String(run.cycleType ?? "SECOND_HALF"),
+          periodStart: String(run.periodStart ?? periodEnd),
+          periodEnd,
+          payDate: String(run.payDate ?? periodEnd),
+          paymentChannel: String(run.paymentChannel ?? "ALL"),
+          status: String(run.status ?? "DRAFT"),
+          totalGross,
+          totalAdditions,
+          totalDeductions,
+          totalSso,
+          totalNetPay,
+          note: String(run.note ?? ""),
+          createdById: user.id,
+          deletedAt: parseIsoOrNull(run.deletedAt),
+        };
+
+        await prisma.$transaction(async (tx) => {
+          await tx.erpPayrollRun.upsert({
+            where: { id },
+            create: { id, ...runData },
+            update: runData,
+          });
+          await tx.erpPayrollItem.deleteMany({ where: { payrollRunId: id } });
+          if (computedItems.length > 0) {
+            await tx.erpPayrollItem.createMany({
+              data: computedItems.map((ci) => ({ payrollRunId: id, ...ci })),
+            });
+          }
+        });
+        appliedCounts.payrollRuns++;
+      }
+    }
+
     // ─── PULL DELTA ────────────────────────────────────────────
     const serverTime = new Date().toISOString();
     const updatedFilter = sinceDate ? { updatedAt: { gt: sinceDate } } : {};
 
-    const [company, projects, formulaOverrides, customSystems, priceOverrides] = await Promise.all([
+    const [company, rawProjects, formulaOverrides, customSystems, priceOverrides] = await Promise.all([
       prisma.erpCompanyProfile.upsert({
         where: { id: "default" },
         create: { id: "default" },
@@ -451,16 +653,49 @@ export async function POST(request: Request) {
       prisma.erpPriceOverride.findMany({ where: updatedFilter }),
     ]);
 
+    // P0-4 RBAC: Strip cost/pricing numbers from projects for STAFF devices
+    const projects = canOffice
+      ? rawProjects
+      : rawProjects.map((p) => ({
+          ...p,
+          materialCost: 0,
+          glassCost: 0,
+          hardwareCost: 0,
+          laborCost: 0,
+          profitPercent: 0,
+          sellingSubtotal: 0,
+          grandTotal: 0,
+          pricingConfigJson: "{}",
+          costSummaryJson: "{}",
+        }));
+
+    const docWhere =
+      rekeyedDocIds.length > 0 && sinceDate
+        ? { OR: [updatedFilter, { id: { in: rekeyedDocIds } }] }
+        : updatedFilter;
+    const expWhere =
+      rekeyedExpIds.length > 0 && sinceDate
+        ? { OR: [updatedFilter, { id: { in: rekeyedExpIds } }] }
+        : updatedFilter;
+    const whtWhere =
+      rekeyedWhtIds.length > 0 && sinceDate
+        ? { OR: [updatedFilter, { id: { in: rekeyedWhtIds } }] }
+        : updatedFilter;
+    const runWhere =
+      rekeyedRunIds.length > 0 && sinceDate
+        ? { OR: [updatedFilter, { id: { in: rekeyedRunIds } }] }
+        : updatedFilter;
+
     const [contacts, documents, expenses, whtCerts] = canOffice
       ? await Promise.all([
           prisma.erpContact.findMany({ where: updatedFilter, orderBy: { updatedAt: "desc" } }),
           prisma.erpDocument.findMany({
-            where: updatedFilter,
+            where: docWhere,
             include: { items: { orderBy: { sortOrder: "asc" } }, payments: { orderBy: { paymentDate: "asc" } } },
             orderBy: { updatedAt: "desc" },
           }),
-          prisma.erpExpense.findMany({ where: updatedFilter, orderBy: { updatedAt: "desc" } }),
-          prisma.erpWhtCertificate.findMany({ where: updatedFilter, orderBy: { updatedAt: "desc" } }),
+          prisma.erpExpense.findMany({ where: expWhere, orderBy: { updatedAt: "desc" } }),
+          prisma.erpWhtCertificate.findMany({ where: whtWhere, orderBy: { updatedAt: "desc" } }),
         ])
       : [[], [], [], []];
 
@@ -468,7 +703,7 @@ export async function POST(request: Request) {
       ? await Promise.all([
           prisma.erpEmployee.findMany({ where: updatedFilter, orderBy: { empCode: "asc" } }),
           prisma.erpPayrollRun.findMany({
-            where: updatedFilter,
+            where: runWhere,
             include: { items: { orderBy: { empCode: "asc" } } },
             orderBy: { periodStart: "desc" },
           }),
@@ -481,6 +716,7 @@ export async function POST(request: Request) {
       user,
       company,
       appliedCounts,
+      rekeyedNumbers,
       delta: {
         projects,
         formulaOverrides,

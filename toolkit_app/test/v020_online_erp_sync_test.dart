@@ -297,6 +297,130 @@ void main() {
 
       await legacyDb.close();
     });
+
+    test('v0.2.1 P0-3 & P1-3: Full project_items, pricingConfig, tombstone delete, priceOverrides & payrollRuns 2-way sync', () async {
+      final dbA = await databaseFactoryFfi.openDatabase(inMemoryDatabasePath);
+      await AppDatabase.instance.initForTesting(dbA);
+
+      final mockTransport = _MockTransport();
+      CloudSyncService.instance.transport = mockTransport;
+
+      // Login first
+      final loginRes = await CloudSyncService.instance.login(
+        serverUrl: 'https://akarapol-krachog-aluminum.vercel.app',
+        email: 'admin@akkaraphon.local',
+        password: 'TestPassword123',
+      );
+      expect(loginRes.ok, isTrue);
+
+      // Create a project, sync it, then mutate items & pricingConfig
+      final pid = await AppDatabase.instance.createProject(name: 'บ้านคุณเอ', note: 'ชั้น 1');
+      final sync1 = await CloudSyncService.instance.syncNow();
+      expect(sync1.ok, isTrue);
+      expect(await AppDatabase.instance.listPendingProjectRawRows(), isEmpty);
+
+      // Adding an item MUST flip project sync_status back to 'pending'
+      await AppDatabase.instance.addProjectItem(SavedProjectItem(
+        projectId: pid,
+        sortIndex: 0,
+        refCode: 'W1',
+        installLocation: 'ห้องรับแขก',
+        brandTitle: 'ICONIQ',
+        priceBrandKey: 'ICONIQ',
+        systemTitle: 'บานเลื่อน',
+        patternId: 'iq_slide_2',
+        patternTitle: 'บานเลื่อนสลับ 2 บาน',
+        selectedOptions: const {'color': 'อบดำ'},
+        sizeRows: const [SizeRowInput(widthMm: 2000, heightMm: 2000, qty: 1)],
+        evaluatedSets: const [],
+        hardware: const [],
+      ));
+      await AppDatabase.instance.saveProjectPricingConfig(
+        pid,
+        const ProjectPricingConfig(profitPercent: 32.5, laborRate: 4500),
+      );
+      final pendingAfterEdit = await AppDatabase.instance.listPendingProjectRawRows();
+      expect(pendingAfterEdit.length, 1);
+
+      // Add a local price override & a local pending payroll run (2-way push)
+      await AppDatabase.instance.upsertCustomPrice(const CustomPriceOverride(
+        skuKey: 'ICONIQ|IQ-01|1.2 มม.|อบดำ (8816)',
+        brand: 'ICONIQ',
+        code: 'IQ-01',
+        name: 'เฟรมบน',
+        thickness: '1.2 มม.',
+        color: 'อบดำ (8816)',
+        stockM: 6.4,
+        pricePerBar: 785.0,
+      ));
+      await AppDatabase.instance.upsertErpPayrollRun(ErpPayrollRunModel(
+        id: 'pr_mobile_1',
+        runCode: 'PR2026120099',
+        title: 'งวดทดสอบสร้างบนมือถือ',
+        cycleType: 'SECOND_HALF',
+        periodStart: '2026-12-11',
+        periodEnd: '2026-12-25',
+        payDate: '2026-12-30',
+        status: 'DRAFT',
+        totalGross: 6500,
+        totalSso: 325,
+        totalNetPay: 6175,
+        updatedAt: DateTime.now().toUtc().toIso8601String(),
+        syncStatus: 'pending',
+      ));
+
+      final sync2 = await CloudSyncService.instance.syncNow();
+      expect(sync2.ok, isTrue);
+
+      // Inspect last bundle payload sent to cloud
+      final lastCall = mockTransport.calls.last.body;
+      final muts = lastCall['mutations'] as Map<String, dynamic>;
+      final pushedProjs = muts['projects'] as List<dynamic>;
+      expect(pushedProjs.length, 1);
+      final pushedProj = pushedProjs.first as Map<String, dynamic>;
+      final pushedItems = jsonDecode(pushedProj['itemsJson'] as String) as List<dynamic>;
+      expect((pushedItems.first as Map<String, dynamic>)['fullItem'], isNotNull);
+      expect(jsonDecode(pushedProj['pricingConfigJson'] as String)['profitPercent'], 32.5);
+      expect((muts['priceOverrides'] as List<dynamic>).isNotEmpty, isTrue);
+      expect((muts['payrollRuns'] as List<dynamic>).any((r) => r['id'] == 'pr_mobile_1'), isTrue);
+
+      // Verify Device B restores full project_items + pricingConfig from cloud delta
+      final dbB = await databaseFactoryFfi.openDatabase(inMemoryDatabasePath);
+      await AppDatabase.instance.initForTesting(dbB);
+      await AppDatabase.instance.applyCloudProjectDelta(pushedProj);
+      final restoredList = await AppDatabase.instance.listProjects();
+      expect(restoredList.length, 1);
+      expect(restoredList.first.items.length, 1);
+      expect(restoredList.first.items.first.refCode, 'W1');
+      final restoredCfg = await AppDatabase.instance.getProjectPricingConfig(restoredList.first.id!);
+      expect(restoredCfg?.profitPercent, 32.5);
+
+      // Verify Soft-Delete Tombstone on Device A when logged in
+      await AppDatabase.instance.initForTesting(dbA);
+      await AppDatabase.instance.saveCloudSession(const CloudSession(
+        serverUrl: 'https://akarapol-krachog-aluminum.vercel.app',
+        token: 'tok',
+        userId: 'u1',
+        email: 'admin@akkaraphon.local',
+        displayName: 'Owner',
+        role: 'OWNER',
+        canViewPayroll: true,
+        expiresAt: '2027-01-01T00:00:00.000Z',
+      ));
+      await AppDatabase.instance.deleteProject(pid);
+      // Hidden immediately from listProjects()
+      expect(await AppDatabase.instance.listProjects(), isEmpty);
+      // Still pending with deletedAt tombstone for cloud propagation
+      final tombstoneRows = await AppDatabase.instance.listPendingProjectRawRows();
+      expect(tombstoneRows.length, 1);
+      expect(tombstoneRows.first['deletedAt'], isNotNull);
+      // After syncNow(), tombstone is pushed & purged locally
+      await CloudSyncService.instance.syncNow();
+      expect(await AppDatabase.instance.listPendingProjectRawRows(), isEmpty);
+
+      await dbA.close();
+      await dbB.close();
+    });
   });
 
   group('Phase 2 v0.2.0 — Native Thai A4 PDF Generation', () {

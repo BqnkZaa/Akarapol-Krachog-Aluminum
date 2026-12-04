@@ -17,6 +17,7 @@ interface PrintCompany {
   phone: string;
   email: string;
   logoUrl: string;
+  stampUrl?: string | null;
   bankInfo: string;
 }
 
@@ -282,8 +283,16 @@ function DocumentA4Sheet({
             <p className="text-[10px] text-slate-500 mt-0.5">วันที่ {formatThaiDate(doc.issueDate)}</p>
           </div>
         </div>
-        <div className="space-y-8">
+        <div className="space-y-8 relative">
           <p className="font-semibold text-slate-700">ผู้มีอำนาจลงนาม / {company.nameTh}</p>
+          {company.stampUrl && (
+            /* eslint-disable-next-line @next/next/no-img-element */
+            <img
+              src={company.stampUrl}
+              alt="ตราประทับบริษัท"
+              className="w-20 h-20 object-contain mx-auto -my-5 opacity-90 pointer-events-none"
+            />
+          )}
           <div className="border-t border-slate-400 pt-1.5">
             <p>( .................................................... )</p>
             <p className="text-[10px] text-slate-500 mt-0.5">ประทับตราบริษัท (ถ้ามี)</p>

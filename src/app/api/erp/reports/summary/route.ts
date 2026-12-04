@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { requireApiAuth } from "@/lib/auth";
-import { round2 } from "@/lib/erp-calc";
+import { deduplicateSalesRevenueDocs, round2 } from "@/lib/erp-calc";
 
 export const dynamic = "force-dynamic";
 
@@ -16,7 +16,7 @@ export async function GET(request: Request) {
   const from = searchParams.get("from") || defaultFrom;
   const to = searchParams.get("to") || defaultTo;
 
-  const [salesDocs, expenses, whtCerts, payrollRuns] = await Promise.all([
+  const [rawSalesDocs, expenses, whtCerts, payrollRuns] = await Promise.all([
     prisma.erpDocument.findMany({
       where: {
         deletedAt: null,
@@ -46,12 +46,30 @@ export async function GET(request: Request) {
       ? prisma.erpPayrollRun.findMany({
           where: {
             deletedAt: null,
+            status: { in: ["APPROVED", "PAID"] },
             payDate: { gte: from, lte: to },
           },
           orderBy: { payDate: "asc" },
         })
       : [],
   ]);
+
+  // Also check if any RC inside the range references a TIV outside the range so it is never double-counted
+  const rcParentIds = rawSalesDocs
+    .filter((d) => d.docType === "RC" && d.parentDocId)
+    .map((d) => d.parentDocId as string);
+  const externalTivParents =
+    rcParentIds.length > 0
+      ? await prisma.erpDocument.findMany({
+          where: { id: { in: rcParentIds }, docType: "TIV", deletedAt: null, status: { not: "CANCELLED" } },
+          select: { id: true },
+        })
+      : [];
+  const externalTivSet = new Set(externalTivParents.map((p) => p.id));
+
+  const salesDocs = deduplicateSalesRevenueDocs(rawSalesDocs).filter(
+    (d) => !(d.docType === "RC" && d.parentDocId && externalTivSet.has(d.parentDocId))
+  );
 
   let salesRevenueBeforeVat = 0;
   let vatOutput = 0;
@@ -68,6 +86,7 @@ export async function GET(request: Request) {
   const expenseTotal = round2(expenses.reduce((a, e) => a + e.totalAmount, 0));
   const payrollTotal = round2(payrollRuns.reduce((a, r) => a + r.totalNetPay, 0));
   const payrollSsoTotal = round2(payrollRuns.reduce((a, r) => a + r.totalSso, 0));
+  const payrollEmployerSsoTotal = payrollSsoTotal;
 
   const whtByForm = {
     PND3: { count: 0, base: 0, tax: 0 },
@@ -103,7 +122,8 @@ export async function GET(request: Request) {
       payrollRunCount: payrollRuns.length,
       payrollTotal,
       payrollSsoTotal,
-      netProfitEstimate: round2(salesRevenueBeforeVat - expenseBeforeVat - payrollTotal),
+      payrollEmployerSsoTotal,
+      netProfitEstimate: round2(salesRevenueBeforeVat - expenseBeforeVat - payrollTotal - payrollEmployerSsoTotal),
       whtCount: whtCerts.length,
       whtByForm,
       expenseByCategory,

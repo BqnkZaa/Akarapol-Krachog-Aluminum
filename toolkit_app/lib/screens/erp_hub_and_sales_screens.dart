@@ -2,7 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:printing/printing.dart';
 import '../data/app_database.dart';
+import '../data/seed_repository.dart';
 import '../engine/erp_calc.dart';
+import '../engine/pricing_engine.dart';
+import '../models/app_models.dart';
 import '../models/erp_models.dart';
 import '../pdf/erp_document_pdf.dart';
 import '../services/cloud_sync_service.dart';
@@ -272,6 +275,31 @@ class _ErpMenuTile extends StatelessWidget {
   }
 }
 
+class _EditableDocLine {
+  final TextEditingController descCtrl;
+  final TextEditingController qtyCtrl;
+  final TextEditingController unitCtrl;
+  final TextEditingController priceCtrl;
+
+  _EditableDocLine({
+    String desc = '',
+    double qty = 1,
+    String unit = 'ชุด',
+    double price = 0,
+  })  : descCtrl = TextEditingController(text: desc),
+        qtyCtrl = TextEditingController(
+            text: qty == qty.roundToDouble() ? qty.toInt().toString() : qty.toString()),
+        unitCtrl = TextEditingController(text: unit),
+        priceCtrl = TextEditingController(text: price > 0 ? price.toStringAsFixed(2) : '');
+
+  void dispose() {
+    descCtrl.dispose();
+    qtyCtrl.dispose();
+    unitCtrl.dispose();
+    priceCtrl.dispose();
+  }
+}
+
 class ErpSalesDocsScreen extends StatefulWidget {
   final bool poOnly;
   const ErpSalesDocsScreen({super.key, this.poOnly = false});
@@ -300,178 +328,856 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
     setState(() => _docs = list);
   }
 
-  Future<void> _openCreateDialog() async {
-    final customerCtrl = TextEditingController();
-    final taxCtrl = TextEditingController();
-    final descCtrl = TextEditingController();
-    final qtyCtrl = TextEditingController(text: '1');
-    final priceCtrl = TextEditingController();
-    String docType = widget.poOnly ? 'PO' : (_typeFilter == 'ALL' ? 'QT' : _typeFilter);
-    String vatMode = 'EXCLUDE_VAT';
-    bool whtEnabled = false;
+  Future<String> _nextLocalDocNumber(String docType) async {
+    final now = DateTime.now();
+    final ym = DateFormat('yyyyMM').format(now);
+    final prefix = '$docType$ym';
+    final all = await AppDatabase.instance.listErpDocuments(includeDeleted: true);
+    int maxSeq = 0;
+    for (final d in all) {
+      if (d.docNumber.startsWith(prefix)) {
+        final tail = d.docNumber.substring(prefix.length);
+        final parsed = int.tryParse(tail) ?? 0;
+        if (parsed > maxSeq) maxSeq = parsed;
+      }
+    }
+    return '$prefix${(maxSeq + 1).toString().padLeft(4, '0')}';
+  }
+
+  Future<void> _openDocFormSheet({ErpDocumentModel? existing}) async {
+    final db = AppDatabase.instance;
+    final projects = await db.listProjects();
+    final contacts = await db.listErpContacts();
+    if (!mounted) return;
+
+    final customerCtrl = TextEditingController(text: existing?.customerName ?? '');
+    final taxCtrl = TextEditingController(text: existing?.customerTaxId ?? '');
+    final addrCtrl = TextEditingController(text: existing?.customerAddress ?? '');
+    final phoneCtrl = TextEditingController(text: existing?.customerPhone ?? '');
+    final projectNameCtrl = TextEditingController(text: existing?.projectName ?? '');
+    final notesCtrl = TextEditingController(text: existing?.notes ?? '');
+
+    String docType = existing?.docType ??
+        (widget.poOnly ? 'PO' : (_typeFilter == 'ALL' ? 'QT' : _typeFilter));
+    String vatMode = existing?.vatMode ?? 'EXCLUDE_VAT';
+    bool whtEnabled = existing?.whtEnabled ?? false;
+    bool autoSaveContact = existing == null;
+    int? selectedProjectId;
+
+    final lines = existing != null && existing.items.isNotEmpty
+        ? existing.items
+            .map((it) => _EditableDocLine(
+                  desc: it.description,
+                  qty: it.quantity,
+                  unit: it.unit.isNotEmpty ? it.unit : 'ชุด',
+                  price: it.unitPrice,
+                ))
+            .toList()
+        : [_EditableDocLine()];
+
+    Future<void> importFromProject(SavedProject proj, StateSetter setModal) async {
+      projectNameCtrl.text = proj.name;
+      double totalSelling = 0;
+      try {
+        if (proj.id != null &&
+            proj.items.isNotEmpty &&
+            SeedRepository.instance.allCatalogPrices.isNotEmpty) {
+          final cfg = await db.getProjectPricingConfig(proj.id!);
+          final defaults = await db.getPricingMarkupDefaults();
+          final customPrices = await db.getAllCustomPrices();
+          final matRates = await db.getAllCustomMaterialRates();
+          final summary = PricingEngine.evaluateProject(
+            items: proj.items,
+            mode: cfg?.modeName == 'fullBars' ? PricingMode.fullBars : PricingMode.actualLength,
+            wastePercent: cfg?.wastePercent ?? 20.0,
+            fallbackThickness:
+                (cfg?.selectedThickness ?? '').isNotEmpty ? cfg!.selectedThickness : '1.2 มม.',
+            fallbackColor:
+                (cfg?.selectedColor ?? '').isNotEmpty ? cfg!.selectedColor : 'อบดำ (8816)',
+            ormCatalog: SeedRepository.instance.allCatalogPrices,
+            customOverrides: customPrices,
+            includeGlass: cfg?.includeGlass ?? true,
+            fallbackGlassKey: cfg?.selectedGlassKey ?? 'GLASS|กระจกใส 6 มม.',
+            fallbackGlassRatePerSqM: 0.0,
+            includeHardware: cfg?.includeHardware ?? true,
+            glassCatalog: SeedRepository.instance.glassRates,
+            hardwareCatalog: SeedRepository.instance.hardwareRates,
+            materialOverrides: matRates,
+            useItemOwnMaterialSpecs: cfg?.useItemOwnMaterialSpecs ?? true,
+            laborMode: cfg?.laborMode ?? defaults.laborMode,
+            laborRate: cfg?.laborRate ?? defaults.laborRate,
+            profitPercent: cfg?.profitPercent ?? defaults.profitPercent,
+            profitBaseMode: cfg?.profitBaseMode ?? defaults.profitBaseMode,
+          );
+          totalSelling = summary.suggestedSellingPrice;
+        }
+      } catch (_) {}
+
+      final totalUnits = proj.items.fold<int>(0, (s, it) => s + it.totalUnits);
+      setModal(() {
+        for (final l in lines) {
+          l.dispose();
+        }
+        lines.clear();
+        if (proj.items.isEmpty) {
+          lines.add(_EditableDocLine(
+            desc: 'งานติดตั้งกระจกอลูมิเนียม — ${proj.name}',
+            qty: 1,
+            unit: 'งาน',
+            price: totalSelling,
+          ));
+        } else {
+          final perUnit = totalUnits > 0 ? ErpCalc.round2(totalSelling / totalUnits) : 0.0;
+          for (int i = 0; i < proj.items.length; i++) {
+            final it = proj.items[i];
+            final tag = it.displayOrderTag(i + 1);
+            final loc = it.installLocation.isNotEmpty ? ' (${it.installLocation})' : '';
+            lines.add(_EditableDocLine(
+              desc: '[$tag] ${it.brandTitle} ${it.systemTitle} — ${it.patternTitle}$loc [${it.sizeSummaryText}]',
+              qty: it.totalUnits.toDouble(),
+              unit: 'ชุด',
+              price: perUnit,
+            ));
+          }
+        }
+      });
+    }
 
     final saved = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModal) => Padding(
-          padding: EdgeInsets.fromLTRB(
-            16,
-            16,
-            16,
-            MediaQuery.of(ctx).viewInsets.bottom + 20,
-          ),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  widget.poOnly ? 'สร้างใบสั่งซื้อ (PO)' : 'สร้างเอกสารขายใหม่',
-                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: 12),
-                if (!widget.poOnly)
-                  DropdownButtonFormField<String>(
-                    initialValue: docType,
-                    decoration: const InputDecoration(labelText: 'ประเภทเอกสาร', border: OutlineInputBorder()),
-                    items: const [
-                      DropdownMenuItem(value: 'QT', child: Text('QT — ใบเสนอราคา')),
-                      DropdownMenuItem(value: 'BL', child: Text('BL — ใบวางบิล / แจ้งหนี้')),
-                      DropdownMenuItem(value: 'TIV', child: Text('TIV — ใบกำกับภาษี')),
-                      DropdownMenuItem(value: 'RC', child: Text('RC — ใบเสร็จรับเงิน')),
-                      DropdownMenuItem(value: 'CN', child: Text('CN — ใบลดหนี้')),
-                      DropdownMenuItem(value: 'DN', child: Text('DN — ใบเพิ่มหนี้')),
-                    ],
-                    onChanged: (v) => setModal(() => docType = v ?? 'QT'),
+        builder: (ctx, setModal) {
+          final previewTotals = ErpCalc.calculateDocumentTotals(
+            items: lines
+                .map((l) => (
+                      quantity: double.tryParse(l.qtyCtrl.text) ?? 0,
+                      unitPrice: double.tryParse(l.priceCtrl.text) ?? 0,
+                      discount: 0.0,
+                    ))
+                .toList(),
+            vatMode: vatMode,
+            whtEnabled: whtEnabled,
+          );
+
+          return Padding(
+            padding: EdgeInsets.fromLTRB(
+              16,
+              16,
+              16,
+              MediaQuery.of(ctx).viewInsets.bottom + 20,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    existing != null
+                        ? 'แก้ไขเอกสาร ${existing.docNumber}'
+                        : (widget.poOnly ? 'สร้างใบสั่งซื้อ (PO)' : 'สร้างเอกสารขายใหม่'),
+                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
                   ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: customerCtrl,
-                  decoration: InputDecoration(
-                    labelText: widget.poOnly ? 'ชื่อผู้ขาย / ผู้รับเหมา *' : 'ชื่อลูกค้า / บริษัท *',
-                    border: const OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: taxCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'เลขประจำตัวผู้เสียภาษี (13 หลัก)',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: descCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'รายละเอียดรายการงาน *',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: qtyCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                        decoration: const InputDecoration(labelText: 'จำนวน', border: OutlineInputBorder()),
+                  const SizedBox(height: 12),
+                  if (!widget.poOnly && existing == null) ...[
+                    DropdownButtonFormField<String>(
+                      initialValue: docType,
+                      decoration: const InputDecoration(
+                        labelText: 'ประเภทเอกสาร',
+                        border: OutlineInputBorder(),
                       ),
+                      items: const [
+                        DropdownMenuItem(value: 'QT', child: Text('QT — ใบเสนอราคา')),
+                        DropdownMenuItem(value: 'BL', child: Text('BL — ใบวางบิล / แจ้งหนี้')),
+                        DropdownMenuItem(value: 'TIV', child: Text('TIV — ใบกำกับภาษี')),
+                        DropdownMenuItem(value: 'RC', child: Text('RC — ใบเสร็จรับเงิน')),
+                        DropdownMenuItem(value: 'CN', child: Text('CN — ใบลดหนี้')),
+                        DropdownMenuItem(value: 'DN', child: Text('DN — ใบเพิ่มหนี้')),
+                      ],
+                      onChanged: (v) => setModal(() => docType = v ?? 'QT'),
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      flex: 2,
-                      child: TextField(
-                        controller: priceCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                        decoration: const InputDecoration(labelText: 'ราคา/หน่วย (บาท)', border: OutlineInputBorder()),
+                    const SizedBox(height: 10),
+                  ],
+
+                  // Import from field project!
+                  if (!widget.poOnly && projects.isNotEmpty) ...[
+                    DropdownButtonFormField<int?>(
+                      initialValue: selectedProjectId,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'ดึงรายการจากโปรเจกต์ถอดแบบ (ไม่บังคับ)',
+                        border: OutlineInputBorder(),
+                        prefixIcon: Icon(Icons.architecture_outlined, size: 18),
                       ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                DropdownButtonFormField<String>(
-                  initialValue: vatMode,
-                  decoration: const InputDecoration(labelText: 'ภาษีมูลค่าเพิ่ม (VAT 7%)', border: OutlineInputBorder()),
-                  items: const [
-                    DropdownMenuItem(value: 'EXCLUDE_VAT', child: Text('ไม่รวมภาษี (Exclude VAT 7%)')),
-                    DropdownMenuItem(value: 'INCLUDE_VAT', child: Text('รวมภาษีแล้ว (Include VAT 7%)')),
-                    DropdownMenuItem(value: 'NO_VAT', child: Text('ไม่มี VAT (0%)')),
-                  ],
-                  onChanged: (v) => setModal(() => vatMode = v ?? 'EXCLUDE_VAT'),
-                ),
-                CheckboxListTile(
-                  contentPadding: EdgeInsets.zero,
-                  value: whtEnabled,
-                  onChanged: (v) => setModal(() => whtEnabled = v ?? false),
-                  title: const Text('หักภาษี ณ ที่จ่าย 3% (WHT)', style: TextStyle(fontSize: 13.5)),
-                ),
-                const SizedBox(height: 12),
-                ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: ToolkitColors.royalBlue,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 13),
-                  ),
-                  onPressed: () async {
-                    if (customerCtrl.text.trim().isEmpty || descCtrl.text.trim().isEmpty) return;
-                    final qty = double.tryParse(qtyCtrl.text) ?? 1;
-                    final price = double.tryParse(priceCtrl.text) ?? 0;
-                    final totals = ErpCalc.calculateDocumentTotals(
-                      items: [(quantity: qty, unitPrice: price, discount: 0)],
-                      vatMode: vatMode,
-                      whtEnabled: whtEnabled,
-                    );
-                    final now = DateTime.now();
-                    final isoDate = DateFormat('yyyy-MM-dd').format(now);
-                    final ym = DateFormat('yyyyMM').format(now);
-                    final seq = (_docs.length + 1).toString().padLeft(4, '0');
-                    final doc = ErpDocumentModel(
-                      id: AppDatabase.instance.generateLocalId('doc'),
-                      docType: docType,
-                      docNumber: '$docType$ym$seq',
-                      status: 'PENDING',
-                      issueDate: isoDate,
-                      customerName: customerCtrl.text.trim(),
-                      customerTaxId: taxCtrl.text.trim(),
-                      vatMode: vatMode,
-                      vatRate: 7,
-                      subtotal: totals.subtotal,
-                      priceBeforeVat: totals.priceBeforeVat,
-                      vatAmount: totals.vatAmount,
-                      grandTotal: totals.grandTotal,
-                      whtEnabled: whtEnabled,
-                      whtRate: 3,
-                      whtAmount: totals.whtAmount,
-                      netPayable: totals.netPayable,
-                      bahtText: totals.bahtText,
                       items: [
-                        ErpDocLineModel(
-                          itemCode: '01',
-                          description: descCtrl.text.trim(),
-                          quantity: qty,
-                          unit: 'ชุด',
-                          unitPrice: price,
-                          lineTotal: totals.itemTotals.first,
+                        const DropdownMenuItem<int?>(
+                          value: null,
+                          child: Text('-- กรอกรายการเอง --'),
+                        ),
+                        ...projects.map(
+                          (p) => DropdownMenuItem<int?>(
+                            value: p.id,
+                            child: Text(
+                              '${p.name} (${p.items.length} รายการ)',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
                         ),
                       ],
-                      updatedAt: now.toUtc().toIso8601String(),
-                      syncStatus: 'pending',
+                      onChanged: (pid) async {
+                        setModal(() => selectedProjectId = pid);
+                        if (pid != null) {
+                          final found = projects.firstWhere((p) => p.id == pid);
+                          await importFromProject(found, setModal);
+                        }
+                      },
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+
+                  // Pick from saved Contacts
+                  if (contacts.isNotEmpty) ...[
+                    DropdownButtonFormField<String?>(
+                      initialValue: null,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'เลือกลูกค้า/คู่ค้าที่บันทึกไว้ (เติมอัตโนมัติ)',
+                        border: OutlineInputBorder(),
+                        prefixIcon: Icon(Icons.contacts_outlined, size: 18),
+                      ),
+                      items: [
+                        const DropdownMenuItem<String?>(
+                          value: null,
+                          child: Text('-- พิมพ์ชื่อลูกค้าใหม่ด้านล่าง --'),
+                        ),
+                        ...contacts.map(
+                          (c) => DropdownMenuItem<String?>(
+                            value: c.id,
+                            child: Text(c.name, overflow: TextOverflow.ellipsis),
+                          ),
+                        ),
+                      ],
+                      onChanged: (cid) {
+                        if (cid == null) return;
+                        final c = contacts.firstWhere((e) => e.id == cid);
+                        setModal(() {
+                          customerCtrl.text = c.name;
+                          taxCtrl.text = c.taxId;
+                          addrCtrl.text = c.address;
+                          phoneCtrl.text = c.phone;
+                          autoSaveContact = false;
+                        });
+                      },
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+
+                  TextField(
+                    controller: customerCtrl,
+                    decoration: InputDecoration(
+                      labelText: widget.poOnly ? 'ชื่อผู้ขาย / ผู้รับเหมา *' : 'ชื่อลูกค้า / บริษัท *',
+                      border: const OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: taxCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'เลขผู้เสียภาษี (13 หลัก)',
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: phoneCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'เบอร์โทร',
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: addrCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'ที่อยู่ลูกค้า / หน่วยงาน',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: projectNameCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'ชื่อโครงการ / หน้างาน',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  if (existing == null)
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      value: autoSaveContact,
+                      onChanged: (v) => setModal(() => autoSaveContact = v ?? false),
+                      title: const Text(
+                        'บันทึกชื่อลูกค้านี้ลงสมุดรายชื่ออัตโนมัติ (แบบ FlowAccount)',
+                        style: TextStyle(fontSize: 12.5),
+                      ),
+                    ),
+                  const Divider(height: 18),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        'รายการสินค้า/งาน (${lines.length} รายการ)',
+                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                      ),
+                      TextButton.icon(
+                        onPressed: () => setModal(() => lines.add(_EditableDocLine())),
+                        icon: const Icon(Icons.add_circle_outline, size: 16),
+                        label: const Text('เพิ่มรายการ'),
+                      ),
+                    ],
+                  ),
+                  ...List.generate(lines.length, (i) {
+                    final l = lines[i];
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 10),
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF8FAFC),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: ToolkitColors.cardBorder),
+                      ),
+                      child: Column(
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: TextField(
+                                  controller: l.descCtrl,
+                                  decoration: InputDecoration(
+                                    labelText: 'รายการที่ ${i + 1} *',
+                                    isDense: true,
+                                    border: const OutlineInputBorder(),
+                                  ),
+                                ),
+                              ),
+                              if (lines.length > 1)
+                                IconButton(
+                                  icon: const Icon(Icons.delete_outline, color: Colors.redAccent, size: 20),
+                                  onPressed: () => setModal(() {
+                                    lines[i].dispose();
+                                    lines.removeAt(i);
+                                  }),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: TextField(
+                                  controller: l.qtyCtrl,
+                                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                  onChanged: (_) => setModal(() {}),
+                                  decoration: const InputDecoration(
+                                    labelText: 'จำนวน',
+                                    isDense: true,
+                                    border: OutlineInputBorder(),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: TextField(
+                                  controller: l.unitCtrl,
+                                  decoration: const InputDecoration(
+                                    labelText: 'หน่วย',
+                                    isDense: true,
+                                    border: OutlineInputBorder(),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                flex: 2,
+                                child: TextField(
+                                  controller: l.priceCtrl,
+                                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                  onChanged: (_) => setModal(() {}),
+                                  decoration: const InputDecoration(
+                                    labelText: 'ราคา/หน่วย (฿)',
+                                    isDense: true,
+                                    border: OutlineInputBorder(),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
                     );
-                    await AppDatabase.instance.upsertErpDocument(doc);
-                    CloudSyncService.instance.syncNow();
-                    if (ctx.mounted) Navigator.pop(ctx, true);
-                  },
-                  child: const Text('บันทึกเอกสาร (ออฟไลน์ + ซิงค์คลาวด์)', style: TextStyle(fontWeight: FontWeight.w700)),
-                ),
-              ],
+                  }),
+                  const SizedBox(height: 6),
+                  DropdownButtonFormField<String>(
+                    initialValue: vatMode,
+                    decoration: const InputDecoration(
+                      labelText: 'ภาษีมูลค่าเพิ่ม (VAT 7%)',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: const [
+                      DropdownMenuItem(value: 'EXCLUDE_VAT', child: Text('ไม่รวมภาษี (Exclude VAT 7%)')),
+                      DropdownMenuItem(value: 'INCLUDE_VAT', child: Text('รวมภาษีแล้ว (Include VAT 7%)')),
+                      DropdownMenuItem(value: 'NO_VAT', child: Text('ไม่มี VAT (0%)')),
+                    ],
+                    onChanged: (v) => setModal(() => vatMode = v ?? 'EXCLUDE_VAT'),
+                  ),
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: whtEnabled,
+                    onChanged: (v) => setModal(() => whtEnabled = v ?? false),
+                    title: const Text('หักภาษี ณ ที่จ่าย 3% (WHT)', style: TextStyle(fontSize: 13.5)),
+                  ),
+                  TextField(
+                    controller: notesCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'หมายเหตุ / เงื่อนไขชำระเงิน',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEFF6FF),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Column(
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Text('ยอดก่อน VAT', style: TextStyle(fontSize: 12.5)),
+                            Text('฿${_moneyFmt.format(previewTotals.priceBeforeVat)}'),
+                          ],
+                        ),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Text('VAT 7%', style: TextStyle(fontSize: 12.5)),
+                            Text('฿${_moneyFmt.format(previewTotals.vatAmount)}'),
+                          ],
+                        ),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Text('ยอดรวมสุทธิ', style: TextStyle(fontWeight: FontWeight.w700)),
+                            Text(
+                              '฿${_moneyFmt.format(previewTotals.grandTotal)}',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                                color: ToolkitColors.royalBlue,
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (whtEnabled)
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              const Text('ยอดรับจริงหลังหัก WHT 3%', style: TextStyle(fontSize: 12, color: Colors.teal)),
+                              Text(
+                                '฿${_moneyFmt.format(previewTotals.netPayable)}',
+                                style: const TextStyle(fontWeight: FontWeight.w700, color: Colors.teal),
+                              ),
+                            ],
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: ToolkitColors.royalBlue,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 13),
+                    ),
+                    onPressed: () async {
+                      final cleanCustomer = customerCtrl.text.trim();
+                      final validLines = lines
+                          .where((l) => l.descCtrl.text.trim().isNotEmpty)
+                          .toList();
+                      if (cleanCustomer.isEmpty || validLines.isEmpty) return;
+
+                      final calcInputs = validLines
+                          .map((l) => (
+                                quantity: double.tryParse(l.qtyCtrl.text) ?? 1,
+                                unitPrice: double.tryParse(l.priceCtrl.text) ?? 0,
+                                discount: 0.0,
+                              ))
+                          .toList();
+                      final totals = ErpCalc.calculateDocumentTotals(
+                        items: calcInputs,
+                        vatMode: vatMode,
+                        whtEnabled: whtEnabled,
+                      );
+                      final now = DateTime.now();
+                      final isoDate = existing?.issueDate ?? DateFormat('yyyy-MM-dd').format(now);
+                      final docNumber =
+                          existing?.docNumber ?? await _nextLocalDocNumber(docType);
+
+                      if (autoSaveContact && existing == null) {
+                        final dup = contacts.any(
+                          (c) => c.name.trim().toLowerCase() == cleanCustomer.toLowerCase(),
+                        );
+                        if (!dup) {
+                          await db.upsertErpContact(ErpContactModel(
+                            id: db.generateLocalId('cnt'),
+                            contactType: widget.poOnly ? 'VENDOR' : 'CUSTOMER',
+                            name: cleanCustomer,
+                            taxId: taxCtrl.text.trim(),
+                            address: addrCtrl.text.trim(),
+                            phone: phoneCtrl.text.trim(),
+                            updatedAt: now.toUtc().toIso8601String(),
+                            syncStatus: 'pending',
+                          ));
+                        }
+                      }
+
+                      final doc = ErpDocumentModel(
+                        id: existing?.id ?? db.generateLocalId('doc'),
+                        docType: docType,
+                        docNumber: docNumber,
+                        status: existing?.status ?? 'PENDING',
+                        issueDate: isoDate,
+                        dueDate: existing?.dueDate ?? '',
+                        referenceNo: existing?.referenceNo ?? '',
+                        parentDocId: existing?.parentDocId,
+                        rootQtId: existing?.rootQtId,
+                        projectId: existing?.projectId,
+                        customerName: cleanCustomer,
+                        customerTaxId: taxCtrl.text.trim(),
+                        customerBranch: existing?.customerBranch ?? 'สำนักงานใหญ่',
+                        customerAddress: addrCtrl.text.trim(),
+                        customerPhone: phoneCtrl.text.trim(),
+                        projectName: projectNameCtrl.text.trim(),
+                        installmentLabel: existing?.installmentLabel ?? '',
+                        vatMode: vatMode,
+                        vatRate: 7,
+                        subtotal: totals.subtotal,
+                        priceBeforeVat: totals.priceBeforeVat,
+                        vatAmount: totals.vatAmount,
+                        grandTotal: totals.grandTotal,
+                        whtEnabled: whtEnabled,
+                        whtRate: 3,
+                        whtAmount: totals.whtAmount,
+                        netPayable: totals.netPayable,
+                        paidAmount: existing?.paidAmount ?? 0,
+                        bahtText: totals.bahtText,
+                        notes: notesCtrl.text.trim(),
+                        paymentTerms: existing?.paymentTerms ?? '',
+                        items: List.generate(
+                          validLines.length,
+                          (i) => ErpDocLineModel(
+                            itemCode: (i + 1).toString().padLeft(2, '0'),
+                            description: validLines[i].descCtrl.text.trim(),
+                            quantity: calcInputs[i].quantity,
+                            unit: validLines[i].unitCtrl.text.trim().isNotEmpty
+                                ? validLines[i].unitCtrl.text.trim()
+                                : 'ชุด',
+                            unitPrice: calcInputs[i].unitPrice,
+                            lineTotal: totals.itemTotals[i],
+                          ),
+                        ),
+                        updatedAt: now.toUtc().toIso8601String(),
+                        syncStatus: 'pending',
+                      );
+                      await db.upsertErpDocument(doc);
+                      CloudSyncService.instance.syncNow();
+                      if (ctx.mounted) Navigator.pop(ctx, true);
+                    },
+                    child: Text(
+                      existing != null
+                          ? 'บันทึกการแก้ไข (ออฟไลน์ + ซิงค์คลาวด์)'
+                          : 'บันทึกเอกสาร (ออฟไลน์ + ซิงค์คลาวด์)',
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ],
+              ),
             ),
+          );
+        },
+      ),
+    );
+    for (final l in lines) {
+      l.dispose();
+    }
+    customerCtrl.dispose();
+    taxCtrl.dispose();
+    addrCtrl.dispose();
+    phoneCtrl.dispose();
+    projectNameCtrl.dispose();
+    notesCtrl.dispose();
+    if (saved == true) await _load();
+  }
+
+  Future<void> _openSplitInstallmentsSheet(ErpDocumentModel qt) async {
+    final presets = <String, List<({String label, double percent})>>{
+      '50/50 (มัดจำ 50% + ส่งมอบ 50%)': [
+        (label: 'งวดที่ 1 มัดจำเริ่มงาน 50%', percent: 50),
+        (label: 'งวดที่ 2 ส่งมอบงาน 50%', percent: 50),
+      ],
+      '50/30/20 (มัดจำ 50% + ติดตั้ง 30% + ส่งมอบ 20%)': [
+        (label: 'งวดที่ 1 มัดจำเริ่มงาน 50%', percent: 50),
+        (label: 'งวดที่ 2 ติดตั้งโครงสร้าง 30%', percent: 30),
+        (label: 'งวดที่ 3 ส่งมอบงานเสร็จสิ้น 20%', percent: 20),
+      ],
+      '30/40/30 (มัดจำ 30% + กลางงาน 40% + ส่งมอบ 30%)': [
+        (label: 'งวดที่ 1 มัดจำเริ่มงาน 30%', percent: 30),
+        (label: 'งวดที่ 2 ระหว่างติดตั้ง 40%', percent: 40),
+        (label: 'งวดที่ 3 ส่งมอบงาน 30%', percent: 30),
+      ],
+    };
+    String selectedKey = presets.keys.first;
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          title: Text('แบ่งงวดวางบิล (${qt.docNumber})'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'ยอดตั้งต้นก่อน VAT: ฿${_moneyFmt.format(qt.priceBeforeVat)}',
+                style: const TextStyle(fontSize: 13, color: ToolkitColors.slateMuted),
+              ),
+              const SizedBox(height: 10),
+              ...presets.keys.map(
+                (k) => ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(
+                    selectedKey == k ? Icons.radio_button_checked : Icons.radio_button_off,
+                    color: ToolkitColors.royalBlue,
+                    size: 20,
+                  ),
+                  title: Text(k, style: const TextStyle(fontSize: 13)),
+                  onTap: () => setDlg(() => selectedKey = k),
+                ),
+              ),
+            ],
           ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('ยกเลิก')),
+            ElevatedButton(
+              onPressed: () async {
+                final db = AppDatabase.instance;
+                final base = qt.priceBeforeVat > 0 ? qt.priceBeforeVat : qt.grandTotal;
+                final splits = ErpCalc.calculateInstallmentSplit(base, presets[selectedKey]!);
+                final now = DateTime.now();
+                final isoDate = DateFormat('yyyy-MM-dd').format(now);
+
+                for (final sp in splits) {
+                  final blNum = await _nextLocalDocNumber('BL');
+                  final totals = ErpCalc.calculateDocumentTotals(
+                    items: [(quantity: 1, unitPrice: sp.baseAmount, discount: 0)],
+                    vatMode: qt.vatMode == 'NO_VAT' ? 'NO_VAT' : 'EXCLUDE_VAT',
+                    vatRate: qt.vatRate,
+                    whtEnabled: qt.whtEnabled,
+                    whtRate: qt.whtRate,
+                  );
+                  await db.upsertErpDocument(ErpDocumentModel(
+                    id: db.generateLocalId('doc'),
+                    docType: 'BL',
+                    docNumber: blNum,
+                    status: 'PENDING',
+                    issueDate: isoDate,
+                    referenceNo: qt.docNumber,
+                    parentDocId: qt.id,
+                    rootQtId: qt.id,
+                    projectId: qt.projectId,
+                    customerName: qt.customerName,
+                    customerTaxId: qt.customerTaxId,
+                    customerBranch: qt.customerBranch,
+                    customerAddress: qt.customerAddress,
+                    customerPhone: qt.customerPhone,
+                    projectName: qt.projectName,
+                    installmentLabel: sp.label,
+                    vatMode: qt.vatMode == 'NO_VAT' ? 'NO_VAT' : 'EXCLUDE_VAT',
+                    vatRate: qt.vatRate,
+                    subtotal: totals.subtotal,
+                    priceBeforeVat: totals.priceBeforeVat,
+                    vatAmount: totals.vatAmount,
+                    grandTotal: totals.grandTotal,
+                    whtEnabled: qt.whtEnabled,
+                    whtRate: qt.whtRate,
+                    whtAmount: totals.whtAmount,
+                    netPayable: totals.netPayable,
+                    bahtText: totals.bahtText,
+                    items: [
+                      ErpDocLineModel(
+                        itemCode: '01',
+                        description: '${sp.label} — อ้างอิง ${qt.docNumber}',
+                        quantity: 1,
+                        unit: 'งวด',
+                        unitPrice: sp.baseAmount,
+                        lineTotal: sp.baseAmount,
+                      ),
+                    ],
+                    updatedAt: now.toUtc().toIso8601String(),
+                    syncStatus: 'pending',
+                  ));
+                }
+
+                // Mark parent QT as INVOICED
+                final qtJson = qt.toCloudJson();
+                qtJson['status'] = 'INVOICED';
+                qtJson['updatedAt'] = now.toUtc().toIso8601String();
+                await db.upsertErpDocument(
+                  ErpDocumentModel.fromCloudJson(qtJson, syncStatus: 'pending'),
+                );
+                CloudSyncService.instance.syncNow();
+                if (ctx.mounted) Navigator.pop(ctx, true);
+              },
+              child: const Text('สร้างใบวางบิลทุกงวด'),
+            ),
+          ],
         ),
       ),
     );
-    if (saved == true) await _load();
+    if (ok == true) {
+      await _load();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('สร้างใบวางบิลแบ่งงวดเรียบร้อย (ซิงค์คลาวด์อัตโนมัติ)')),
+        );
+      }
+    }
+  }
+
+  Future<void> _convertDocument(ErpDocumentModel src, String targetType) async {
+    final db = AppDatabase.instance;
+    final now = DateTime.now();
+    final newNum = await _nextLocalDocNumber(targetType);
+    final newDoc = ErpDocumentModel(
+      id: db.generateLocalId('doc'),
+      docType: targetType,
+      docNumber: newNum,
+      status: targetType == 'RC' ? 'PAID' : 'PENDING',
+      issueDate: DateFormat('yyyy-MM-dd').format(now),
+      referenceNo: src.docNumber,
+      parentDocId: src.id,
+      rootQtId: src.rootQtId ?? (src.docType == 'QT' ? src.id : null),
+      projectId: src.projectId,
+      customerName: src.customerName,
+      customerTaxId: src.customerTaxId,
+      customerBranch: src.customerBranch,
+      customerAddress: src.customerAddress,
+      customerPhone: src.customerPhone,
+      projectName: src.projectName,
+      installmentLabel: src.installmentLabel,
+      vatMode: src.vatMode,
+      vatRate: src.vatRate,
+      discountType: src.discountType,
+      discountValue: src.discountValue,
+      discountAmount: src.discountAmount,
+      subtotal: src.subtotal,
+      priceBeforeVat: src.priceBeforeVat,
+      vatAmount: src.vatAmount,
+      grandTotal: src.grandTotal,
+      whtEnabled: src.whtEnabled,
+      whtRate: src.whtRate,
+      whtAmount: src.whtAmount,
+      netPayable: src.netPayable,
+      paidAmount: targetType == 'RC' ? src.netPayable : 0,
+      bahtText: src.bahtText,
+      notes: src.notes,
+      paymentTerms: src.paymentTerms,
+      items: src.items,
+      updatedAt: now.toUtc().toIso8601String(),
+      syncStatus: 'pending',
+    );
+    await db.upsertErpDocument(newDoc);
+
+    // Update source status cleanly
+    final srcJson = src.toCloudJson();
+    if (src.docType == 'QT') {
+      srcJson['status'] = 'INVOICED';
+    } else if (targetType == 'RC') {
+      srcJson['status'] = 'PAID';
+      srcJson['paidAmount'] = src.netPayable;
+    }
+    srcJson['updatedAt'] = now.toUtc().toIso8601String();
+    await db.upsertErpDocument(
+      ErpDocumentModel.fromCloudJson(srcJson, syncStatus: 'pending'),
+    );
+    CloudSyncService.instance.syncNow();
+    await _load();
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('แปลงเอกสารเป็น $newNum เรียบร้อย')),
+      );
+    }
+  }
+
+  Future<void> _recordPaymentDialog(ErpDocumentModel doc) async {
+    final remaining = (doc.netPayable - doc.paidAmount).clamp(0.0, double.infinity);
+    final amtCtrl = TextEditingController(text: remaining.toStringAsFixed(2));
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('บันทึกรับเงิน (${doc.docNumber})'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('ยอดสุทธิ: ฿${_moneyFmt.format(doc.netPayable)} • รับแล้ว: ฿${_moneyFmt.format(doc.paidAmount)}'),
+            const SizedBox(height: 10),
+            TextField(
+              controller: amtCtrl,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(
+                labelText: 'ยอดเงินที่รับครั้งนี้ (บาท)',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('ยกเลิก')),
+          ElevatedButton(
+            onPressed: () async {
+              final amt = double.tryParse(amtCtrl.text) ?? 0;
+              if (amt <= 0) return;
+              final newPaid = ErpCalc.round2(doc.paidAmount + amt);
+              final newStatus = newPaid + 0.01 >= doc.netPayable ? 'PAID' : 'PARTIAL';
+              final json = doc.toCloudJson();
+              json['paidAmount'] = newPaid;
+              json['status'] = newStatus;
+              json['updatedAt'] = DateTime.now().toUtc().toIso8601String();
+              await AppDatabase.instance.upsertErpDocument(
+                ErpDocumentModel.fromCloudJson(json, syncStatus: 'pending'),
+              );
+              CloudSyncService.instance.syncNow();
+              if (ctx.mounted) Navigator.pop(ctx, true);
+            },
+            child: const Text('บันทึกรับเงิน'),
+          ),
+        ],
+      ),
+    );
+    amtCtrl.dispose();
+    if (ok == true) await _load();
   }
 
   Future<void> _shareDocPdf(ErpDocumentModel doc, String copyMode) async {
@@ -489,7 +1195,7 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
     return Scaffold(
       appBar: AppBar(title: Text(widget.poOnly ? 'ใบสั่งซื้อ (PO)' : 'เอกสารขาย (QT/BL/TIV/RC)')),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: _openCreateDialog,
+        onPressed: () => _openDocFormSheet(),
         backgroundColor: ToolkitColors.royalBlue,
         foregroundColor: Colors.white,
         icon: const Icon(Icons.add_rounded),
@@ -557,27 +1263,63 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
                             const SizedBox(height: 3),
                             Text(d.customerName, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
                             Text(
-                              '${ErpCalc.formatThaiDate(d.issueDate)} • สถานะ: ${d.status}${d.installmentLabel.isNotEmpty ? ' • ${d.installmentLabel}' : ''}',
+                              '${ErpCalc.formatThaiDate(d.issueDate)} • สถานะ: ${d.status}${d.installmentLabel.isNotEmpty ? ' • ${d.installmentLabel}' : ''}${d.paidAmount > 0 ? ' • รับแล้ว ฿${_moneyFmt.format(d.paidAmount)}' : ''}',
                               style: const TextStyle(fontSize: 12, color: ToolkitColors.slateMuted),
                             ),
                             const SizedBox(height: 8),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.end,
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              alignment: WrapAlignment.end,
                               children: [
                                 OutlinedButton.icon(
-                                  onPressed: () => _shareDocPdf(d, 'ORIGINAL'),
-                                  icon: const Icon(Icons.picture_as_pdf_outlined, size: 16),
-                                  label: const Text('PDF ต้นฉบับ', style: TextStyle(fontSize: 12)),
+                                  onPressed: () => _openDocFormSheet(existing: d),
+                                  icon: const Icon(Icons.edit_outlined, size: 15),
+                                  label: const Text('แก้ไข', style: TextStyle(fontSize: 11.5)),
                                 ),
-                                const SizedBox(width: 8),
+                                if (d.docType == 'QT')
+                                  OutlinedButton.icon(
+                                    onPressed: () => _openSplitInstallmentsSheet(d),
+                                    icon: const Icon(Icons.call_split_rounded, size: 15),
+                                    label: const Text('แบ่งงวด', style: TextStyle(fontSize: 11.5)),
+                                  ),
+                                if (d.docType == 'QT')
+                                  OutlinedButton.icon(
+                                    onPressed: () => _convertDocument(d, 'BL'),
+                                    icon: const Icon(Icons.arrow_forward_rounded, size: 15),
+                                    label: const Text('→ BL', style: TextStyle(fontSize: 11.5)),
+                                  ),
+                                if (d.docType == 'BL')
+                                  OutlinedButton.icon(
+                                    onPressed: () => _convertDocument(d, 'TIV'),
+                                    icon: const Icon(Icons.arrow_forward_rounded, size: 15),
+                                    label: const Text('→ ใบกำกับ', style: TextStyle(fontSize: 11.5)),
+                                  ),
+                                if (d.docType == 'BL' || d.docType == 'TIV')
+                                  OutlinedButton.icon(
+                                    onPressed: () => _convertDocument(d, 'RC'),
+                                    icon: const Icon(Icons.receipt_outlined, size: 15),
+                                    label: const Text('→ ใบเสร็จ', style: TextStyle(fontSize: 11.5)),
+                                  ),
+                                if ((d.docType == 'BL' || d.docType == 'TIV') && d.status != 'PAID')
+                                  OutlinedButton.icon(
+                                    onPressed: () => _recordPaymentDialog(d),
+                                    icon: const Icon(Icons.payments_outlined, size: 15),
+                                    label: const Text('รับเงิน', style: TextStyle(fontSize: 11.5)),
+                                  ),
+                                OutlinedButton.icon(
+                                  onPressed: () => _shareDocPdf(d, 'ORIGINAL'),
+                                  icon: const Icon(Icons.picture_as_pdf_outlined, size: 15),
+                                  label: const Text('PDF ต้นฉบับ', style: TextStyle(fontSize: 11.5)),
+                                ),
                                 ElevatedButton.icon(
                                   onPressed: () => _shareDocPdf(d, 'BOTH'),
                                   style: ElevatedButton.styleFrom(
                                     backgroundColor: ToolkitColors.royalBlue,
                                     foregroundColor: Colors.white,
                                   ),
-                                  icon: const Icon(Icons.print_outlined, size: 16),
-                                  label: const Text('ต้นฉบับ+สำเนา', style: TextStyle(fontSize: 12)),
+                                  icon: const Icon(Icons.print_outlined, size: 15),
+                                  label: const Text('ต้นฉบับ+สำเนา', style: TextStyle(fontSize: 11.5)),
                                 ),
                               ],
                             ),

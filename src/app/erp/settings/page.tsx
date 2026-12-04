@@ -83,6 +83,34 @@ export default function ErpSettingsPage() {
     setTimeout(() => setToast(""), 3500);
   }
 
+  function handleImageUpload(field: "logoUrl" | "stampUrl", file: File | null) {
+    if (!file || !company) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new window.Image();
+      img.onload = () => {
+        const maxDim = 360;
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return;
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const dataUrl = canvas.toDataURL("image/png");
+        setCompany((prev) => (prev ? { ...prev, [field]: dataUrl } : prev));
+        showToast(
+          field === "logoUrl"
+            ? "อัปโหลดโลโก้เรียบร้อย กดปุ่มบันทึกการตั้งค่าด้านล่างเพื่อยืนยัน"
+            : "อัปโหลดตราประทับบริษัทเรียบร้อย กดปุ่มบันทึกการตั้งค่าด้านล่างเพื่อยืนยัน"
+        );
+      };
+      img.src = String(reader.result || "");
+    };
+    reader.readAsDataURL(file);
+  }
+
   async function saveCompany(e: React.FormEvent) {
     e.preventDefault();
     if (!company) return;
@@ -299,6 +327,69 @@ export default function ErpSettingsPage() {
                 placeholder="เช่น ธนาคารกสิกรไทย เลขที่บัญชี xxx-x-xxxxx-x ชื่อบัญชี บจก. อัครพลกระจกอลูมิเนียม"
                 className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm"
               />
+            </div>
+
+            {/* Logo & Official Company Stamp Upload */}
+            <div className="rounded-xl border border-slate-200 p-4 space-y-2.5 bg-slate-50/50">
+              <label className="block text-xs font-bold text-slate-700">โลโก้บริษัท (แสดงบนหัวเอกสาร A4)</label>
+              <div className="flex items-center gap-3">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={company.logoUrl || "/downloads/app-logo-3d.png"}
+                  alt="Logo preview"
+                  className="w-14 h-14 object-contain rounded-lg border border-slate-200 bg-white p-1"
+                />
+                <div className="space-y-1 flex-1">
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={(e) => handleImageUpload("logoUrl", e.target.files?.[0] ?? null)}
+                    className="block w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setCompany({ ...company, logoUrl: "/downloads/app-logo-3d.png" })}
+                    className="text-[11px] text-slate-500 hover:underline"
+                  >
+                    ใช้โลโก้ AP มาตรฐาน
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 p-4 space-y-2.5 bg-slate-50/50">
+              <label className="block text-xs font-bold text-slate-700">ตราประทับบริษัท PNG พื้นใส (แสดงบนใบเสนอราคา & 50 ทวิ)</label>
+              <div className="flex items-center gap-3">
+                {company.stampUrl ? (
+                  /* eslint-disable-next-line @next/next/no-img-element */
+                  <img
+                    src={company.stampUrl}
+                    alt="Stamp preview"
+                    className="w-14 h-14 object-contain rounded-lg border border-slate-200 bg-white p-1"
+                  />
+                ) : (
+                  <div className="w-14 h-14 rounded-lg border border-dashed border-slate-300 flex items-center justify-center text-[10px] text-slate-400 text-center">
+                    ยังไม่มีตรา
+                  </div>
+                )}
+                <div className="space-y-1 flex-1">
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={(e) => handleImageUpload("stampUrl", e.target.files?.[0] ?? null)}
+                    className="block w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-emerald-50 file:text-emerald-700 hover:file:bg-emerald-100"
+                  />
+                  {company.stampUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setCompany({ ...company, stampUrl: "" })}
+                      className="text-[11px] text-red-600 hover:underline"
+                    >
+                      ลบตราประทับ
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
           </div>
 

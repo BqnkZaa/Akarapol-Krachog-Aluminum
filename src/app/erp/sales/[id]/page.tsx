@@ -13,6 +13,8 @@ import {
   XCircle,
   Plus,
   Trash2,
+  Edit3,
+  Copy,
 } from "lucide-react";
 import { formatMoney, formatThaiDate, round2 } from "@/lib/erp-calc";
 import { DOC_STATUS_META, DOC_TYPE_META } from "@/components/erp/erp-labels";
@@ -208,6 +210,20 @@ export default function SalesDocDetailPage() {
     await load();
   }
 
+  async function handleDeletePayment(paymentId: string) {
+    if (!confirm("ยืนยันลบรายการรับชำระเงินนี้?")) return;
+    setBusy(true);
+    const res = await fetch(
+      `/api/erp/documents/${id}/payments?paymentId=${encodeURIComponent(paymentId)}`,
+      { method: "DELETE" }
+    );
+    setBusy(false);
+    if (res.ok) {
+      notify("ลบรายการรับชำระเงินและคำนวณยอดใหม่แล้ว");
+      await load();
+    }
+  }
+
   if (!doc) {
     return <div className="p-10 text-center text-sm text-slate-500">กำลังโหลดเอกสาร...</div>;
   }
@@ -255,6 +271,24 @@ export default function SalesDocDetailPage() {
           >
             <Printer className="w-4 h-4" />
             พิมพ์ A4 PDF (ต้นฉบับ / สำเนา)
+          </Link>
+
+          {doc.status !== "CANCELLED" && (
+            <Link
+              href={`/erp/sales/${doc.id}/edit`}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 text-xs font-semibold"
+            >
+              <Edit3 className="w-3.5 h-3.5" />
+              แก้ไขเอกสาร
+            </Link>
+          )}
+
+          <Link
+            href={`/erp/sales/new?duplicateFrom=${doc.id}`}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold"
+          >
+            <Copy className="w-3.5 h-3.5" />
+            คัดลอก
           </Link>
 
           {doc.docType === "QT" && doc.status !== "CANCELLED" && (
@@ -714,11 +748,21 @@ export default function SalesDocDetailPage() {
                 <p className="font-bold text-emerald-800 mb-1">ประวัติการรับชำระเงิน</p>
                 <div className="space-y-1">
                   {doc.payments.map((p) => (
-                    <div key={p.id} className="flex justify-between bg-emerald-50 px-3 py-1.5 rounded-lg text-emerald-900">
+                    <div key={p.id} className="flex items-center justify-between gap-2 bg-emerald-50 px-3 py-1.5 rounded-lg text-emerald-900">
                       <span>
                         {formatThaiDate(p.paymentDate)} ({p.paymentMethod}) {p.referenceNo}
                       </span>
-                      <span className="font-mono font-bold">฿{formatMoney(p.amount)}</span>
+                      <span className="inline-flex items-center gap-2">
+                        <span className="font-mono font-bold">฿{formatMoney(p.amount)}</span>
+                        <button
+                          type="button"
+                          onClick={() => handleDeletePayment(p.id)}
+                          title="ลบรายการรับชำระนี้"
+                          className="text-red-500 hover:text-red-700"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </span>
                     </div>
                   ))}
                 </div>

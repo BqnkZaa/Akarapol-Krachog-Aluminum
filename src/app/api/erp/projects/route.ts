@@ -35,6 +35,25 @@ export async function GET(request: Request) {
     orderBy: { updatedAt: "desc" },
   });
 
+  // P0-4 RBAC: Strip all financial/cost/profit/sales data for STAFF role
+  if (auth.user.role === "STAFF") {
+    return NextResponse.json({
+      projects: projects.map((p) => ({
+        ...p,
+        materialCost: 0,
+        glassCost: 0,
+        hardwareCost: 0,
+        laborCost: 0,
+        profitPercent: 0,
+        sellingSubtotal: 0,
+        grandTotal: 0,
+        pricingConfigJson: "{}",
+        costSummaryJson: "{}",
+        documents: [],
+      })),
+    });
+  }
+
   return NextResponse.json({ projects });
 }
 

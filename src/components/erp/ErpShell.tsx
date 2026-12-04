@@ -21,6 +21,8 @@ import {
   Menu,
   X,
   Contact,
+  Tag,
+  ShieldAlert,
 } from "lucide-react";
 
 export interface ErpShellUser {
@@ -49,7 +51,8 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { href: "/erp", label: "ภาพรวมกิจการ", icon: LayoutDashboard, exact: true },
       { href: "/erp/projects", label: "โปรเจกต์ & ทำราคา", icon: FolderKanban },
-      { href: "/formula-studio", label: "ปรับสูตรตัด & ราคา (Cloud)", icon: Wrench, roles: ["OWNER", "OFFICE"] },
+      { href: "/erp/prices", label: "ราคาวัสดุคลาวด์ (ซิงค์ APK)", icon: Tag, roles: ["OWNER", "OFFICE"] },
+      { href: "/formula-studio", label: "ปรับสูตรตัด (Cloud Studio)", icon: Wrench, roles: ["OWNER", "OFFICE"] },
     ],
   },
   {
@@ -103,6 +106,31 @@ export default function ErpShell({
   if (pathname?.startsWith("/erp/print/")) {
     return <>{children}</>;
   }
+
+  // P0-4 RBAC Route Guard: show clear Thai access-denied view if user navigates directly to a restricted URL
+  const isRouteDenied = (() => {
+    if (!pathname) return false;
+    if (pathname.startsWith("/erp/settings") && user.role !== "OWNER") return true;
+    if (
+      pathname.startsWith("/erp/payroll") &&
+      !(user.role === "OWNER" || (user.role === "OFFICE" && user.canViewPayroll))
+    ) {
+      return true;
+    }
+    if (
+      user.role === "STAFF" &&
+      (pathname.startsWith("/erp/sales") ||
+        pathname.startsWith("/erp/contacts") ||
+        pathname.startsWith("/erp/po") ||
+        pathname.startsWith("/erp/expenses") ||
+        pathname.startsWith("/erp/wht") ||
+        pathname.startsWith("/erp/reports") ||
+        pathname.startsWith("/erp/prices"))
+    ) {
+      return true;
+    }
+    return false;
+  })();
 
   async function handleLogout() {
     setLoggingOut(true);
@@ -256,7 +284,27 @@ export default function ErpShell({
 
       {/* Main Content */}
       <main className="flex-1 min-w-0 overflow-x-hidden">
-        <div className="max-w-7xl mx-auto p-4 md:p-6 lg:p-8">{children}</div>
+        <div className="max-w-7xl mx-auto p-4 md:p-6 lg:p-8">
+          {isRouteDenied ? (
+            <div className="max-w-lg mx-auto mt-12 bg-white rounded-2xl border border-amber-200 p-8 text-center space-y-3 shadow-xs">
+              <ShieldAlert className="w-10 h-10 text-amber-600 mx-auto" />
+              <h1 className="text-lg font-bold text-slate-900">บัญชีนี้ไม่มีสิทธิ์เข้าถึงหน้านี้</h1>
+              <p className="text-sm text-slate-600">
+                สิทธิ์ปัจจุบันของคุณคือ <strong>{roleBadge.label}</strong> — หากต้องการเปิดสิทธิ์เพิ่มเติม กรุณาติดต่อบัญชีเจ้าของกิจการ (OWNER)
+              </p>
+              <div className="pt-2">
+                <Link
+                  href="/erp"
+                  className="inline-flex items-center px-4 py-2 rounded-xl bg-blue-700 text-white text-sm font-semibold hover:bg-blue-800"
+                >
+                  กลับหน้าภาพรวมกิจการ
+                </Link>
+              </div>
+            </div>
+          ) : (
+            children
+          )}
+        </div>
       </main>
     </div>
   );

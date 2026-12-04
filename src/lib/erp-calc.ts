@@ -359,3 +359,68 @@ export function formatMoney(amount: number): string {
     maximumFractionDigits: 2,
   });
 }
+
+/**
+ * Formats a 13-digit Thai Tax ID / National ID into standard Revenue Dept grouping:
+ * 0135565024403 -> "0-1355-65024-40-3"
+ */
+export function formatThaiTaxId(raw: string): string {
+  const digits = String(raw || "").replace(/\D/g, "");
+  if (digits.length !== 13) return raw || "-";
+  return `${digits[0]}-${digits.slice(1, 5)}-${digits.slice(5, 10)}-${digits.slice(10, 12)}-${digits[12]}`;
+}
+
+export interface SalesChainDocLike {
+  id: string;
+  docType: string;
+  status: string;
+  parentDocId: string | null;
+  priceBeforeVat: number;
+  vatAmount: number;
+  grandTotal: number;
+  paidAmount: number;
+}
+
+/**
+ * Thai Accounting Revenue & VAT Output Deduplication (P0-1):
+ * Prevents double/triple counting across the sales chain (QT -> BL -> TIV -> RC).
+ * Rules:
+ * - Tax Invoice (TIV), Debit Note (+DN), and Credit Note (-CN) are always authoritative tax/revenue documents.
+ * - Receipt (RC) is included ONLY when it was NOT converted from a TIV (standalone cash/service receipt or RC from BL/QT).
+ * - Billing Note (BL) is never double-counted with TIV/RC for VAT/revenue; for open receivables,
+ *   a BL is included ONLY if no active child TIV or RC references it.
+ */
+export function deduplicateSalesRevenueDocs<T extends SalesChainDocLike>(
+  docs: T[]
+): T[] {
+  const active = docs.filter((d) => d.status !== "CANCELLED");
+  const tivIds = new Set(active.filter((d) => d.docType === "TIV").map((d) => d.id));
+
+  return active.filter((d) => {
+    if (d.docType === "TIV" || d.docType === "CN" || d.docType === "DN") return true;
+    if (d.docType === "RC") {
+      return !d.parentDocId || !tivIds.has(d.parentDocId);
+    }
+    return false;
+  });
+}
+
+export function calculateOpenReceivables<T extends SalesChainDocLike>(docs: T[]): number {
+  const active = docs.filter((d) => d.status !== "CANCELLED");
+  const blIdsSuperseded = new Set(
+    active
+      .filter((d) => (d.docType === "TIV" || d.docType === "RC") && d.parentDocId)
+      .map((d) => d.parentDocId as string)
+  );
+
+  let total = 0;
+  for (const d of active) {
+    if (d.status === "COMPLETED" || d.status === "PAID") continue;
+    if (d.docType === "TIV") {
+      total = round2(total + Math.max(0, d.grandTotal - d.paidAmount));
+    } else if (d.docType === "BL" && !blIdsSuperseded.has(d.id)) {
+      total = round2(total + Math.max(0, d.grandTotal - d.paidAmount));
+    }
+  }
+  return total;
+}

@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { Plus, Receipt, FileCheck2, Trash2, CheckCircle2 } from "lucide-react";
+import { Plus, Receipt, FileCheck2, Trash2, CheckCircle2, Edit3 } from "lucide-react";
 import { calculateExpenseTotals, formatMoney, formatThaiDate } from "@/lib/erp-calc";
 import { EXPENSE_CATEGORIES } from "@/components/erp/erp-labels";
 
@@ -16,6 +16,7 @@ interface ExpenseRow {
   vendorAddress: string;
   category: string;
   description: string;
+  vatMode: string;
   amountBeforeVat: number;
   vatAmount: number;
   totalAmount: number;
@@ -37,7 +38,8 @@ export default function ErpExpensesPage() {
   const router = useRouter();
   const [expenses, setExpenses] = useState<ExpenseRow[]>([]);
   const [vendors, setVendors] = useState<VendorOption[]>([]);
-  const [showNew, setShowNew] = useState(false);
+  const [showForm, setShowForm] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [toast, setToast] = useState("");
 
   const [expenseDate, setExpenseDate] = useState(() => new Date().toISOString().slice(0, 10));
@@ -67,10 +69,44 @@ export default function ErpExpensesPage() {
 
   const preview = calculateExpenseTotals({ amount, vatMode, vatRate: 7, whtRate });
 
-  async function handleCreate(e: React.FormEvent) {
+  function openNew() {
+    setEditingId(null);
+    setExpenseDate(new Date().toISOString().slice(0, 10));
+    setVendorContactId("");
+    setVendorName("");
+    setVendorTaxId("");
+    setVendorAddress("");
+    setCategory(EXPENSE_CATEGORIES[0]);
+    setDescription("");
+    setAmount(0);
+    setVatMode("NO_VAT");
+    setWhtRate(0);
+    setPaymentMethod("TRANSFER");
+    setShowForm(true);
+  }
+
+  function openEdit(exp: ExpenseRow) {
+    setEditingId(exp.id);
+    setExpenseDate(exp.expenseDate);
+    setVendorContactId("");
+    setVendorName(exp.vendorName);
+    setVendorTaxId(exp.vendorTaxId);
+    setVendorAddress(exp.vendorAddress);
+    setCategory(exp.category);
+    setDescription(exp.description);
+    setVatMode(exp.vatMode || "NO_VAT");
+    setAmount(exp.vatMode === "INCLUDE_VAT" ? exp.totalAmount : exp.amountBeforeVat);
+    setWhtRate(exp.whtRate);
+    setPaymentMethod(exp.paymentMethod || "TRANSFER");
+    setShowForm(true);
+  }
+
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    const res = await fetch("/api/erp/expenses", {
-      method: "POST",
+    const url = editingId ? `/api/erp/expenses/${editingId}` : "/api/erp/expenses";
+    const method = editingId ? "PATCH" : "POST";
+    const res = await fetch(url, {
+      method,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         expenseDate,
@@ -87,13 +123,9 @@ export default function ErpExpensesPage() {
       }),
     });
     if (res.ok) {
-      setShowNew(false);
-      setVendorName("");
-      setVendorTaxId("");
-      setVendorAddress("");
-      setDescription("");
-      setAmount(0);
-      setToast("บันทึกค่าใช้จ่ายเรียบร้อยแล้ว");
+      setShowForm(false);
+      setEditingId(null);
+      setToast(editingId ? "แก้ไขรายการค่าใช้จ่ายเรียบร้อยแล้ว" : "บันทึกค่าใช้จ่ายเรียบร้อยแล้ว");
       setTimeout(() => setToast(""), 3500);
       await load();
     }
@@ -136,12 +168,12 @@ export default function ErpExpensesPage() {
         <div>
           <h1 className="text-2xl font-bold text-slate-900">บันทึกค่าใช้จ่าย (EXP)</h1>
           <p className="text-sm text-slate-500">
-            บันทึกค่าวัสดุ ค่าช่างรับเหมา ค่าขนส่ง เงินเดือนผู้บริหาร พร้อมปุ่มออก 50 ทวิ ใน 1 คลิก
+            บันทึกค่าวัสดุ ค่าช่างรับเหมา ค่าขนส่ง เงินเดือนผู้บริหาร แก้ไขย้อนหลังได้ พร้อมปุ่มออก 50 ทวิ ใน 1 คลิก
           </p>
         </div>
         <button
           type="button"
-          onClick={() => setShowNew((v) => !v)}
+          onClick={openNew}
           className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold shadow-sm"
         >
           <Plus className="w-4 h-4" />
@@ -156,9 +188,11 @@ export default function ErpExpensesPage() {
         </div>
       )}
 
-      {showNew && (
-        <form onSubmit={handleCreate} className="bg-white rounded-2xl border border-blue-200 p-6 space-y-4 shadow-sm">
-          <h2 className="text-sm font-bold text-slate-900">บันทึกค่าใช้จ่ายใหม่</h2>
+      {showForm && (
+        <form onSubmit={handleSubmit} className="bg-white rounded-2xl border border-blue-200 p-6 space-y-4 shadow-sm">
+          <h2 className="text-sm font-bold text-slate-900">
+            {editingId ? "แก้ไขรายการค่าใช้จ่าย" : "บันทึกค่าใช้จ่ายใหม่"}
+          </h2>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">วันที่จ่าย</label>
@@ -293,14 +327,21 @@ export default function ErpExpensesPage() {
               <span className="text-blue-700">จ่ายจริงสุทธิ: <strong>฿{formatMoney(preview.netPaid)}</strong></span>
             </div>
             <div className="flex gap-2">
-              <button type="button" onClick={() => setShowNew(false)} className="px-4 py-2 text-sm text-slate-600">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowForm(false);
+                  setEditingId(null);
+                }}
+                className="px-4 py-2 text-sm text-slate-600"
+              >
                 ยกเลิก
               </button>
               <button
                 type="submit"
                 className="px-5 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold"
               >
-                บันทึกค่าใช้จ่าย
+                {editingId ? "บันทึกการแก้ไข" : "บันทึกค่าใช้จ่าย"}
               </button>
             </div>
           </div>
@@ -371,7 +412,16 @@ export default function ErpExpensesPage() {
                     )}
                     <button
                       type="button"
+                      onClick={() => openEdit(exp)}
+                      title="แก้ไข"
+                      className="p-1.5 rounded-lg text-blue-700 hover:bg-blue-50"
+                    >
+                      <Edit3 className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => handleDelete(exp)}
+                      title="ลบ"
                       className="p-1.5 rounded-lg text-slate-400 hover:text-red-600"
                     >
                       <Trash2 className="w-4 h-4" />

@@ -29,7 +29,7 @@ class CustomPriceOverride {
     this.inStock = true,
   });
 
-  Map<String, dynamic> toMap() => {
+  Map<String, dynamic> toMap({String? updatedAt}) => {
         'sku_key': skuKey,
         'brand': brand,
         'code': code,
@@ -39,7 +39,7 @@ class CustomPriceOverride {
         'stock_m': stockM,
         'price_per_bar': pricePerBar,
         'in_stock': inStock ? 1 : 0,
-        'updated_at': DateTime.now().toIso8601String(),
+        'updated_at': updatedAt ?? DateTime.now().toUtc().toIso8601String(),
       };
 
   factory CustomPriceOverride.fromMap(Map<String, dynamic> m) =>
@@ -98,14 +98,14 @@ class CustomMaterialRateOverride {
     required this.price,
   });
 
-  Map<String, dynamic> toMap() => {
+  Map<String, dynamic> toMap({String? updatedAt}) => {
         'rate_key': rateKey,
         'category': category,
         'code': code,
         'name': name,
         'unit': unit,
         'price': price,
-        'updated_at': DateTime.now().toIso8601String(),
+        'updated_at': updatedAt ?? DateTime.now().toUtc().toIso8601String(),
       };
 
   factory CustomMaterialRateOverride.fromMap(Map<String, dynamic> m) =>
@@ -150,6 +150,7 @@ class AppDatabase {
   Map<int, ProjectPricingConfig>? _cachedProjectPricingConfigs;
   ShopSelectionDefaults? _cachedShopSelectionDefaults;
   Map<String, PatternFormulaOverride>? _cachedFormulaOverrides;
+  Set<String>? _cachedDirtyPriceKeys;
 
   Future<Database> get database async {
     if (_db != null) return _db!;
@@ -157,7 +158,7 @@ class AppDatabase {
     final path = p.join(dbDir, 'akkaraphon_toolkit_v1.db');
     _db = await openDatabase(
       path,
-      version: 3,
+      version: 4,
       onCreate: (db, _) => _ensureAllTables(db),
       onUpgrade: (db, _, _) => _ensureAllTables(db),
       onConfigure: (db) async {
@@ -177,6 +178,7 @@ class AppDatabase {
     _cachedShopSelectionDefaults = const ShopSelectionDefaults();
     BinPacker.activeEndTrimAllowanceMm = BinPacker.defaultEndTrimAllowanceMm;
     _cachedFormulaOverrides = {};
+    _cachedDirtyPriceKeys = {};
     await _ensureAllTables(testDb);
   }
 
@@ -379,9 +381,16 @@ class AppDatabase {
         period_start TEXT NOT NULL,
         payload_json TEXT NOT NULL,
         updated_at TEXT NOT NULL,
-        deleted_at TEXT
+        deleted_at TEXT,
+        sync_status TEXT NOT NULL DEFAULT 'synced'
       )
     ''');
+
+    final runCols = await db.rawQuery("PRAGMA table_info('erp_payroll_runs')");
+    final runColNames = runCols.map((r) => r['name'] as String).toSet();
+    if (!runColNames.contains('sync_status')) {
+      await db.execute("ALTER TABLE erp_payroll_runs ADD COLUMN sync_status TEXT NOT NULL DEFAULT 'synced'");
+    }
 
     await db.execute('''
       CREATE TABLE IF NOT EXISTS erp_expenses (
@@ -497,8 +506,9 @@ class AppDatabase {
 
   Future<void> saveProjectPricingConfig(
     int projectId,
-    ProjectPricingConfig config,
-  ) async {
+    ProjectPricingConfig config, {
+    bool markProjectPending = true,
+  }) async {
     _cachedProjectPricingConfigs ??= {};
     _cachedProjectPricingConfigs![projectId] = config;
     final db = await database;
@@ -510,6 +520,17 @@ class AppDatabase {
       },
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
+    if (markProjectPending) {
+      await db.update(
+        'projects',
+        {
+          'sync_status': 'pending',
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
+        },
+        where: 'id = ?',
+        whereArgs: [projectId],
+      );
+    }
   }
 
   // --- Shop-Wide Remembered Selection Defaults (stored in app_flags) ---
@@ -701,17 +722,66 @@ class AppDatabase {
     return Map<String, CustomPriceOverride>.from(map);
   }
 
-  Future<void> upsertCustomPrice(CustomPriceOverride override) async {
-    final db = await database;
-    await db.insert(
-      'custom_prices',
-      override.toMap(),
+  Future<Set<String>> _getDirtyPriceKeys() async {
+    if (_cachedDirtyPriceKeys != null) {
+      return Set<String>.from(_cachedDirtyPriceKeys!);
+    }
+    final raw = await _getFlag('dirty_price_override_keys_v1');
+    if (raw == null || raw.isEmpty) {
+      _cachedDirtyPriceKeys = {};
+      return {};
+    }
+    try {
+      _cachedDirtyPriceKeys =
+          Set<String>.from((jsonDecode(raw) as List<dynamic>).map((e) => e.toString()));
+      return Set<String>.from(_cachedDirtyPriceKeys!);
+    } catch (_) {
+      _cachedDirtyPriceKeys = {};
+      return {};
+    }
+  }
+
+  void _queueDirtyPriceKeyInBatch(Batch batch, Iterable<String> keys) {
+    _cachedDirtyPriceKeys ??= {};
+    _cachedDirtyPriceKeys!.addAll(keys);
+    batch.insert(
+      'app_flags',
+      {
+        'flag_key': 'dirty_price_override_keys_v1',
+        'flag_value': jsonEncode(_cachedDirtyPriceKeys!.toList()),
+      },
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
+  }
+
+  Future<void> clearDirtyPriceKeys() async {
+    _cachedDirtyPriceKeys = {};
+    await _setFlag('dirty_price_override_keys_v1', null);
+  }
+
+  Future<void> upsertCustomPrice(
+    CustomPriceOverride override, {
+    String? updatedAt,
+    bool markDirty = true,
+  }) async {
+    final db = await database;
+    final batch = db.batch();
+    batch.insert(
+      'custom_prices',
+      override.toMap(updatedAt: updatedAt),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+    if (markDirty) {
+      _queueDirtyPriceKeyInBatch(batch, ['PROFILE::${override.skuKey}']);
+    }
+    await batch.commit(noResult: true);
     _cachedCustomPrices?[override.skuKey] = override;
   }
 
-  Future<void> upsertCustomPricesBatch(List<CustomPriceOverride> items) async {
+  Future<void> upsertCustomPricesBatch(
+    List<CustomPriceOverride> items, {
+    bool markDirty = true,
+  }) async {
     if (items.isEmpty) return;
     final db = await database;
     final batch = db.batch();
@@ -723,12 +793,20 @@ class AppDatabase {
       );
       _cachedCustomPrices?[item.skuKey] = item;
     }
+    if (markDirty) {
+      _queueDirtyPriceKeyInBatch(batch, items.map((e) => 'PROFILE::${e.skuKey}'));
+    }
     await batch.commit(noResult: true);
   }
 
-  Future<void> deleteCustomPrice(String skuKey) async {
+  Future<void> deleteCustomPrice(String skuKey, {bool markDirty = true}) async {
     final db = await database;
-    await db.delete('custom_prices', where: 'sku_key = ?', whereArgs: [skuKey]);
+    final batch = db.batch();
+    batch.delete('custom_prices', where: 'sku_key = ?', whereArgs: [skuKey]);
+    if (markDirty) {
+      _queueDirtyPriceKeyInBatch(batch, ['PROFILE::$skuKey']);
+    }
+    await batch.commit(noResult: true);
     _cachedCustomPrices?.remove(skuKey);
   }
 
@@ -818,23 +896,96 @@ class AppDatabase {
   }
 
   Future<void> upsertCustomMaterialRate(
-      CustomMaterialRateOverride override) async {
+    CustomMaterialRateOverride override, {
+    String? updatedAt,
+    bool markDirty = true,
+  }) async {
     final db = await database;
-    await db.insert(
+    final batch = db.batch();
+    batch.insert(
       'custom_material_rates',
-      override.toMap(),
+      override.toMap(updatedAt: updatedAt),
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
+    if (markDirty) {
+      _queueDirtyPriceKeyInBatch(batch, ['${override.category}::${override.rateKey}']);
+    }
+    await batch.commit(noResult: true);
     _cachedMaterialRates?[override.rateKey] = override;
   }
 
-  Future<void> deleteCustomMaterialRate(String rateKey) async {
+  Future<List<Map<String, dynamic>>> listPriceOverridesForSync({String? sinceIso}) async {
     final db = await database;
-    await db.delete(
+    final out = <Map<String, dynamic>>[];
+    final dirtyKeys = await _getDirtyPriceKeys();
+    final fullPush = sinceIso == null || sinceIso.isEmpty;
+    final seenDirty = <String>{};
+
+    final profRows = await db.query('custom_prices');
+    for (final r in profRows) {
+      final ov = CustomPriceOverride.fromMap(r);
+      final syncKey = 'PROFILE::${ov.skuKey}';
+      if (!fullPush && !dirtyKeys.contains(syncKey)) continue;
+      seenDirty.add(syncKey);
+      final rawUpd = r['updated_at'] as String?;
+      final iso = (DateTime.tryParse(rawUpd ?? '')?.toUtc() ?? DateTime.now().toUtc())
+          .toIso8601String();
+      out.add({
+        'key': syncKey,
+        'kind': 'PROFILE',
+        'payloadJson': jsonEncode(ov.toJson()),
+        'updatedAt': iso,
+      });
+    }
+
+    final matRows = await db.query('custom_material_rates');
+    for (final r in matRows) {
+      final ov = CustomMaterialRateOverride.fromMap(r);
+      final syncKey = '${ov.category}::${ov.rateKey}';
+      if (!fullPush && !dirtyKeys.contains(syncKey)) continue;
+      seenDirty.add(syncKey);
+      final rawUpd = r['updated_at'] as String?;
+      final iso = (DateTime.tryParse(rawUpd ?? '')?.toUtc() ?? DateTime.now().toUtc())
+          .toIso8601String();
+      out.add({
+        'key': syncKey,
+        'kind': ov.category,
+        'payloadJson': jsonEncode(ov.toJson()),
+        'updatedAt': iso,
+      });
+    }
+
+    // Propagate locally deleted overrides as soft-delete tombstones
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    for (final dk in dirtyKeys) {
+      if (seenDirty.contains(dk)) continue;
+      final sep = dk.indexOf('::');
+      final kind = sep > 0 ? dk.substring(0, sep) : 'PROFILE';
+      out.add({
+        'key': dk,
+        'kind': kind,
+        'payloadJson': '{}',
+        'updatedAt': nowIso,
+        'deletedAt': nowIso,
+      });
+    }
+    return out;
+  }
+
+  Future<void> deleteCustomMaterialRate(String rateKey, {bool markDirty = true}) async {
+    final db = await database;
+    final prev = _cachedMaterialRates?[rateKey];
+    final batch = db.batch();
+    batch.delete(
       'custom_material_rates',
       where: 'rate_key = ?',
       whereArgs: [rateKey],
     );
+    if (markDirty) {
+      final cat = prev?.category ?? (rateKey.startsWith('GLASS|') ? 'GLASS' : 'HARDWARE');
+      _queueDirtyPriceKeyInBatch(batch, ['$cat::$rateKey']);
+    }
+    await batch.commit(noResult: true);
     _cachedMaterialRates?.remove(rateKey);
   }
 
@@ -928,7 +1079,11 @@ class AppDatabase {
   // --- Projects & Items ---
   Future<List<SavedProject>> listProjects() async {
     final db = await database;
-    final pRows = await db.query('projects', orderBy: 'updated_at DESC');
+    final pRows = await db.query(
+      'projects',
+      where: 'deleted_at IS NULL',
+      orderBy: 'updated_at DESC',
+    );
     final result = <SavedProject>[];
     for (final pr in pRows) {
       final pid = pr['id'] as int;
@@ -954,8 +1109,11 @@ class AppDatabase {
 
   Future<SavedProject?> getProject(int projectId) async {
     final db = await database;
-    final pRows =
-        await db.query('projects', where: 'id = ?', whereArgs: [projectId]);
+    final pRows = await db.query(
+      'projects',
+      where: 'id = ? AND deleted_at IS NULL',
+      whereArgs: [projectId],
+    );
     if (pRows.isEmpty) return null;
     final pr = pRows.first;
     final itemRows = await db.query(
@@ -1006,7 +1164,27 @@ class AppDatabase {
 
   Future<void> deleteProject(int projectId) async {
     final db = await database;
-    await db.delete('projects', where: 'id = ?', whereArgs: [projectId]);
+    final rows = await db.query(
+      'projects',
+      columns: ['cloud_id', 'sync_status'],
+      where: 'id = ?',
+      whereArgs: [projectId],
+    );
+    if (rows.isEmpty) return;
+    final cloudId = (rows.first['cloud_id'] as String?) ?? '';
+    final session = await getCloudSession();
+    // P0-3: Keep a soft-delete tombstone if synced/logged-in so cloud deletion propagates across devices
+    if (cloudId.isNotEmpty && session != null) {
+      final now = DateTime.now().toUtc().toIso8601String();
+      await db.update(
+        'projects',
+        {'deleted_at': now, 'sync_status': 'pending', 'updated_at': now},
+        where: 'id = ?',
+        whereArgs: [projectId],
+      );
+    } else {
+      await db.delete('projects', where: 'id = ?', whereArgs: [projectId]);
+    }
   }
 
   Future<int> addProjectItem(SavedProjectItem item) async {
@@ -1035,7 +1213,10 @@ class AppDatabase {
     final id = await db.insert('project_items', toInsert.toMap());
     await db.update(
       'projects',
-      {'updated_at': DateTime.now().toIso8601String()},
+      {
+        'sync_status': 'pending',
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+      },
       where: 'id = ?',
       whereArgs: [item.projectId],
     );
@@ -1045,6 +1226,12 @@ class AppDatabase {
   Future<void> updateProjectItemMeta(int itemId,
       {required String refCode, required String installLocation}) async {
     final db = await database;
+    final rows = await db.query(
+      'project_items',
+      columns: ['project_id'],
+      where: 'id = ?',
+      whereArgs: [itemId],
+    );
     await db.update(
       'project_items',
       {
@@ -1054,6 +1241,17 @@ class AppDatabase {
       where: 'id = ?',
       whereArgs: [itemId],
     );
+    if (rows.isNotEmpty) {
+      await db.update(
+        'projects',
+        {
+          'sync_status': 'pending',
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
+        },
+        where: 'id = ?',
+        whereArgs: [rows.first['project_id']],
+      );
+    }
   }
 
   Future<void> updateProjectItemMaterials({
@@ -1075,7 +1273,10 @@ class AppDatabase {
     );
     await db.update(
       'projects',
-      {'updated_at': DateTime.now().toIso8601String()},
+      {
+        'sync_status': 'pending',
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+      },
       where: 'id = ?',
       whereArgs: [projectId],
     );
@@ -1112,7 +1313,10 @@ class AppDatabase {
     );
     await db.update(
       'projects',
-      {'updated_at': DateTime.now().toIso8601String()},
+      {
+        'sync_status': 'pending',
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+      },
       where: 'id = ?',
       whereArgs: [item.projectId],
     );
@@ -1123,7 +1327,10 @@ class AppDatabase {
     await db.delete('project_items', where: 'id = ?', whereArgs: [itemId]);
     await db.update(
       'projects',
-      {'updated_at': DateTime.now().toIso8601String()},
+      {
+        'sync_status': 'pending',
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+      },
       where: 'id = ?',
       whereArgs: [projectId],
     );
@@ -1291,6 +1498,14 @@ class AppDatabase {
     );
   }
 
+  Future<void> purgeSyncedDeletedProjects() async {
+    final db = await database;
+    await db.delete(
+      'projects',
+      where: "deleted_at IS NOT NULL AND sync_status = 'synced'",
+    );
+  }
+
   Future<void> applyCloudProjectDelta(Map<String, dynamic> proj) async {
     final db = await database;
     final cloudId = proj['id'] as String? ?? '';
@@ -1308,8 +1523,9 @@ class AppDatabase {
     final note = proj['note'] as String? ?? '';
     final updatedAt = proj['updatedAt'] as String? ?? DateTime.now().toUtc().toIso8601String();
 
+    int localProjectId;
     if (existing.isEmpty) {
-      await db.insert('projects', {
+      localProjectId = await db.insert('projects', {
         'name': name,
         'note': note,
         'cloud_id': cloudId,
@@ -1318,12 +1534,55 @@ class AppDatabase {
         'updated_at': updatedAt,
       });
     } else {
+      localProjectId = existing.first['id'] as int;
       await db.update(
         'projects',
         {'name': name, 'note': note, 'sync_status': 'synced', 'updated_at': updatedAt},
-        where: 'cloud_id = ?',
-        whereArgs: [cloudId],
+        where: 'id = ?',
+        whereArgs: [localProjectId],
       );
+    }
+
+    // P0-3: Restore full project_items onto other synced APK devices when fullItem snapshot is present
+    final rawItemsStr = proj['itemsJson'];
+    if (rawItemsStr is String && rawItemsStr.trim().startsWith('[')) {
+      try {
+        final decodedList = jsonDecode(rawItemsStr) as List<dynamic>;
+        final fullItems = <Map<String, dynamic>>[];
+        for (int i = 0; i < decodedList.length; i++) {
+          final entry = decodedList[i];
+          if (entry is Map<String, dynamic> && entry['fullItem'] is Map<String, dynamic>) {
+            fullItems.add(Map<String, dynamic>.from(entry['fullItem'] as Map<String, dynamic>));
+          }
+        }
+        if (fullItems.isNotEmpty) {
+          await db.transaction((txn) async {
+            await txn.delete('project_items', where: 'project_id = ?', whereArgs: [localProjectId]);
+            for (int i = 0; i < fullItems.length; i++) {
+              final m = fullItems[i];
+              m.remove('id');
+              m['project_id'] = localProjectId;
+              m['sort_index'] = i;
+              await txn.insert('project_items', m);
+            }
+          });
+        }
+      } catch (_) {}
+    }
+
+    // P0-3: Restore pricingConfig (profit %, labor cost) edited on PC Web
+    final rawPricing = proj['pricingConfigJson'];
+    if (rawPricing is String && rawPricing.trim().startsWith('{')) {
+      try {
+        final cfgMap = jsonDecode(rawPricing) as Map<String, dynamic>;
+        if (cfgMap.isNotEmpty) {
+          await saveProjectPricingConfig(
+            localProjectId,
+            ProjectPricingConfig.fromJson(cfgMap),
+            markProjectPending: false,
+          );
+        }
+      } catch (_) {}
     }
   }
 
@@ -1393,11 +1652,11 @@ class AppDatabase {
   }
 
   // --- ERP Payroll Runs ---
-  Future<List<ErpPayrollRunModel>> listErpPayrollRuns() async {
+  Future<List<ErpPayrollRunModel>> listErpPayrollRuns({bool includeDeleted = false}) async {
     final db = await database;
     final rows = await db.query(
       'erp_payroll_runs',
-      where: 'deleted_at IS NULL',
+      where: includeDeleted ? null : 'deleted_at IS NULL',
       orderBy: 'period_start DESC',
     );
     return rows.map(ErpPayrollRunModel.fromDbMap).toList();
@@ -1448,6 +1707,7 @@ class AppDatabase {
       'erp_contacts',
       'erp_documents',
       'erp_employees',
+      'erp_payroll_runs',
       'erp_expenses',
       'erp_wht_certs',
     ]) {

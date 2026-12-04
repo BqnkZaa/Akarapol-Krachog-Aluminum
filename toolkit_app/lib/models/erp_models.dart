@@ -468,7 +468,9 @@ class ErpPayrollItemModel {
   final double basePay;
   final double otAmount;
   final double allowanceAmount;
+  final double otherAddAmount;
   final double advanceDeduct;
+  final double absenceDeduct;
   final double otherDeduct;
   final bool ssoEnabled;
   final double ssoEmployee;
@@ -492,7 +494,9 @@ class ErpPayrollItemModel {
     this.basePay = 0,
     this.otAmount = 0,
     this.allowanceAmount = 0,
+    this.otherAddAmount = 0,
     this.advanceDeduct = 0,
+    this.absenceDeduct = 0,
     this.otherDeduct = 0,
     this.ssoEnabled = true,
     this.ssoEmployee = 0,
@@ -517,7 +521,9 @@ class ErpPayrollItemModel {
         'basePay': basePay,
         'otAmount': otAmount,
         'allowanceAmount': allowanceAmount,
+        'otherAddAmount': otherAddAmount,
         'advanceDeduct': advanceDeduct,
+        'absenceDeduct': absenceDeduct,
         'otherDeduct': otherDeduct,
         'ssoEnabled': ssoEnabled,
         'ssoEmployee': ssoEmployee,
@@ -542,7 +548,9 @@ class ErpPayrollItemModel {
         basePay: (j['basePay'] as num?)?.toDouble() ?? 0,
         otAmount: (j['otAmount'] as num?)?.toDouble() ?? 0,
         allowanceAmount: (j['allowanceAmount'] as num?)?.toDouble() ?? 0,
+        otherAddAmount: (j['otherAddAmount'] as num?)?.toDouble() ?? 0,
         advanceDeduct: (j['advanceDeduct'] as num?)?.toDouble() ?? 0,
+        absenceDeduct: (j['absenceDeduct'] as num?)?.toDouble() ?? 0,
         otherDeduct: (j['otherDeduct'] as num?)?.toDouble() ?? 0,
         ssoEnabled: j['ssoEnabled'] as bool? ?? true,
         ssoEmployee: (j['ssoEmployee'] as num?)?.toDouble() ?? 0,
@@ -556,6 +564,7 @@ class ErpPayrollRunModel {
   final String id;
   final String runCode;
   final String title;
+  final String cycleType;
   final String periodStart;
   final String periodEnd;
   final String payDate;
@@ -566,11 +575,13 @@ class ErpPayrollRunModel {
   final List<ErpPayrollItemModel> items;
   final String updatedAt;
   final String? deletedAt;
+  final String syncStatus;
 
   const ErpPayrollRunModel({
     required this.id,
     required this.runCode,
     required this.title,
+    this.cycleType = 'SECOND_HALF',
     required this.periodStart,
     required this.periodEnd,
     required this.payDate,
@@ -581,12 +592,14 @@ class ErpPayrollRunModel {
     this.items = const [],
     required this.updatedAt,
     this.deletedAt,
+    this.syncStatus = 'synced',
   });
 
   Map<String, dynamic> toJson() => {
         'id': id,
         'runCode': runCode,
         'title': title,
+        'cycleType': cycleType,
         'periodStart': periodStart,
         'periodEnd': periodEnd,
         'payDate': payDate,
@@ -607,14 +620,16 @@ class ErpPayrollRunModel {
         'payload_json': jsonEncode(toJson()),
         'updated_at': updatedAt,
         'deleted_at': deletedAt,
+        'sync_status': syncStatus,
       };
 
-  factory ErpPayrollRunModel.fromCloudJson(Map<String, dynamic> j) {
+  factory ErpPayrollRunModel.fromCloudJson(Map<String, dynamic> j, {String syncStatus = 'synced'}) {
     final rawItems = j['items'] as List<dynamic>? ?? const [];
     return ErpPayrollRunModel(
       id: j['id'] as String,
       runCode: j['runCode'] as String? ?? '',
       title: j['title'] as String? ?? '',
+      cycleType: j['cycleType'] as String? ?? 'SECOND_HALF',
       periodStart: j['periodStart'] as String? ?? '',
       periodEnd: j['periodEnd'] as String? ?? '',
       payDate: j['payDate'] as String? ?? '',
@@ -627,12 +642,14 @@ class ErpPayrollRunModel {
           .toList(),
       updatedAt: j['updatedAt'] as String? ?? DateTime.now().toUtc().toIso8601String(),
       deletedAt: j['deletedAt'] as String?,
+      syncStatus: syncStatus,
     );
   }
 
   factory ErpPayrollRunModel.fromDbMap(Map<String, dynamic> m) =>
       ErpPayrollRunModel.fromCloudJson(
         jsonDecode(m['payload_json'] as String) as Map<String, dynamic>,
+        syncStatus: m['sync_status'] as String? ?? 'synced',
       );
 }
 

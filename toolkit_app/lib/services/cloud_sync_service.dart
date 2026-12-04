@@ -197,6 +197,11 @@ class CloudSyncService {
       final pendingEmps = (await db.listErpEmployees(includeDeleted: true))
           .where((e) => e.syncStatus != 'synced')
           .toList();
+      final pendingPayrollRuns = session.canAccessPayroll
+          ? (await db.listErpPayrollRuns(includeDeleted: true))
+              .where((r) => r.syncStatus != 'synced')
+              .toList()
+          : <ErpPayrollRunModel>[];
       final pendingExps = (await db.listErpExpenses(includeDeleted: true))
           .where((e) => e.syncStatus != 'synced')
           .toList();
@@ -275,7 +280,9 @@ class CloudSyncService {
                 'patternId': it.patternId,
                 'patternTitle': it.patternTitle,
                 'sizeRows': it.sizeRows.map((s) => s.toJson()).toList(),
+                'fullItem': it.toMap(),
               }).toList()),
+          'pricingConfigJson': savedCfg != null ? jsonEncode(savedCfg.toJson()) : '{}',
           'materialCost': matCost,
           'glassCost': glassCost,
           'hardwareCost': hwCost,
@@ -289,13 +296,16 @@ class CloudSyncService {
         });
       }
 
-      // Include local formula overrides & custom systems on push if office/owner
+      // Include local formula overrides, custom systems & price overrides on push if office/owner
       final formulaOverridesMap = session.canAccessOffice
           ? await db.getAllFormulaOverrides()
           : <String, PatternFormulaOverride>{};
       final customSystems = session.canAccessOffice
           ? await db.listCustomProfileSystems()
           : <CustomProfileSystem>[];
+      final priceOverridesPush = session.canAccessOffice
+          ? await db.listPriceOverridesForSync(sinceIso: since)
+          : <Map<String, dynamic>>[];
 
       final payload = {
         'since': since,
@@ -326,9 +336,11 @@ class CloudSyncService {
                     'updatedAt': s.updatedAt.toUtc().toIso8601String(),
                   })
               .toList(),
+          'priceOverrides': priceOverridesPush,
           'contacts': pendingContacts.map((c) => c.toCloudJson()).toList(),
           'documents': pendingDocs.map((d) => d.toCloudJson()).toList(),
           'employees': pendingEmps.map((e) => e.toCloudJson()).toList(),
+          'payrollRuns': pendingPayrollRuns.map((r) => r.toJson()).toList(),
           'expenses': pendingExps.map((e) => e.toCloudJson()).toList(),
           'whtCerts': pendingWhts.map((w) => w.toCloudJson()).toList(),
         },
@@ -360,10 +372,15 @@ class CloudSyncService {
       final decoded = jsonDecode(resp.body) as Map<String, dynamic>;
       final serverTime = decoded['serverTime'] as String? ?? DateTime.now().toUtc().toIso8601String();
       final delta = decoded['delta'] as Map<String, dynamic>? ?? {};
+      final rekeyedNumbers = (decoded['rekeyedNumbers'] as Map<String, dynamic>?) ?? const {};
 
       // Mark pushed records as synced
       for (final p in pendingProjects) {
         await db.markProjectSynced(p['localId'] as int, p['cloudId'] as String);
+      }
+      await db.purgeSyncedDeletedProjects();
+      if (priceOverridesPush.isNotEmpty) {
+        await db.clearDirtyPriceKeys();
       }
       for (final c in pendingContacts) {
         await db.upsertErpContact(ErpContactModel.fromCloudJson(c.toCloudJson()));
@@ -373,6 +390,9 @@ class CloudSyncService {
       }
       for (final e in pendingEmps) {
         await db.upsertErpEmployee(ErpEmployeeModel.fromCloudJson(e.toCloudJson()));
+      }
+      for (final r in pendingPayrollRuns) {
+        await db.upsertErpPayrollRun(ErpPayrollRunModel.fromCloudJson(r.toJson()));
       }
       for (final e in pendingExps) {
         await db.upsertErpExpense(ErpExpenseModel.fromCloudJson(e.toCloudJson()));
@@ -469,6 +489,43 @@ class CloudSyncService {
         }
       }
 
+      // Apply Cloud Price Overrides (from PC Web /erp/prices or other devices!)
+      for (final raw in (delta['priceOverrides'] as List<dynamic>? ?? const [])) {
+        final m = raw as Map<String, dynamic>;
+        final key = m['key'] as String? ?? '';
+        final kind = (m['kind'] as String? ?? 'PROFILE').toUpperCase();
+        final rowUpd = m['updatedAt'] as String? ?? serverTime;
+        if (key.isEmpty) continue;
+        try {
+          if (m['deletedAt'] != null) {
+            final idx = key.indexOf('::');
+            final innerKey = idx >= 0 ? key.substring(idx + 2) : key;
+            if (kind == 'PROFILE') {
+              await db.deleteCustomPrice(innerKey, markDirty: false);
+            } else {
+              await db.deleteCustomMaterialRate(innerKey, markDirty: false);
+            }
+            pulled++;
+          } else {
+            final payloadObj = jsonDecode(m['payloadJson'] as String) as Map<String, dynamic>;
+            if (kind == 'PROFILE') {
+              await db.upsertCustomPrice(
+                CustomPriceOverride.fromJson(payloadObj),
+                updatedAt: rowUpd,
+                markDirty: false,
+              );
+            } else {
+              await db.upsertCustomMaterialRate(
+                CustomMaterialRateOverride.fromJson(payloadObj),
+                updatedAt: rowUpd,
+                markDirty: false,
+              );
+            }
+            pulled++;
+          }
+        } catch (_) {}
+      }
+
       // Apply ERP Entities
       for (final raw in (delta['contacts'] as List<dynamic>? ?? const [])) {
         await db.upsertErpContact(ErpContactModel.fromCloudJson(raw as Map<String, dynamic>));
@@ -499,15 +556,21 @@ class CloudSyncService {
       await refreshStateFromLocal();
 
       final pushedTotal = projMutations.length +
+          priceOverridesPush.length +
           pendingContacts.length +
           pendingDocs.length +
           pendingEmps.length +
+          pendingPayrollRuns.length +
           pendingExps.length +
           pendingWhts.length;
 
+      final rekeyNote = rekeyedNumbers.isNotEmpty
+          ? ' • จัดเลขที่ใหม่อัตโนมัติ ${rekeyedNumbers.length} รายการ'
+          : '';
+
       return CloudSyncResult(
         ok: true,
-        message: 'ซิงค์สำเร็จ (ส่งขึ้น $pushedTotal · รับเข้า $pulled รายการ)',
+        message: 'ซิงค์สำเร็จ (ส่งขึ้น $pushedTotal · รับเข้า $pulled รายการ$rekeyNote)',
         pushedCount: pushedTotal,
         pulledCount: pulled,
       );

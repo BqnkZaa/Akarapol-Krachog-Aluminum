@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft, Save, Printer, Download, CheckCircle2 } from "lucide-react";
+import { ArrowLeft, Save, Printer, Download, CheckCircle2, UserPlus, Sparkles } from "lucide-react";
 import { calculatePayrollItem, formatMoney, formatThaiDate, round2 } from "@/lib/erp-calc";
 
 interface PayrollItemRow {
@@ -53,7 +53,8 @@ export default function PayrollRunSheetPage() {
 
   const [run, setRun] = useState<PayrollRunDetail | null>(null);
   const [ssoRate, setSsoRate] = useState(5);
-  const [ssoCap, setSsoCap] = useState(375);
+  const [monthlySsoCap, setMonthlySsoCap] = useState(750);
+  const [priorMonthlySso, setPriorMonthlySso] = useState<Record<string, number>>({});
   const [channelFilter, setChannelFilter] = useState<"ALL" | "TRANSFER" | "CASH">("ALL");
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState("");
@@ -63,10 +64,9 @@ export default function PayrollRunSheetPage() {
     if (res.ok) {
       const d = await res.json();
       setRun(d.run);
-      const rate = d.company?.ssoRatePercent ?? 5;
-      const monthlyCap = d.company?.ssoMonthlyCap ?? 750;
-      setSsoRate(rate);
-      setSsoCap(d.run.cycleType === "MONTHLY" ? monthlyCap : round2(monthlyCap / 2));
+      setSsoRate(d.company?.ssoRatePercent ?? 5);
+      setMonthlySsoCap(d.company?.ssoMonthlyCap ?? 750);
+      setPriorMonthlySso(d.priorMonthlySso || {});
     }
   }
 
@@ -76,6 +76,8 @@ export default function PayrollRunSheetPage() {
   }, [id]);
 
   function recalcRow(row: PayrollItemRow): PayrollItemRow {
+    const prior = priorMonthlySso[row.employeeId] || 0;
+    const remainingCap = Math.max(0, round2(monthlySsoCap - prior));
     const calc = calculatePayrollItem({
       wageType: row.wageType,
       workDays: row.workDays,
@@ -88,7 +90,7 @@ export default function PayrollRunSheetPage() {
       otherDeduct: row.otherDeduct,
       ssoEnabled: row.ssoEnabled,
       ssoRatePercent: ssoRate,
-      ssoCapForRun: ssoCap,
+      ssoCapForRun: remainingCap,
       ssoManualOverride: row.ssoManualOverride,
       ssoManualAmount: row.ssoEmployee,
     });
@@ -110,6 +112,42 @@ export default function PayrollRunSheetPage() {
         items: prev.items.map((it) => (it.id === itemId ? recalcRow({ ...it, ...patch }) : it)),
       };
     });
+  }
+
+  function bulkFillDailyWorkDays(days: number) {
+    setRun((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        items: prev.items.map((it) =>
+          it.wageType === "DAILY" ? recalcRow({ ...it, workDays: days }) : it
+        ),
+      };
+    });
+    setToast(`กรอก ${days} วันให้ช่างรายวันทุกคนแล้ว (แก้เฉพาะคนที่ขาด/ทำครึ่งวันได้เลย)`);
+    setTimeout(() => setToast(""), 3500);
+  }
+
+  async function syncNewEmployees() {
+    if (!run) return;
+    setSaving(true);
+    const res = await fetch(`/api/erp/payroll/runs/${run.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ syncNewEmployees: true }),
+    });
+    setSaving(false);
+    if (res.ok) {
+      const d = await res.json();
+      setRun(d.run);
+      setPriorMonthlySso(d.priorMonthlySso || {});
+      setToast(
+        d.addedCount > 0
+          ? `ดึงช่างที่เพิ่มใหม่เข้าตาราง ${d.addedCount} คนแล้ว`
+          : "รายชื่อช่างในงวดนี้ครบทุกคนแล้ว"
+      );
+      setTimeout(() => setToast(""), 3500);
+    }
   }
 
   async function saveSheet(nextStatus?: string) {
@@ -162,11 +200,20 @@ export default function PayrollRunSheetPage() {
             <h1 className="text-xl font-bold text-slate-900">{run.title}</h1>
             <p className="text-xs text-slate-500">
               {run.runCode} · {formatThaiDate(run.periodStart)} – {formatThaiDate(run.periodEnd)} · วันจ่าย{" "}
-              {formatThaiDate(run.payDate)} · ประกันสังคม {ssoRate}% (เพดานงวดนี้ {ssoCap} บาท)
+              {formatThaiDate(run.payDate)} · ประกันสังคม {ssoRate}% (เพดานสะสมรายเดือน {monthlySsoCap} บาท)
             </p>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={saving}
+            onClick={syncNewEmployees}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold"
+          >
+            <UserPlus className="w-3.5 h-3.5 text-blue-700" />
+            ดึงช่างเพิ่มใหม่
+          </button>
           <a
             href={`/api/erp/payroll/export?runId=${run.id}`}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold"
@@ -231,24 +278,43 @@ export default function PayrollRunSheetPage() {
         </div>
       </div>
 
-      {/* Filter Tabs */}
-      <div className="inline-flex rounded-xl bg-white border border-slate-200 p-1 text-xs font-semibold">
-        {(["ALL", "TRANSFER", "CASH"] as const).map((ch) => (
-          <button
-            key={ch}
-            type="button"
-            onClick={() => setChannelFilter(ch)}
-            className={`px-3.5 py-1.5 rounded-lg ${
-              channelFilter === ch ? "bg-blue-700 text-white" : "text-slate-600 hover:bg-slate-100"
-            }`}
-          >
-            {ch === "ALL"
-              ? `ทั้งหมด (${run.items.length})`
-              : ch === "TRANSFER"
-              ? `เงินโอน (${run.items.filter((x) => x.paymentMethod === "TRANSFER").length})`
-              : `เงินสด (${run.items.filter((x) => x.paymentMethod === "CASH").length})`}
-          </button>
-        ))}
+      {/* Filter Tabs + FlowPayroll Quick-Fill Workdays Shortcut */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex rounded-xl bg-white border border-slate-200 p-1 text-xs font-semibold">
+          {(["ALL", "TRANSFER", "CASH"] as const).map((ch) => (
+            <button
+              key={ch}
+              type="button"
+              onClick={() => setChannelFilter(ch)}
+              className={`px-3.5 py-1.5 rounded-lg ${
+                channelFilter === ch ? "bg-blue-700 text-white" : "text-slate-600 hover:bg-slate-100"
+              }`}
+            >
+              {ch === "ALL"
+                ? `ทั้งหมด (${run.items.length})`
+                : ch === "TRANSFER"
+                ? `เงินโอน (${run.items.filter((x) => x.paymentMethod === "TRANSFER").length})`
+                : `เงินสด (${run.items.filter((x) => x.paymentMethod === "CASH").length})`}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          <span className="inline-flex items-center gap-1 text-slate-500 font-semibold mr-1">
+            <Sparkles className="w-3.5 h-3.5 text-blue-600" />
+            กรอกวันรายวันด่วน:
+          </span>
+          {[12, 13, 14, 15].map((d) => (
+            <button
+              key={d}
+              type="button"
+              onClick={() => bulkFillDailyWorkDays(d)}
+              className="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 font-semibold"
+            >
+              ใส่ {d} วันทุกคน
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Spreadsheet Grid */}
@@ -256,131 +322,155 @@ export default function PayrollRunSheetPage() {
         <table className="w-full text-xs">
           <thead className="bg-slate-50 border-b border-slate-200 font-bold text-slate-600">
             <tr>
-              <th className="px-3 py-3 text-left sticky left-0 bg-slate-50 z-10 min-w-[160px]">ช่าง / พนักงาน</th>
-              <th className="px-2 py-3 text-center w-20">จ่ายแบบ</th>
+              <th className="px-3 py-3 text-left sticky left-0 bg-slate-50 z-10 min-w-[155px]">ช่าง / พนักงาน</th>
+              <th className="px-2 py-3 text-center w-16">จ่ายแบบ</th>
               <th className="px-2 py-3 text-right w-20">วัน (0.5 ได้)</th>
-              <th className="px-2 py-3 text-right w-24">ค่าแรง/หน่วย</th>
-              <th className="px-2 py-3 text-right w-24">ค่าจ้างพื้นฐาน</th>
-              <th className="px-2 py-3 text-right w-24 text-emerald-700">+ OT</th>
-              <th className="px-2 py-3 text-right w-24 text-emerald-700">+ เบี้ยเลี้ยง</th>
-              <th className="px-2 py-3 text-right w-24 text-red-700">− เบิกล่วงหน้า</th>
-              <th className="px-2 py-3 text-right w-24 text-red-700">− หักอื่นๆ</th>
-              <th className="px-2 py-3 text-right w-24 text-amber-700">− ประกันสังคม</th>
-              <th className="px-3 py-3 text-right w-28 bg-blue-50/70 text-blue-900">รับสุทธิ (บาท)</th>
-              <th className="px-2 py-3 text-left min-w-[120px]">หมายเหตุ</th>
+              <th className="px-2 py-3 text-right w-20">ค่าแรง</th>
+              <th className="px-2 py-3 text-right w-22">พื้นฐาน</th>
+              <th className="px-2 py-3 text-right w-20 text-emerald-700">+ OT</th>
+              <th className="px-2 py-3 text-right w-20 text-emerald-700">+ เบี้ยเลี้ยง</th>
+              <th className="px-2 py-3 text-right w-20 text-emerald-700">+ อื่นๆ</th>
+              <th className="px-2 py-3 text-right w-20 text-red-700">− เบิก</th>
+              <th className="px-2 py-3 text-right w-20 text-red-700">− ขาด/สาย</th>
+              <th className="px-2 py-3 text-right w-20 text-red-700">− หักอื่นๆ</th>
+              <th className="px-2 py-3 text-right w-22 text-amber-700">− ปกส. 5%</th>
+              <th className="px-3 py-3 text-right w-26 bg-blue-50/70 text-blue-900">รับสุทธิ</th>
+              <th className="px-2 py-3 text-left min-w-[110px]">หมายเหตุ</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {visibleItems.map((it) => (
-              <tr key={it.id} className="hover:bg-slate-50/70">
-                <td className="px-3 py-2.5 sticky left-0 bg-white border-r border-slate-100">
-                  <p className="font-bold text-slate-900">
-                    <span className="font-mono text-blue-700 mr-1">{it.empCode}</span>
-                    {it.employeeName}
-                  </p>
-                  <p className="text-[10.5px] text-slate-500">
-                    {it.nickname ? `(${it.nickname}) · ` : ""}
-                    {it.department}
-                  </p>
-                </td>
-                <td className="px-1.5 py-2 text-center">
-                  <select
-                    value={it.paymentMethod}
-                    onChange={(e) =>
-                      updateRow(it.id, { paymentMethod: e.target.value as "TRANSFER" | "CASH" })
-                    }
-                    className="px-1.5 py-1 rounded border border-slate-200 text-[11px] bg-white"
-                  >
-                    <option value="TRANSFER">โอน</option>
-                    <option value="CASH">สด</option>
-                  </select>
-                </td>
-                <td className="px-1.5 py-2">
-                  <input
-                    type="number"
-                    step="0.5"
-                    min="0"
-                    value={it.workDays}
-                    onChange={(e) => updateRow(it.id, { workDays: Number(e.target.value) || 0 })}
-                    className="w-full px-2 py-1.5 rounded-lg border border-blue-300 bg-blue-50/30 text-right font-mono font-bold"
-                  />
-                </td>
-                <td className="px-1.5 py-2">
-                  <input
-                    type="number"
-                    step="10"
-                    value={it.wageRate}
-                    onChange={(e) => updateRow(it.id, { wageRate: Number(e.target.value) || 0 })}
-                    className="w-full px-2 py-1.5 rounded-lg border border-slate-200 text-right font-mono"
-                  />
-                </td>
-                <td className="px-2 py-2 text-right font-mono font-semibold text-slate-700">
-                  {formatMoney(it.basePay)}
-                </td>
-                <td className="px-1.5 py-2">
-                  <input
-                    type="number"
-                    step="10"
-                    value={it.otAmount}
-                    onChange={(e) => updateRow(it.id, { otAmount: Number(e.target.value) || 0 })}
-                    className="w-full px-2 py-1.5 rounded-lg border border-emerald-200 text-right font-mono"
-                  />
-                </td>
-                <td className="px-1.5 py-2">
-                  <input
-                    type="number"
-                    step="10"
-                    value={it.allowanceAmount}
-                    onChange={(e) => updateRow(it.id, { allowanceAmount: Number(e.target.value) || 0 })}
-                    className="w-full px-2 py-1.5 rounded-lg border border-emerald-200 text-right font-mono"
-                  />
-                </td>
-                <td className="px-1.5 py-2">
-                  <input
-                    type="number"
-                    step="10"
-                    value={it.advanceDeduct}
-                    onChange={(e) => updateRow(it.id, { advanceDeduct: Number(e.target.value) || 0 })}
-                    className="w-full px-2 py-1.5 rounded-lg border border-red-200 text-right font-mono"
-                  />
-                </td>
-                <td className="px-1.5 py-2">
-                  <input
-                    type="number"
-                    step="10"
-                    value={it.otherDeduct}
-                    onChange={(e) => updateRow(it.id, { otherDeduct: Number(e.target.value) || 0 })}
-                    className="w-full px-2 py-1.5 rounded-lg border border-red-200 text-right font-mono"
-                  />
-                </td>
-                <td className="px-1.5 py-2">
-                  <input
-                    type="number"
-                    step="1"
-                    value={it.ssoEmployee}
-                    onChange={(e) =>
-                      updateRow(it.id, {
-                        ssoManualOverride: true,
-                        ssoEmployee: Number(e.target.value) || 0,
-                      })
-                    }
-                    className="w-full px-2 py-1.5 rounded-lg border border-amber-200 text-right font-mono"
-                    title="คำนวณ 5% อัตโนมัติ หรือพิมพ์แก้เองได้"
-                  />
-                </td>
-                <td className="px-3 py-2 text-right font-mono font-bold text-blue-900 bg-blue-50/40 text-sm">
-                  {formatMoney(it.netPay)}
-                </td>
-                <td className="px-1.5 py-2">
-                  <input
-                    value={it.note}
-                    onChange={(e) => updateRow(it.id, { note: e.target.value })}
-                    placeholder="หมายเหตุ..."
-                    className="w-full px-2 py-1.5 rounded-lg border border-slate-200 text-xs"
-                  />
-                </td>
-              </tr>
-            ))}
+            {visibleItems.map((it) => {
+              const prior = priorMonthlySso[it.employeeId] || 0;
+              return (
+                <tr key={it.id} className="hover:bg-slate-50/70">
+                  <td className="px-3 py-2.5 sticky left-0 bg-white border-r border-slate-100">
+                    <p className="font-bold text-slate-900">
+                      <span className="font-mono text-blue-700 mr-1">{it.empCode}</span>
+                      {it.employeeName}
+                    </p>
+                    <p className="text-[10.5px] text-slate-500">
+                      {it.nickname ? `(${it.nickname}) · ` : ""}
+                      {it.department}
+                      {prior > 0 ? ` · ปกส.งวดก่อน ฿${prior}` : ""}
+                    </p>
+                  </td>
+                  <td className="px-1 py-2 text-center">
+                    <select
+                      value={it.paymentMethod}
+                      onChange={(e) =>
+                        updateRow(it.id, { paymentMethod: e.target.value as "TRANSFER" | "CASH" })
+                      }
+                      className="px-1 py-1 rounded border border-slate-200 text-[11px] bg-white"
+                    >
+                      <option value="TRANSFER">โอน</option>
+                      <option value="CASH">สด</option>
+                    </select>
+                  </td>
+                  <td className="px-1 py-2">
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="0"
+                      value={it.workDays}
+                      onChange={(e) => updateRow(it.id, { workDays: Number(e.target.value) || 0 })}
+                      className="w-full px-1.5 py-1.5 rounded-lg border border-blue-300 bg-blue-50/30 text-right font-mono font-bold"
+                    />
+                  </td>
+                  <td className="px-1 py-2">
+                    <input
+                      type="number"
+                      step="10"
+                      value={it.wageRate}
+                      onChange={(e) => updateRow(it.id, { wageRate: Number(e.target.value) || 0 })}
+                      className="w-full px-1.5 py-1.5 rounded-lg border border-slate-200 text-right font-mono"
+                    />
+                  </td>
+                  <td className="px-2 py-2 text-right font-mono font-semibold text-slate-700">
+                    {formatMoney(it.basePay)}
+                  </td>
+                  <td className="px-1 py-2">
+                    <input
+                      type="number"
+                      step="10"
+                      value={it.otAmount}
+                      onChange={(e) => updateRow(it.id, { otAmount: Number(e.target.value) || 0 })}
+                      className="w-full px-1.5 py-1.5 rounded-lg border border-emerald-200 text-right font-mono"
+                    />
+                  </td>
+                  <td className="px-1 py-2">
+                    <input
+                      type="number"
+                      step="10"
+                      value={it.allowanceAmount}
+                      onChange={(e) => updateRow(it.id, { allowanceAmount: Number(e.target.value) || 0 })}
+                      className="w-full px-1.5 py-1.5 rounded-lg border border-emerald-200 text-right font-mono"
+                    />
+                  </td>
+                  <td className="px-1 py-2">
+                    <input
+                      type="number"
+                      step="10"
+                      value={it.otherAddAmount}
+                      onChange={(e) => updateRow(it.id, { otherAddAmount: Number(e.target.value) || 0 })}
+                      className="w-full px-1.5 py-1.5 rounded-lg border border-emerald-200 text-right font-mono"
+                    />
+                  </td>
+                  <td className="px-1 py-2">
+                    <input
+                      type="number"
+                      step="10"
+                      value={it.advanceDeduct}
+                      onChange={(e) => updateRow(it.id, { advanceDeduct: Number(e.target.value) || 0 })}
+                      className="w-full px-1.5 py-1.5 rounded-lg border border-red-200 text-right font-mono"
+                    />
+                  </td>
+                  <td className="px-1 py-2">
+                    <input
+                      type="number"
+                      step="10"
+                      value={it.absenceDeduct}
+                      onChange={(e) => updateRow(it.id, { absenceDeduct: Number(e.target.value) || 0 })}
+                      className="w-full px-1.5 py-1.5 rounded-lg border border-red-200 text-right font-mono"
+                    />
+                  </td>
+                  <td className="px-1 py-2">
+                    <input
+                      type="number"
+                      step="10"
+                      value={it.otherDeduct}
+                      onChange={(e) => updateRow(it.id, { otherDeduct: Number(e.target.value) || 0 })}
+                      className="w-full px-1.5 py-1.5 rounded-lg border border-red-200 text-right font-mono"
+                    />
+                  </td>
+                  <td className="px-1 py-2">
+                    <input
+                      type="number"
+                      step="1"
+                      value={it.ssoEmployee}
+                      onChange={(e) =>
+                        updateRow(it.id, {
+                          ssoManualOverride: true,
+                          ssoEmployee: Number(e.target.value) || 0,
+                        })
+                      }
+                      className="w-full px-1.5 py-1.5 rounded-lg border border-amber-200 text-right font-mono"
+                      title={`เพดานสะสมรายเดือน ${monthlySsoCap} บาท (งวดก่อนหักไปแล้ว ${prior} บาท)`}
+                    />
+                  </td>
+                  <td className="px-3 py-2 text-right font-mono font-bold text-blue-900 bg-blue-50/40 text-sm">
+                    {formatMoney(it.netPay)}
+                  </td>
+                  <td className="px-1 py-2">
+                    <input
+                      value={it.note}
+                      onChange={(e) => updateRow(it.id, { note: e.target.value })}
+                      placeholder="หมายเหตุ..."
+                      className="w-full px-2 py-1.5 rounded-lg border border-slate-200 text-xs"
+                    />
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>

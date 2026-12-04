@@ -1,7 +1,13 @@
 import Link from "next/link";
 import prisma from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/auth";
-import { formatMoney, formatThaiDate } from "@/lib/erp-calc";
+import {
+  calculateOpenReceivables,
+  deduplicateSalesRevenueDocs,
+  formatMoney,
+  formatThaiDate,
+  round2,
+} from "@/lib/erp-calc";
 import { DOC_STATUS_META, DOC_TYPE_META } from "@/components/erp/erp-labels";
 import {
   FolderKanban,
@@ -36,21 +42,30 @@ export default async function ErpDashboardPage() {
           where: {
             deletedAt: null,
             status: { not: "CANCELLED" },
-            docType: { in: ["TIV", "RC", "BL"] },
+            docType: { in: ["TIV", "RC", "CN", "DN"] },
             issueDate: { startsWith: monthPrefix },
           },
-          select: { docType: true, grandTotal: true, paidAmount: true },
+          select: {
+            id: true,
+            docType: true,
+            status: true,
+            parentDocId: true,
+            priceBeforeVat: true,
+            vatAmount: true,
+            grandTotal: true,
+            paidAmount: true,
+          },
         })
       : [],
     canOffice
       ? prisma.erpDocument.findMany({
           where: {
             deletedAt: null,
-            docType: { in: ["QT", "BL", "TIV"] },
-            status: { in: ["PENDING", "PARTIAL", "APPROVED"] },
+            docType: { in: ["QT", "BL", "TIV", "RC"] },
+            status: { not: "CANCELLED" },
           },
           orderBy: { updatedAt: "desc" },
-          take: 6,
+          take: 100,
         })
       : [],
     canOffice
@@ -72,11 +87,19 @@ export default async function ErpDashboardPage() {
       : null,
   ]);
 
-  const monthRevenue = monthSalesDocs.reduce((acc, d) => acc + d.grandTotal, 0);
+  const dedupMonthSales = deduplicateSalesRevenueDocs(monthSalesDocs);
+  const monthRevenue = round2(
+    dedupMonthSales.reduce((acc, d) => acc + (d.docType === "CN" ? -1 : 1) * d.grandTotal, 0)
+  );
   const monthExpenseTotal = monthExpenses.reduce((acc, e) => acc + e.totalAmount, 0);
-  const openReceivables = pendingDocs
-    .filter((d) => d.docType === "BL" || d.docType === "TIV")
-    .reduce((acc, d) => acc + Math.max(0, d.grandTotal - d.paidAmount), 0);
+  const openReceivables = calculateOpenReceivables(pendingDocs);
+  const activePendingList = pendingDocs
+    .filter(
+      (d) =>
+        (d.docType === "QT" || d.docType === "BL" || d.docType === "TIV") &&
+        (d.status === "PENDING" || d.status === "PARTIAL" || d.status === "APPROVED")
+    )
+    .slice(0, 6);
 
   return (
     <div className="space-y-6">
@@ -226,14 +249,14 @@ export default async function ErpDashboardPage() {
                 จัดการทั้งหมด
               </Link>
             </div>
-            {pendingDocs.length === 0 ? (
+            {activePendingList.length === 0 ? (
               <div className="p-8 text-center text-sm text-slate-500 flex flex-col items-center gap-2">
                 <CheckCircle2 className="w-6 h-6 text-emerald-500" />
                 ไม่มีเอกสารค้างดำเนินการ
               </div>
             ) : (
               <div className="divide-y divide-slate-100">
-                {pendingDocs.map((doc) => {
+                {activePendingList.map((doc) => {
                   const typeMeta = DOC_TYPE_META[doc.docType] ?? DOC_TYPE_META.QT;
                   const statusMeta = DOC_STATUS_META[doc.status] ?? DOC_STATUS_META.PENDING;
                   return (
