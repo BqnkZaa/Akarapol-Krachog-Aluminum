@@ -1,0 +1,770 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useParams, useRouter } from "next/navigation";
+import Link from "next/link";
+import {
+  ArrowLeft,
+  Printer,
+  ArrowRightCircle,
+  Split,
+  Banknote,
+  CheckCircle2,
+  XCircle,
+  Plus,
+  Trash2,
+} from "lucide-react";
+import { formatMoney, formatThaiDate, round2 } from "@/lib/erp-calc";
+import { DOC_STATUS_META, DOC_TYPE_META } from "@/components/erp/erp-labels";
+
+interface DocDetail {
+  id: string;
+  docType: string;
+  docNumber: string;
+  status: string;
+  issueDate: string;
+  dueDate: string;
+  referenceNo: string;
+  customerName: string;
+  customerTaxId: string;
+  customerBranch: string;
+  customerAddress: string;
+  customerPhone: string;
+  projectName: string;
+  installmentLabel: string;
+  vatMode: string;
+  vatRate: number;
+  subtotal: number;
+  discountAmount: number;
+  priceBeforeVat: number;
+  vatAmount: number;
+  grandTotal: number;
+  whtEnabled: boolean;
+  whtRate: number;
+  whtAmount: number;
+  netPayable: number;
+  paidAmount: number;
+  bahtText: string;
+  notes: string;
+  paymentTerms: string;
+  items: {
+    id: string;
+    itemCode: string;
+    description: string;
+    subText: string;
+    quantity: number;
+    unit: string;
+    unitPrice: number;
+    discount: number;
+    lineTotal: number;
+  }[];
+  payments: {
+    id: string;
+    paymentDate: string;
+    amount: number;
+    whtDeducted: number;
+    netReceived: number;
+    paymentMethod: string;
+    referenceNo: string;
+    note: string;
+  }[];
+}
+
+interface RelatedDoc {
+  id: string;
+  docType: string;
+  docNumber: string;
+  status: string;
+  issueDate: string;
+  installmentLabel: string;
+  grandTotal: number;
+  paidAmount: number;
+}
+
+export default function SalesDocDetailPage() {
+  const params = useParams();
+  const router = useRouter();
+  const id = String(params.id);
+
+  const [doc, setDoc] = useState<DocDetail | null>(null);
+  const [related, setRelated] = useState<RelatedDoc[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [toast, setToast] = useState("");
+  const [error, setError] = useState("");
+
+  // Split installment modal
+  const [showSplit, setShowSplit] = useState(false);
+  const [splitTarget, setSplitTarget] = useState<"BL" | "TIV">("BL");
+  const [installments, setInstallments] = useState([
+    { label: "งวดที่ 1 — มัดจำก่อนผลิต", percent: 50 },
+    { label: "งวดที่ 2 — ชำระวันส่งมอบและติดตั้งเสร็จ", percent: 50 },
+  ]);
+
+  // Payment modal
+  const [showPay, setShowPay] = useState(false);
+  const [payDate, setPayDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [payAmount, setPayAmount] = useState(0);
+  const [payWht, setPayWht] = useState(0);
+  const [payMethod, setPayMethod] = useState("TRANSFER");
+  const [payRef, setPayRef] = useState("");
+
+  async function load() {
+    const res = await fetch(`/api/erp/documents/${id}`);
+    if (res.ok) {
+      const d = await res.json();
+      setDoc(d.document);
+      setRelated(d.relatedDocs || []);
+      const remain = round2(Math.max(0, d.document.grandTotal - d.document.paidAmount));
+      setPayAmount(remain);
+      setPayWht(d.document.whtEnabled ? d.document.whtAmount : 0);
+    }
+  }
+
+  useEffect(() => {
+    void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
+
+  function notify(msg: string) {
+    setToast(msg);
+    setTimeout(() => setToast(""), 3500);
+  }
+
+  async function updateStatus(status: string) {
+    setBusy(true);
+    const res = await fetch(`/api/erp/documents/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status }),
+    });
+    setBusy(false);
+    if (res.ok) {
+      notify("อัปเดตสถานะเอกสารแล้ว");
+      await load();
+    }
+  }
+
+  async function convertSingle(targetType: string) {
+    setBusy(true);
+    setError("");
+    const res = await fetch(`/api/erp/documents/${id}/convert`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ targetType }),
+    });
+    setBusy(false);
+    const d = await res.json();
+    if (!res.ok) {
+      setError(d.error || "แปลงเอกสารไม่สำเร็จ");
+      return;
+    }
+    router.push(`/erp/sales/${d.document.id}`);
+  }
+
+  async function handleSplitSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    const res = await fetch(`/api/erp/documents/${id}/convert`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ targetType: splitTarget, installments }),
+    });
+    setBusy(false);
+    const d = await res.json();
+    if (!res.ok) {
+      setError(d.error || "แบ่งงวดเอกสารไม่สำเร็จ");
+      return;
+    }
+    setShowSplit(false);
+    notify(`แบ่งจ่ายออกเป็น ${d.documents.length} งวดเรียบร้อยแล้ว`);
+    await load();
+  }
+
+  async function handlePaymentSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    const res = await fetch(`/api/erp/documents/${id}/payments`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        paymentDate: payDate,
+        amount: payAmount,
+        whtDeducted: payWht,
+        netReceived: round2(Math.max(0, payAmount - payWht)),
+        paymentMethod: payMethod,
+        referenceNo: payRef,
+      }),
+    });
+    setBusy(false);
+    const d = await res.json();
+    if (!res.ok) {
+      setError(d.error || "บันทึกรับชำระไม่สำเร็จ");
+      return;
+    }
+    setShowPay(false);
+    notify("บันทึกการรับชำระเงินแล้ว");
+    await load();
+  }
+
+  if (!doc) {
+    return <div className="p-10 text-center text-sm text-slate-500">กำลังโหลดเอกสาร...</div>;
+  }
+
+  const tMeta = DOC_TYPE_META[doc.docType] ?? DOC_TYPE_META.QT;
+  const sMeta = DOC_STATUS_META[doc.status] ?? DOC_STATUS_META.PENDING;
+  const sumSplitPct = round2(installments.reduce((acc, x) => acc + (Number(x.percent) || 0), 0));
+
+  return (
+    <div className="space-y-6">
+      {/* Top Action Bar */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <Link
+            href={doc.docType === "PO" ? "/erp/po" : "/erp/sales"}
+            className="p-2 rounded-xl bg-white border border-slate-200 text-slate-600 hover:bg-slate-50"
+          >
+            <ArrowLeft className="w-4 h-4" />
+          </Link>
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className={`text-xs font-bold px-2.5 py-0.5 rounded-lg border ${tMeta.badgeClass}`}>
+                {doc.docNumber}
+              </span>
+              <span className={`text-xs font-semibold px-2.5 py-0.5 rounded-full ${sMeta.badgeClass}`}>
+                {sMeta.label}
+              </span>
+              {doc.installmentLabel && (
+                <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200">
+                  {doc.installmentLabel}
+                </span>
+              )}
+            </div>
+            <h1 className="text-lg font-bold text-slate-900 mt-1">
+              {tMeta.th} — {doc.customerName}
+            </h1>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href={`/erp/print/document/${doc.id}`}
+            target="_blank"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold"
+          >
+            <Printer className="w-4 h-4" />
+            พิมพ์ A4 PDF (ต้นฉบับ / สำเนา)
+          </Link>
+
+          {doc.docType === "QT" && doc.status !== "CANCELLED" && (
+            <>
+              {doc.status === "PENDING" && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => updateStatus("APPROVED")}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  อนุมัติ QT
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setShowSplit((v) => !v)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
+              >
+                <Split className="w-4 h-4" />
+                แบ่งจ่าย / มัดจำหลายงวด
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => convertSingle("BL")}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold"
+              >
+                <ArrowRightCircle className="w-4 h-4" />
+                ออกใบวางบิล (BL)
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => convertSingle("TIV")}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold"
+              >
+                <ArrowRightCircle className="w-4 h-4" />
+                ออกใบกำกับภาษี (TIV)
+              </button>
+            </>
+          )}
+
+          {doc.docType === "BL" && doc.status !== "CANCELLED" && (
+            <>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => convertSingle("TIV")}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold"
+              >
+                <ArrowRightCircle className="w-4 h-4" />
+                ออกใบกำกับภาษี (TIV)
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => convertSingle("RC")}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold"
+              >
+                <ArrowRightCircle className="w-4 h-4" />
+                ออกใบเสร็จรับเงิน (RC)
+              </button>
+            </>
+          )}
+
+          {doc.docType === "TIV" && doc.status !== "CANCELLED" && (
+            <>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => convertSingle("RC")}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold"
+              >
+                <ArrowRightCircle className="w-4 h-4" />
+                ออกใบเสร็จรับเงิน (RC)
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => convertSingle("CN")}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 text-xs font-semibold"
+              >
+                ออกใบลดหนี้ (CN)
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => convertSingle("DN")}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-purple-100 hover:bg-purple-200 text-purple-900 text-xs font-semibold"
+              >
+                ออกใบเพิ่มหนี้ (DN)
+              </button>
+            </>
+          )}
+
+          {(doc.docType === "BL" || doc.docType === "TIV") && doc.status !== "COMPLETED" && doc.status !== "CANCELLED" && (
+            <button
+              type="button"
+              onClick={() => setShowPay((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-emerald-400 text-emerald-800 hover:bg-emerald-50 text-xs font-semibold"
+            >
+              <Banknote className="w-4 h-4" />
+              บันทึกรับเงิน
+            </button>
+          )}
+
+          {doc.status !== "CANCELLED" && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                if (confirm(`ยืนยันการยกเลิกเอกสาร ${doc.docNumber} ?`)) void updateStatus("CANCELLED");
+              }}
+              className="inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-semibold text-red-600 hover:bg-red-50"
+            >
+              <XCircle className="w-4 h-4" />
+              ยกเลิก
+            </button>
+          )}
+        </div>
+      </div>
+
+      {toast && (
+        <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-3 text-sm font-semibold text-emerald-800">
+          {toast}
+        </div>
+      )}
+      {error && (
+        <div className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-sm font-semibold text-red-700">
+          {error}
+        </div>
+      )}
+
+      {/* Multi-Installment Split Drawer */}
+      {showSplit && (
+        <form onSubmit={handleSplitSubmit} className="bg-indigo-50/70 rounded-2xl border border-indigo-200 p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-indigo-950">
+                แบ่งจ่าย / มัดจำหลายงวด จาก {doc.docNumber} (ยอดรวม ฿{formatMoney(doc.grandTotal)})
+              </h2>
+              <p className="text-xs text-indigo-700">กำหนดสัดส่วน % แต่ละงวดให้รวมกันเท่ากับ 100%</p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  setInstallments([
+                    { label: "งวดที่ 1 — มัดจำ 50%", percent: 50 },
+                    { label: "งวดที่ 2 — งวดส่งมอบ 50%", percent: 50 },
+                  ])
+                }
+                className="text-xs px-2.5 py-1 rounded-lg bg-white border border-indigo-200 font-semibold text-indigo-800"
+              >
+                50 / 50
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setInstallments([
+                    { label: "งวดที่ 1 — มัดจำก่อนผลิต 50%", percent: 50 },
+                    { label: "งวดที่ 2 — ส่งของหน้างาน 30%", percent: 30 },
+                    { label: "งวดที่ 3 — ติดตั้งเสร็จส่งมอบ 20%", percent: 20 },
+                  ])
+                }
+                className="text-xs px-2.5 py-1 rounded-lg bg-white border border-indigo-200 font-semibold text-indigo-800"
+              >
+                50 / 30 / 20
+              </button>
+              <select
+                value={splitTarget}
+                onChange={(e) => setSplitTarget(e.target.value as "BL" | "TIV")}
+                className="text-xs px-2.5 py-1 rounded-lg bg-white border border-indigo-300 font-semibold"
+              >
+                <option value="BL">ออกเป็นใบวางบิล (BL)</option>
+                <option value="TIV">ออกเป็นใบกำกับภาษี (TIV)</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            {installments.map((inst, idx) => (
+              <div key={idx} className="flex items-center gap-2">
+                <input
+                  value={inst.label}
+                  onChange={(e) =>
+                    setInstallments((prev) =>
+                      prev.map((x, i) => (i === idx ? { ...x, label: e.target.value } : x))
+                    )
+                  }
+                  className="flex-1 px-3 py-2 rounded-xl bg-white border border-indigo-200 text-sm"
+                  placeholder="ชื่อรายการงวด"
+                />
+                <div className="relative w-28">
+                  <input
+                    type="number"
+                    step="0.5"
+                    value={inst.percent}
+                    onChange={(e) =>
+                      setInstallments((prev) =>
+                        prev.map((x, i) => (i === idx ? { ...x, percent: Number(e.target.value) || 0 } : x))
+                      )
+                    }
+                    className="w-full px-3 py-2 rounded-xl bg-white border border-indigo-200 text-sm text-right font-mono pr-7"
+                  />
+                  <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-500">%</span>
+                </div>
+                <span className="w-28 text-right text-xs font-mono font-bold text-indigo-900">
+                  ฿{formatMoney(round2(doc.grandTotal * (inst.percent / 100)))}
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setInstallments((prev) => (prev.length <= 2 ? prev : prev.filter((_, i) => i !== idx)))
+                  }
+                  className="p-1.5 text-slate-400 hover:text-red-600"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-indigo-200">
+            <button
+              type="button"
+              onClick={() =>
+                setInstallments((prev) => [
+                  ...prev,
+                  { label: `งวดที่ ${prev.length + 1}`, percent: Math.max(0, round2(100 - sumSplitPct)) },
+                ])
+              }
+              className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-700 hover:underline"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              เพิ่มงวด
+            </button>
+            <div className="flex items-center gap-3">
+              <span
+                className={`text-xs font-bold ${
+                  Math.abs(sumSplitPct - 100) <= 0.05 ? "text-emerald-700" : "text-red-600"
+                }`}
+              >
+                รวม {sumSplitPct}% / 100%
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowSplit(false)}
+                className="px-3 py-1.5 rounded-xl text-xs text-slate-600"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="submit"
+                disabled={busy || Math.abs(sumSplitPct - 100) > 0.05}
+                className="px-4 py-2 rounded-xl bg-indigo-700 hover:bg-indigo-800 disabled:opacity-50 text-white text-xs font-semibold"
+              >
+                ยืนยันสร้างเอกสารแบ่งงวด
+              </button>
+            </div>
+          </div>
+        </form>
+      )}
+
+      {/* Payment Recording Drawer */}
+      {showPay && (
+        <form onSubmit={handlePaymentSubmit} className="bg-emerald-50/70 rounded-2xl border border-emerald-200 p-5 space-y-4">
+          <h2 className="text-sm font-bold text-emerald-950">บันทึกการรับชำระเงิน — {doc.docNumber}</h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-emerald-900 mb-1">วันที่รับเงิน</label>
+              <input
+                type="date"
+                value={payDate}
+                onChange={(e) => setPayDate(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl bg-white border border-emerald-200 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-emerald-900 mb-1">ยอดตัดบิล (บาท)</label>
+              <input
+                type="number"
+                step="0.01"
+                value={payAmount}
+                onChange={(e) => setPayAmount(Number(e.target.value) || 0)}
+                className="w-full px-3 py-2 rounded-xl bg-white border border-emerald-200 text-sm text-right font-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-emerald-900 mb-1">ถูกหัก ณ ที่จ่าย (บาท)</label>
+              <input
+                type="number"
+                step="0.01"
+                value={payWht}
+                onChange={(e) => setPayWht(Number(e.target.value) || 0)}
+                className="w-full px-3 py-2 rounded-xl bg-white border border-emerald-200 text-sm text-right font-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-emerald-900 mb-1">ช่องทางรับเงิน</label>
+              <select
+                value={payMethod}
+                onChange={(e) => setPayMethod(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl bg-white border border-emerald-200 text-sm"
+              >
+                <option value="TRANSFER">เงินโอนธนาคาร</option>
+                <option value="CASH">เงินสด</option>
+                <option value="CHEQUE">เช็คธนาคาร</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-emerald-900 mb-1">เลขอ้างอิงสลิป</label>
+              <input
+                value={payRef}
+                onChange={(e) => setPayRef(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl bg-white border border-emerald-200 text-sm"
+              />
+            </div>
+          </div>
+          <div className="flex items-center justify-between pt-2">
+            <p className="text-xs font-bold text-emerald-900">
+              ยอดเงินเข้าบัญชีสุทธิ: ฿{formatMoney(round2(Math.max(0, payAmount - payWht)))}
+            </p>
+            <div className="flex gap-2">
+              <button type="button" onClick={() => setShowPay(false)} className="px-3 py-1.5 text-xs text-slate-600">
+                ยกเลิก
+              </button>
+              <button
+                type="submit"
+                disabled={busy}
+                className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold"
+              >
+                ยืนยันบันทึกรับเงิน
+              </button>
+            </div>
+          </div>
+        </form>
+      )}
+
+      {/* Sales Document Chain Timeline */}
+      {related.length > 1 && (
+        <div className="bg-white rounded-2xl border border-slate-200 p-4">
+          <p className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2.5">
+            สายงานเอกสารที่เชื่อมโยง ({related.length} ฉบับ)
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {related.map((r) => {
+              const rm = DOC_TYPE_META[r.docType] ?? DOC_TYPE_META.QT;
+              const active = r.id === doc.id;
+              return (
+                <Link
+                  key={r.id}
+                  href={`/erp/sales/${r.id}`}
+                  className={`px-3 py-2 rounded-xl border text-xs transition-all ${
+                    active
+                      ? "bg-blue-50 border-blue-600 ring-1 ring-blue-600 font-bold text-blue-900"
+                      : "bg-slate-50 border-slate-200 hover:border-blue-300 text-slate-700"
+                  }`}
+                >
+                  <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold mr-1.5 ${rm.badgeClass}`}>
+                    {r.docNumber}
+                  </span>
+                  ฿{formatMoney(r.grandTotal)}
+                  {r.installmentLabel ? ` · ${r.installmentLabel}` : ""}
+                </Link>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Document Preview Body */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-6">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pb-4 border-b border-slate-100 text-sm">
+          <div className="space-y-1">
+            <p className="text-xs font-bold text-slate-400">ลูกค้า / คู่ค้า</p>
+            <p className="font-bold text-slate-900">{doc.customerName}</p>
+            {doc.customerTaxId && (
+              <p className="text-xs text-slate-600">
+                เลขผู้เสียภาษี: {doc.customerTaxId} ({doc.customerBranch})
+              </p>
+            )}
+            <p className="text-xs text-slate-600">{doc.customerAddress || "-"}</p>
+            {doc.customerPhone && <p className="text-xs text-slate-600">โทร: {doc.customerPhone}</p>}
+          </div>
+          <div className="md:text-right space-y-1 text-xs text-slate-600">
+            <p>
+              วันที่เอกสาร: <span className="font-semibold text-slate-900">{formatThaiDate(doc.issueDate)}</span>
+            </p>
+            {doc.dueDate && (
+              <p>
+                ครบกำหนด: <span className="font-semibold text-slate-900">{formatThaiDate(doc.dueDate)}</span>
+              </p>
+            )}
+            {doc.projectName && (
+              <p>
+                โปรเจกต์: <span className="font-semibold text-slate-900">{doc.projectName}</span>
+              </p>
+            )}
+            {doc.referenceNo && (
+              <p>
+                อ้างอิง: <span className="font-semibold text-slate-900">{doc.referenceNo}</span>
+              </p>
+            )}
+          </div>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="bg-slate-50 border-y border-slate-200 text-xs font-bold text-slate-600">
+              <tr>
+                <th className="px-3 py-2.5 text-left w-14">#</th>
+                <th className="px-3 py-2.5 text-left">รายการ</th>
+                <th className="px-3 py-2.5 text-right w-24">จำนวน</th>
+                <th className="px-3 py-2.5 text-right w-32">ราคา/หน่วย</th>
+                <th className="px-3 py-2.5 text-right w-32">รวมเงิน</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {doc.items.map((it, idx) => (
+                <tr key={it.id}>
+                  <td className="px-3 py-3 text-slate-500">{idx + 1}</td>
+                  <td className="px-3 py-3">
+                    <p className="font-medium text-slate-900">{it.description}</p>
+                    {it.subText && <p className="text-xs text-slate-500 mt-0.5">{it.subText}</p>}
+                  </td>
+                  <td className="px-3 py-3 text-right whitespace-nowrap font-mono">
+                    {it.quantity} {it.unit}
+                  </td>
+                  <td className="px-3 py-3 text-right font-mono">{formatMoney(it.unitPrice)}</td>
+                  <td className="px-3 py-3 text-right font-mono font-semibold">{formatMoney(it.lineTotal)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-4 border-t border-slate-100">
+          <div className="space-y-2 text-xs text-slate-600">
+            {doc.paymentTerms && (
+              <div>
+                <p className="font-bold text-slate-700">เงื่อนไขการชำระเงิน</p>
+                <p>{doc.paymentTerms}</p>
+              </div>
+            )}
+            {doc.notes && (
+              <div>
+                <p className="font-bold text-slate-700">หมายเหตุ</p>
+                <p>{doc.notes}</p>
+              </div>
+            )}
+            {doc.payments.length > 0 && (
+              <div className="pt-2">
+                <p className="font-bold text-emerald-800 mb-1">ประวัติการรับชำระเงิน</p>
+                <div className="space-y-1">
+                  {doc.payments.map((p) => (
+                    <div key={p.id} className="flex justify-between bg-emerald-50 px-3 py-1.5 rounded-lg text-emerald-900">
+                      <span>
+                        {formatThaiDate(p.paymentDate)} ({p.paymentMethod}) {p.referenceNo}
+                      </span>
+                      <span className="font-mono font-bold">฿{formatMoney(p.amount)}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="space-y-1.5 text-sm">
+            <div className="flex justify-between text-slate-600">
+              <span>รวมเป็นเงิน</span>
+              <span className="font-mono">฿{formatMoney(doc.subtotal)}</span>
+            </div>
+            {doc.discountAmount > 0 && (
+              <div className="flex justify-between text-red-600">
+                <span>ส่วนลด</span>
+                <span className="font-mono">-฿{formatMoney(doc.discountAmount)}</span>
+              </div>
+            )}
+            <div className="flex justify-between text-slate-600">
+              <span>มูลค่าก่อนภาษีมูลค่าเพิ่ม</span>
+              <span className="font-mono">฿{formatMoney(doc.priceBeforeVat)}</span>
+            </div>
+            <div className="flex justify-between text-slate-600">
+              <span>ภาษีมูลค่าเพิ่ม ({doc.vatMode === "NO_VAT" ? 0 : doc.vatRate}%)</span>
+              <span className="font-mono">฿{formatMoney(doc.vatAmount)}</span>
+            </div>
+            <div className="flex justify-between font-bold text-base text-slate-900 pt-2 border-t border-slate-200">
+              <span>จำนวนเงินรวมทั้งสิ้น</span>
+              <span className="font-mono text-blue-700">฿{formatMoney(doc.grandTotal)}</span>
+            </div>
+            {doc.whtEnabled && (
+              <>
+                <div className="flex justify-between text-amber-700 text-xs font-semibold">
+                  <span>หักภาษี ณ ที่จ่าย {doc.whtRate}%</span>
+                  <span className="font-mono">-฿{formatMoney(doc.whtAmount)}</span>
+                </div>
+                <div className="flex justify-between text-emerald-700 font-bold">
+                  <span>ยอดชำระสุทธิ</span>
+                  <span className="font-mono">฿{formatMoney(doc.netPayable)}</span>
+                </div>
+              </>
+            )}
+            <p className="text-xs text-slate-500 text-right pt-1">({doc.bahtText})</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

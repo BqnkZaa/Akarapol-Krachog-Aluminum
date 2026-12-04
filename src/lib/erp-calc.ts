@@ -1,0 +1,361 @@
+/**
+ * src/lib/erp-calc.ts
+ * Pure financial, Thai tax (VAT 7%, WHT), installment splitting,
+ * bi-weekly payroll/SSF, Thai Baht text, and UTF-8 BOM CSV utilities.
+ * Shared as single source of truth for Web ERP + APIs (parity-tested with Flutter erp_calc.dart).
+ */
+
+export type VatMode = "EXCLUDE_VAT" | "INCLUDE_VAT" | "NO_VAT";
+export type DiscountType = "AMOUNT" | "PERCENT";
+export type WageType = "DAILY" | "MONTHLY";
+
+export function round2(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+const THAI_NUMS = ["ศูนย์", "หนึ่ง", "สอง", "สาม", "สี่", "ห้า", "หก", "เจ็ด", "แปด", "เก้า"];
+const THAI_POS = ["", "สิบ", "ร้อย", "พัน", "หมื่น", "แสน", "ล้าน"];
+
+function readThaiIntegerGroup(numStr: string): string {
+  const digits = numStr.replace(/^0+/, "");
+  if (!digits) return "";
+  if (digits.length > 6) {
+    const high = digits.slice(0, digits.length - 6);
+    const low = digits.slice(digits.length - 6);
+    return `${readThaiIntegerGroup(high)}ล้าน${readThaiIntegerGroup(low)}`;
+  }
+
+  let out = "";
+  const len = digits.length;
+  for (let i = 0; i < len; i++) {
+    const d = Number(digits[i]);
+    const pos = len - 1 - i;
+    if (d === 0) continue;
+    if (pos === 0 && d === 1 && len > 1) {
+      out += "เอ็ด";
+    } else if (pos === 1 && d === 2) {
+      out += "ยี่สิบ";
+    } else if (pos === 1 && d === 1) {
+      out += "สิบ";
+    } else {
+      out += THAI_NUMS[d] + THAI_POS[pos];
+    }
+  }
+  return out;
+}
+
+export function thaiBahtText(amount: number): string {
+  if (!Number.isFinite(amount)) return "ศูนย์บาทถ้วน";
+  const rounded = round2(amount);
+  const isNegative = rounded < 0;
+  const absVal = Math.abs(rounded);
+  const [intPartStr, decPartStr] = absVal.toFixed(2).split(".");
+  const intVal = Number(intPartStr);
+  const satangVal = Number(decPartStr);
+
+  if (intVal === 0 && satangVal === 0) return "ศูนย์บาทถ้วน";
+
+  let text = "";
+  if (intVal > 0) {
+    text += `${readThaiIntegerGroup(intPartStr)}บาท`;
+  }
+  if (satangVal === 0) {
+    text += "ถ้วน";
+  } else {
+    text += `${readThaiIntegerGroup(String(satangVal))}สตางค์`;
+  }
+  return isNegative ? `ลบ${text}` : text;
+}
+
+export interface CalcDocItemInput {
+  quantity: number;
+  unitPrice: number;
+  discount?: number;
+}
+
+export interface CalcDocInput {
+  items: CalcDocItemInput[];
+  vatMode?: VatMode | string;
+  vatRate?: number;
+  discountType?: DiscountType | string;
+  discountValue?: number;
+  whtEnabled?: boolean;
+  whtRate?: number;
+}
+
+export interface CalcDocResult {
+  itemTotals: number[];
+  subtotal: number;
+  discountAmount: number;
+  afterDiscount: number;
+  priceBeforeVat: number;
+  vatAmount: number;
+  grandTotal: number;
+  whtAmount: number;
+  netPayable: number;
+  bahtText: string;
+}
+
+export function calculateDocumentTotals(input: CalcDocInput): CalcDocResult {
+  const vatMode = (input.vatMode ?? "EXCLUDE_VAT") as VatMode;
+  const vatRate = Number.isFinite(input.vatRate) ? Number(input.vatRate) : 7;
+  const discountType = (input.discountType ?? "AMOUNT") as DiscountType;
+  const discountValue = Number.isFinite(input.discountValue) ? Math.max(0, Number(input.discountValue)) : 0;
+  const whtEnabled = Boolean(input.whtEnabled);
+  const whtRate = Number.isFinite(input.whtRate) ? Math.max(0, Number(input.whtRate)) : 3;
+
+  const itemTotals = input.items.map((item) => {
+    const qty = Number.isFinite(item.quantity) ? Math.max(0, item.quantity) : 0;
+    const price = Number.isFinite(item.unitPrice) ? Math.max(0, item.unitPrice) : 0;
+    const lineDisc = Number.isFinite(item.discount) ? Math.max(0, Number(item.discount)) : 0;
+    return round2(Math.max(0, qty * price - lineDisc));
+  });
+
+  const subtotal = round2(itemTotals.reduce((acc, v) => acc + v, 0));
+  const rawDiscount =
+    discountType === "PERCENT"
+      ? round2(subtotal * (Math.min(100, discountValue) / 100))
+      : round2(Math.min(subtotal, discountValue));
+  const discountAmount = round2(Math.max(0, Math.min(subtotal, rawDiscount)));
+  const afterDiscount = round2(Math.max(0, subtotal - discountAmount));
+
+  let priceBeforeVat = afterDiscount;
+  let vatAmount = 0;
+  let grandTotal = afterDiscount;
+
+  if (vatMode === "EXCLUDE_VAT") {
+    priceBeforeVat = afterDiscount;
+    vatAmount = round2(priceBeforeVat * (vatRate / 100));
+    grandTotal = round2(priceBeforeVat + vatAmount);
+  } else if (vatMode === "INCLUDE_VAT") {
+    grandTotal = afterDiscount;
+    priceBeforeVat = vatRate > 0 ? round2(grandTotal / (1 + vatRate / 100)) : grandTotal;
+    vatAmount = round2(grandTotal - priceBeforeVat);
+  } else {
+    priceBeforeVat = afterDiscount;
+    vatAmount = 0;
+    grandTotal = afterDiscount;
+  }
+
+  const whtAmount = whtEnabled ? round2(priceBeforeVat * (whtRate / 100)) : 0;
+  const netPayable = round2(Math.max(0, grandTotal - whtAmount));
+  const bahtText = thaiBahtText(grandTotal);
+
+  return {
+    itemTotals,
+    subtotal,
+    discountAmount,
+    afterDiscount,
+    priceBeforeVat,
+    vatAmount,
+    grandTotal,
+    whtAmount,
+    netPayable,
+    bahtText,
+  };
+}
+
+export interface InstallmentPlanItem {
+  label: string;
+  percent: number;
+}
+
+export interface ComputedInstallment {
+  installmentNo: number;
+  installmentTotal: number;
+  label: string;
+  percent: number;
+  baseAmount: number;
+}
+
+export function calculateInstallmentSplit(
+  totalBaseAmount: number,
+  plans: InstallmentPlanItem[]
+): ComputedInstallment[] {
+  if (plans.length === 0) {
+    throw new Error("ต้องกำหนดอย่างน้อย 1 งวด");
+  }
+  const sumPct = round2(plans.reduce((acc, p) => acc + (Number(p.percent) || 0), 0));
+  if (Math.abs(sumPct - 100) > 0.05) {
+    throw new Error(`ผลรวมเปอร์เซ็นต์ทุกงวดต้องเท่ากับ 100% (ปัจจุบัน ${sumPct}%)`);
+  }
+  const totalRounded = round2(totalBaseAmount);
+  let allocated = 0;
+
+  return plans.map((p, idx) => {
+    const isLast = idx === plans.length - 1;
+    const baseAmount = isLast
+      ? round2(Math.max(0, totalRounded - allocated))
+      : round2(totalRounded * (p.percent / 100));
+    allocated = round2(allocated + baseAmount);
+    return {
+      installmentNo: idx + 1,
+      installmentTotal: plans.length,
+      label: p.label?.trim() || `งวดที่ ${idx + 1}/${plans.length} (${p.percent}%)`,
+      percent: round2(p.percent),
+      baseAmount,
+    };
+  });
+}
+
+export interface CalcPayrollItemInput {
+  wageType: WageType | string;
+  workDays: number;
+  wageRate: number;
+  otAmount?: number;
+  allowanceAmount?: number;
+  otherAddAmount?: number;
+  advanceDeduct?: number;
+  absenceDeduct?: number;
+  otherDeduct?: number;
+  ssoEnabled: boolean;
+  ssoRatePercent?: number;
+  ssoCapForRun?: number; // e.g., 375 for half-month or 750 for full month
+  ssoManualOverride?: boolean;
+  ssoManualAmount?: number;
+}
+
+export interface CalcPayrollItemResult {
+  basePay: number;
+  totalAdditions: number;
+  grossPay: number;
+  totalDeductions: number;
+  ssoEmployee: number;
+  ssoEmployer: number;
+  netPay: number;
+}
+
+export function calculatePayrollItem(input: CalcPayrollItemInput): CalcPayrollItemResult {
+  const workDays = Math.max(0, Number(input.workDays) || 0);
+  const wageRate = Math.max(0, Number(input.wageRate) || 0);
+  const basePay = round2(workDays * wageRate);
+
+  const ot = Math.max(0, Number(input.otAmount) || 0);
+  const allowance = Math.max(0, Number(input.allowanceAmount) || 0);
+  const otherAdd = Math.max(0, Number(input.otherAddAmount) || 0);
+  const totalAdditions = round2(ot + allowance + otherAdd);
+
+  const grossPay = round2(basePay + totalAdditions);
+
+  const advance = Math.max(0, Number(input.advanceDeduct) || 0);
+  const absence = Math.max(0, Number(input.absenceDeduct) || 0);
+  const otherDeduct = Math.max(0, Number(input.otherDeduct) || 0);
+  const totalDeductions = round2(advance + absence + otherDeduct);
+
+  const ssoRate = Number.isFinite(input.ssoRatePercent) ? Number(input.ssoRatePercent) : 5;
+  const ssoCap = Number.isFinite(input.ssoCapForRun) ? Number(input.ssoCapForRun) : 375;
+
+  let ssoEmployee = 0;
+  if (input.ssoManualOverride) {
+    ssoEmployee = round2(Math.max(0, Number(input.ssoManualAmount) || 0));
+  } else if (input.ssoEnabled && basePay > 0) {
+    ssoEmployee = round2(Math.min(ssoCap, basePay * (ssoRate / 100)));
+  }
+  const ssoEmployer = ssoEmployee;
+
+  const netPay = round2(Math.max(0, grossPay - totalDeductions - ssoEmployee));
+
+  return {
+    basePay,
+    totalAdditions,
+    grossPay,
+    totalDeductions,
+    ssoEmployee,
+    ssoEmployer,
+    netPay,
+  };
+}
+
+export interface CalcExpenseInput {
+  amount: number;
+  vatMode?: VatMode | string;
+  vatRate?: number;
+  whtRate?: number;
+}
+
+export interface CalcExpenseResult {
+  amountBeforeVat: number;
+  vatAmount: number;
+  totalAmount: number;
+  whtAmount: number;
+  netPaid: number;
+}
+
+export function calculateExpenseTotals(input: CalcExpenseInput): CalcExpenseResult {
+  const amount = Math.max(0, Number(input.amount) || 0);
+  const vatMode = (input.vatMode ?? "NO_VAT") as VatMode;
+  const vatRate = Number.isFinite(input.vatRate) ? Number(input.vatRate) : 7;
+  const whtRate = Number.isFinite(input.whtRate) ? Math.max(0, Number(input.whtRate)) : 0;
+
+  let amountBeforeVat = amount;
+  let vatAmount = 0;
+  let totalAmount = amount;
+
+  if (vatMode === "EXCLUDE_VAT") {
+    amountBeforeVat = round2(amount);
+    vatAmount = round2(amountBeforeVat * (vatRate / 100));
+    totalAmount = round2(amountBeforeVat + vatAmount);
+  } else if (vatMode === "INCLUDE_VAT") {
+    totalAmount = round2(amount);
+    amountBeforeVat = vatRate > 0 ? round2(totalAmount / (1 + vatRate / 100)) : totalAmount;
+    vatAmount = round2(totalAmount - amountBeforeVat);
+  } else {
+    amountBeforeVat = round2(amount);
+    vatAmount = 0;
+    totalAmount = round2(amount);
+  }
+
+  const whtAmount = whtRate > 0 ? round2(amountBeforeVat * (whtRate / 100)) : 0;
+  const netPaid = round2(Math.max(0, totalAmount - whtAmount));
+
+  return { amountBeforeVat, vatAmount, totalAmount, whtAmount, netPaid };
+}
+
+export function csvEscape(value: unknown): string {
+  const str = value === null || value === undefined ? "" : String(value);
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+export function buildUtf8BomCsv(headers: string[], rows: unknown[][]): string {
+  const lines = [headers.map(csvEscape).join(",")];
+  for (const row of rows) {
+    lines.push(row.map(csvEscape).join(","));
+  }
+  return `\uFEFF${lines.join("\r\n")}\r\n`;
+}
+
+export function formatThaiDate(isoDate: string): string {
+  if (!isoDate) return "-";
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(isoDate);
+  if (!match) return isoDate;
+  const y = Number(match[1]) + 543;
+  const m = Number(match[2]);
+  const d = Number(match[3]);
+  const months = [
+    "",
+    "ม.ค.",
+    "ก.พ.",
+    "มี.ค.",
+    "เม.ย.",
+    "พ.ค.",
+    "มิ.ย.",
+    "ก.ค.",
+    "ส.ค.",
+    "ก.ย.",
+    "ต.ค.",
+    "พ.ย.",
+    "ธ.ค.",
+  ];
+  return `${d} ${months[m] ?? m} ${y}`;
+}
+
+export function formatMoney(amount: number): string {
+  return round2(amount).toLocaleString("th-TH", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+}

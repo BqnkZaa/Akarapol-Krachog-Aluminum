@@ -1,0 +1,475 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useParams, useRouter } from "next/navigation";
+import Link from "next/link";
+import {
+  ArrowLeft,
+  Save,
+  FileText,
+  CheckCircle2,
+  Layers,
+  Sparkles,
+  ShoppingCart,
+} from "lucide-react";
+import { formatMoney, round2 } from "@/lib/erp-calc";
+
+interface ProjectDetail {
+  id: string;
+  name: string;
+  note: string;
+  customerName: string;
+  customerPhone: string;
+  customerAddress: string;
+  customerContactId: string | null;
+  status: string;
+  itemsJson: string;
+  materialCost: number;
+  glassCost: number;
+  hardwareCost: number;
+  laborCost: number;
+  profitPercent: number;
+  sellingSubtotal: number;
+  vatEnabled: boolean;
+  grandTotal: number;
+  documents: { id: string; docType: string; docNumber: string; status: string; grandTotal: number }[];
+}
+
+interface ContactOption {
+  id: string;
+  name: string;
+  phone: string;
+  address: string;
+}
+
+export default function ProjectPricingDetailPage() {
+  const params = useParams();
+  const router = useRouter();
+  const id = String(params.id);
+
+  const [project, setProject] = useState<ProjectDetail | null>(null);
+  const [contacts, setContacts] = useState<ContactOption[]>([]);
+  const [saving, setSaving] = useState(false);
+  const [converting, setConverting] = useState(false);
+  const [qtMode, setQtMode] = useState<"ITEMIZED" | "LUMP_SUM">("ITEMIZED");
+  const [toast, setToast] = useState("");
+  const [overrideSelling, setOverrideSelling] = useState<string>("");
+
+  async function load() {
+    const [pRes, cRes] = await Promise.all([
+      fetch(`/api/erp/projects/${id}`),
+      fetch("/api/erp/contacts?type=CUSTOMER"),
+    ]);
+    if (pRes.ok) {
+      const d = await pRes.json();
+      setProject(d.project);
+    }
+    if (cRes.ok) {
+      const c = await cRes.json();
+      setContacts(c.contacts || []);
+    }
+  }
+
+  useEffect(() => {
+    void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
+
+  if (!project) {
+    return <div className="p-10 text-center text-sm text-slate-500">กำลังโหลดข้อมูลโปรเจกต์...</div>;
+  }
+
+  let items: Array<Record<string, unknown>> = [];
+  try {
+    const raw = JSON.parse(project.itemsJson);
+    if (Array.isArray(raw)) items = raw;
+  } catch {
+    items = [];
+  }
+
+  const baseMaterialTotal = round2(project.materialCost + project.glassCost + project.hardwareCost);
+  const profitBaht = round2(baseMaterialTotal * (project.profitPercent / 100));
+  const autoSellingSubtotal = round2(baseMaterialTotal + profitBaht + project.laborCost);
+  const effectiveSelling =
+    overrideSelling.trim() !== "" ? round2(Number(overrideSelling) || 0) : autoSellingSubtotal;
+  const vatAmount = project.vatEnabled ? round2(effectiveSelling * 0.07) : 0;
+  const computedGrandTotal = round2(effectiveSelling + vatAmount);
+
+  async function handleSave() {
+    if (!project) return;
+    setSaving(true);
+    const res = await fetch(`/api/erp/projects/${project.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: project.name,
+        note: project.note,
+        customerName: project.customerName,
+        customerPhone: project.customerPhone,
+        customerAddress: project.customerAddress,
+        customerContactId: project.customerContactId,
+        status: "PRICED",
+        materialCost: project.materialCost,
+        glassCost: project.glassCost,
+        hardwareCost: project.hardwareCost,
+        laborCost: project.laborCost,
+        profitPercent: project.profitPercent,
+        vatEnabled: project.vatEnabled,
+        overrideSellingSubtotal: overrideSelling.trim() !== "" ? Number(overrideSelling) : null,
+      }),
+    });
+    setSaving(false);
+    if (res.ok) {
+      const d = await res.json();
+      setProject((prev) => (prev ? { ...prev, ...d.project } : prev));
+      setToast("บันทึกราคาโปรเจกต์เรียบร้อยแล้ว (ซิงค์กลับแอป Android อัตโนมัติ)");
+      setTimeout(() => setToast(""), 3500);
+    }
+  }
+
+  async function handleConvertToQt() {
+    if (!project) return;
+    await handleSave();
+    setConverting(true);
+    const res = await fetch(`/api/erp/projects/${project.id}/convert-to-qt`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        mode: qtMode,
+        vatMode: project.vatEnabled ? "EXCLUDE_VAT" : "NO_VAT",
+      }),
+    });
+    setConverting(false);
+    if (res.ok) {
+      const d = await res.json();
+      router.push(`/erp/sales/${d.document.id}`);
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <Link
+            href="/erp/projects"
+            className="p-2 rounded-xl bg-white border border-slate-200 text-slate-600 hover:bg-slate-50"
+          >
+            <ArrowLeft className="w-4 h-4" />
+          </Link>
+          <div>
+            <h1 className="text-xl font-bold text-slate-900">{project.name}</h1>
+            <p className="text-xs text-slate-500">
+              ทำราคาโปรเจกต์บนคอมพิวเตอร์ • ตรวจสอบต้นทุนวัสดุจากแอปหน้างานและออกใบเสนอราคา
+            </p>
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={saving}
+            onClick={handleSave}
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 text-sm font-semibold"
+          >
+            <Save className="w-4 h-4" />
+            {saving ? "กำลังบันทึก..." : "บันทึกราคา"}
+          </button>
+          <button
+            type="button"
+            disabled={converting}
+            onClick={handleConvertToQt}
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold shadow-sm"
+          >
+            <FileText className="w-4 h-4" />
+            {converting ? "กำลังสร้าง QT..." : "แปลงเป็นใบเสนอราคา (QT)"}
+          </button>
+        </div>
+      </div>
+
+      {toast && (
+        <div className="flex items-center gap-2 rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-3 text-sm font-semibold text-emerald-800">
+          <CheckCircle2 className="w-4 h-4" />
+          {toast}
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        {/* Left 2 cols: Customer & Opening Items */}
+        <div className="lg:col-span-2 space-y-6">
+          <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
+            <h2 className="text-sm font-bold text-slate-900">ข้อมูลลูกค้า / หน้างาน</h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-500 mb-1">เลือกจากฐานข้อมูลลูกค้า</label>
+                <select
+                  value={project.customerContactId || ""}
+                  onChange={(e) => {
+                    const c = contacts.find((x) => x.id === e.target.value);
+                    setProject({
+                      ...project,
+                      customerContactId: e.target.value || null,
+                      ...(c
+                        ? {
+                            customerName: c.name,
+                            customerPhone: c.phone,
+                            customerAddress: c.address,
+                          }
+                        : {}),
+                    });
+                  }}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+                >
+                  <option value="">-- กรอกเอง / ไม่ผูกฐานข้อมูล --</option>
+                  {contacts.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-500 mb-1">ชื่อลูกค้า</label>
+                <input
+                  value={project.customerName}
+                  onChange={(e) => setProject({ ...project, customerName: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-500 mb-1">เบอร์ติดต่อ</label>
+                <input
+                  value={project.customerPhone}
+                  onChange={(e) => setProject({ ...project, customerPhone: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-500 mb-1">สถานที่ / หมายเหตุ</label>
+                <input
+                  value={project.note}
+                  onChange={(e) => setProject({ ...project, note: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+              <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <Layers className="w-4 h-4 text-blue-600" />
+                รายการช่องเปิดที่ถอดแบบจากหน้างาน ({items.length} รายการ)
+              </h2>
+              <Link
+                href={`/erp/po/new?projectId=${project.id}`}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline"
+              >
+                <ShoppingCart className="w-3.5 h-3.5" />
+                สร้างใบสั่งซื้อ (PO) จากงานนี้
+              </Link>
+            </div>
+            {items.length === 0 ? (
+              <div className="p-8 text-center text-sm text-slate-500">
+                ยังไม่มีรายการถอดแบบในโปรเจกต์นี้ (สามารถกรอกต้นทุนด้านขวาหรือถอดแบบจากแอป Android แล้วซิงค์เข้ามา)
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {items.map((item, idx) => {
+                  const refCode = String(item.refCode ?? item.ref_code ?? `#${idx + 1}`);
+                  const brand = String(item.brandTitle ?? item.brand_title ?? "");
+                  const system = String(item.systemTitle ?? item.system_title ?? "");
+                  const pattern = String(item.patternTitle ?? item.pattern_title ?? "รายการอลูมิเนียม");
+                  const loc = String(item.installLocation ?? item.install_location ?? "");
+                  const sizeRows = Array.isArray(item.sizeRows)
+                    ? (item.sizeRows as Array<Record<string, unknown>>)
+                    : [];
+                  return (
+                    <div key={idx} className="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-bold px-2 py-0.5 rounded bg-blue-50 text-blue-800">
+                            {refCode}
+                          </span>
+                          <span className="text-sm font-semibold text-slate-900">{pattern}</span>
+                        </div>
+                        <p className="text-xs text-slate-500 mt-0.5">
+                          {brand} · {system} {loc ? `· ตำแหน่ง: ${loc}` : ""}
+                        </p>
+                      </div>
+                      <div className="text-xs text-slate-600 font-mono">
+                        {sizeRows.length > 0
+                          ? sizeRows
+                              .map(
+                                (r) =>
+                                  `${r.widthMm ?? r.w ?? "-"}×${r.heightMm ?? r.h ?? "-"} (${r.sets ?? r.qty ?? 1} ชุด)`
+                              )
+                              .join(" | ")
+                          : "-"}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {project.documents.length > 0 && (
+            <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
+              <h2 className="text-sm font-bold text-slate-900">เอกสารที่เชื่อมโยงกับโปรเจกต์นี้</h2>
+              <div className="flex flex-wrap gap-2">
+                {project.documents.map((doc) => (
+                  <Link
+                    key={doc.id}
+                    href={`/erp/sales/${doc.id}`}
+                    className="inline-flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-200 hover:border-blue-400 bg-slate-50 text-xs font-semibold text-slate-800"
+                  >
+                    <FileText className="w-3.5 h-3.5 text-blue-600" />
+                    {doc.docNumber} · ฿{formatMoney(doc.grandTotal)}
+                  </Link>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Right Col: Pricing Workbench */}
+        <div className="bg-white rounded-2xl border border-blue-200 p-5 shadow-sm space-y-4 h-fit">
+          <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+            <Sparkles className="w-4 h-4 text-blue-600" />
+            คำนวณต้นทุน & ตั้งราคาขาย
+          </h2>
+
+          <div className="space-y-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">ต้นทุนอลูมิเนียม (บาท)</label>
+              <input
+                type="number"
+                step="0.01"
+                value={project.materialCost}
+                onChange={(e) => setProject({ ...project, materialCost: Number(e.target.value) || 0 })}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm text-right font-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">ต้นทุนกระจก (บาท)</label>
+              <input
+                type="number"
+                step="0.01"
+                value={project.glassCost}
+                onChange={(e) => setProject({ ...project, glassCost: Number(e.target.value) || 0 })}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm text-right font-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">ต้นทุนอุปกรณ์ฮาร์ดแวร์ (บาท)</label>
+              <input
+                type="number"
+                step="0.01"
+                value={project.hardwareCost}
+                onChange={(e) => setProject({ ...project, hardwareCost: Number(e.target.value) || 0 })}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm text-right font-mono"
+              />
+            </div>
+
+            <div className="p-3 rounded-xl bg-slate-50 flex justify-between text-xs font-bold text-slate-700">
+              <span>รวมต้นทุนวัสดุ (อลูมิเนียม+กระจก+อุปกรณ์)</span>
+              <span>฿{formatMoney(baseMaterialTotal)}</span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">บวกกำไร (%)</label>
+                <input
+                  type="number"
+                  step="1"
+                  value={project.profitPercent}
+                  onChange={(e) => setProject({ ...project, profitPercent: Number(e.target.value) || 0 })}
+                  className="w-full px-3 py-2 rounded-xl border border-blue-300 bg-blue-50/40 text-sm text-right font-bold"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">ค่าแรงติดตั้ง (บาท)</label>
+                <input
+                  type="number"
+                  step="100"
+                  value={project.laborCost}
+                  onChange={(e) => setProject({ ...project, laborCost: Number(e.target.value) || 0 })}
+                  className="w-full px-3 py-2 rounded-xl border border-blue-300 bg-blue-50/40 text-sm text-right font-bold"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                กำหนดราคาขายก่อน VAT เอง (เว้นว่าง = คำนวณอัตโนมัติ)
+              </label>
+              <input
+                type="number"
+                placeholder={`อัตโนมัติ: ${formatMoney(autoSellingSubtotal)}`}
+                value={overrideSelling}
+                onChange={(e) => setOverrideSelling(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm text-right font-mono"
+              />
+            </div>
+
+            <label className="flex items-center gap-2 text-sm font-medium text-slate-700">
+              <input
+                type="checkbox"
+                checked={project.vatEnabled}
+                onChange={(e) => setProject({ ...project, vatEnabled: e.target.checked })}
+                className="rounded border-slate-300"
+              />
+              คิดภาษีมูลค่าเพิ่ม VAT 7% (Exclude VAT)
+            </label>
+          </div>
+
+          <div className="rounded-xl bg-slate-900 text-white p-4 space-y-1.5 text-sm">
+            <div className="flex justify-between text-slate-300 text-xs">
+              <span>กำไรเบื้องต้น ({project.profitPercent}%)</span>
+              <span>+฿{formatMoney(profitBaht)}</span>
+            </div>
+            <div className="flex justify-between text-slate-300 text-xs">
+              <span>ราคาขายก่อน VAT</span>
+              <span>฿{formatMoney(effectiveSelling)}</span>
+            </div>
+            <div className="flex justify-between text-slate-300 text-xs">
+              <span>VAT 7%</span>
+              <span>฿{formatMoney(vatAmount)}</span>
+            </div>
+            <div className="pt-2 border-t border-slate-700 flex justify-between font-bold text-base">
+              <span>ยอดเสนอราคาสุทธิ</span>
+              <span className="text-emerald-400">฿{formatMoney(computedGrandTotal)}</span>
+            </div>
+          </div>
+
+          <div className="pt-2 space-y-2">
+            <label className="block text-xs font-semibold text-slate-600">รูปแบบรายการเมื่อแปลงเป็นใบเสนอราคา</label>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setQtMode("ITEMIZED")}
+                className={`py-2 px-3 rounded-xl text-xs font-semibold border ${
+                  qtMode === "ITEMIZED"
+                    ? "bg-blue-50 border-blue-600 text-blue-800"
+                    : "border-slate-200 text-slate-600"
+                }`}
+              >
+                แยกตามช่องเปิด
+              </button>
+              <button
+                type="button"
+                onClick={() => setQtMode("LUMP_SUM")}
+                className={`py-2 px-3 rounded-xl text-xs font-semibold border ${
+                  qtMode === "LUMP_SUM"
+                    ? "bg-blue-50 border-blue-600 text-blue-800"
+                    : "border-slate-200 text-slate-600"
+                }`}
+              >
+                ราคาเหมารวม 1 รายการ
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

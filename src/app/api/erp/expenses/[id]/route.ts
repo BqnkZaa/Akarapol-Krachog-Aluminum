@@ -1,0 +1,73 @@
+import { NextResponse } from "next/server";
+import prisma from "@/lib/prisma";
+import { logAudit, requireApiAuth } from "@/lib/auth";
+import { calculateExpenseTotals } from "@/lib/erp-calc";
+
+export async function PATCH(
+  request: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  const auth = await requireApiAuth(request, ["OWNER", "OFFICE"]);
+  if (auth.error) return auth.error;
+
+  const { id } = await context.params;
+  try {
+    const body = await request.json();
+    const existing = await prisma.erpExpense.findUnique({ where: { id } });
+    if (!existing) {
+      return NextResponse.json({ error: "ไม่พบรายการค่าใช้จ่าย" }, { status: 404 });
+    }
+
+    const vatMode = String(body.vatMode ?? existing.vatMode);
+    const vatRate = body.vatRate !== undefined ? Number(body.vatRate) : existing.vatRate;
+    const whtRate = body.whtRate !== undefined ? Number(body.whtRate) : existing.whtRate;
+    const amount = body.amount !== undefined ? Number(body.amount) : existing.amountBeforeVat;
+
+    const calc = calculateExpenseTotals({ amount, vatMode, vatRate, whtRate });
+
+    const expense = await prisma.erpExpense.update({
+      where: { id },
+      data: {
+        ...(body.expenseDate !== undefined && { expenseDate: String(body.expenseDate) }),
+        ...(body.vendorName !== undefined && { vendorName: String(body.vendorName) }),
+        ...(body.vendorTaxId !== undefined && { vendorTaxId: String(body.vendorTaxId) }),
+        ...(body.vendorAddress !== undefined && { vendorAddress: String(body.vendorAddress) }),
+        ...(body.category !== undefined && { category: String(body.category) }),
+        ...(body.description !== undefined && { description: String(body.description) }),
+        ...(body.referenceNo !== undefined && { referenceNo: String(body.referenceNo) }),
+        ...(body.paymentMethod !== undefined && { paymentMethod: String(body.paymentMethod) }),
+        ...(body.status !== undefined && { status: String(body.status) }),
+        ...(body.note !== undefined && { note: String(body.note) }),
+        vatMode,
+        vatRate,
+        amountBeforeVat: calc.amountBeforeVat,
+        vatAmount: calc.vatAmount,
+        totalAmount: calc.totalAmount,
+        whtRate,
+        whtAmount: calc.whtAmount,
+        netPaid: calc.netPaid,
+      },
+    });
+    await logAudit(auth.user.id, "UPDATE_EXPENSE", "EXPENSE", id);
+    return NextResponse.json({ expense });
+  } catch (err) {
+    console.error("[api/erp/expenses/[id]] PATCH error:", err);
+    return NextResponse.json({ error: "แก้ไขค่าใช้จ่ายไม่สำเร็จ" }, { status: 500 });
+  }
+}
+
+export async function DELETE(
+  request: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  const auth = await requireApiAuth(request, ["OWNER", "OFFICE"]);
+  if (auth.error) return auth.error;
+
+  const { id } = await context.params;
+  await prisma.erpExpense.updateMany({
+    where: { id },
+    data: { deletedAt: new Date(), status: "CANCELLED" },
+  });
+  await logAudit(auth.user.id, "DELETE_EXPENSE", "EXPENSE", id);
+  return NextResponse.json({ ok: true });
+}

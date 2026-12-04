@@ -1,8 +1,10 @@
 import 'dart:convert';
+import 'dart:math';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 import '../engine/bin_packer.dart';
 import '../models/app_models.dart';
+import '../models/erp_models.dart';
 
 class CustomPriceOverride {
   final String skuKey;
@@ -155,7 +157,7 @@ class AppDatabase {
     final path = p.join(dbDir, 'akkaraphon_toolkit_v1.db');
     _db = await openDatabase(
       path,
-      version: 2,
+      version: 3,
       onCreate: (db, _) => _ensureAllTables(db),
       onUpgrade: (db, _, _) => _ensureAllTables(db),
       onConfigure: (db) async {
@@ -308,6 +310,100 @@ class AppDatabase {
         revision_tag TEXT NOT NULL,
         created_at TEXT NOT NULL,
         FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
+      )
+    ''');
+
+    // Non-destructive v2 -> v3 column additions on `projects`
+    final projCols = await db.rawQuery("PRAGMA table_info('projects')");
+    final projColNames = projCols.map((r) => r['name'] as String).toSet();
+    if (!projColNames.contains('cloud_id')) {
+      await db.execute('ALTER TABLE projects ADD COLUMN cloud_id TEXT');
+    }
+    if (!projColNames.contains('sync_status')) {
+      await db.execute("ALTER TABLE projects ADD COLUMN sync_status TEXT NOT NULL DEFAULT 'pending'");
+    }
+    if (!projColNames.contains('deleted_at')) {
+      await db.execute('ALTER TABLE projects ADD COLUMN deleted_at TEXT');
+    }
+
+    // Phase 2 v0.2.0 Offline-First ERP Local Cache Tables
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS erp_contacts (
+        id TEXT PRIMARY KEY,
+        contact_type TEXT NOT NULL DEFAULT 'CUSTOMER',
+        name TEXT NOT NULL,
+        branch_name TEXT NOT NULL DEFAULT 'สำนักงานใหญ่',
+        tax_id TEXT NOT NULL DEFAULT '',
+        address TEXT NOT NULL DEFAULT '',
+        phone TEXT NOT NULL DEFAULT '',
+        email TEXT NOT NULL DEFAULT '',
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT,
+        sync_status TEXT NOT NULL DEFAULT 'synced'
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS erp_documents (
+        id TEXT PRIMARY KEY,
+        doc_type TEXT NOT NULL,
+        doc_number TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'PENDING',
+        issue_date TEXT NOT NULL,
+        customer_name TEXT NOT NULL,
+        grand_total REAL NOT NULL DEFAULT 0,
+        payload_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT,
+        sync_status TEXT NOT NULL DEFAULT 'synced'
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS erp_employees (
+        id TEXT PRIMARY KEY,
+        emp_code TEXT NOT NULL,
+        full_name TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT,
+        sync_status TEXT NOT NULL DEFAULT 'synced'
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS erp_payroll_runs (
+        id TEXT PRIMARY KEY,
+        run_code TEXT NOT NULL,
+        title TEXT NOT NULL,
+        period_start TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS erp_expenses (
+        id TEXT PRIMARY KEY,
+        exp_number TEXT NOT NULL,
+        expense_date TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT,
+        sync_status TEXT NOT NULL DEFAULT 'synced'
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS erp_wht_certs (
+        id TEXT PRIMARY KEY,
+        cert_number TEXT NOT NULL,
+        payment_date TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT,
+        sync_status TEXT NOT NULL DEFAULT 'synced'
       )
     ''');
   }
@@ -880,10 +976,13 @@ class AppDatabase {
 
   Future<int> createProject({required String name, String note = ''}) async {
     final db = await database;
-    final now = DateTime.now().toIso8601String();
+    final now = DateTime.now().toUtc().toIso8601String();
+    final cloudId = _generateCloudId('prj');
     return db.insert('projects', {
       'name': name,
       'note': note,
+      'cloud_id': cloudId,
+      'sync_status': 'pending',
       'created_at': now,
       'updated_at': now,
     });
@@ -897,7 +996,8 @@ class AppDatabase {
       {
         'name': name,
         'note': note,
-        'updated_at': DateTime.now().toIso8601String(),
+        'sync_status': 'pending',
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
       },
       where: 'id = ?',
       whereArgs: [projectId],
@@ -1079,5 +1179,283 @@ class AppDatabase {
       orderBy: 'created_at DESC',
     );
     return rows.map(SavedQuotation.fromMap).toList();
+  }
+
+  // =========================================================================
+  // PHASE 2 (v0.2.0) — CLOUD AUTH, MULTI-DEVICE SYNC & OFFLINE-FIRST ERP CACHE
+  // =========================================================================
+
+  static final Random _idRng = Random();
+
+  static String _generateCloudId(String prefix) {
+    final ts = DateTime.now().microsecondsSinceEpoch.toRadixString(36);
+    final rand = _idRng.nextInt(1 << 20).toRadixString(36).padLeft(4, '0');
+    return '${prefix}_${ts}_$rand';
+  }
+
+  String generateLocalId(String prefix) => _generateCloudId(prefix);
+
+  Future<String?> _getFlag(String key) async {
+    final db = await database;
+    final rows = await db.query('app_flags', where: 'flag_key = ?', whereArgs: [key]);
+    if (rows.isEmpty) return null;
+    return rows.first['flag_value'] as String?;
+  }
+
+  Future<void> _setFlag(String key, String? value) async {
+    final db = await database;
+    if (value == null) {
+      await db.delete('app_flags', where: 'flag_key = ?', whereArgs: [key]);
+    } else {
+      await db.insert(
+        'app_flags',
+        {'flag_key': key, 'flag_value': value},
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    }
+  }
+
+  Future<CloudSession?> getCloudSession() async {
+    final raw = await _getFlag('cloud_session_v1');
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      return CloudSession.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> saveCloudSession(CloudSession? session) async {
+    await _setFlag(
+      'cloud_session_v1',
+      session == null ? null : jsonEncode(session.toJson()),
+    );
+  }
+
+  Future<String> getCloudServerUrl() async {
+    final saved = await _getFlag('cloud_server_url_v1');
+    if (saved != null && saved.trim().isNotEmpty) return saved.trim();
+    return 'https://akarapol-krachog-aluminum.vercel.app';
+  }
+
+  Future<void> saveCloudServerUrl(String url) async {
+    final cleaned = url.trim().replaceAll(RegExp(r'/+$'), '');
+    await _setFlag('cloud_server_url_v1', cleaned);
+  }
+
+  Future<String?> getLastSyncedAt() async => _getFlag('cloud_last_synced_at_v1');
+
+  Future<void> saveLastSyncedAt(String? iso) async =>
+      _setFlag('cloud_last_synced_at_v1', iso);
+
+  Future<List<Map<String, dynamic>>> listPendingProjectRawRows() async {
+    final db = await database;
+    final rows = await db.query(
+      'projects',
+      where: "sync_status != 'synced' OR cloud_id IS NULL",
+    );
+    final result = <Map<String, dynamic>>[];
+    for (final r in rows) {
+      final localId = r['id'] as int;
+      String cloudId = (r['cloud_id'] as String?) ?? '';
+      if (cloudId.isEmpty) {
+        cloudId = _generateCloudId('prj');
+        await db.update('projects', {'cloud_id': cloudId}, where: 'id = ?', whereArgs: [localId]);
+      }
+      final items = await db.query(
+        'project_items',
+        where: 'project_id = ?',
+        whereArgs: [localId],
+        orderBy: 'sort_index ASC, id ASC',
+      );
+      result.add({
+        'localId': localId,
+        'cloudId': cloudId,
+        'name': r['name'] as String,
+        'note': r['note'] as String? ?? '',
+        'updatedAt': r['updated_at'] as String,
+        'deletedAt': r['deleted_at'] as String?,
+        'items': items.map(SavedProjectItem.fromMap).toList(),
+      });
+    }
+    return result;
+  }
+
+  Future<void> markProjectSynced(int localId, String cloudId) async {
+    final db = await database;
+    await db.update(
+      'projects',
+      {'cloud_id': cloudId, 'sync_status': 'synced'},
+      where: 'id = ?',
+      whereArgs: [localId],
+    );
+  }
+
+  Future<void> applyCloudProjectDelta(Map<String, dynamic> proj) async {
+    final db = await database;
+    final cloudId = proj['id'] as String? ?? '';
+    if (cloudId.isEmpty) return;
+    final existing = await db.query('projects', where: 'cloud_id = ?', whereArgs: [cloudId]);
+    final deletedAt = proj['deletedAt'] as String?;
+    if (deletedAt != null && deletedAt.isNotEmpty) {
+      if (existing.isNotEmpty) {
+        await db.delete('projects', where: 'cloud_id = ?', whereArgs: [cloudId]);
+      }
+      return;
+    }
+
+    final name = proj['name'] as String? ?? 'โปรเจกต์';
+    final note = proj['note'] as String? ?? '';
+    final updatedAt = proj['updatedAt'] as String? ?? DateTime.now().toUtc().toIso8601String();
+
+    if (existing.isEmpty) {
+      await db.insert('projects', {
+        'name': name,
+        'note': note,
+        'cloud_id': cloudId,
+        'sync_status': 'synced',
+        'created_at': proj['createdAt'] as String? ?? updatedAt,
+        'updated_at': updatedAt,
+      });
+    } else {
+      await db.update(
+        'projects',
+        {'name': name, 'note': note, 'sync_status': 'synced', 'updated_at': updatedAt},
+        where: 'cloud_id = ?',
+        whereArgs: [cloudId],
+      );
+    }
+  }
+
+  // --- ERP Contacts ---
+  Future<List<ErpContactModel>> listErpContacts({bool includeDeleted = false}) async {
+    final db = await database;
+    final rows = await db.query(
+      'erp_contacts',
+      where: includeDeleted ? null : 'deleted_at IS NULL',
+      orderBy: 'updated_at DESC',
+    );
+    return rows.map(ErpContactModel.fromMap).toList();
+  }
+
+  Future<void> upsertErpContact(ErpContactModel c) async {
+    final db = await database;
+    await db.insert('erp_contacts', c.toMap(), conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  // --- ERP Documents (Sales & PO) ---
+  Future<List<ErpDocumentModel>> listErpDocuments({
+    String? docType,
+    bool poOnly = false,
+    bool salesOnly = false,
+    bool includeDeleted = false,
+  }) async {
+    final db = await database;
+    final whereParts = <String>[];
+    final args = <Object?>[];
+    if (!includeDeleted) whereParts.add('deleted_at IS NULL');
+    if (docType != null && docType != 'ALL') {
+      whereParts.add('doc_type = ?');
+      args.add(docType);
+    } else if (poOnly) {
+      whereParts.add("doc_type = 'PO'");
+    } else if (salesOnly) {
+      whereParts.add("doc_type != 'PO'");
+    }
+    final rows = await db.query(
+      'erp_documents',
+      where: whereParts.isEmpty ? null : whereParts.join(' AND '),
+      whereArgs: args.isEmpty ? null : args,
+      orderBy: 'issue_date DESC, updated_at DESC',
+    );
+    return rows.map(ErpDocumentModel.fromDbMap).toList();
+  }
+
+  Future<void> upsertErpDocument(ErpDocumentModel doc) async {
+    final db = await database;
+    await db.insert('erp_documents', doc.toDbMap(), conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  // --- ERP Employees ---
+  Future<List<ErpEmployeeModel>> listErpEmployees({bool includeDeleted = false}) async {
+    final db = await database;
+    final rows = await db.query(
+      'erp_employees',
+      where: includeDeleted ? null : 'deleted_at IS NULL',
+      orderBy: 'emp_code ASC',
+    );
+    return rows.map(ErpEmployeeModel.fromDbMap).toList();
+  }
+
+  Future<void> upsertErpEmployee(ErpEmployeeModel emp) async {
+    final db = await database;
+    await db.insert('erp_employees', emp.toDbMap(), conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  // --- ERP Payroll Runs ---
+  Future<List<ErpPayrollRunModel>> listErpPayrollRuns() async {
+    final db = await database;
+    final rows = await db.query(
+      'erp_payroll_runs',
+      where: 'deleted_at IS NULL',
+      orderBy: 'period_start DESC',
+    );
+    return rows.map(ErpPayrollRunModel.fromDbMap).toList();
+  }
+
+  Future<void> upsertErpPayrollRun(ErpPayrollRunModel run) async {
+    final db = await database;
+    await db.insert('erp_payroll_runs', run.toDbMap(), conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  // --- ERP Expenses ---
+  Future<List<ErpExpenseModel>> listErpExpenses({bool includeDeleted = false}) async {
+    final db = await database;
+    final rows = await db.query(
+      'erp_expenses',
+      where: includeDeleted ? null : 'deleted_at IS NULL',
+      orderBy: 'expense_date DESC, updated_at DESC',
+    );
+    return rows.map(ErpExpenseModel.fromDbMap).toList();
+  }
+
+  Future<void> upsertErpExpense(ErpExpenseModel exp) async {
+    final db = await database;
+    await db.insert('erp_expenses', exp.toDbMap(), conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  // --- ERP WHT 50 Tawi ---
+  Future<List<ErpWhtCertModel>> listErpWhtCerts({bool includeDeleted = false}) async {
+    final db = await database;
+    final rows = await db.query(
+      'erp_wht_certs',
+      where: includeDeleted ? null : 'deleted_at IS NULL',
+      orderBy: 'payment_date DESC, updated_at DESC',
+    );
+    return rows.map(ErpWhtCertModel.fromDbMap).toList();
+  }
+
+  Future<void> upsertErpWhtCert(ErpWhtCertModel cert) async {
+    final db = await database;
+    await db.insert('erp_wht_certs', cert.toDbMap(), conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  Future<int> countPendingSyncItems() async {
+    final db = await database;
+    int total = 0;
+    for (final table in [
+      'projects',
+      'erp_contacts',
+      'erp_documents',
+      'erp_employees',
+      'erp_expenses',
+      'erp_wht_certs',
+    ]) {
+      final r = await db.rawQuery(
+        "SELECT COUNT(*) AS c FROM $table WHERE sync_status != 'synced'",
+      );
+      total += (r.first['c'] as int?) ?? 0;
+    }
+    return total;
   }
 }

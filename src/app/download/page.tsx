@@ -37,7 +37,7 @@ type ApkMeta = {
 const DIRECT_APK_URL =
   "https://akarapol-krachog-aluminum.vercel.app/downloads/akkaraphon-toolkit.apk";
 const MIRROR_APK_URL =
-  "https://github.com/BqnkZaa/Akarapol-Krachog-Aluminum/releases/download/v0.1.34/akkaraphon-toolkit.apk";
+  "https://github.com/BqnkZaa/Akarapol-Krachog-Aluminum/releases/download/v0.2.0/akkaraphon-toolkit.apk";
 
 async function loadApkMeta(): Promise<ApkMeta> {
   const metaPath = path.join(
@@ -53,9 +53,9 @@ async function loadApkMeta(): Promise<ApkMeta> {
     return {
       appName: "อัครพลกระจกอลูมิเนียม",
       packageId: "com.akkaraphon.toolkit",
-      version: "0.1.34 (VIP Offline)",
+      version: "0.2.0 (Online ERP + Offline VIP)",
       fileName: "akkaraphon-toolkit.apk",
-      sizeMb: "49.21",
+      sizeMb: "49.40",
       sha256: "-",
       updatedAt: "-",
     };
@@ -160,11 +160,18 @@ export default async function DownloadLandingPage() {
               วิธีติดตั้ง
             </a>
             <Link
+              href="/erp"
+              className="inline-flex items-center gap-1.5 text-emerald-700 font-bold hover:text-emerald-800 transition-colors duration-200"
+            >
+              <ShieldCheck className="w-4 h-4" />
+              <span>เข้าสู่ระบบ ERP บนคอม</span>
+            </Link>
+            <Link
               href="/formula-studio"
               className="inline-flex items-center gap-1.5 text-[#0F2557] font-semibold hover:text-[#17357A] transition-colors duration-200"
             >
               <Monitor className="w-4 h-4" />
-              <span>สร้างสูตรบนคอม (PC Studio)</span>
+              <span>ปรับสูตรบนคอม (Cloud Studio)</span>
             </Link>
           </nav>
 
@@ -217,9 +224,9 @@ export default async function DownloadLandingPage() {
                 </div>
 
                 <p className="text-base sm:text-lg text-slate-700 leading-relaxed max-w-2xl">
-                  เครื่องมือคำนวณสูตรตัดประกอบ ถอดรายการวัสดุ จัดเส้นสั่งซื้อ
-                  ประเมินต้นทุนโปรไฟล์ และออกเอกสารใบเสนอราคา PDF มาตรฐาน A4
-                  ออกแบบมาเพื่อการทำงานหน้างานและสำนักงานโดยไม่ต้องเชื่อมต่ออินเทอร์เน็ต
+                  ระบบคำนวณสูตรตัดประกอบ 700 แบบ ถอดรายการวัสดุ จัดเส้น ประเมินต้นทุน
+                  พร้อมระบบ Online ERP ครบชุด (เอกสารขาย QT/BL/TIV/RC แบ่งจ่าย • ค่าแรงช่างครึ่งเดือน • PO • 50 ทวิ)
+                  ใช้งานออฟไลน์หน้างานได้ 100% และซิงค์ข้อมูลหลายเครื่องกับคอมพิวเตอร์อัตโนมัติ
                 </p>
 
                 {/* Primary & Secondary Actions */}
@@ -234,11 +241,19 @@ export default async function DownloadLandingPage() {
                   </a>
 
                   <Link
+                    href="/erp"
+                    className="inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 transition-colors duration-200 shadow-xs cursor-pointer"
+                  >
+                    <ShieldCheck className="w-4 h-4 stroke-[1.75]" />
+                    <span>เปิดระบบ ERP บนคอมพิวเตอร์</span>
+                  </Link>
+
+                  <Link
                     href="/formula-studio"
                     className="inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl bg-blue-50 border border-blue-200 text-[#0F2557] text-sm font-semibold hover:bg-blue-100 transition-colors duration-200 cursor-pointer"
                   >
                     <Monitor className="w-4 h-4 stroke-[1.75]" />
-                    <span>สร้างสูตรตัดบนคอม (PC Studio)</span>
+                    <span>ปรับสูตรตัดบนคอม (Cloud Studio)</span>
                   </Link>
 
                   <a

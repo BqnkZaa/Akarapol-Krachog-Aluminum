@@ -474,3 +474,474 @@ model CuttingResult {
   @@index([materialId])
   @@map("cutting_results")
 }
+
+// =============================================================
+// PHASE 2 — AKKARAPHON ONLINE ERP & MULTI-DEVICE SYNC (v0.2.0)
+// Additive tables only (erp_* prefix) — zero changes to SmartQuote
+// =============================================================
+
+model ErpCompanyProfile {
+  id              String  @id @default("default")
+  nameTh          String  @default("บริษัท อัครพลกระจกอลูมิเนียม จำกัด")
+  nameEn          String  @default("AKARAPOL KRACHOG ALUMINUM CO., LTD.")
+  branchName      String  @default("สำนักงานใหญ่")
+  taxId           String  @default("0135565024403")
+  addressTh       String  @default("43/19 หมู่ 3 ตำบลบึงกาสาม อำเภอหนองเสือ จังหวัดปทุมธานี 12170")
+  addressEn       String  @default("43/19 Moo 3, Bueng Ka Sam, Nong Suea, Pathum Thani 12170, Thailand")
+  phone           String  @default("")
+  email           String  @default("")
+  website         String  @default("")
+  logoUrl         String  @default("/downloads/app-logo-3d.png")
+  stampUrl        String?
+  bankInfo        String  @default("")
+  defaultVatMode  String  @default("EXCLUDE_VAT") // EXCLUDE_VAT | INCLUDE_VAT | NO_VAT
+  defaultVatRate  Float   @default(7)
+  defaultWhtRate  Float   @default(3)
+  ssoRatePercent  Float   @default(5)
+  ssoMonthlyCap   Float   @default(750) // Configurable Thai SSF ceiling (750 / 875 etc.)
+  defaultDocNote  String  @default("ยืนราคา 30 วัน นับจากวันที่เสนอราคา")
+  defaultPayTerms String  @default("มัดจำ 50% ก่อนผลิต ส่วนที่เหลือชำระวันส่งมอบงาน")
+  endTrimMm       Int     @default(40)
+  updatedAt       DateTime @updatedAt
+
+  @@map("erp_company_profile")
+}
+
+model ErpUser {
+  id             String    @id @default(cuid())
+  email          String    @unique
+  displayName    String
+  passwordHash   String
+  role           String    @default("STAFF") // OWNER | OFFICE | STAFF
+  canViewPayroll Boolean   @default(false)
+  isActive       Boolean   @default(true)
+  lastLoginAt    DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  sessions  ErpSession[]
+  auditLogs ErpAuditLog[]
+
+  @@map("erp_users")
+}
+
+model ErpSession {
+  id         String    @id @default(cuid())
+  userId     String
+  tokenHash  String    @unique
+  channel    String    @default("WEB") // WEB | APK
+  deviceName String    @default("")
+  expiresAt  DateTime
+  revokedAt  DateTime?
+  createdAt  DateTime  @default(now())
+
+  user ErpUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("erp_sessions")
+}
+
+model ErpDocSequence {
+  id        String   @id // e.g. "QT-202612"
+  docType   String
+  yearMonth String
+  lastSeq   Int      @default(0)
+  updatedAt DateTime @updatedAt
+
+  @@unique([docType, yearMonth])
+  @@map("erp_doc_sequences")
+}
+
+model ErpContact {
+  id          String    @id @default(cuid())
+  contactType String    @default("CUSTOMER") // CUSTOMER | VENDOR | BOTH
+  code        String    @default("")
+  name        String
+  branchName  String    @default("สำนักงานใหญ่")
+  taxId       String    @default("")
+  address     String    @default("")
+  contactName String    @default("")
+  phone       String    @default("")
+  email       String    @default("")
+  note        String    @default("")
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  deletedAt   DateTime?
+
+  documents ErpDocument[]
+  expenses  ErpExpense[]
+  whtCerts  ErpWhtCertificate[]
+
+  @@index([contactType])
+  @@index([updatedAt])
+  @@map("erp_contacts")
+}
+
+model ErpSyncProject {
+  id                String    @id @default(cuid())
+  localDeviceId     String?
+  name              String
+  note              String    @default("")
+  customerName      String    @default("")
+  customerPhone     String    @default("")
+  customerAddress   String    @default("")
+  customerContactId String?
+  status            String    @default("DRAFT") // DRAFT | PRICED | QUOTED | COMPLETED
+  itemsJson         String    @default("[]")
+  pricingConfigJson String    @default("{}")
+  costSummaryJson   String    @default("{}")
+  materialCost      Float     @default(0)
+  glassCost         Float     @default(0)
+  hardwareCost      Float     @default(0)
+  laborCost         Float     @default(0)
+  profitPercent     Float     @default(25)
+  sellingSubtotal   Float     @default(0)
+  vatEnabled        Boolean   @default(true)
+  grandTotal        Float     @default(0)
+  createdById       String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  deletedAt         DateTime?
+
+  documents ErpDocument[]
+
+  @@index([updatedAt])
+  @@index([status])
+  @@map("erp_sync_projects")
+}
+
+model ErpFormulaOverride {
+  patternId   String    @id
+  formulaJson String
+  updatedById String?
+  updatedAt   DateTime  @updatedAt
+  deletedAt   DateTime?
+
+  @@index([updatedAt])
+  @@map("erp_formula_overrides")
+}
+
+model ErpCustomSystem {
+  id                String    @id
+  categoryId        String
+  brandId           String
+  brandTitle        String
+  priceBrandKey     String
+  brandLogoPath     String?
+  systemTitle       String
+  patternTitle      String
+  patternSubtitle   String    @default("")
+  patternImagePath  String?
+  tableMode         String    @default("standardMultiRow")
+  auxType           String    @default("none")
+  auxLabel          String?
+  formulaJson       String
+  profileImagesJson String    @default("{}")
+  enabled           Boolean   @default(true)
+  updatedById       String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  deletedAt         DateTime?
+
+  @@index([updatedAt])
+  @@map("erp_custom_systems")
+}
+
+model ErpPriceOverride {
+  key         String    @id // e.g. "PROFILE::sku_key" or "GLASS::rate_key" or "HARDWARE::rate_key"
+  kind        String    // PROFILE | GLASS | HARDWARE
+  payloadJson String
+  updatedById String?
+  updatedAt   DateTime  @updatedAt
+  deletedAt   DateTime?
+
+  @@index([kind])
+  @@index([updatedAt])
+  @@map("erp_price_overrides")
+}
+
+model ErpDocument {
+  id                 String    @id @default(cuid())
+  docType            String    // QT | BL | TIV | RC | CN | DN | PO
+  docNumber          String    @unique
+  status             String    @default("PENDING") // DRAFT | PENDING | APPROVED | PARTIAL | COMPLETED | CANCELLED
+  issueDate          String    // YYYY-MM-DD
+  dueDate            String    @default("")
+  referenceNo        String    @default("")
+  parentDocId        String?
+  rootQtId           String?
+  projectId          String?
+  contactId          String?
+  customerName       String
+  customerTaxId      String    @default("")
+  customerBranch     String    @default("สำนักงานใหญ่")
+  customerAddress    String    @default("")
+  customerPhone      String    @default("")
+  projectName        String    @default("")
+  // Installment / deposit splitting
+  installmentNo      Int?
+  installmentTotal   Int?
+  installmentLabel   String    @default("")
+  installmentPercent Float?
+  // Tax & financial totals
+  vatMode            String    @default("EXCLUDE_VAT") // EXCLUDE_VAT | INCLUDE_VAT | NO_VAT
+  vatRate            Float     @default(7)
+  discountType       String    @default("AMOUNT") // AMOUNT | PERCENT
+  discountValue      Float     @default(0)
+  discountAmount     Float     @default(0)
+  subtotal           Float     @default(0) // sum of line totals before doc discount
+  afterDiscount      Float     @default(0)
+  priceBeforeVat     Float     @default(0)
+  vatAmount          Float     @default(0)
+  grandTotal         Float     @default(0)
+  whtEnabled         Boolean   @default(false)
+  whtRate            Float     @default(3)
+  whtAmount          Float     @default(0)
+  netPayable         Float     @default(0) // grandTotal - whtAmount
+  paidAmount         Float     @default(0)
+  bahtText           String    @default("")
+  notes              String    @default("")
+  paymentTerms       String    @default("")
+  internalRemark     String    @default("")
+  createdById        String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+  deletedAt          DateTime?
+
+  contact  ErpContact?          @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  project  ErpSyncProject?      @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  items    ErpDocumentItem[]
+  payments ErpDocumentPayment[]
+
+  @@index([docType])
+  @@index([status])
+  @@index([issueDate])
+  @@index([parentDocId])
+  @@index([rootQtId])
+  @@index([projectId])
+  @@index([updatedAt])
+  @@map("erp_documents")
+}
+
+model ErpDocumentItem {
+  id          String  @id @default(cuid())
+  documentId  String
+  sortOrder   Int     @default(0)
+  itemCode    String  @default("")
+  description String
+  subText     String  @default("")
+  quantity    Float   @default(1)
+  unit        String  @default("ชุด")
+  unitPrice   Float   @default(0)
+  discount    Float   @default(0)
+  lineTotal   Float   @default(0)
+
+  document ErpDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@index([documentId])
+  @@map("erp_document_items")
+}
+
+model ErpDocumentPayment {
+  id            String   @id @default(cuid())
+  documentId    String
+  paymentDate   String   // YYYY-MM-DD
+  amount        Float    // Gross settled toward grandTotal
+  whtDeducted   Float    @default(0)
+  netReceived   Float    // Actual cash/bank received
+  paymentMethod String   @default("TRANSFER") // TRANSFER | CASH | CHEQUE
+  bankAccount   String   @default("")
+  referenceNo   String   @default("")
+  note          String   @default("")
+  createdById   String?
+  createdAt     DateTime @default(now())
+
+  document ErpDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@index([documentId])
+  @@map("erp_document_payments")
+}
+
+model ErpEmployee {
+  id            String    @id @default(cuid())
+  empCode       String    @unique // e.g. "001", "002"
+  fullName      String
+  nickname      String    @default("")
+  idCardNo      String    @default("")
+  department    String    @default("ประกอบติดตั้ง")
+  position      String    @default("ช่างอลูมิเนียม")
+  phone         String    @default("")
+  wageType      String    @default("DAILY") // DAILY | MONTHLY
+  baseWageRate  Float     @default(500)
+  paymentMethod String    @default("TRANSFER") // TRANSFER | CASH
+  bankName      String    @default("")
+  bankAccountNo String    @default("")
+  ssoEnabled    Boolean   @default(true)
+  isActive      Boolean   @default(true)
+  startDate     String    @default("")
+  note          String    @default("")
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  deletedAt     DateTime?
+
+  payrollItems ErpPayrollItem[]
+
+  @@index([isActive])
+  @@index([updatedAt])
+  @@map("erp_employees")
+}
+
+model ErpPayrollRun {
+  id             String    @id @default(cuid())
+  runCode        String    @unique // e.g. "PR-202612-1"
+  title          String    // e.g. "งวด 11–25 ธ.ค. 2569 (เงินโอน)"
+  cycleType      String    @default("SECOND_HALF") // FIRST_HALF (26-10) | SECOND_HALF (11-25) | CUSTOM
+  periodStart    String    // YYYY-MM-DD
+  periodEnd      String    // YYYY-MM-DD
+  payDate        String    // YYYY-MM-DD
+  paymentChannel String    @default("ALL") // ALL | TRANSFER | CASH
+  status         String    @default("DRAFT") // DRAFT | APPROVED | PAID
+  totalGross     Float     @default(0)
+  totalAdditions Float     @default(0)
+  totalDeductions Float    @default(0)
+  totalSso       Float     @default(0)
+  totalNetPay    Float     @default(0)
+  note           String    @default("")
+  createdById    String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  deletedAt      DateTime?
+
+  items ErpPayrollItem[]
+
+  @@index([periodStart])
+  @@index([status])
+  @@index([updatedAt])
+  @@map("erp_payroll_runs")
+}
+
+model ErpPayrollItem {
+  id              String  @id @default(cuid())
+  payrollRunId    String
+  employeeId      String
+  empCode         String
+  employeeName    String
+  nickname        String  @default("")
+  department      String  @default("")
+  wageType        String  @default("DAILY")
+  paymentMethod   String  @default("TRANSFER") // TRANSFER | CASH
+  bankName        String  @default("")
+  bankAccountNo   String  @default("")
+  workDays        Float   @default(0) // Supports decimals like 3.50
+  wageRate        Float   @default(0)
+  basePay         Float   @default(0)
+  otAmount        Float   @default(0)
+  allowanceAmount Float   @default(0)
+  otherAddAmount  Float   @default(0)
+  advanceDeduct   Float   @default(0)
+  absenceDeduct   Float   @default(0)
+  otherDeduct     Float   @default(0)
+  ssoEnabled      Boolean @default(true)
+  ssoEmployee     Float   @default(0)
+  ssoEmployer     Float   @default(0)
+  ssoManualOverride Boolean @default(false)
+  grossPay        Float   @default(0)
+  netPay          Float   @default(0)
+  note            String  @default("")
+
+  payrollRun ErpPayrollRun @relation(fields: [payrollRunId], references: [id], onDelete: Cascade)
+  employee   ErpEmployee   @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+
+  @@unique([payrollRunId, employeeId])
+  @@index([payrollRunId])
+  @@index([employeeId])
+  @@map("erp_payroll_items")
+}
+
+model ErpExpense {
+  id              String    @id @default(cuid())
+  expNumber       String    @unique
+  expenseDate     String    // YYYY-MM-DD
+  vendorContactId String?
+  vendorName      String
+  vendorTaxId     String    @default("")
+  vendorAddress   String    @default("")
+  category        String    @default("ค่าวัสดุอุปกรณ์") // ค่าวัสดุอุปกรณ์ | ค่าจ้างช่างรับเหมา | ค่าขนส่ง/น้ำมัน | ค่าเช่า/สาธารณูปโภค | เงินเดือนผู้บริหาร | ค่าใช้จ่ายสำนักงาน | อื่นๆ
+  description     String
+  referenceNo     String    @default("")
+  vatMode         String    @default("NO_VAT") // EXCLUDE_VAT | INCLUDE_VAT | NO_VAT
+  vatRate         Float     @default(7)
+  amountBeforeVat Float     @default(0)
+  vatAmount       Float     @default(0)
+  totalAmount     Float     @default(0)
+  whtRate         Float     @default(0)
+  whtAmount       Float     @default(0)
+  netPaid         Float     @default(0)
+  paymentMethod   String    @default("TRANSFER") // TRANSFER | CASH | CHEQUE
+  status          String    @default("PAID") // PENDING | PAID | CANCELLED
+  note            String    @default("")
+  createdById     String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  deletedAt       DateTime?
+
+  vendor   ErpContact?         @relation(fields: [vendorContactId], references: [id], onDelete: SetNull)
+  whtCerts ErpWhtCertificate[]
+
+  @@index([expenseDate])
+  @@index([category])
+  @@index([updatedAt])
+  @@map("erp_expenses")
+}
+
+model ErpWhtCertificate {
+  id                String    @id @default(cuid())
+  certNumber        String    @unique // e.g. "WT2026120001"
+  bookNo            String    @default("")
+  seqNo             String    @default("")
+  formType          String    @default("PND3") // PND3 (บุคคลธรรมดา) | PND53 (นิติบุคคล) | PND1A (เงินเดือน/ค่าจ้าง 40(1))
+  payeeContactId    String?
+  payeeName         String
+  payeeTaxId        String    @default("")
+  payeeAddress      String    @default("")
+  paymentDate       String    // YYYY-MM-DD
+  incomeTypeCode    String    @default("40_8_SERVICE") // 40_1_SALARY | 40_2_COMMISSION | 40_6_PROFESSION | 40_8_SERVICE | 40_8_RENT | 40_8_TRANSPORT | 40_8_OTHER
+  incomeDescription String    @default("ค่าจ้างทำของ / ค่าบริการติดตั้ง")
+  amountPaid        Float     @default(0)
+  whtRate           Float     @default(3)
+  whtAmount         Float     @default(0)
+  bahtText          String    @default("")
+  payerCondition    String    @default("WITHHOLD") // WITHHOLD (หัก ณ ที่จ่าย) | PAY_ALWAYS (ออกให้ตลอดไป) | PAY_ONCE (ออกให้ครั้งเดียว)
+  linkedExpenseId   String?
+  status            String    @default("ISSUED") // ISSUED | CANCELLED
+  note              String    @default("")
+  createdById       String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  deletedAt         DateTime?
+
+  payee   ErpContact? @relation(fields: [payeeContactId], references: [id], onDelete: SetNull)
+  expense ErpExpense? @relation(fields: [linkedExpenseId], references: [id], onDelete: SetNull)
+
+  @@index([paymentDate])
+  @@index([formType])
+  @@index([updatedAt])
+  @@map("erp_wht_certificates")
+}
+
+model ErpAuditLog {
+  id         String   @id @default(cuid())
+  userId     String?
+  action     String
+  entityType String
+  entityId   String
+  detailJson String   @default("{}")
+  createdAt  DateTime @default(now())
+
+  user ErpUser? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([entityType, entityId])
+  @@index([createdAt])
+  @@map("erp_audit_logs")
+}

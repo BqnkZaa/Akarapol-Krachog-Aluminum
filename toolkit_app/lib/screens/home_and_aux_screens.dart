@@ -6,9 +6,12 @@ import '../data/app_database.dart';
 import '../data/seed_repository.dart';
 import '../engine/pricing_engine.dart';
 import '../models/app_models.dart';
+import '../services/cloud_sync_service.dart';
 import 'alupro_thumbnail_widgets.dart';
 import 'catalog_and_input_screens.dart';
+import 'cloud_auth_and_sync_screen.dart';
 import 'custom_system_studio_screens.dart';
+import 'erp_hub_and_sales_screens.dart';
 import 'projects_and_quotation_screens.dart';
 import 'result_and_pricing_screens.dart';
 import 'theme_tokens.dart';
@@ -71,6 +74,65 @@ class HomeScreen extends StatelessWidget {
                           ),
                         ),
                       ],
+                    ),
+                  ),
+                  ValueListenableBuilder<CloudSyncState>(
+                    valueListenable: CloudSyncService.instance.state,
+                    builder: (context, syncSt, _) => InkWell(
+                      borderRadius: BorderRadius.circular(999),
+                      onTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const CloudAuthAndSyncScreen(),
+                          ),
+                        );
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: syncSt.loggedIn
+                              ? const Color(0xFFECFDF5)
+                              : const Color(0xFFF1F5F9),
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(
+                            color: syncSt.loggedIn
+                                ? const Color(0xFF6EE7B7)
+                                : ToolkitColors.cardBorder,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              syncSt.syncing
+                                  ? Icons.sync_rounded
+                                  : syncSt.loggedIn
+                                      ? Icons.cloud_done_rounded
+                                      : Icons.cloud_off_rounded,
+                              size: 15,
+                              color: syncSt.loggedIn
+                                  ? const Color(0xFF059669)
+                                  : ToolkitColors.slateMuted,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              syncSt.syncing
+                                  ? 'ซิงค์...'
+                                  : syncSt.loggedIn
+                                      ? 'ออนไลน์'
+                                      : 'คลาวด์',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: syncSt.loggedIn
+                                    ? const Color(0xFF065F46)
+                                    : ToolkitColors.slateDark,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
                   ),
                   IconButton(
@@ -264,6 +326,23 @@ class HomeScreen extends StatelessWidget {
                         ),
                       ],
                     ),
+                  ),
+                  const SizedBox(height: 12),
+
+                  // Phase 2 v0.2.0 Online ERP Hub Card
+                  _HomeWideCard(
+                    icon: Icons.business_center_rounded,
+                    iconColor: const Color(0xFF0F766E),
+                    title: 'ศูนย์ธุรกิจออนไลน์ ERP (เอกสารขาย • ค่าแรง • 50 ทวิ)',
+                    subtitle: 'QT/BL/TIV/RC แบ่งจ่าย • ค่าแรงช่าง • ใบสั่งซื้อ • ซิงค์กับคอมพิวเตอร์',
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const ErpHubScreen(),
+                        ),
+                      );
+                    },
                   ),
                   const SizedBox(height: 12),
 

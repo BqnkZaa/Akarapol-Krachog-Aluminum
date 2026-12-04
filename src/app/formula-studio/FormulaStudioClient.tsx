@@ -4,7 +4,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import {
-  ArrowLeft,
   Check,
   Copy,
   Download,
@@ -21,6 +20,10 @@ import {
   RotateCcw,
   BookOpen,
   CheckCircle2,
+  Cloud,
+  CloudUpload,
+  RefreshCw,
+  LayoutDashboard,
 } from "lucide-react";
 
 export type CatalogProfile = {
@@ -899,12 +902,152 @@ export default function FormulaStudioClient({
   const [customSubInputOpen, setCustomSubInputOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  // Cloud ERP Sync state
+  const [cloudUser, setCloudUser] = useState<{ displayName: string; role: string } | null>(null);
+  const [cloudSyncing, setCloudSyncing] = useState(false);
+  const [cloudLastSynced, setCloudLastSynced] = useState<string | null>(null);
+
   const showToast = (msg: string) => {
     setToast(msg);
     setTimeout(() => {
       setToast((cur) => (cur === msg ? null : cur));
     }, 3500);
   };
+
+  const handlePullFromCloud = async (silent = false) => {
+    setCloudSyncing(true);
+    try {
+      const res = await fetch("/api/erp/formulas");
+      if (!res.ok) {
+        if (!silent) showToast("กรุณาเข้าสู่ระบบ ERP ก่อนดึงสูตรจากคลาวด์");
+        return;
+      }
+      const data = await res.json();
+      if (Array.isArray(data.formulaOverrides) && data.formulaOverrides.length > 0) {
+        setBuiltinOverrides((prev) => {
+          const next = { ...prev };
+          for (const row of data.formulaOverrides) {
+            try {
+              const parsed = JSON.parse(row.formulaJson) as Record<string, unknown>;
+              const rec = fromAppFormulaOverrideJson({
+                patternId: row.patternId,
+                formulaTable: parsed.formulaTable ?? parsed,
+                updatedAt: row.updatedAt,
+              });
+              if (rec) next[rec.patternId] = rec;
+            } catch {
+              // skip invalid row
+            }
+          }
+          return next;
+        });
+      }
+      if (Array.isArray(data.customSystems) && data.customSystems.length > 0) {
+        const pulledSystems: StudioSystem[] = [];
+        for (const s of data.customSystems) {
+          try {
+            const ft = JSON.parse(s.formulaJson);
+            pulledSystems.push(
+              fromAppCustomSystemJson({
+                ...s,
+                formulaTable: ft.formulaTable ?? ft,
+              })
+            );
+          } catch {
+            // skip invalid row
+          }
+        }
+        if (pulledSystems.length > 0) {
+          setSystems((prev) => {
+            const map = new Map<string, StudioSystem>();
+            for (const p of prev) map.set(p.id, p);
+            for (const c of pulledSystems) map.set(c.id, c);
+            return Array.from(map.values());
+          });
+        }
+      }
+      setCloudLastSynced(new Date().toLocaleTimeString("th-TH"));
+      if (!silent) {
+        showToast(
+          `ดึงสูตรจากคลาวด์แล้ว (แก้สูตรเดิม ${data.formulaOverrides?.length ?? 0} แบบ, สูตรใหม่ ${data.customSystems?.length ?? 0} ชุด)`
+        );
+      }
+    } finally {
+      setCloudSyncing(false);
+    }
+  };
+
+  const handleSaveToCloud = async () => {
+    if (!cloudUser) {
+      showToast("กรุณาเข้าสู่ระบบ ERP ก่อนบันทึกขึ้นคลาวด์");
+      return;
+    }
+    setCloudSyncing(true);
+    try {
+      const formulaOverrides = Object.values(builtinOverrides).map((ov) => ({
+        patternId: ov.patternId,
+        formulaJson: JSON.stringify(toAppFormulaOverrideJson(ov)),
+      }));
+      const customSystemsPayload = systems
+        .filter((s) => s.id !== STARTER_ID || s.cuts.length > 0)
+        .map((sys) => {
+          const appObj = toAppCustomSystemJson(sys);
+          return {
+            id: appObj.id,
+            categoryId: appObj.categoryId,
+            brandId: appObj.brandId,
+            brandTitle: appObj.brandTitle,
+            priceBrandKey: appObj.priceBrandKey,
+            systemTitle: appObj.systemTitle,
+            patternTitle: appObj.patternTitle,
+            patternSubtitle: appObj.patternSubtitle,
+            tableMode: appObj.tableMode,
+            auxType: appObj.auxType,
+            auxLabel: appObj.auxLabel,
+            formulaJson: JSON.stringify(appObj.formulaTable),
+            enabled: appObj.enabled,
+          };
+        });
+
+      const res = await fetch("/api/erp/formulas", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          formulaOverrides,
+          customSystems: customSystemsPayload,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data.error || "บันทึกสูตรขึ้นคลาวด์ไม่สำเร็จ");
+        return;
+      }
+      setCloudLastSynced(new Date().toLocaleTimeString("th-TH"));
+      showToast(
+        `บันทึกขึ้นคลาวด์แล้ว (สูตรเดิม ${data.saved.formulaCount} แบบ, สูตรใหม่ ${data.saved.systemCount} ชุด) — แอปทุกเครื่องจะซิงค์อัตโนมัติ`
+      );
+    } catch {
+      showToast("เชื่อมต่อคลาวด์ไม่สำเร็จ กรุณาลองใหม่");
+    } finally {
+      setCloudSyncing(false);
+    }
+  };
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/auth/me")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!active || !d?.authenticated || !d.user) return;
+        setCloudUser({ displayName: d.user.displayName, role: d.user.role });
+        void handlePullFromCloud(true);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -1506,14 +1649,48 @@ export default function FormulaStudioClient({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
             <Link
-              href="/download"
-              className="hidden md:inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-medium hover:bg-slate-50 transition-colors"
+              href="/erp"
+              className="hidden md:inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-50 transition-colors"
             >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>หน้าดาวน์โหลด APK</span>
+              <LayoutDashboard className="w-3.5 h-3.5 text-blue-700" />
+              <span>ระบบ ERP</span>
             </Link>
+
+            {cloudUser ? (
+              <>
+                <button
+                  type="button"
+                  disabled={cloudSyncing}
+                  onClick={() => handlePullFromCloud(false)}
+                  title={cloudLastSynced ? `ซิงค์ล่าสุด ${cloudLastSynced}` : "ดึงสูตรล่าสุดจากคลาวด์"}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-800 text-xs font-semibold hover:bg-emerald-100 transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${cloudSyncing ? "animate-spin" : ""}`} />
+                  <span className="hidden xl:inline">ดึงจากคลาวด์</span>
+                </button>
+                {(cloudUser.role === "OWNER" || cloudUser.role === "OFFICE") && (
+                  <button
+                    type="button"
+                    disabled={cloudSyncing}
+                    onClick={handleSaveToCloud}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 text-white text-xs sm:text-sm font-semibold hover:bg-emerald-700 transition-colors shadow-xs cursor-pointer disabled:opacity-60"
+                  >
+                    <CloudUpload className="w-4 h-4" />
+                    <span>{cloudSyncing ? "กำลังซิงค์..." : "บันทึกขึ้นคลาวด์ (ซิงค์ APK)"}</span>
+                  </button>
+                )}
+              </>
+            ) : (
+              <Link
+                href="/login?next=/formula-studio"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-blue-300 bg-blue-50 text-blue-800 text-xs font-semibold hover:bg-blue-100 transition-colors"
+              >
+                <Cloud className="w-3.5 h-3.5" />
+                <span>เข้าสู่ระบบซิงค์คลาวด์</span>
+              </Link>
+            )}
 
             <button
               type="button"
@@ -1543,7 +1720,7 @@ export default function FormulaStudioClient({
               ) : (
                 <Copy className="w-4 h-4" />
               )}
-              <span>คัดลอก JSON ส่งเข้าแอป</span>
+              <span>คัดลอก JSON</span>
               {builtinOverrideCount > 0 && (
                 <span className="ml-0.5 px-1.5 py-0.5 rounded-md bg-emerald-500 text-white text-[10px] font-bold">
                   แก้ {builtinOverrideCount}
