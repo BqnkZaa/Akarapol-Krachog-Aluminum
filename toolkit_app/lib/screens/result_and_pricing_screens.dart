@@ -6117,6 +6117,7 @@ class _ShopInfoScreenState extends State<ShopInfoScreen> {
   final _emailCtrl = TextEditingController();
   final _taxIdCtrl = TextEditingController();
   String? _logoPath;
+  int _endTrimAllowanceMm = BinPacker.defaultEndTrimAllowanceMm;
   bool _loading = true;
 
   @override
@@ -6127,6 +6128,7 @@ class _ShopInfoScreenState extends State<ShopInfoScreen> {
 
   Future<void> _load() async {
     final info = await AppDatabase.instance.getShopInfo();
+    final defs = await AppDatabase.instance.getShopSelectionDefaults();
     if (!mounted) return;
     setState(() {
       _shopNameCtrl.text = info.shopName;
@@ -6138,6 +6140,8 @@ class _ShopInfoScreenState extends State<ShopInfoScreen> {
       _emailCtrl.text = info.email;
       _taxIdCtrl.text = info.taxId;
       _logoPath = info.logoPath;
+      _endTrimAllowanceMm =
+          defs.endTrimAllowanceMm ?? BinPacker.defaultEndTrimAllowanceMm;
       _loading = false;
     });
   }
@@ -6192,6 +6196,10 @@ class _ShopInfoScreenState extends State<ShopInfoScreen> {
       logoPath: _logoPath,
     );
     await AppDatabase.instance.saveShopInfo(info);
+    final curDefs = await AppDatabase.instance.getShopSelectionDefaults();
+    await AppDatabase.instance.saveShopSelectionDefaults(
+      curDefs.copyWith(endTrimAllowanceMm: _endTrimAllowanceMm),
+    );
     if (!mounted) return;
     showToolkitSnackBar(context, 'บันทึกข้อมูลร้านเรียบร้อยแล้ว');
     Navigator.pop(context, true);
@@ -6293,6 +6301,64 @@ class _ShopInfoScreenState extends State<ShopInfoScreen> {
                       _field(_emailCtrl, 'อีเมล'),
                       _field(_taxIdCtrl, 'เลขประจำตัวผู้เสียภาษี'),
                       const SizedBox(height: 6),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: ToolkitColors.bgScaffold,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: ToolkitColors.cardBorder),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'เผื่อตัดหัว-ท้ายเส้นอลูมิเนียม (จัดเส้น 6.4 ม.)',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: ToolkitColors.slateDark,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            const Text(
+                              'ค่าแนะนำ 40 มม. (ข้างละ 20 มม.) ช่วยให้ประตูสูง 2,100 มม. ตัดลง 1 เส้นได้ 3 ท่อนพอดี ไม่เด้งเส้นเกินจริง',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: ToolkitColors.slateMuted,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 6,
+                              children: const [
+                                (0, '0 มม. (เต็มเส้น)'),
+                                (40, '40 มม. (แนะนำ)'),
+                                (100, '100 มม. (เผื่อมาก)'),
+                              ].map((opt) {
+                                final selected = _endTrimAllowanceMm == opt.$1;
+                                return ChoiceChip(
+                                  key: ValueKey('trim_allowance_${opt.$1}'),
+                                  label: Text(
+                                    opt.$2,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: selected
+                                          ? FontWeight.w700
+                                          : FontWeight.w500,
+                                    ),
+                                  ),
+                                  selected: selected,
+                                  onSelected: (_) => setState(
+                                      () => _endTrimAllowanceMm = opt.$1),
+                                );
+                              }).toList(),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 12),
                       SizedBox(
                         width: double.infinity,
                         child: FilledButton(

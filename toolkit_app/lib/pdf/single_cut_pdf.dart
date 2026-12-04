@@ -2,6 +2,7 @@ import 'dart:typed_data';
 import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
+import '../engine/bin_packer.dart';
 import '../engine/formula_evaluator.dart';
 import '../engine/pricing_engine.dart';
 import '../models/app_models.dart';
@@ -419,7 +420,7 @@ class SingleCutPdfGenerator {
                   mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                   children: [
                     pw.Text(
-                      'เศษคงเหลือหลังตัด (รวมจากช่วงใช้งานหลังหักหัวท้าย 100 mm)',
+                      'เศษคงเหลือหลังตัด (รวมจากช่วงใช้งานหลังหักหัวท้าย ${out.barGroups.expand((g) => g.confirmedBars).isNotEmpty ? out.barGroups.expand((g) => g.confirmedBars).first.endTrimAllowanceMm : BinPacker.endTrimAllowanceMm} mm)',
                       style: pw.TextStyle(
                           fontSize: 9, fontWeight: pw.FontWeight.bold),
                     ),

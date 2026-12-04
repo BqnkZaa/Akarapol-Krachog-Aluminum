@@ -71,6 +71,16 @@ PatternCardDef _findFolding(String fam, int n, int l, int r) {
 }
 
 void main() {
+  // Toolkit v0.1.7 ground-truth dumps used 100 mm bar end-trim (6,300 mm usable
+  // on 6,400 mm bars). Configure 100 mm trim during legacy parity verification
+  // and restore v0.1.34's shop-recommended 40 mm default on tearDown.
+  setUp(() {
+    BinPacker.activeEndTrimAllowanceMm = 100;
+  });
+  tearDown(() {
+    BinPacker.activeEndTrimAllowanceMm = BinPacker.defaultEndTrimAllowanceMm;
+  });
+
   test('Exact Tab 2 Profile Code + Bar Count Parity across all 180 ground-truth tables', () async {
     const brainDir =
         r'C:\Users\ayumg\.gemini\antigravity\brain\0d53fa8f-761f-439c-a650-e88e0e13a265';

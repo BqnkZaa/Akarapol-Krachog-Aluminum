@@ -11021,7 +11021,7 @@
         "qty": 2,
         "qtyText": "2 ชิ้น",
         "angle": "90° / 90°",
-        "formula": "H + 146"
+        "formula": "H - 146"
       },
       {
         "section": "คิ้วกระจก",
@@ -11044,7 +11044,16 @@
         "formula": "H - 36"
       }
     ],
-    "glasses": [],
+    "glasses": [
+      {
+        "name": "กระจกบานกระทุ้ง",
+        "qty": 1,
+        "qtyText": "1 แผ่น",
+        "siteCut": false,
+        "wFormula": "W - 150",
+        "hFormula": "H - 150"
+      }
+    ],
     "hardware": [
       {
         "code": "",
@@ -11205,10 +11214,27 @@
         "qty": 2,
         "qtyText": "2 ชิ้น",
         "angle": "90° / 90°",
-        "formula": "H1 + 146"
+        "formula": "H1 - 146"
       }
     ],
-    "glasses": [],
+    "glasses": [
+      {
+        "name": "กระจกบานกระทุ้ง",
+        "qty": 1,
+        "qtyText": "1 แผ่น",
+        "siteCut": false,
+        "wFormula": "W - 150",
+        "hFormula": "H1 - 150"
+      },
+      {
+        "name": "กระจกช่องแสงล่าง",
+        "qty": 1,
+        "qtyText": "1 แผ่น",
+        "siteCut": false,
+        "wFormula": "W - 60",
+        "hFormula": "(H - H1) - 45"
+      }
+    ],
     "hardware": [
       {
         "code": "",
@@ -11339,10 +11365,19 @@
         "qty": 2,
         "qtyText": "2 ชิ้น",
         "angle": "90° / 90°",
-        "formula": "H + 146"
+        "formula": "H - 146"
       }
     ],
-    "glasses": [],
+    "glasses": [
+      {
+        "name": "กระจกหน้าต่างบานเปิดเดี่ยว",
+        "qty": 1,
+        "qtyText": "1 แผ่น",
+        "siteCut": false,
+        "wFormula": "W - 150",
+        "hFormula": "H - 150"
+      }
+    ],
     "hardware": [
       {
         "code": "",
@@ -11453,7 +11488,7 @@
         "qty": 4,
         "qtyText": "4 ชิ้น",
         "angle": "90° / 90°",
-        "formula": "H + 146"
+        "formula": "H - 146"
       },
       {
         "section": "คิ้วกระจก",
@@ -11466,7 +11501,16 @@
         "formula": "H - 36"
       }
     ],
-    "glasses": [],
+    "glasses": [
+      {
+        "name": "กระจกหน้าต่างบานเปิดคู่ (2 บาน)",
+        "qty": 2,
+        "qtyText": "2 แผ่น",
+        "siteCut": false,
+        "wFormula": "(W - 250) / 2",
+        "hFormula": "H - 150"
+      }
+    ],
     "hardware": [
       {
         "code": "",
@@ -11580,7 +11624,16 @@
         "formula": "H - 167"
       }
     ],
-    "glasses": [],
+    "glasses": [
+      {
+        "name": "กระจกบานประตูเดี่ยว",
+        "qty": 1,
+        "qtyText": "1 แผ่น",
+        "siteCut": false,
+        "wFormula": "W - 196",
+        "hFormula": "H - 170"
+      }
+    ],
     "hardware": [
       {
         "code": "",
@@ -11704,7 +11757,16 @@
         "formula": "H - 167"
       }
     ],
-    "glasses": [],
+    "glasses": [
+      {
+        "name": "กระจกบานประตูคู่ (2 บาน)",
+        "qty": 2,
+        "qtyText": "2 แผ่น",
+        "siteCut": false,
+        "wFormula": "((W - 26) / 2) - 160",
+        "hFormula": "H - 170"
+      }
+    ],
     "hardware": [
       {
         "code": "",
@@ -14413,7 +14475,16 @@
         "formula": "วัดตามจริง (ประมาณการรวม 2*(H - 150))"
       }
     ],
-    "glasses": [],
+    "glasses": [
+      {
+        "name": "กระจกบานกระทุ้งเดี่ยว",
+        "qty": 1,
+        "qtyText": "1 แผ่น",
+        "siteCut": false,
+        "wFormula": "W - 150",
+        "hFormula": "H - 150"
+      }
+    ],
     "hardware": [
       {
         "code": "",
@@ -14497,7 +14568,16 @@
         "formula": "วัดตามจริง (ประมาณการรวม 2*(H - 150))"
       }
     ],
-    "glasses": [],
+    "glasses": [
+      {
+        "name": "กระจกบานเปิดเดี่ยว",
+        "qty": 1,
+        "qtyText": "1 แผ่น",
+        "siteCut": false,
+        "wFormula": "W - 150",
+        "hFormula": "H - 150"
+      }
+    ],
     "hardware": [
       {
         "code": "",

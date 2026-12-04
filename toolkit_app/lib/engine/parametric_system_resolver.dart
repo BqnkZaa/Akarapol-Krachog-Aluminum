@@ -544,6 +544,16 @@ class ParametricSystemResolver {
                 : 0;
             sumQty += (baseN + axes * extraPerAxis) * (r.qty > 0 ? r.qty : 1);
           }
+        } else if (baseN == 1 &&
+            (unit == 'แพค' || unit == 'กล่อง' || unit == 'ม้วน')) {
+          sumQty = _computeBulkHardwarePackages(
+            code: h.code,
+            name: h.name,
+            unit: unit,
+            rows: rows,
+            mult: mult,
+            pattern: pattern,
+          );
         } else {
           sumQty = baseN * mult;
         }
@@ -567,6 +577,100 @@ class ParametricSystemResolver {
       }
     }
     return out;
+  }
+
+  /// Extracts pack/box/roll capacity from a hardware name (e.g. `100 ชิ้น/แพค`,
+  /// `แพค 100 ชิ้น`, `500 ตัว/กล่อง`, `กล่อง 500 ตัว`, `50 เมตร/ม้วน`, `(100 เมตร)`)
+  /// while ignoring per-set usage hints like `ใช้ 8 ตัว`.
+  static double? _parseBulkCapacityFromName(String name) {
+    final patterns = <RegExp>[
+      RegExp(r'(\d+)\s*(?:ชิ้น|ตัว|เมตร)\s*/\s*(?:แพค|กล่อง|ม้วน)'),
+      RegExp(r'(?:แพค|กล่อง|ม้วน)\s*(\d+)\s*(?:ชิ้น|ตัว|เมตร)'),
+      RegExp(r'\(\s*(\d+)\s*(?:ชิ้น|ตัว|เมตร)\s*\)'),
+    ];
+    for (final re in patterns) {
+      final m = re.firstMatch(name);
+      if (m != null) {
+        final v = double.tryParse(m.group(1)!);
+        if (v != null && v >= 10) return v;
+      }
+    }
+    return null;
+  }
+
+  /// Computes realistic pack / box / roll counts for bulk consumables (e.g.,
+  /// `AAL-EUCA034` 100 pcs/pack, `AKL-MTAL003X` 500 screws/box, `AKL-EUCA059`
+  /// 50 m/roll) instead of multiplying `1 แพค × totalSets` linearly.
+  static int _computeBulkHardwarePackages({
+    required String code,
+    required String name,
+    required String unit,
+    required List<SizeRowInput> rows,
+    required int mult,
+    required PatternCardDef pattern,
+  }) {
+    if (mult <= 1) return 1;
+    final upCode = code.trim().toUpperCase();
+
+    // 1. Parse pack/box/roll capacity from name (ignoring "ใช้ N ตัว" hints)
+    double? capacity = _parseBulkCapacityFromName(name);
+    if (capacity == null) {
+      if (upCode == 'AAL-EUCA034') {
+        capacity = 100.0;
+      } else if (upCode.startsWith('AKL-MTAL') || upCode == 'ORM-FX-SCR') {
+        capacity = 500.0;
+      } else if (upCode == 'AKL-EUCA058' ||
+          upCode == 'AKL-EUCA059' ||
+          upCode == 'ASP-MTSL035' ||
+          upCode == 'ORM-SL-GSK' ||
+          upCode == 'ORM-SL-WPL' ||
+          upCode == 'UAI-SL-WPL') {
+        capacity = 50.0;
+      } else if (upCode == 'AKL-SMBF021' || upCode == 'ASP-ICSL052') {
+        capacity = 100.0;
+      } else if (upCode == 'AKL-MTSL036') {
+        capacity = 300.0;
+      } else if (upCode == 'AKL-MTSL037') {
+        capacity = 350.0;
+      }
+    }
+    if (capacity == null || capacity <= 0) {
+      // Unknown custom pack size: preserve predictable linear scaling
+      return mult;
+    }
+
+    // 2. Estimate total consumption across all rows
+    if (unit == 'ม้วน') {
+      double totalMeters = 0.0;
+      for (final r in rows) {
+        final q = r.qty > 0 ? r.qty : 1;
+        // Both sides of frame/sash perimeter ≈ 2 × (W + H) in meters
+        totalMeters += (2.0 * (r.widthMm + r.heightMm) / 1000.0) * q;
+      }
+      if (totalMeters <= 0) totalMeters = 8.0 * mult;
+      return (totalMeters / capacity).ceil().clamp(1, 9999);
+    }
+
+    // Parse explicit "(ใช้ N ตัว/ชิ้น)" hint if present
+    double? perSetUsage;
+    final usedMatch = RegExp(r'ใช้\s*(\d+)').firstMatch(name);
+    if (usedMatch != null) {
+      perSetUsage = double.tryParse(usedMatch.group(1)!);
+    }
+    if (perSetUsage == null) {
+      final pid = pattern.id.toLowerCase();
+      final isLargeMulti = pid.contains('_s4') ||
+          pid.contains('_s6') ||
+          pid.contains('fold') ||
+          pid.contains('d2');
+      if (unit == 'แพค') {
+        perSetUsage = isLargeMulti ? 32.0 : 16.0;
+      } else {
+        // กล่อง (screws / fasteners)
+        perSetUsage = isLargeMulti ? 36.0 : 24.0;
+      }
+    }
+    return ((perSetUsage * mult) / capacity).ceil().clamp(1, 9999);
   }
 
   // ===========================================================================
@@ -4458,16 +4562,23 @@ class ParametricSystemResolver {
     int qty, {
     int stockMm = 6400,
     String angle = '90° / 90°',
+    String? qtyFormula,
   }) {
+    final cleanQtyFormula = qtyFormula?.trim();
     return CutPieceSpec(
       section: section,
       code: code,
       name: name,
       stockMm: stockMm,
       qty: qty,
-      qtyText: '$qty ชิ้น',
+      qtyText: (cleanQtyFormula != null && cleanQtyFormula.isNotEmpty)
+          ? '$cleanQtyFormula ชิ้น'
+          : '$qty ชิ้น',
       angle: angle,
       formula: formula,
+      qtyFormula: (cleanQtyFormula != null && cleanQtyFormula.isNotEmpty)
+          ? cleanQtyFormula
+          : null,
     );
   }
 
@@ -5151,11 +5262,22 @@ class ParametricSystemResolver {
     if (isLouver) {
       final slatsPerLeaf = isFramedLouver ? 16 : 18;
       final totalSlats = isDouble ? slatsPerLeaf * 2 : slatsPerLeaf;
+      final slatDeduction = isFramedLouver ? 250 : 167;
+      final slatQtyFormula = isDouble
+          ? '(($hDoor - $slatDeduction) / 100) * 2'
+          : '($hDoor - $slatDeduction) / 100';
       final slatW = isSide2
           ? '((W_f - 26) / 2) - 160'
           : (isDouble ? '((W - 26) / 2) - 160' : 'W - 196');
       cuts.addAll([
-        _c('ลูกฟัก / เกล็ดอลูมิเนียม', 'iO-0205', 'ใบเกล็ด/ลูกฟักอลูมิเนียม ประตู ไอคอนิค', slatW, totalSlats),
+        _c(
+          'ลูกฟัก / เกล็ดอลูมิเนียม',
+          'iO-0205',
+          'ใบเกล็ด/ลูกฟักอลูมิเนียม ประตู ไอคอนิค',
+          slatW,
+          totalSlats,
+          qtyFormula: slatQtyFormula,
+        ),
         _c('คิ้วลูกฟัก', 'iO-0203', 'คิ้วกรอบบานแนวตั้ง ไอคอนิค', '$hDoor - 167', sashVertQty),
         _c('คิ้วลูกฟัก', 'iO-0203', 'คิ้วกรอบบานแนวนอน ไอคอนิค', slatW, isFramedLouver ? sashHorizQty * 2 : sashHorizQty),
       ]);
@@ -5204,7 +5326,14 @@ class ParametricSystemResolver {
       ]);
       if (isSide2Louver) {
         cuts.add(
-          _c('ช่องเกล็ดซ้าย-ขวา', 'iO-0205', 'ใบเกล็ดอลูมิเนียมช่องข้างซ้าย-ขวา ไอคอนิค', '((W - W_f) / 2) - 55', 32),
+          _c(
+            'ช่องเกล็ดซ้าย-ขวา',
+            'iO-0205',
+            'ใบเกล็ดอลูมิเนียมช่องข้างซ้าย-ขวา ไอคอนิค',
+            '((W - W_f) / 2) - 55',
+            32,
+            qtyFormula: '((H - 80) / 100) * 2',
+          ),
         );
       } else {
         glasses.add(
@@ -5601,6 +5730,48 @@ class ParametricSystemResolver {
           qtyText: qtyText,
         );
       }
+    }
+
+    // 3. Merge duplicate bulk pack/box/roll hardware entries sharing the same code
+    //    (e.g. frame cleats + sash cleats both mapping to AAL-EUCA034 1 แพค -> 1 single 1 แพค row!)
+    final bulkIndexByKey = <String, int>{};
+    final deduped = <HardwareItemSpec>[];
+    for (final h in hardware) {
+      final cu = h.code.trim().toUpperCase();
+      final qt = h.qtyText.trim();
+      final m = RegExp(r'^(\d+)\s*(แพค|กล่อง|ม้วน)$').firstMatch(qt);
+      if (cu.isNotEmpty && m != null) {
+        final unit = m.group(2)!;
+        final bKey = '$cu|$unit';
+        final existingIdx = bulkIndexByKey[bKey];
+        if (existingIdx != null) {
+          final ex = deduped[existingIdx];
+          final used1 =
+              int.tryParse(RegExp(r'ใช้\s*(\d+)').firstMatch(ex.name)?.group(1) ?? '');
+          final used2 =
+              int.tryParse(RegExp(r'ใช้\s*(\d+)').firstMatch(h.name)?.group(1) ?? '');
+          final totalUsed = (used1 ?? 8) + (used2 ?? 8);
+          final cap = _parseBulkCapacityFromName(ex.name)?.round() ??
+              (cu == 'AAL-EUCA034' ? 100 : (unit == 'กล่อง' ? 500 : 50));
+          final mergedPacks = (totalUsed / cap).ceil().clamp(1, 999);
+          final mergedName = ex.name.contains('ใช้')
+              ? ex.name.replaceFirst(RegExp(r'ใช้\s*\d+'), 'ใช้ $totalUsed')
+              : ex.name;
+          deduped[existingIdx] = HardwareItemSpec(
+            code: ex.code,
+            name: mergedName,
+            qtyText: '$mergedPacks $unit',
+          );
+          continue;
+        }
+        bulkIndexByKey[bKey] = deduped.length;
+      }
+      deduped.add(h);
+    }
+    if (deduped.length != hardware.length) {
+      hardware
+        ..clear()
+        ..addAll(deduped);
     }
   }
 

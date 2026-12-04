@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'data/app_database.dart';
 import 'data/seed_repository.dart';
 import 'screens/home_and_aux_screens.dart';
 import 'screens/theme_tokens.dart';
@@ -13,6 +14,7 @@ Future<void> main() async {
     ),
   );
   await SeedRepository.instance.ensureLoaded();
+  await AppDatabase.instance.getShopSelectionDefaults();
   runApp(const AkkaraphonToolkitApp());
 }
 

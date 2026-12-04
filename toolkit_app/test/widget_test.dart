@@ -170,11 +170,11 @@ void main() {
     expect(activeCards > 220, isTrue);
   });
 
-  test('Preserves Toolkit v0.1.7 exact quirks (Cat 1 0x0 glass, Iconiq H+146 bead, Smart X floor)', () {
-    // 1. ALUMET Iconiq Casement single: iO-0203 vertical bead = H + 146
+  test('Verifies ICONIQ vertical bead fix (H - 146) and Smart X floor division', () {
+    // 1. ALUMET Iconiq Casement single: v0.1.34 fixed physical H + 146 typo -> H - 146
     final iconiqCase = SeedRepository.instance.getFormulaTable('c3_alu_case1')!;
-    final vertBead = iconiqCase.cuts.firstWhere((c) => c.code == 'iO-0203' && c.formula == 'H + 146');
-    expect(vertBead.formula, 'H + 146');
+    final vertBead = iconiqCase.cuts.firstWhere((c) => c.code == 'iO-0203' && c.formula == 'H - 146');
+    expect(vertBead.formula, 'H - 146');
 
     // 2. ALUMET Smart X 3-panel corner floor division: (2000 + 78) ~/ 3 = 692 (not 692.7)
     final smartXFloor = FormulaEvaluator.evaluate(
@@ -185,12 +185,40 @@ void main() {
     expect(smartXFloor.valueMm, 692.0);
   });
 
-  test('1D FFD BinPacker enforces stock - 100 usable length and 4 mm saw kerf', () {
+  test('1D FFD BinPacker enforces configurable end-trim (default 40 mm & explicit 100 mm) and 4 mm saw kerf', () {
+    // Default 40 mm end-trim: three 2,100 mm standard door stiles + 8 mm kerf = 6,308 <= 6,360 -> 1 bar!
+    const standardDoor3x = EvaluatedSetResult(
+      setIndex: 1,
+      sizeRow: SizeRowInput(widthMm: 1800, heightMm: 2100, qty: 1),
+      cuts: [
+        EvaluatedCutItem(
+          section: 'วงกบ',
+          code: 'iC-0101',
+          name: 'วงกบข้าง',
+          stockMm: 6400,
+          isSiteMeasured: false,
+          lengthMm: 2100,
+          qtyPerSet: 3,
+          totalQty: 3,
+          angle: '90° / 90°',
+        ),
+      ],
+      glasses: [],
+    );
+    final packedDefault = BinPacker.packSingleCalculation(
+      brandKey: 'ALUMET',
+      sets: [standardDoor3x],
+    );
+    expect(packedDefault.single.confirmedBars.length, 1);
+    expect(packedDefault.single.confirmedBars.first.usableLengthMm, 6360);
+    expect(packedDefault.single.confirmedBars.first.usedLengthMm, 6308);
+    expect(packedDefault.single.confirmedBars.first.remnantMm, 52);
+
+    // Explicit 100 mm end-trim boundary: 3148 + 4 + 3148 = 6300 <= 6300 (fits in 1 bar)
     const set1 = EvaluatedSetResult(
       setIndex: 1,
       sizeRow: SizeRowInput(widthMm: 3150, heightMm: 2100, qty: 1),
       cuts: [
-        // 3148 + 4 + 3148 = 6300 <= 6300 (fits in 1 bar of 6400 stock!)
         EvaluatedCutItem(
           section: 'เฟรม',
           code: '801-03',
@@ -206,12 +234,16 @@ void main() {
       glasses: [],
     );
 
-    final packedFit = BinPacker.packSingleCalculation(brandKey: 'ORM', sets: [set1]);
+    final packedFit = BinPacker.packSingleCalculation(
+      brandKey: 'ORM',
+      sets: [set1],
+      endTrimAllowanceMm: 100,
+    );
     expect(packedFit.single.confirmedBars.length, 1);
     expect(packedFit.single.confirmedBars.first.usedLengthMm, 6300);
     expect(packedFit.single.confirmedBars.first.remnantMm, 0);
 
-    // Increase by 1 mm -> 3149 + 4 + 3149 = 6302 > 6300 -> must split into 2 bars!
+    // Increase by 1 mm -> 3149 + 4 + 3149 = 6302 > 6300 -> must split into 2 bars under 100 mm trim!
     const setOverflow = EvaluatedSetResult(
       setIndex: 1,
       sizeRow: SizeRowInput(widthMm: 3150, heightMm: 2100, qty: 1),
@@ -230,7 +262,11 @@ void main() {
       ],
       glasses: [],
     );
-    final packedSplit = BinPacker.packSingleCalculation(brandKey: 'ORM', sets: [setOverflow]);
+    final packedSplit = BinPacker.packSingleCalculation(
+      brandKey: 'ORM',
+      sets: [setOverflow],
+      endTrimAllowanceMm: 100,
+    );
     expect(packedSplit.single.confirmedBars.length, 2);
   });
 

@@ -67,6 +67,7 @@ class MaterialMutationHelper {
     required String name,
     required int stockMm,
     required int barCount,
+    int? qtyPerSet,
     String? brandOverride,
   }) {
     final safeBars = barCount < 1 ? 1 : barCount;
@@ -80,7 +81,7 @@ class MaterialMutationHelper {
       isSiteMeasured: true,
       lengthMm: null,
       estimatedTotalMm: (safeBars * usableMm).toDouble(),
-      qtyPerSet: safeBars,
+      qtyPerSet: qtyPerSet ?? safeBars,
       totalQty: safeBars,
       angle: 'สั่งเต็มเส้น',
       brandOverride:
@@ -96,6 +97,7 @@ class MaterialMutationHelper {
     required int stockMm,
     required double lengthMm,
     required int totalQty,
+    int? qtyPerSet,
     String angle = '90° / 90°',
     String? brandOverride,
   }) {
@@ -109,12 +111,28 @@ class MaterialMutationHelper {
       isSiteMeasured: false,
       lengthMm: safeLen,
       estimatedTotalMm: null,
-      qtyPerSet: safeQty,
+      qtyPerSet: qtyPerSet ?? safeQty,
       totalQty: safeQty,
       angle: angle.trim().isEmpty ? '90° / 90°' : angle.trim(),
       brandOverride:
           brandOverride?.trim().isNotEmpty == true ? brandOverride!.trim() : null,
     );
+  }
+
+  /// Normalizes a manually added/edited cut against the target row's set qty so
+  /// storing a total quantity across multiple sets never causes double-scaling
+  /// when `updateProjectItemQuantities` runs later.
+  static EvaluatedCutItem _normalizeCutQtyPerSetForRow(
+    EvaluatedCutItem cut,
+    int rowQty,
+  ) {
+    if (rowQty <= 1) return cut;
+    if (cut.qtyPerSet == cut.totalQty) {
+      final normalizedPerSet =
+          (cut.totalQty % rowQty == 0) ? (cut.totalQty ~/ rowQty) : 0;
+      return cut.copyWith(qtyPerSet: normalizedPerSet);
+    }
+    return cut;
   }
 
   // --- Aluminum: Individual Cut Piece Operations (Tab 1) ---
@@ -137,7 +155,9 @@ class MaterialMutationHelper {
     } else {
       final idx = setListIndex.clamp(0, nextSets.length - 1);
       final target = nextSets[idx];
-      nextSets[idx] = target.copyWith(cuts: [...target.cuts, cut]);
+      final normalizedCut =
+          _normalizeCutQtyPerSetForRow(cut, target.sizeRow.qty);
+      nextSets[idx] = target.copyWith(cuts: [...target.cuts, normalizedCut]);
     }
     return repack(output, sets: nextSets);
   }
@@ -153,7 +173,7 @@ class MaterialMutationHelper {
     if (cutIndex < 0 || cutIndex >= target.cuts.length) return output;
 
     final nextCuts = List<EvaluatedCutItem>.from(target.cuts);
-    nextCuts[cutIndex] = cut;
+    nextCuts[cutIndex] = _normalizeCutQtyPerSetForRow(cut, target.sizeRow.qty);
     final nextSets = List<EvaluatedSetResult>.from(output.sets);
     nextSets[setListIndex] = target.copyWith(cuts: nextCuts);
     return repack(output, sets: nextSets);
@@ -405,13 +425,17 @@ class MaterialMutationHelper {
       final newQty = nextRow.qty;
 
       final nextCuts = s.cuts.map((c) {
-        final scaledTotalQty = c.qtyPerSet > 0
+        // Guard against legacy manual-added cuts on multi-set items where
+        // qtyPerSet was saved equal to totalQty instead of per-set qty.
+        final isLegacyTotalAsPerSet = oldQty > 1 && c.qtyPerSet == c.totalQty;
+        final scaledTotalQty = (c.qtyPerSet > 0 && !isLegacyTotalAsPerSet)
             ? c.qtyPerSet * newQty
             : ((c.totalQty / oldQty) * newQty).round().clamp(1, 999999);
         final scaledEstMm = c.estimatedTotalMm != null
             ? (c.estimatedTotalMm! / oldQty) * newQty
             : null;
         return c.copyWith(
+          qtyPerSet: isLegacyTotalAsPerSet ? 0 : c.qtyPerSet,
           totalQty: scaledTotalQty,
           estimatedTotalMm: scaledEstMm,
         );

@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 import '../data/alupro_image_registry.dart';
 import '../data/app_database.dart';
 import '../data/seed_repository.dart';
+import '../engine/bin_packer.dart';
 import '../engine/material_mutation_helper.dart';
 import '../engine/pricing_engine.dart';
 import '../models/app_models.dart';
@@ -970,8 +971,10 @@ class _AluminumCutEditorBodyState extends State<_AluminumCutEditorBody> {
       text: grp != null
           ? grp.totalBars.clamp(1, 999).toString()
           : (cut?.isSiteMeasured == true
-                  ? ((cut!.estimatedTotalMm ?? 6300) /
-                          ((cut.stockMm - 100).clamp(100, 20000)))
+                  ? ((cut!.estimatedTotalMm ??
+                              (cut.stockMm - BinPacker.endTrimAllowanceMm)) /
+                          ((cut.stockMm - BinPacker.endTrimAllowanceMm)
+                              .clamp(100, 20000)))
                       .ceil()
                       .clamp(1, 999)
                   : 1)

@@ -147,6 +147,17 @@ void main() {
           if (key == 'c2_orm_case1_top' && cut.code == '803-09') {
             continue;
           }
+          // v0.1.34 intentional physical correction: raw Toolkit v0.1.7 had a
+          // '+' sign typo (`H + 146` / `H1 + 146`) on ICONIQ vertical glazing
+          // beads making them 292 mm longer than the window itself. Fixed to `- 146`.
+          if ((key == 'c3_alu_awn1' ||
+                  key == 'c3_alu_awn1_bot' ||
+                  key == 'c3_alu_case1' ||
+                  key == 'c3_alu_case2') &&
+              cut.code == 'iO-0203' &&
+              cut.name.contains('แนวตั้ง')) {
+            continue;
+          }
           totalCutChecks++;
           final val = res.valueMm!;
           final matched = gtLens.any((g) => (g - val).abs() <= 0.6);

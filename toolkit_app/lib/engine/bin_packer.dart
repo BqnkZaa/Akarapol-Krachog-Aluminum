@@ -28,7 +28,13 @@ class _GroupBucket {
 class BinPacker {
   BinPacker._();
 
-  static const int endTrimAllowanceMm = 100;
+  /// Default total end-trim allowance per factory bar (20 mm × 2 ends = 40 mm),
+  /// giving 6,360 mm usable on a 6,400 mm bar so three standard 2,100 mm door
+  /// stiles + 8 mm saw kerf (6,308 mm) fit cleanly on 1 bar instead of spilling
+  /// onto 2 bars. Configurable in Shop Settings (`0 / 40 / 100 mm`).
+  static const int defaultEndTrimAllowanceMm = 40;
+  static int activeEndTrimAllowanceMm = defaultEndTrimAllowanceMm;
+  static int get endTrimAllowanceMm => activeEndTrimAllowanceMm;
   static const int sawKerfMm = 4;
 
   static String _effectiveBrand(EvaluatedCutItem cut, String fallbackBrand) {
@@ -66,6 +72,7 @@ class BinPacker {
     required List<EvaluatedSetResult> sets,
     String? specThickness,
     String? specColor,
+    int? endTrimAllowanceMm,
   }) {
     final buckets = <String, _GroupBucket>{};
     final cleanThick = _cleanOptionSpec(specThickness);
@@ -116,7 +123,10 @@ class BinPacker {
       }
     }
 
-    return _finalizeBuckets(buckets.values);
+    return _finalizeBuckets(
+      buckets.values,
+      trimAllowanceMm: endTrimAllowanceMm,
+    );
   }
 
   static List<String> _expandCandidateCodes(String rawCode) {
@@ -153,6 +163,7 @@ class BinPacker {
     List<SavedProjectItem> items, {
     bool separateByItemMaterialSpec = true,
     List<OrmPriceSku>? catalog,
+    int? endTrimAllowanceMm,
   }) {
     final buckets = <String, _GroupBucket>{};
 
@@ -250,14 +261,21 @@ class BinPacker {
       }
     }
 
-    return _finalizeBuckets(buckets.values);
+    return _finalizeBuckets(
+      buckets.values,
+      trimAllowanceMm: endTrimAllowanceMm,
+    );
   }
 
-  static List<ProfileBarGroup> _finalizeBuckets(Iterable<_GroupBucket> buckets) {
+  static List<ProfileBarGroup> _finalizeBuckets(
+    Iterable<_GroupBucket> buckets, {
+    int? trimAllowanceMm,
+  }) {
+    final trimMm = (trimAllowanceMm ?? activeEndTrimAllowanceMm).clamp(0, 500);
     final groups = <ProfileBarGroup>[];
 
     for (final b in buckets) {
-      final usableMm = b.stockMm - endTrimAllowanceMm;
+      final usableMm = (b.stockMm - trimMm).clamp(100, 20000);
       final exactSum = b.cuts.fold(0.0, (s, c) => s + c.lengthMm);
 
       // Sort cuts descending (First-Fit Decreasing), preserving original order on ties
@@ -293,6 +311,7 @@ class BinPacker {
             barIndex: i + 1,
             stockLengthMm: b.stockMm,
             cuts: openBars[i],
+            endTrimAllowanceMm: trimMm,
           ),
         );
       }

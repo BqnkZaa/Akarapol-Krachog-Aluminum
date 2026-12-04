@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
+import '../engine/bin_packer.dart';
 import '../models/app_models.dart';
 
 class CustomPriceOverride {
@@ -172,6 +173,7 @@ class AppDatabase {
     _cachedMarkupDefaults = const PricingMarkupDefaults();
     _cachedProjectPricingConfigs = {};
     _cachedShopSelectionDefaults = const ShopSelectionDefaults();
+    BinPacker.activeEndTrimAllowanceMm = BinPacker.defaultEndTrimAllowanceMm;
     _cachedFormulaOverrides = {};
     await _ensureAllTables(testDb);
   }
@@ -415,8 +417,15 @@ class AppDatabase {
   }
 
   // --- Shop-Wide Remembered Selection Defaults (stored in app_flags) ---
+  void _syncBinPackerTrim(ShopSelectionDefaults defs) {
+    BinPacker.activeEndTrimAllowanceMm =
+        (defs.endTrimAllowanceMm ?? BinPacker.defaultEndTrimAllowanceMm)
+            .clamp(0, 200);
+  }
+
   Future<ShopSelectionDefaults> getShopSelectionDefaults() async {
     if (_cachedShopSelectionDefaults != null) {
+      _syncBinPackerTrim(_cachedShopSelectionDefaults!);
       return _cachedShopSelectionDefaults!;
     }
     final db = await database;
@@ -427,6 +436,7 @@ class AppDatabase {
     );
     if (rows.isEmpty) {
       _cachedShopSelectionDefaults = const ShopSelectionDefaults();
+      _syncBinPackerTrim(_cachedShopSelectionDefaults!);
       return _cachedShopSelectionDefaults!;
     }
     try {
@@ -436,11 +446,13 @@ class AppDatabase {
     } catch (_) {
       _cachedShopSelectionDefaults = const ShopSelectionDefaults();
     }
+    _syncBinPackerTrim(_cachedShopSelectionDefaults!);
     return _cachedShopSelectionDefaults!;
   }
 
   Future<void> saveShopSelectionDefaults(ShopSelectionDefaults defaults) async {
     _cachedShopSelectionDefaults = defaults;
+    _syncBinPackerTrim(defaults);
     final db = await database;
     await db.insert(
       'app_flags',

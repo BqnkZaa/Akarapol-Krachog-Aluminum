@@ -749,14 +749,16 @@ class BarAssignment {
   final int barIndex;
   final int stockLengthMm;
   final List<PlacedCut> cuts;
+  final int endTrimAllowanceMm;
 
   const BarAssignment({
     required this.barIndex,
     required this.stockLengthMm,
     required this.cuts,
+    this.endTrimAllowanceMm = 40,
   });
 
-  int get usableLengthMm => stockLengthMm - 100;
+  int get usableLengthMm => stockLengthMm - endTrimAllowanceMm;
   int get kerfTotalMm => cuts.length > 1 ? (cuts.length - 1) * 4 : 0;
   double get usedLengthMm =>
       cuts.fold(0.0, (sum, c) => sum + c.lengthMm) + kerfTotalMm;
@@ -1677,6 +1679,7 @@ class ShopSelectionDefaults {
   final String? qtPaymentTerms;
   final String? qtLeadTime;
   final String? qtWarranty;
+  final int? endTrimAllowanceMm;
 
   const ShopSelectionDefaults({
     this.brandAluThicknesses = const {},
@@ -1695,6 +1698,7 @@ class ShopSelectionDefaults {
     this.qtPaymentTerms,
     this.qtLeadTime,
     this.qtWarranty,
+    this.endTrimAllowanceMm,
   });
 
   ShopSelectionDefaults copyWith({
@@ -1714,6 +1718,7 @@ class ShopSelectionDefaults {
     String? qtPaymentTerms,
     String? qtLeadTime,
     String? qtWarranty,
+    int? endTrimAllowanceMm,
   }) =>
       ShopSelectionDefaults(
         brandAluThicknesses: brandAluThicknesses ?? this.brandAluThicknesses,
@@ -1734,6 +1739,7 @@ class ShopSelectionDefaults {
         qtPaymentTerms: qtPaymentTerms ?? this.qtPaymentTerms,
         qtLeadTime: qtLeadTime ?? this.qtLeadTime,
         qtWarranty: qtWarranty ?? this.qtWarranty,
+        endTrimAllowanceMm: endTrimAllowanceMm ?? this.endTrimAllowanceMm,
       );
 
   Map<String, dynamic> toJson() => {
@@ -1755,6 +1761,8 @@ class ShopSelectionDefaults {
         if (qtPaymentTerms != null) 'qtPaymentTerms': qtPaymentTerms,
         if (qtLeadTime != null) 'qtLeadTime': qtLeadTime,
         if (qtWarranty != null) 'qtWarranty': qtWarranty,
+        if (endTrimAllowanceMm != null)
+          'endTrimAllowanceMm': endTrimAllowanceMm,
       };
 
   factory ShopSelectionDefaults.fromJson(Map<String, dynamic> j) {
@@ -1782,6 +1790,7 @@ class ShopSelectionDefaults {
       qtPaymentTerms: j['qtPaymentTerms'] as String?,
       qtLeadTime: j['qtLeadTime'] as String?,
       qtWarranty: j['qtWarranty'] as String?,
+      endTrimAllowanceMm: (j['endTrimAllowanceMm'] as num?)?.toInt(),
     );
   }
 }
