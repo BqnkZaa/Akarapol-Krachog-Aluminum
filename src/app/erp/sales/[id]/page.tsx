@@ -93,6 +93,7 @@ export default function SalesDocDetailPage() {
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState("");
   const [error, setError] = useState("");
+  const [loadError, setLoadError] = useState("");
 
   // Split installment modal
   const [showSplit, setShowSplit] = useState(false);
@@ -111,14 +112,32 @@ export default function SalesDocDetailPage() {
   const [payRef, setPayRef] = useState("");
 
   async function load() {
+    setLoadError("");
     const res = await fetch(`/api/erp/documents/${id}`);
     if (res.ok) {
       const d = await res.json();
       setDoc(d.document);
       setRelated(d.relatedDocs || []);
       const remain = round2(Math.max(0, d.document.grandTotal - d.document.paidAmount));
+      const alreadyWht = round2(
+        ((d.document.payments || []) as Array<{ whtDeducted?: number }>).reduce(
+          (acc, p) => acc + (Number(p.whtDeducted) || 0),
+          0
+        )
+      );
+      const remainWht = d.document.whtEnabled
+        ? round2(Math.max(0, d.document.whtAmount - alreadyWht))
+        : 0;
       setPayAmount(remain);
-      setPayWht(d.document.whtEnabled ? d.document.whtAmount : 0);
+      setPayWht(remainWht);
+    } else {
+      const d = await res.json().catch(() => ({}));
+      setLoadError(
+        d.error ||
+          (res.status === 403
+            ? "บัญชีนี้ไม่มีสิทธิ์เข้าถึงเอกสารนี้"
+            : "ไม่พบเอกสารนี้ในระบบ")
+      );
     }
   }
 
@@ -224,6 +243,21 @@ export default function SalesDocDetailPage() {
     }
   }
 
+  if (loadError) {
+    return (
+      <div className="p-10 text-center space-y-3">
+        <p className="text-sm font-semibold text-red-700">{loadError}</p>
+        <Link
+          href="/erp/sales"
+          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" />
+          กลับไปหน้ารายการเอกสาร
+        </Link>
+      </div>
+    );
+  }
+
   if (!doc) {
     return <div className="p-10 text-center text-sm text-slate-500">กำลังโหลดเอกสาร...</div>;
   }
@@ -231,6 +265,7 @@ export default function SalesDocDetailPage() {
   const tMeta = DOC_TYPE_META[doc.docType] ?? DOC_TYPE_META.QT;
   const sMeta = DOC_STATUS_META[doc.status] ?? DOC_STATUS_META.PENDING;
   const sumSplitPct = round2(installments.reduce((acc, x) => acc + (Number(x.percent) || 0), 0));
+  const hasLineDiscount = doc.items.some((it) => it.discount > 0);
 
   return (
     <div className="space-y-6">
@@ -707,6 +742,7 @@ export default function SalesDocDetailPage() {
                 <th className="px-3 py-2.5 text-left">รายการ</th>
                 <th className="px-3 py-2.5 text-right w-24">จำนวน</th>
                 <th className="px-3 py-2.5 text-right w-32">ราคา/หน่วย</th>
+                {hasLineDiscount && <th className="px-3 py-2.5 text-right w-28">ส่วนลด</th>}
                 <th className="px-3 py-2.5 text-right w-32">รวมเงิน</th>
               </tr>
             </thead>
@@ -722,6 +758,11 @@ export default function SalesDocDetailPage() {
                     {it.quantity} {it.unit}
                   </td>
                   <td className="px-3 py-3 text-right font-mono">{formatMoney(it.unitPrice)}</td>
+                  {hasLineDiscount && (
+                    <td className="px-3 py-3 text-right font-mono text-red-600">
+                      {it.discount > 0 ? `-${formatMoney(it.discount)}` : "-"}
+                    </td>
+                  )}
                   <td className="px-3 py-3 text-right font-mono font-semibold">{formatMoney(it.lineTotal)}</td>
                 </tr>
               ))}

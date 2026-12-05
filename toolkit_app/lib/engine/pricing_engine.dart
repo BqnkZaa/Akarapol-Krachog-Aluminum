@@ -1341,6 +1341,26 @@ class PricingEngine {
     return map.values.toList();
   }
 
+  /// Resolves the effective glass rate per sq.m. for [fallbackGlassKey] from
+  /// [glassCatalog] merged with [materialOverrides], instead of defaulting to 0.
+  static double resolveFallbackGlassRate({
+    required String fallbackGlassKey,
+    required List<MaterialRateItem> glassCatalog,
+    required Map<String, CustomMaterialRateOverride> materialOverrides,
+  }) {
+    final mergedGlass = mergeMaterialRates(
+      glassCatalog,
+      materialOverrides,
+      category: 'GLASS',
+    );
+    if (mergedGlass.isEmpty) return 0.0;
+    final matched = matchGlassRateFromSpec(
+      explicitGlassKey: fallbackGlassKey,
+      mergedGlassRates: mergedGlass,
+    );
+    return matched?.effectivePrice ?? mergedGlass.first.effectivePrice;
+  }
+
   static MaterialRateItem? matchHardwareRate({
     required AggregatedHardwareItem hw,
     required List<MaterialRateItem> mergedHwRates,

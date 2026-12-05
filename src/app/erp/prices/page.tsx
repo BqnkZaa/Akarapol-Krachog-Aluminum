@@ -33,6 +33,7 @@ export default function ErpCloudPricesPage() {
   const [price, setPrice] = useState(0);
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState("");
+  const [error, setError] = useState("");
 
   async function load() {
     const res = await fetch("/api/erp/formulas");
@@ -74,7 +75,9 @@ export default function ErpCloudPricesPage() {
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
     if (!code.trim() && !name.trim()) return;
+    if (saving) return;
     setSaving(true);
+    setError("");
     let key = "";
     let payload: Record<string, unknown> = {};
     if (kind === "PROFILE") {
@@ -119,6 +122,9 @@ export default function ErpCloudPricesPage() {
       setPrice(0);
       notify("บันทึกราคาขึ้นคลาวด์แล้ว — แอป Android ทุกเครื่องจะอัปเดตราคาอัตโนมัติเมื่อซิงค์");
       await load();
+    } else {
+      const d = await res.json().catch(() => ({}));
+      setError(d.error || "บันทึกราคาไม่สำเร็จ");
     }
   }
 
@@ -156,6 +162,11 @@ export default function ErpCloudPricesPage() {
         <div className="flex items-center gap-2 rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-3 text-sm font-semibold text-emerald-800">
           <CheckCircle2 className="w-4 h-4" />
           {toast}
+        </div>
+      )}
+      {error && (
+        <div className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-sm font-semibold text-red-700">
+          {error}
         </div>
       )}
 

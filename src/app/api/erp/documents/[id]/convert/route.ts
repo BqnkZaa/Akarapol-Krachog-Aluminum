@@ -13,7 +13,9 @@ import {
   calculateDocumentTotals,
   calculateInstallmentSplit,
   InstallmentPlanItem,
+  round2,
 } from "@/lib/erp-calc";
+import { syncParentQtStatus } from "@/lib/erp-doc-helpers";
 import { nextDocNumber } from "@/lib/erp-sequence";
 
 const VALID_TARGETS = ["BL", "TIV", "RC", "CN", "DN"] as const;
@@ -30,10 +32,16 @@ export async function POST(
   try {
     const source = await prisma.erpDocument.findFirst({
       where: { id, deletedAt: null },
-      include: { items: { orderBy: { sortOrder: "asc" } } },
+      include: { items: { orderBy: { sortOrder: "asc" } }, payments: true },
     });
     if (!source) {
       return NextResponse.json({ error: "ไม่พบเอกสารต้นทาง" }, { status: 404 });
+    }
+    if (source.status === "CANCELLED") {
+      return NextResponse.json(
+        { error: "ไม่สามารถแปลงเอกสารที่ถูกยกเลิกแล้วได้" },
+        { status: 400 }
+      );
     }
 
     const body = await request.json();
@@ -205,13 +213,44 @@ export async function POST(
     });
 
     if (source.docType === "QT" || source.docType === "BL" || targetType === "RC") {
+      let nextSourcePaid = source.paidAmount;
+      if (targetType === "RC") {
+        // Record an ErpDocumentPayment row for any unpaid balance so future payment edits stay consistent
+        const alreadyPaid = round2(source.payments.reduce((acc, p) => acc + p.amount, 0));
+        const remaining = round2(source.grandTotal - alreadyPaid);
+        if (remaining > 0.01) {
+          const whtForThisPayment =
+            alreadyPaid <= 0.01 && source.whtEnabled ? source.whtAmount : 0;
+          await prisma.erpDocumentPayment.create({
+            data: {
+              documentId: source.id,
+              paymentDate: issueDate,
+              amount: remaining,
+              whtDeducted: whtForThisPayment,
+              netReceived: round2(Math.max(0, remaining - whtForThisPayment)),
+              paymentMethod: "TRANSFER",
+              referenceNo: docNumber,
+              note: `รับชำระอัตโนมัติจากการออกใบเสร็จรับเงิน ${docNumber}`,
+              createdById: auth.user.id,
+            },
+          });
+          nextSourcePaid = round2(alreadyPaid + remaining);
+        } else {
+          nextSourcePaid = Math.max(alreadyPaid, source.grandTotal);
+        }
+      }
+
       await prisma.erpDocument.update({
         where: { id: source.id },
         data: {
           status: "COMPLETED",
-          ...(targetType === "RC" ? { paidAmount: source.grandTotal } : {}),
+          ...(targetType === "RC" ? { paidAmount: nextSourcePaid } : {}),
         },
       });
+
+      if (source.docType !== "QT") {
+        await syncParentQtStatus(source);
+      }
     }
 
     await logAudit(auth.user.id, "CONVERT_DOCUMENT", "DOCUMENT", created.id, {

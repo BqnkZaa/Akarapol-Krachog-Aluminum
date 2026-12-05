@@ -135,6 +135,11 @@ export async function getCurrentUser(request?: Request): Promise<AuthenticatedUs
   };
 }
 
+export async function getCurrentSessionTokenHash(request?: Request): Promise<string | null> {
+  const token = await extractToken(request);
+  return token ? hashSessionToken(token) : null;
+}
+
 export async function revokeCurrentSession(request?: Request): Promise<void> {
   const token = await extractToken(request);
   if (!token) return;

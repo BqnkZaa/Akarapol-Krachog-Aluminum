@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { logAudit, requireApiAuth } from "@/lib/auth";
+import { parseFiniteNumber } from "@/lib/erp-calc";
 
 export async function GET(request: Request) {
   const auth = await requireApiAuth(request);
@@ -37,13 +38,23 @@ export async function PATCH(request: Request) {
         ...(body.stampUrl !== undefined && { stampUrl: body.stampUrl ? String(body.stampUrl).trim() : null }),
         ...(body.bankInfo !== undefined && { bankInfo: String(body.bankInfo) }),
         ...(body.defaultVatMode !== undefined && { defaultVatMode: String(body.defaultVatMode) }),
-        ...(body.defaultVatRate !== undefined && { defaultVatRate: Number(body.defaultVatRate) || 7 }),
-        ...(body.defaultWhtRate !== undefined && { defaultWhtRate: Number(body.defaultWhtRate) || 3 }),
-        ...(body.ssoRatePercent !== undefined && { ssoRatePercent: Number(body.ssoRatePercent) || 5 }),
-        ...(body.ssoMonthlyCap !== undefined && { ssoMonthlyCap: Number(body.ssoMonthlyCap) || 750 }),
+        ...(body.defaultVatRate !== undefined && {
+          defaultVatRate: Math.max(0, parseFiniteNumber(body.defaultVatRate, 7)),
+        }),
+        ...(body.defaultWhtRate !== undefined && {
+          defaultWhtRate: Math.max(0, parseFiniteNumber(body.defaultWhtRate, 3)),
+        }),
+        ...(body.ssoRatePercent !== undefined && {
+          ssoRatePercent: Math.max(0, parseFiniteNumber(body.ssoRatePercent, 5)),
+        }),
+        ...(body.ssoMonthlyCap !== undefined && {
+          ssoMonthlyCap: Math.max(0, parseFiniteNumber(body.ssoMonthlyCap, 750)),
+        }),
         ...(body.defaultDocNote !== undefined && { defaultDocNote: String(body.defaultDocNote) }),
         ...(body.defaultPayTerms !== undefined && { defaultPayTerms: String(body.defaultPayTerms) }),
-        ...(body.endTrimMm !== undefined && { endTrimMm: Math.max(0, Number(body.endTrimMm) || 40) }),
+        ...(body.endTrimMm !== undefined && {
+          endTrimMm: Math.max(0, Math.round(parseFiniteNumber(body.endTrimMm, 40))),
+        }),
       },
     });
     await logAudit(auth.user.id, "UPDATE_COMPANY", "COMPANY", company.id, { nameTh: company.nameTh });

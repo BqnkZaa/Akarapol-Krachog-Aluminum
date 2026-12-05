@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { logAudit, requireApiAuth } from "@/lib/auth";
-import { round2 } from "@/lib/erp-calc";
+import { parseFiniteNumber, round2 } from "@/lib/erp-calc";
 
 export const dynamic = "force-dynamic";
 
@@ -68,18 +68,29 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "กรุณาระบุชื่อโปรเจกต์" }, { status: 400 });
     }
 
-    const materialCost = round2(Number(body.materialCost) || 0);
-    const glassCost = round2(Number(body.glassCost) || 0);
-    const hardwareCost = round2(Number(body.hardwareCost) || 0);
-    const laborCost = round2(Number(body.laborCost) || 0);
-    const profitPercent = Number.isFinite(Number(body.profitPercent)) ? Number(body.profitPercent) : 25;
+    const canOffice = auth.user.role === "OWNER" || auth.user.role === "OFFICE";
+    const materialCost = canOffice ? round2(Math.max(0, parseFiniteNumber(body.materialCost, 0))) : 0;
+    const glassCost = canOffice ? round2(Math.max(0, parseFiniteNumber(body.glassCost, 0))) : 0;
+    const hardwareCost = canOffice ? round2(Math.max(0, parseFiniteNumber(body.hardwareCost, 0))) : 0;
+    const laborCost = canOffice ? round2(Math.max(0, parseFiniteNumber(body.laborCost, 0))) : 0;
+    const profitPercent = canOffice ? parseFiniteNumber(body.profitPercent, 25) : 25;
     const baseCost = round2(materialCost + glassCost + hardwareCost);
-    const sellingSubtotal =
-      body.sellingSubtotal != null
-        ? round2(Number(body.sellingSubtotal))
-        : round2(baseCost * (1 + profitPercent / 100) + laborCost);
+    const hasExplicitSelling =
+      canOffice &&
+      body.sellingSubtotal !== undefined &&
+      body.sellingSubtotal !== null &&
+      typeof body.sellingSubtotal !== "boolean" &&
+      (typeof body.sellingSubtotal !== "string" || body.sellingSubtotal.trim() !== "") &&
+      Number.isFinite(Number(body.sellingSubtotal));
+    const sellingSubtotal = hasExplicitSelling
+      ? round2(Math.max(0, Number(body.sellingSubtotal)))
+      : round2(baseCost * (1 + profitPercent / 100) + laborCost);
     const vatEnabled = body.vatEnabled !== false;
-    const grandTotal = vatEnabled ? round2(sellingSubtotal * 1.07) : sellingSubtotal;
+    const grandTotal = canOffice
+      ? vatEnabled
+        ? round2(sellingSubtotal * 1.07)
+        : sellingSubtotal
+      : 0;
 
     const project = await prisma.erpSyncProject.create({
       data: {

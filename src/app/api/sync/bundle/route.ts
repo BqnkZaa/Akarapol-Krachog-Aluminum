@@ -11,9 +11,11 @@ import {
   calculateDocumentTotals,
   calculateExpenseTotals,
   calculatePayrollItem,
+  parseFiniteNumber,
   round2,
   thaiBahtText,
 } from "@/lib/erp-calc";
+import { getPriorMonthlySsoMap } from "@/lib/erp-payroll";
 import { nextDocNumber } from "@/lib/erp-sequence";
 
 export const dynamic = "force-dynamic";
@@ -62,7 +64,7 @@ export async function POST(request: Request) {
     const rekeyedWhtIds: string[] = [];
     const rekeyedRunIds: string[] = [];
 
-    // 1. Projects (all roles can push field measurements)
+    // 1. Projects (all roles can push field measurements; STAFF cannot overwrite pricing/costs)
     if (Array.isArray(mutations.projects)) {
       for (const p of mutations.projects) {
         const id = String(p.id ?? "").trim();
@@ -70,7 +72,7 @@ export async function POST(request: Request) {
         const existing = await prisma.erpSyncProject.findUnique({ where: { id }, select: { updatedAt: true } });
         if (!isIncomingNewer(p.updatedAt, existing?.updatedAt ?? null)) continue;
 
-        const data = {
+        const fieldData = {
           localDeviceId: p.localDeviceId ? String(p.localDeviceId) : null,
           name: String(p.name ?? "โปรเจกต์หน้างาน"),
           note: String(p.note ?? ""),
@@ -78,27 +80,65 @@ export async function POST(request: Request) {
           customerPhone: String(p.customerPhone ?? ""),
           customerAddress: String(p.customerAddress ?? ""),
           customerContactId: p.customerContactId ? String(p.customerContactId) : null,
-          status: String(p.status ?? "DRAFT"),
           itemsJson: typeof p.itemsJson === "string" ? p.itemsJson : JSON.stringify(p.itemsJson ?? []),
-          pricingConfigJson: typeof p.pricingConfigJson === "string" ? p.pricingConfigJson : JSON.stringify(p.pricingConfigJson ?? {}),
-          costSummaryJson: typeof p.costSummaryJson === "string" ? p.costSummaryJson : JSON.stringify(p.costSummaryJson ?? {}),
-          materialCost: Number(p.materialCost) || 0,
-          glassCost: Number(p.glassCost) || 0,
-          hardwareCost: Number(p.hardwareCost) || 0,
-          laborCost: Number(p.laborCost) || 0,
-          profitPercent: Number.isFinite(Number(p.profitPercent)) ? Number(p.profitPercent) : 25,
-          sellingSubtotal: Number(p.sellingSubtotal) || 0,
-          vatEnabled: p.vatEnabled !== false,
-          grandTotal: Number(p.grandTotal) || 0,
-          createdById: user.id,
           deletedAt: parseIsoOrNull(p.deletedAt),
         };
 
-        await prisma.erpSyncProject.upsert({
-          where: { id },
-          create: { id, ...data },
-          update: data,
-        });
+        if (!canOffice) {
+          if (existing) {
+            // Preserve all server pricing/cost columns, status, and createdById when STAFF syncs field edits
+            await prisma.erpSyncProject.update({
+              where: { id },
+              data: fieldData,
+            });
+          } else {
+            await prisma.erpSyncProject.create({
+              data: {
+                id,
+                ...fieldData,
+                status: "DRAFT",
+                pricingConfigJson: "{}",
+                costSummaryJson: "{}",
+                materialCost: 0,
+                glassCost: 0,
+                hardwareCost: 0,
+                laborCost: 0,
+                profitPercent: 25,
+                sellingSubtotal: 0,
+                vatEnabled: true,
+                grandTotal: 0,
+                createdById: user.id,
+              },
+            });
+          }
+        } else {
+          const officeData = {
+            ...fieldData,
+            status: String(p.status ?? "DRAFT"),
+            pricingConfigJson:
+              typeof p.pricingConfigJson === "string"
+                ? p.pricingConfigJson
+                : JSON.stringify(p.pricingConfigJson ?? {}),
+            costSummaryJson:
+              typeof p.costSummaryJson === "string"
+                ? p.costSummaryJson
+                : JSON.stringify(p.costSummaryJson ?? {}),
+            materialCost: Math.max(0, parseFiniteNumber(p.materialCost, 0)),
+            glassCost: Math.max(0, parseFiniteNumber(p.glassCost, 0)),
+            hardwareCost: Math.max(0, parseFiniteNumber(p.hardwareCost, 0)),
+            laborCost: Math.max(0, parseFiniteNumber(p.laborCost, 0)),
+            profitPercent: parseFiniteNumber(p.profitPercent, 25),
+            sellingSubtotal: Math.max(0, parseFiniteNumber(p.sellingSubtotal, 0)),
+            vatEnabled: p.vatEnabled !== false,
+            grandTotal: Math.max(0, parseFiniteNumber(p.grandTotal, 0)),
+          };
+
+          await prisma.erpSyncProject.upsert({
+            where: { id },
+            create: { id, ...officeData, createdById: user.id },
+            update: officeData,
+          });
+        }
         appliedCounts.projects++;
       }
     }
@@ -244,18 +284,21 @@ export async function POST(request: Request) {
         }
 
         const rawItems = Array.isArray(d.items) ? d.items : [];
+        const docVatRate = Math.max(0, parseFiniteNumber(d.vatRate, 7));
+        const docWhtRate = Math.max(0, parseFiniteNumber(d.whtRate, 3));
+        const docDiscountValue = Math.max(0, parseFiniteNumber(d.discountValue, 0));
         const calc = calculateDocumentTotals({
           items: rawItems.map((it: Record<string, unknown>) => ({
-            quantity: Number(it.quantity) || 0,
-            unitPrice: Number(it.unitPrice) || 0,
-            discount: Number(it.discount) || 0,
+            quantity: Math.max(0, parseFiniteNumber(it.quantity, 0)),
+            unitPrice: Math.max(0, parseFiniteNumber(it.unitPrice, 0)),
+            discount: Math.max(0, parseFiniteNumber(it.discount, 0)),
           })),
           vatMode: String(d.vatMode ?? "EXCLUDE_VAT"),
-          vatRate: Number.isFinite(Number(d.vatRate)) ? Number(d.vatRate) : 7,
+          vatRate: docVatRate,
           discountType: String(d.discountType ?? "AMOUNT"),
-          discountValue: Number(d.discountValue) || 0,
+          discountValue: docDiscountValue,
           whtEnabled: Boolean(d.whtEnabled),
-          whtRate: Number.isFinite(Number(d.whtRate)) ? Number(d.whtRate) : 3,
+          whtRate: docWhtRate,
         });
 
         const docData = {
@@ -280,9 +323,9 @@ export async function POST(request: Request) {
           installmentLabel: String(d.installmentLabel ?? ""),
           installmentPercent: d.installmentPercent != null ? Number(d.installmentPercent) : null,
           vatMode: String(d.vatMode ?? "EXCLUDE_VAT"),
-          vatRate: Number.isFinite(Number(d.vatRate)) ? Number(d.vatRate) : 7,
+          vatRate: docVatRate,
           discountType: String(d.discountType ?? "AMOUNT"),
-          discountValue: Number(d.discountValue) || 0,
+          discountValue: docDiscountValue,
           discountAmount: calc.discountAmount,
           subtotal: calc.subtotal,
           afterDiscount: calc.afterDiscount,
@@ -290,22 +333,21 @@ export async function POST(request: Request) {
           vatAmount: calc.vatAmount,
           grandTotal: calc.grandTotal,
           whtEnabled: Boolean(d.whtEnabled),
-          whtRate: Number.isFinite(Number(d.whtRate)) ? Number(d.whtRate) : 3,
+          whtRate: docWhtRate,
           whtAmount: calc.whtAmount,
           netPayable: calc.netPayable,
-          paidAmount: Number(d.paidAmount) || 0,
+          paidAmount: Math.max(0, parseFiniteNumber(d.paidAmount, 0)),
           bahtText: calc.bahtText,
           notes: String(d.notes ?? ""),
           paymentTerms: String(d.paymentTerms ?? ""),
           internalRemark: String(d.internalRemark ?? ""),
-          createdById: user.id,
           deletedAt: parseIsoOrNull(d.deletedAt),
         };
 
         await prisma.$transaction(async (tx) => {
           await tx.erpDocument.upsert({
             where: { id },
-            create: { id, ...docData },
+            create: { id, ...docData, createdById: user.id },
             update: docData,
           });
           await tx.erpDocumentItem.deleteMany({ where: { documentId: id } });
@@ -317,10 +359,10 @@ export async function POST(request: Request) {
                 itemCode: String(it.itemCode ?? ""),
                 description: String(it.description ?? ""),
                 subText: String(it.subText ?? ""),
-                quantity: Number(it.quantity) || 0,
+                quantity: Math.max(0, parseFiniteNumber(it.quantity, 0)),
                 unit: String(it.unit ?? "ชุด"),
-                unitPrice: Number(it.unitPrice) || 0,
-                discount: Number(it.discount) || 0,
+                unitPrice: Math.max(0, parseFiniteNumber(it.unitPrice, 0)),
+                discount: Math.max(0, parseFiniteNumber(it.discount, 0)),
                 lineTotal: calc.itemTotals[idx] ?? 0,
               })),
             });
@@ -351,11 +393,25 @@ export async function POST(request: Request) {
           rekeyedExpIds.push(id);
         }
 
+        const expVatMode = String(e.vatMode ?? "NO_VAT");
+        const expVatRate = Math.max(0, parseFiniteNumber(e.vatRate, 7));
+        const expWhtRate = Math.max(0, parseFiniteNumber(e.whtRate, 0));
+        // INCLUDE_VAT requires totalAmount (gross); EXCLUDE_VAT / NO_VAT require amountBeforeVat
+        const expAmount =
+          expVatMode === "INCLUDE_VAT"
+            ? parseFiniteNumber(
+                e.totalAmount,
+                parseFiniteNumber(e.amount, parseFiniteNumber(e.amountBeforeVat, 0))
+              )
+            : parseFiniteNumber(
+                e.amountBeforeVat,
+                parseFiniteNumber(e.amount, parseFiniteNumber(e.totalAmount, 0))
+              );
         const calc = calculateExpenseTotals({
-          amount: Number(e.amountBeforeVat ?? e.totalAmount) || 0,
-          vatMode: String(e.vatMode ?? "NO_VAT"),
-          vatRate: Number(e.vatRate) || 7,
-          whtRate: Number(e.whtRate) || 0,
+          amount: Math.max(0, expAmount),
+          vatMode: expVatMode,
+          vatRate: expVatRate,
+          whtRate: expWhtRate,
         });
 
         const data = {
@@ -368,23 +424,22 @@ export async function POST(request: Request) {
           category: String(e.category ?? "ค่าวัสดุอุปกรณ์"),
           description: String(e.description ?? ""),
           referenceNo: String(e.referenceNo ?? ""),
-          vatMode: String(e.vatMode ?? "NO_VAT"),
-          vatRate: Number(e.vatRate) || 7,
+          vatMode: expVatMode,
+          vatRate: expVatRate,
           amountBeforeVat: calc.amountBeforeVat,
           vatAmount: calc.vatAmount,
           totalAmount: calc.totalAmount,
-          whtRate: Number(e.whtRate) || 0,
+          whtRate: expWhtRate,
           whtAmount: calc.whtAmount,
           netPaid: calc.netPaid,
           paymentMethod: String(e.paymentMethod ?? "TRANSFER"),
           status: String(e.status ?? "PAID"),
           note: String(e.note ?? ""),
-          createdById: user.id,
           deletedAt: parseIsoOrNull(e.deletedAt),
         };
         await prisma.erpExpense.upsert({
           where: { id },
-          create: { id, ...data },
+          create: { id, ...data, createdById: user.id },
           update: data,
         });
         appliedCounts.expenses++;
@@ -411,9 +466,17 @@ export async function POST(request: Request) {
           rekeyedWhtIds.push(id);
         }
 
-        const amountPaid = round2(Number(w.amountPaid) || 0);
-        const whtRate = round2(Number(w.whtRate) || 3);
-        const whtAmount = round2(amountPaid * (whtRate / 100));
+        const amountPaid = round2(Math.max(0, parseFiniteNumber(w.amountPaid, 0)));
+        const whtRate = round2(Math.max(0, parseFiniteNumber(w.whtRate, 3)));
+        const hasExplicitWhtAmount =
+          w.whtAmount !== undefined &&
+          w.whtAmount !== null &&
+          typeof w.whtAmount !== "boolean" &&
+          (typeof w.whtAmount !== "string" || w.whtAmount.trim() !== "") &&
+          Number.isFinite(Number(w.whtAmount));
+        const whtAmount = hasExplicitWhtAmount
+          ? round2(Math.max(0, Number(w.whtAmount)))
+          : round2(amountPaid * (whtRate / 100));
 
         const data = {
           certNumber,
@@ -435,12 +498,11 @@ export async function POST(request: Request) {
           linkedExpenseId: w.linkedExpenseId ? String(w.linkedExpenseId) : null,
           status: String(w.status ?? "ISSUED"),
           note: String(w.note ?? ""),
-          createdById: user.id,
           deletedAt: parseIsoOrNull(w.deletedAt),
         };
         await prisma.erpWhtCertificate.upsert({
           where: { id },
-          create: { id, ...data },
+          create: { id, ...data, createdById: user.id },
           update: data,
         });
         appliedCounts.whtCerts++;
@@ -493,7 +555,7 @@ export async function POST(request: Request) {
     if (canPayroll && Array.isArray(mutations.payrollRuns)) {
       const companyCfg = await prisma.erpCompanyProfile.findUnique({ where: { id: "default" } });
       const ssoRate = companyCfg?.ssoRatePercent ?? 5;
-      const halfCap = round2((companyCfg?.ssoMonthlyCap ?? 750) / 2);
+      const monthlyCap = companyCfg?.ssoMonthlyCap ?? 750;
 
       for (const run of mutations.payrollRuns) {
         const id = String(run.id ?? "").trim();
@@ -511,6 +573,7 @@ export async function POST(request: Request) {
           rekeyedRunIds.push(id);
         }
 
+        const priorMonthlySso = await getPriorMonthlySsoMap(periodEnd, id);
         const rawItems = Array.isArray(run.items) ? (run.items as Array<Record<string, unknown>>) : [];
         let totalGross = 0;
         let totalAdditions = 0;
@@ -551,21 +614,32 @@ export async function POST(request: Request) {
           const empExists = await prisma.erpEmployee.findUnique({ where: { id: empId }, select: { id: true } });
           if (!empExists) continue;
 
+          const workDays = Math.max(0, parseFiniteNumber(it.workDays, 0));
+          const wageRate = Math.max(0, parseFiniteNumber(it.wageRate, 0));
+          const otAmount = Math.max(0, parseFiniteNumber(it.otAmount, 0));
+          const allowanceAmount = Math.max(0, parseFiniteNumber(it.allowanceAmount, 0));
+          const otherAddAmount = Math.max(0, parseFiniteNumber(it.otherAddAmount, 0));
+          const advanceDeduct = Math.max(0, parseFiniteNumber(it.advanceDeduct, 0));
+          const absenceDeduct = Math.max(0, parseFiniteNumber(it.absenceDeduct, 0));
+          const otherDeduct = Math.max(0, parseFiniteNumber(it.otherDeduct, 0));
+          const ssoManualAmount = Math.max(0, parseFiniteNumber(it.ssoEmployee, 0));
+          const remainingMonthlyCap = Math.max(0, round2(monthlyCap - (priorMonthlySso[empId] || 0)));
+
           const calc = calculatePayrollItem({
             wageType: String(it.wageType ?? "DAILY"),
-            workDays: Number(it.workDays) || 0,
-            wageRate: Number(it.wageRate) || 0,
-            otAmount: Number(it.otAmount) || 0,
-            allowanceAmount: Number(it.allowanceAmount) || 0,
-            otherAddAmount: Number(it.otherAddAmount) || 0,
-            advanceDeduct: Number(it.advanceDeduct) || 0,
-            absenceDeduct: Number(it.absenceDeduct) || 0,
-            otherDeduct: Number(it.otherDeduct) || 0,
+            workDays,
+            wageRate,
+            otAmount,
+            allowanceAmount,
+            otherAddAmount,
+            advanceDeduct,
+            absenceDeduct,
+            otherDeduct,
             ssoEnabled: it.ssoEnabled !== false,
             ssoRatePercent: ssoRate,
-            ssoCapForRun: halfCap,
+            ssoCapForRun: remainingMonthlyCap,
             ssoManualOverride: Boolean(it.ssoManualOverride),
-            ssoManualAmount: Number(it.ssoEmployee) || 0,
+            ssoManualAmount,
           });
           totalGross = round2(totalGross + calc.grossPay);
           totalAdditions = round2(totalAdditions + calc.totalAdditions);
@@ -582,15 +656,15 @@ export async function POST(request: Request) {
             paymentMethod: it.paymentMethod === "CASH" ? "CASH" : "TRANSFER",
             bankName: String(it.bankName ?? ""),
             bankAccountNo: String(it.bankAccountNo ?? ""),
-            workDays: Number(it.workDays) || 0,
-            wageRate: Number(it.wageRate) || 0,
+            workDays,
+            wageRate,
             basePay: calc.basePay,
-            otAmount: Number(it.otAmount) || 0,
-            allowanceAmount: Number(it.allowanceAmount) || 0,
-            otherAddAmount: Number(it.otherAddAmount) || 0,
-            advanceDeduct: Number(it.advanceDeduct) || 0,
-            absenceDeduct: Number(it.absenceDeduct) || 0,
-            otherDeduct: Number(it.otherDeduct) || 0,
+            otAmount,
+            allowanceAmount,
+            otherAddAmount,
+            advanceDeduct,
+            absenceDeduct,
+            otherDeduct,
             ssoEnabled: it.ssoEnabled !== false,
             ssoManualOverride: Boolean(it.ssoManualOverride),
             ssoEmployee: calc.ssoEmployee,
@@ -616,14 +690,13 @@ export async function POST(request: Request) {
           totalSso,
           totalNetPay,
           note: String(run.note ?? ""),
-          createdById: user.id,
           deletedAt: parseIsoOrNull(run.deletedAt),
         };
 
         await prisma.$transaction(async (tx) => {
           await tx.erpPayrollRun.upsert({
             where: { id },
-            create: { id, ...runData },
+            create: { id, ...runData, createdById: user.id },
             update: runData,
           });
           await tx.erpPayrollItem.deleteMany({ where: { payrollRunId: id } });
@@ -650,7 +723,9 @@ export async function POST(request: Request) {
       prisma.erpSyncProject.findMany({ where: updatedFilter, orderBy: { updatedAt: "desc" } }),
       prisma.erpFormulaOverride.findMany({ where: updatedFilter }),
       prisma.erpCustomSystem.findMany({ where: updatedFilter }),
-      prisma.erpPriceOverride.findMany({ where: updatedFilter }),
+      canOffice
+        ? prisma.erpPriceOverride.findMany({ where: updatedFilter })
+        : Promise.resolve([]),
     ]);
 
     // P0-4 RBAC: Strip cost/pricing numbers from projects for STAFF devices

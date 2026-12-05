@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:math';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 import '../engine/bin_packer.dart';
@@ -158,7 +159,7 @@ class AppDatabase {
     final path = p.join(dbDir, 'akkaraphon_toolkit_v1.db');
     _db = await openDatabase(
       path,
-      version: 4,
+      version: 5,
       onCreate: (db, _) => _ensureAllTables(db),
       onUpgrade: (db, _, _) => _ensureAllTables(db),
       onConfigure: (db) async {
@@ -166,6 +167,18 @@ class AppDatabase {
       },
     );
     return _db!;
+  }
+
+  @visibleForTesting
+  void clearMemoryCachesForTesting() {
+    _cachedCustomPrices = null;
+    _cachedMaterialRates = null;
+    _cachedPricingNoticeSeen = null;
+    _cachedMarkupDefaults = null;
+    _cachedProjectPricingConfigs = null;
+    _cachedShopSelectionDefaults = null;
+    _cachedFormulaOverrides = null;
+    _cachedDirtyPriceKeys = null;
   }
 
   Future<void> initForTesting(Database testDb) async {
@@ -333,17 +346,32 @@ class AppDatabase {
       CREATE TABLE IF NOT EXISTS erp_contacts (
         id TEXT PRIMARY KEY,
         contact_type TEXT NOT NULL DEFAULT 'CUSTOMER',
+        code TEXT NOT NULL DEFAULT '',
         name TEXT NOT NULL,
         branch_name TEXT NOT NULL DEFAULT 'สำนักงานใหญ่',
         tax_id TEXT NOT NULL DEFAULT '',
         address TEXT NOT NULL DEFAULT '',
+        contact_name TEXT NOT NULL DEFAULT '',
         phone TEXT NOT NULL DEFAULT '',
         email TEXT NOT NULL DEFAULT '',
+        note TEXT NOT NULL DEFAULT '',
         updated_at TEXT NOT NULL,
         deleted_at TEXT,
         sync_status TEXT NOT NULL DEFAULT 'synced'
       )
     ''');
+
+    final contactCols = await db.rawQuery("PRAGMA table_info('erp_contacts')");
+    final contactColNames = contactCols.map((r) => r['name'] as String).toSet();
+    if (!contactColNames.contains('code')) {
+      await db.execute("ALTER TABLE erp_contacts ADD COLUMN code TEXT NOT NULL DEFAULT ''");
+    }
+    if (!contactColNames.contains('contact_name')) {
+      await db.execute("ALTER TABLE erp_contacts ADD COLUMN contact_name TEXT NOT NULL DEFAULT ''");
+    }
+    if (!contactColNames.contains('note')) {
+      await db.execute("ALTER TABLE erp_contacts ADD COLUMN note TEXT NOT NULL DEFAULT ''");
+    }
 
     await db.execute('''
       CREATE TABLE IF NOT EXISTS erp_documents (
@@ -765,6 +793,9 @@ class AppDatabase {
     bool markDirty = true,
   }) async {
     final db = await database;
+    if (markDirty) {
+      await _getDirtyPriceKeys();
+    }
     final batch = db.batch();
     batch.insert(
       'custom_prices',
@@ -784,6 +815,9 @@ class AppDatabase {
   }) async {
     if (items.isEmpty) return;
     final db = await database;
+    if (markDirty) {
+      await _getDirtyPriceKeys();
+    }
     final batch = db.batch();
     for (final item in items) {
       batch.insert(
@@ -801,6 +835,9 @@ class AppDatabase {
 
   Future<void> deleteCustomPrice(String skuKey, {bool markDirty = true}) async {
     final db = await database;
+    if (markDirty) {
+      await _getDirtyPriceKeys();
+    }
     final batch = db.batch();
     batch.delete('custom_prices', where: 'sku_key = ?', whereArgs: [skuKey]);
     if (markDirty) {
@@ -812,16 +849,36 @@ class AppDatabase {
 
   Future<int> resetBrandCustomPrices({String? brandFilter}) async {
     final db = await database;
-    if (brandFilter == null || brandFilter == 'ทั้งหมด') {
+    final resetAll = brandFilter == null || brandFilter == 'ทั้งหมด';
+    final existingRows = resetAll
+        ? await db.query('custom_prices', columns: ['sku_key'])
+        : await db.query(
+            'custom_prices',
+            columns: ['sku_key'],
+            where: 'brand = ?',
+            whereArgs: [brandFilter],
+          );
+    if (existingRows.isEmpty) return 0;
+
+    final dirtyKeys = existingRows
+        .map((r) => 'PROFILE::${r['sku_key'] as String}')
+        .toList();
+    await _getDirtyPriceKeys();
+    final batch = db.batch();
+    if (resetAll) {
+      batch.delete('custom_prices');
       _cachedCustomPrices?.clear();
-      return db.delete('custom_prices');
+    } else {
+      batch.delete(
+        'custom_prices',
+        where: 'brand = ?',
+        whereArgs: [brandFilter],
+      );
+      _cachedCustomPrices?.removeWhere((_, v) => v.brand == brandFilter);
     }
-    _cachedCustomPrices?.removeWhere((_, v) => v.brand == brandFilter);
-    return db.delete(
-      'custom_prices',
-      where: 'brand = ?',
-      whereArgs: [brandFilter],
-    );
+    _queueDirtyPriceKeyInBatch(batch, dirtyKeys);
+    await batch.commit(noResult: true);
+    return existingRows.length;
   }
 
   Future<int> applyBulkPriceAdjustment({
@@ -850,7 +907,9 @@ class AppDatabase {
     if (targets.isEmpty) return 0;
 
     final db = await database;
+    await _getDirtyPriceKeys();
     final batch = db.batch();
+    final dirtyKeys = <String>[];
     for (final s in targets) {
       final rawNext =
           s.effectivePrice * (1.0 + percentDelta / 100.0) + flatBahtDelta;
@@ -872,7 +931,9 @@ class AppDatabase {
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
       _cachedCustomPrices?[ov.skuKey] = ov;
+      dirtyKeys.add('PROFILE::${ov.skuKey}');
     }
+    _queueDirtyPriceKeyInBatch(batch, dirtyKeys);
     await batch.commit(noResult: true);
     return targets.length;
   }
@@ -901,6 +962,9 @@ class AppDatabase {
     bool markDirty = true,
   }) async {
     final db = await database;
+    if (markDirty) {
+      await _getDirtyPriceKeys();
+    }
     final batch = db.batch();
     batch.insert(
       'custom_material_rates',
@@ -974,7 +1038,21 @@ class AppDatabase {
 
   Future<void> deleteCustomMaterialRate(String rateKey, {bool markDirty = true}) async {
     final db = await database;
-    final prev = _cachedMaterialRates?[rateKey];
+    String? cat = _cachedMaterialRates?[rateKey]?.category;
+    if (markDirty) {
+      if (cat == null) {
+        final rows = await db.query(
+          'custom_material_rates',
+          columns: ['category'],
+          where: 'rate_key = ?',
+          whereArgs: [rateKey],
+        );
+        if (rows.isNotEmpty) {
+          cat = rows.first['category'] as String?;
+        }
+      }
+      await _getDirtyPriceKeys();
+    }
     final batch = db.batch();
     batch.delete(
       'custom_material_rates',
@@ -982,8 +1060,8 @@ class AppDatabase {
       whereArgs: [rateKey],
     );
     if (markDirty) {
-      final cat = prev?.category ?? (rateKey.startsWith('GLASS|') ? 'GLASS' : 'HARDWARE');
-      _queueDirtyPriceKeyInBatch(batch, ['$cat::$rateKey']);
+      final resolvedCat = cat ?? (rateKey.startsWith('GLASS|') ? 'GLASS' : 'HARDWARE');
+      _queueDirtyPriceKeyInBatch(batch, ['$resolvedCat::$rateKey']);
     }
     await batch.commit(noResult: true);
     _cachedMaterialRates?.remove(rateKey);
@@ -1017,6 +1095,10 @@ class AppDatabase {
         .toList();
 
     final db = await database;
+    final dirtyKeys = <String>[];
+    if (profList.isNotEmpty || matList.isNotEmpty) {
+      await _getDirtyPriceKeys();
+    }
     final batch = db.batch();
     for (final pItem in profList) {
       batch.insert(
@@ -1025,6 +1107,7 @@ class AppDatabase {
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
       _cachedCustomPrices?[pItem.skuKey] = pItem;
+      dirtyKeys.add('PROFILE::${pItem.skuKey}');
     }
     for (final mItem in matList) {
       batch.insert(
@@ -1033,6 +1116,10 @@ class AppDatabase {
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
       _cachedMaterialRates?[mItem.rateKey] = mItem;
+      dirtyKeys.add('${mItem.category}::${mItem.rateKey}');
+    }
+    if (dirtyKeys.isNotEmpty) {
+      _queueDirtyPriceKeyInBatch(batch, dirtyKeys);
     }
     await batch.commit(noResult: true);
     if (decoded['markupDefaults'] is Map<String, dynamic>) {
@@ -1555,7 +1642,7 @@ class AppDatabase {
             fullItems.add(Map<String, dynamic>.from(entry['fullItem'] as Map<String, dynamic>));
           }
         }
-        if (fullItems.isNotEmpty) {
+        if (decodedList.isEmpty || fullItems.isNotEmpty) {
           await db.transaction((txn) async {
             await txn.delete('project_items', where: 'project_id = ?', whereArgs: [localProjectId]);
             for (int i = 0; i < fullItems.length; i++) {
@@ -1699,6 +1786,25 @@ class AppDatabase {
     await db.insert('erp_wht_certs', cert.toDbMap(), conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
+  /// Purges cloud-synced (`sync_status = 'synced'`) ERP rows on logout or account switch
+  /// so shared devices never leak cached OWNER/OFFICE financial or payroll data,
+  /// while preserving any unsynced local `'pending'` mutations.
+  Future<void> purgeSyncedErpCache() async {
+    final db = await database;
+    await db.transaction((txn) async {
+      for (final table in [
+        'erp_contacts',
+        'erp_documents',
+        'erp_employees',
+        'erp_payroll_runs',
+        'erp_expenses',
+        'erp_wht_certs',
+      ]) {
+        await txn.delete(table, where: "sync_status = 'synced'");
+      }
+    });
+  }
+
   Future<int> countPendingSyncItems() async {
     final db = await database;
     int total = 0;
@@ -1716,6 +1822,8 @@ class AppDatabase {
       );
       total += (r.first['c'] as int?) ?? 0;
     }
+    final dirtyPrices = await _getDirtyPriceKeys();
+    total += dirtyPrices.length;
     return total;
   }
 }

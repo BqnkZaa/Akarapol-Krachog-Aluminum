@@ -14,6 +14,24 @@ export function round2(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
 }
 
+/**
+ * Safely parses a finite number without swallowing `0` (`0 || fallback`)
+ * and without coercing `null`, `""`, or booleans to `0`.
+ */
+export function parseFiniteNumber(val: unknown, fallback: number): number {
+  if (val === null || val === undefined || typeof val === "boolean") return fallback;
+  if (typeof val === "string" && val.trim() === "") return fallback;
+  const n = Number(val);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+/**
+ * Returns the real last calendar day (28, 29, 30, or 31) for a 1-based month.
+ */
+export function getLastDayOfMonth(year: number, month1Based: number): number {
+  return new Date(year, month1Based, 0).getDate();
+}
+
 const THAI_NUMS = ["ศูนย์", "หนึ่ง", "สอง", "สาม", "สี่", "ห้า", "หก", "เจ็ด", "แปด", "เก้า"];
 const THAI_POS = ["", "สิบ", "ร้อย", "พัน", "หมื่น", "แสน", "ล้าน"];
 
@@ -99,7 +117,7 @@ export interface CalcDocResult {
 
 export function calculateDocumentTotals(input: CalcDocInput): CalcDocResult {
   const vatMode = (input.vatMode ?? "EXCLUDE_VAT") as VatMode;
-  const vatRate = Number.isFinite(input.vatRate) ? Number(input.vatRate) : 7;
+  const vatRate = Number.isFinite(input.vatRate) ? Math.max(0, Number(input.vatRate)) : 7;
   const discountType = (input.discountType ?? "AMOUNT") as DiscountType;
   const discountValue = Number.isFinite(input.discountValue) ? Math.max(0, Number(input.discountValue)) : 0;
   const whtEnabled = Boolean(input.whtEnabled);
@@ -176,6 +194,12 @@ export function calculateInstallmentSplit(
   if (plans.length === 0) {
     throw new Error("ต้องกำหนดอย่างน้อย 1 งวด");
   }
+  for (const p of plans) {
+    const pct = Number(p.percent);
+    if (!Number.isFinite(pct) || pct <= 0) {
+      throw new Error("เปอร์เซ็นต์ของแต่ละงวดต้องมากกว่า 0%");
+    }
+  }
   const sumPct = round2(plans.reduce((acc, p) => acc + (Number(p.percent) || 0), 0));
   if (Math.abs(sumPct - 100) > 0.05) {
     throw new Error(`ผลรวมเปอร์เซ็นต์ทุกงวดต้องเท่ากับ 100% (ปัจจุบัน ${sumPct}%)`);
@@ -243,8 +267,8 @@ export function calculatePayrollItem(input: CalcPayrollItemInput): CalcPayrollIt
   const otherDeduct = Math.max(0, Number(input.otherDeduct) || 0);
   const totalDeductions = round2(advance + absence + otherDeduct);
 
-  const ssoRate = Number.isFinite(input.ssoRatePercent) ? Number(input.ssoRatePercent) : 5;
-  const ssoCap = Number.isFinite(input.ssoCapForRun) ? Number(input.ssoCapForRun) : 375;
+  const ssoRate = Number.isFinite(input.ssoRatePercent) ? Math.max(0, Number(input.ssoRatePercent)) : 5;
+  const ssoCap = Number.isFinite(input.ssoCapForRun) ? Math.max(0, Number(input.ssoCapForRun)) : 375;
 
   let ssoEmployee = 0;
   if (input.ssoManualOverride) {
@@ -285,7 +309,7 @@ export interface CalcExpenseResult {
 export function calculateExpenseTotals(input: CalcExpenseInput): CalcExpenseResult {
   const amount = Math.max(0, Number(input.amount) || 0);
   const vatMode = (input.vatMode ?? "NO_VAT") as VatMode;
-  const vatRate = Number.isFinite(input.vatRate) ? Number(input.vatRate) : 7;
+  const vatRate = Number.isFinite(input.vatRate) ? Math.max(0, Number(input.vatRate)) : 7;
   const whtRate = Number.isFinite(input.whtRate) ? Math.max(0, Number(input.whtRate)) : 0;
 
   let amountBeforeVat = amount;

@@ -36,6 +36,8 @@ export default function ErpWhtPage() {
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [toast, setToast] = useState("");
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
 
   const [formType, setFormType] = useState("PND3");
   const [paymentDate, setPaymentDate] = useState(() => new Date().toISOString().slice(0, 10));
@@ -99,6 +101,9 @@ export default function ErpWhtPage() {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (saving) return;
+    setSaving(true);
+    setError("");
     const url = editingId ? `/api/erp/wht/${editingId}` : "/api/erp/wht";
     const method = editingId ? "PATCH" : "POST";
     const res = await fetch(url, {
@@ -119,12 +124,16 @@ export default function ErpWhtPage() {
         payerCondition,
       }),
     });
+    setSaving(false);
     if (res.ok) {
       setShowForm(false);
       setEditingId(null);
       setToast(editingId ? "แก้ไขหนังสือรับรอง 50 ทวิ เรียบร้อยแล้ว" : "ออกหนังสือรับรอง 50 ทวิ เรียบร้อยแล้ว");
       setTimeout(() => setToast(""), 3500);
       await load();
+    } else {
+      const d = await res.json().catch(() => ({}));
+      setError(d.error || "บันทึกหนังสือรับรอง 50 ทวิไม่สำเร็จ");
     }
   }
 
@@ -157,6 +166,11 @@ export default function ErpWhtPage() {
         <div className="flex items-center gap-2 rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-3 text-sm font-semibold text-emerald-800">
           <CheckCircle2 className="w-4 h-4" />
           {toast}
+        </div>
+      )}
+      {error && (
+        <div className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-sm font-semibold text-red-700">
+          {error}
         </div>
       )}
 
@@ -321,9 +335,10 @@ export default function ErpWhtPage() {
               </button>
               <button
                 type="submit"
-                className="px-5 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold"
+                disabled={saving}
+                className="px-5 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-sm font-semibold"
               >
-                {editingId ? "บันทึกการแก้ไข" : "บันทึกและออก 50 ทวิ"}
+                {saving ? "กำลังบันทึก..." : editingId ? "บันทึกการแก้ไข" : "บันทึกและออก 50 ทวิ"}
               </button>
             </div>
           </div>

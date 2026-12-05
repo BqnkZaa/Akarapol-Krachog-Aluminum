@@ -1,19 +1,33 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:toolkit_app/data/app_database.dart';
+import 'package:toolkit_app/data/seed_repository.dart';
+import 'package:toolkit_app/engine/bin_packer.dart';
 import 'package:toolkit_app/engine/erp_calc.dart';
+import 'package:toolkit_app/engine/pricing_engine.dart';
 import 'package:toolkit_app/models/app_models.dart';
 import 'package:toolkit_app/models/erp_models.dart';
 import 'package:toolkit_app/pdf/erp_document_pdf.dart';
 import 'package:toolkit_app/pdf/erp_payroll_pdf.dart';
 import 'package:toolkit_app/pdf/erp_wht_50tawi_pdf.dart';
+import 'package:toolkit_app/screens/erp_hub_and_sales_screens.dart';
+import 'package:toolkit_app/screens/erp_payroll_and_wht_screens.dart';
 import 'package:toolkit_app/services/cloud_sync_service.dart';
 
 class _MockTransport implements CloudHttpTransport {
   final List<({Uri uri, Map<String, dynamic> body, Map<String, String>? headers})> calls = [];
   bool offline = false;
+  String loginRole = 'OWNER';
+  String loginUserId = 'u_owner_1';
+  bool loginCanViewPayroll = true;
+  int companyEndTrimMm = 40;
+  Duration? syncDelay;
+  bool returnEmptyDelta = false;
 
   @override
   Future<CloudHttpResponse> postJson(
@@ -31,20 +45,23 @@ class _MockTransport implements CloudHttpTransport {
         statusCode: 200,
         body: jsonEncode({
           'ok': true,
-          'token': 'test_bearer_token_abc123',
+          'token': 'test_bearer_token_$loginUserId',
           'expiresAt': '2027-01-01T00:00:00.000Z',
           'user': {
-            'id': 'u_owner_1',
+            'id': loginUserId,
             'email': 'admin@akkaraphon.local',
-            'displayName': 'เจ้าของกิจการ',
-            'role': 'OWNER',
-            'canViewPayroll': true,
+            'displayName': loginRole == 'STAFF' ? 'ช่างหน้างาน' : 'เจ้าของกิจการ',
+            'role': loginRole,
+            'canViewPayroll': loginCanViewPayroll,
           },
         }),
       );
     }
 
     if (uri.path.endsWith('/api/sync/bundle')) {
+      if (syncDelay != null) {
+        await Future<void>.delayed(syncDelay!);
+      }
       return CloudHttpResponse(
         statusCode: 200,
         body: jsonEncode({
@@ -56,100 +73,113 @@ class _MockTransport implements CloudHttpTransport {
             'addressTh': '43/19 หมู่ 3 ต.บึงกาสาม อ.หนองเสือ จ.ปทุมธานี 12170',
             'phone': '081-234-5678',
             'email': 'info@akkaraphon.local',
-            'endTrimMm': 40,
+            'endTrimMm': companyEndTrimMm,
           },
-          'delta': {
-            'projects': [],
-            'formulaOverrides': [
-              {
-                'patternId': 'c3_af_s2_card',
-                'formulaJson': jsonEncode({
-                  'patternId': 'c3_af_s2_card',
-                  'formulaTable': {
-                    'key': 'c3_af_s2_card',
-                    'header': 'Cloud Adjusted Formula',
-                    'cuts': [
-                      {
-                        'section': 'วงกบ / เฟรม',
-                        'code': 'AF-01',
-                        'name': 'เฟรมบน',
-                        'stockMm': 6400,
-                        'qty': 1,
-                        'qtyText': '1 ชิ้น',
-                        'angle': '90° / 90°',
-                        'formula': 'W - 2',
-                      },
-                    ],
-                    'glasses': [],
-                    'hardware': [],
-                  },
-                  'updatedAt': '2026-12-05T09:55:00.000Z',
-                }),
-                'updatedAt': '2026-12-05T09:55:00.000Z',
-                'deletedAt': null,
-              },
-            ],
-            'customSystems': [],
-            'priceOverrides': [],
-            'contacts': [
-              {
-                'id': 'cnt_cloud_1',
-                'contactType': 'CUSTOMER',
-                'name': 'บริษัท ทดสอบลูกค้า จำกัด',
-                'branchName': 'สำนักงานใหญ่',
-                'taxId': '0105551234567',
-                'address': 'กรุงเทพมหานคร',
-                'phone': '02-111-2222',
-                'email': '',
-                'updatedAt': '2026-12-05T09:50:00.000Z',
-              },
-            ],
-            'documents': [],
-            'employees': [],
-            'payrollRuns': [
-              {
-                'id': 'pr_cloud_1',
-                'runCode': 'PR2026120001',
-                'title': 'งวด 11–25 ธ.ค. 2569',
-                'periodStart': '2026-12-11',
-                'periodEnd': '2026-12-25',
-                'payDate': '2026-12-30',
-                'status': 'PAID',
-                'totalGross': 2775.0,
-                'totalSso': 113.75,
-                'totalNetPay': 2161.25,
-                'updatedAt': '2026-12-05T09:55:00.000Z',
-                'items': [
-                  {
-                    'id': 'pri_1',
-                    'employeeId': 'emp_1',
-                    'empCode': '001',
-                    'employeeName': 'ช่างสมชาย ใจดี',
-                    'nickname': 'ชาย',
-                    'department': 'ประกอบติดตั้ง',
-                    'wageType': 'DAILY',
-                    'paymentMethod': 'TRANSFER',
-                    'bankName': 'กสิกรไทย',
-                    'bankAccountNo': '123-4-56789-0',
-                    'workDays': 3.5,
-                    'wageRate': 650.0,
-                    'basePay': 2275.0,
-                    'otAmount': 500.0,
-                    'allowanceAmount': 0.0,
-                    'advanceDeduct': 500.0,
-                    'otherDeduct': 0.0,
-                    'ssoEnabled': true,
-                    'ssoEmployee': 113.75,
-                    'grossPay': 2775.0,
-                    'netPay': 2161.25,
-                    'note': '',
-                  },
-                ],
-              },
-            ],
-            'expenses': [],
-            'whtCerts': [],
-          },
+          'delta': returnEmptyDelta
+              ? {
+                  'projects': [],
+                  'formulaOverrides': [],
+                  'customSystems': [],
+                  'priceOverrides': [],
+                  'contacts': [],
+                  'documents': [],
+                  'employees': [],
+                  'payrollRuns': [],
+                  'expenses': [],
+                  'whtCerts': [],
+                }
+              : {
+                  'projects': [],
+                  'formulaOverrides': [
+                    {
+                      'patternId': 'c3_af_s2_card',
+                      'formulaJson': jsonEncode({
+                        'patternId': 'c3_af_s2_card',
+                        'formulaTable': {
+                          'key': 'c3_af_s2_card',
+                          'header': 'Cloud Adjusted Formula',
+                          'cuts': [
+                            {
+                              'section': 'วงกบ / เฟรม',
+                              'code': 'AF-01',
+                              'name': 'เฟรมบน',
+                              'stockMm': 6400,
+                              'qty': 1,
+                              'qtyText': '1 ชิ้น',
+                              'angle': '90° / 90°',
+                              'formula': 'W - 2',
+                            },
+                          ],
+                          'glasses': [],
+                          'hardware': [],
+                        },
+                        'updatedAt': '2026-12-05T09:55:00.000Z',
+                      }),
+                      'updatedAt': '2026-12-05T09:55:00.000Z',
+                      'deletedAt': null,
+                    },
+                  ],
+                  'customSystems': [],
+                  'priceOverrides': [],
+                  'contacts': [
+                    {
+                      'id': 'cnt_cloud_1',
+                      'contactType': 'CUSTOMER',
+                      'name': 'บริษัท ทดสอบลูกค้า จำกัด',
+                      'branchName': 'สำนักงานใหญ่',
+                      'taxId': '0105551234567',
+                      'address': 'กรุงเทพมหานคร',
+                      'phone': '02-111-2222',
+                      'email': '',
+                      'updatedAt': '2026-12-05T09:50:00.000Z',
+                    },
+                  ],
+                  'documents': [],
+                  'employees': [],
+                  'payrollRuns': [
+                    {
+                      'id': 'pr_cloud_1',
+                      'runCode': 'PR2026120001',
+                      'title': 'งวด 11–25 ธ.ค. 2569',
+                      'periodStart': '2026-12-11',
+                      'periodEnd': '2026-12-25',
+                      'payDate': '2026-12-30',
+                      'status': 'PAID',
+                      'totalGross': 2775.0,
+                      'totalSso': 113.75,
+                      'totalNetPay': 2161.25,
+                      'updatedAt': '2026-12-05T09:55:00.000Z',
+                      'items': [
+                        {
+                          'id': 'pri_1',
+                          'employeeId': 'emp_1',
+                          'empCode': '001',
+                          'employeeName': 'ช่างสมชาย ใจดี',
+                          'nickname': 'ชาย',
+                          'department': 'ประกอบติดตั้ง',
+                          'wageType': 'DAILY',
+                          'paymentMethod': 'TRANSFER',
+                          'bankName': 'กสิกรไทย',
+                          'bankAccountNo': '123-4-56789-0',
+                          'workDays': 3.5,
+                          'wageRate': 650.0,
+                          'basePay': 2275.0,
+                          'otAmount': 500.0,
+                          'allowanceAmount': 0.0,
+                          'advanceDeduct': 500.0,
+                          'otherDeduct': 0.0,
+                          'ssoEnabled': true,
+                          'ssoEmployee': 113.75,
+                          'grossPay': 2775.0,
+                          'netPay': 2161.25,
+                          'note': '',
+                        },
+                      ],
+                    },
+                  ],
+                  'expenses': [],
+                  'whtCerts': [],
+                },
         }),
       );
     }
@@ -159,7 +189,27 @@ class _MockTransport implements CloudHttpTransport {
 }
 
 void main() {
-  sqfliteFfiInit();
+  setUpAll(() async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final fontLoader = FontLoader('Sarabun')
+      ..addFont(
+        Future.value(
+          ByteData.sublistView(
+            File('assets/fonts/Sarabun-Regular.ttf').readAsBytesSync(),
+          ),
+        ),
+      )
+      ..addFont(
+        Future.value(
+          ByteData.sublistView(
+            File('assets/fonts/Sarabun-Bold.ttf').readAsBytesSync(),
+          ),
+        ),
+      );
+    await fontLoader.load();
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfi;
+  });
 
   group('Phase 2 v0.2.0 — ErpCalc Parity Tests', () {
     test('EXCLUDE_VAT 7%, Discount & WHT 3% exact calculation', () {
@@ -529,6 +579,782 @@ void main() {
       );
       expect(whtBytes.length, greaterThan(5000));
       expect(utf8.decode(whtBytes.sublist(0, 5)), '%PDF-');
+    });
+
+    test('v0.2.2 P0-3 & P2-3: 35-item ERP Document PDF paginates cleanly with zero TooManyPagesException', () async {
+      final items = List.generate(
+        35,
+        (i) => ErpDocLineModel(
+          itemCode: 'W${i + 1}',
+          description: 'หน้าต่างบานเลื่อนอลูมิเนียม รายการที่ ${i + 1}',
+          subText: 'ขนาด 1500×1200 มม. สีอบดำ 8816 กระจกเขียวตัดแสง 6 มม.',
+          quantity: i.isEven ? 2.0 : 1.5,
+          unit: 'ชุด',
+          unitPrice: 4500,
+          lineTotal: (i.isEven ? 2.0 : 1.5) * 4500,
+        ),
+      );
+      final totals = ErpCalc.calculateDocumentTotals(
+        items: items.map((e) => (quantity: e.quantity, unitPrice: e.unitPrice, discount: 0.0)).toList(),
+        vatMode: 'EXCLUDE_VAT',
+        whtEnabled: true,
+        whtRate: 1.5,
+      );
+      final doc = ErpDocumentModel(
+        id: 'doc_35',
+        docType: 'QT',
+        docNumber: 'QT2026120035',
+        issueDate: '2026-12-05',
+        customerName: 'โครงการบ้านจัดสรร 35 ช่องเปิด',
+        subtotal: totals.subtotal,
+        priceBeforeVat: totals.priceBeforeVat,
+        vatAmount: totals.vatAmount,
+        grandTotal: totals.grandTotal,
+        whtEnabled: true,
+        whtRate: 1.5,
+        whtAmount: totals.whtAmount,
+        netPayable: totals.netPayable,
+        bahtText: '', // exercises ThaiBahtText fallback
+        items: items,
+        updatedAt: '2026-12-05T12:00:00.000Z',
+      );
+
+      final bytes = await ErpDocumentPdfGenerator.build(
+        doc: doc,
+        shop: shop,
+        copyMode: 'BOTH',
+        testFontsDir: 'assets/fonts',
+      );
+      expect(bytes.length, greaterThan(10000));
+      expect(utf8.decode(bytes.sublist(0, 5)), '%PDF-');
+    });
+
+    test('v0.2.2 P1-1 & P1-2: 50 Tawi PDF emits zero missing-glyph warnings and Payslip reconciles otherAdd & absenceDeduct', () async {
+      final printedLogs = <String>[];
+      final wht = ErpWhtCertModel(
+        id: 'wt_vec',
+        certNumber: 'WT2026120009',
+        formType: 'PND53',
+        payeeName: 'บริษัท กระจกไทย จำกัด',
+        payeeTaxId: '0105551112223',
+        payeeAddress: 'ปทุมธานี',
+        paymentDate: '2026-12-05',
+        amountPaid: 20000,
+        whtRate: 1.5,
+        whtAmount: 300,
+        payerCondition: 'WITHHOLD',
+        updatedAt: '2026-12-05T12:00:00.000Z',
+      );
+
+      final whtBytes = await runZoned(
+        () => ErpWht50TawiPdfGenerator.build(
+          cert: wht,
+          shop: shop,
+          testFontsDir: 'assets/fonts',
+        ),
+        zoneSpecification: ZoneSpecification(
+          print: (_, _, _, line) => printedLogs.add(line),
+        ),
+      );
+      expect(whtBytes.length, greaterThan(5000));
+      expect(
+        printedLogs.where((l) => l.contains('Unable to find a font') || l.contains('2713')),
+        isEmpty,
+      );
+
+      final slipCalc = ErpCalc.calculatePayrollItem(
+        workDays: 10,
+        wageRate: 600,
+        otAmount: 400,
+        allowanceAmount: 200,
+        otherAddAmount: 350,
+        advanceDeduct: 500,
+        absenceDeduct: 250,
+        otherDeduct: 100,
+        ssoEnabled: true,
+      );
+      final run = ErpPayrollRunModel(
+        id: 'pr_reconcile',
+        runCode: 'PR2026120002',
+        title: 'งวดทดสอบกระทบยอด',
+        periodStart: '2026-12-01',
+        periodEnd: '2026-12-15',
+        payDate: '2026-12-15',
+        totalGross: slipCalc.grossPay,
+        totalSso: slipCalc.ssoEmployee,
+        totalNetPay: slipCalc.netPay,
+        items: [
+          ErpPayrollItemModel(
+            id: 'pri_rec',
+            employeeId: 'e1',
+            empCode: '001',
+            employeeName: 'ช่างเอก',
+            workDays: 10,
+            wageRate: 600,
+            basePay: slipCalc.basePay,
+            otAmount: 400,
+            allowanceAmount: 200,
+            otherAddAmount: 350,
+            advanceDeduct: 500,
+            absenceDeduct: 250,
+            otherDeduct: 100,
+            ssoEnabled: true,
+            ssoEmployee: slipCalc.ssoEmployee,
+            grossPay: slipCalc.grossPay,
+            netPay: slipCalc.netPay,
+          ),
+        ],
+        updatedAt: '2026-12-05T12:00:00.000Z',
+      );
+      final slipBytes = await ErpPayrollPdfGenerator.buildPayslips(
+        run: run,
+        testFontsDir: 'assets/fonts',
+      );
+      expect(slipBytes.length, greaterThan(5000));
+    });
+  });
+
+  group('Phase 2 v0.2.2 — Audit P0/P1 Sync, Cache & Storage Regressions', () {
+    test('P0-4: STAFF sync preserves pending local office/payroll mutations without marking synced', () async {
+      final db = await databaseFactoryFfi.openDatabase(inMemoryDatabasePath);
+      await AppDatabase.instance.initForTesting(db);
+
+      // Local offline mutations created before STAFF logs in
+      await AppDatabase.instance.upsertErpContact(ErpContactModel(
+        id: 'cnt_pend_1',
+        name: 'ลูกค้าออฟไลน์',
+        updatedAt: '2026-12-05T08:00:00.000Z',
+        syncStatus: 'pending',
+      ));
+      await AppDatabase.instance.upsertErpDocument(ErpDocumentModel(
+        id: 'doc_pend_1',
+        docType: 'QT',
+        docNumber: 'QT2026120001',
+        issueDate: '2026-12-05',
+        customerName: 'ลูกค้าออฟไลน์',
+        updatedAt: '2026-12-05T08:00:00.000Z',
+        syncStatus: 'pending',
+      ));
+      await AppDatabase.instance.upsertErpEmployee(ErpEmployeeModel(
+        id: 'emp_pend_1',
+        empCode: '001',
+        fullName: 'ช่างทดสอบ',
+        updatedAt: '2026-12-05T08:00:00.000Z',
+        syncStatus: 'pending',
+      ));
+      await AppDatabase.instance.upsertErpExpense(ErpExpenseModel(
+        id: 'exp_pend_1',
+        expNumber: 'EXP2026120001',
+        expenseDate: '2026-12-05',
+        vendorName: 'ร้านอลูมิเนียม',
+        description: 'ค่าซิลิโคน',
+        totalAmount: 1000,
+        updatedAt: '2026-12-05T08:00:00.000Z',
+        syncStatus: 'pending',
+      ));
+      await AppDatabase.instance.upsertErpWhtCert(ErpWhtCertModel(
+        id: 'wht_pend_1',
+        certNumber: 'WT2026120001',
+        payeeName: 'ช่างรับเหมา',
+        paymentDate: '2026-12-05',
+        amountPaid: 5000,
+        whtRate: 3,
+        whtAmount: 150,
+        updatedAt: '2026-12-05T08:00:00.000Z',
+        syncStatus: 'pending',
+      ));
+
+      final mock = _MockTransport()
+        ..loginRole = 'STAFF'
+        ..loginUserId = 'u_staff_1'
+        ..loginCanViewPayroll = false
+        ..returnEmptyDelta = true;
+      CloudSyncService.instance.transport = mock;
+
+      final res = await CloudSyncService.instance.login(
+        serverUrl: 'https://akarapol-krachog-aluminum.vercel.app',
+        email: 'staff@akkaraphon.local',
+        password: 'pw',
+      );
+      expect(res.ok, isTrue);
+
+      final bundleMuts = mock.calls.last.body['mutations'] as Map<String, dynamic>;
+      expect(bundleMuts['contacts'], isEmpty);
+      expect(bundleMuts['documents'], isEmpty);
+      expect(bundleMuts['employees'], isEmpty);
+      expect(bundleMuts['expenses'], isEmpty);
+      expect(bundleMuts['whtCerts'], isEmpty);
+
+      // Every local pending mutation MUST still remain 'pending'
+      expect((await AppDatabase.instance.listErpContacts()).single.syncStatus, 'pending');
+      expect((await AppDatabase.instance.listErpDocuments()).single.syncStatus, 'pending');
+      expect((await AppDatabase.instance.listErpEmployees()).single.syncStatus, 'pending');
+      expect((await AppDatabase.instance.listErpExpenses()).single.syncStatus, 'pending');
+      expect((await AppDatabase.instance.listErpWhtCerts()).single.syncStatus, 'pending');
+
+      await db.close();
+    });
+
+    test('P0-6: logout() and account switch purge synced ERP cache while keeping pending rows', () async {
+      final db = await databaseFactoryFfi.openDatabase(inMemoryDatabasePath);
+      await AppDatabase.instance.initForTesting(db);
+
+      final mock = _MockTransport()
+        ..loginRole = 'OWNER'
+        ..loginUserId = 'u_owner_1'
+        ..loginCanViewPayroll = true;
+      CloudSyncService.instance.transport = mock;
+
+      await CloudSyncService.instance.login(
+        serverUrl: 'https://akarapol-krachog-aluminum.vercel.app',
+        email: 'owner@akkaraphon.local',
+        password: 'pw',
+      );
+      // OWNER pulled synced contact + synced payroll run
+      expect((await AppDatabase.instance.listErpContacts()).length, 1);
+      expect((await AppDatabase.instance.listErpPayrollRuns()).length, 1);
+
+      // Also add an unsynced pending local contact
+      await AppDatabase.instance.upsertErpContact(ErpContactModel(
+        id: 'cnt_local_unsynced',
+        name: 'ลูกค้ายังไม่ซิงค์',
+        updatedAt: '2026-12-05T11:00:00.000Z',
+        syncStatus: 'pending',
+      ));
+
+      // Logout MUST purge synced ERP cache, leaving pending unsynced row safe
+      await CloudSyncService.instance.logout();
+      final contactsAfterLogout = await AppDatabase.instance.listErpContacts();
+      expect(contactsAfterLogout.map((c) => c.id).toList(), ['cnt_local_unsynced']);
+      expect(await AppDatabase.instance.listErpPayrollRuns(), isEmpty);
+
+      await db.close();
+    });
+
+    test('P0-7 & P1-5: Cold-restart preserves dirty price keys; bulk/reset/import mark dirty & count pending', () async {
+      final db = await databaseFactoryFfi.openDatabase(inMemoryDatabasePath);
+      await AppDatabase.instance.initForTesting(db);
+
+      // Edit SKU #1
+      await AppDatabase.instance.upsertCustomPrice(const CustomPriceOverride(
+        skuKey: 'ORM|A-01|1.2 มม.|อบดำ (8816)',
+        brand: 'ORM',
+        code: 'A-01',
+        name: 'เฟรมบน',
+        thickness: '1.2 มม.',
+        color: 'อบดำ (8816)',
+        stockM: 6.4,
+        pricePerBar: 550,
+      ));
+
+      // Simulate cold restart wiping in-memory caches
+      AppDatabase.instance.clearMemoryCachesForTesting();
+
+      // Edit SKU #2 after cold restart
+      await AppDatabase.instance.upsertCustomPrice(const CustomPriceOverride(
+        skuKey: 'ORM|A-02|1.2 มม.|อบดำ (8816)',
+        brand: 'ORM',
+        code: 'A-02',
+        name: 'เฟรมล่าง',
+        thickness: '1.2 มม.',
+        color: 'อบดำ (8816)',
+        stockM: 6.4,
+        pricePerBar: 620,
+      ));
+
+      // BOTH dirty keys MUST survive cold restart!
+      final deltaPush = await AppDatabase.instance.listPriceOverridesForSync(
+        sinceIso: '2026-12-01T00:00:00.000Z',
+      );
+      final keys = deltaPush.map((e) => e['key'] as String).toSet();
+      expect(keys, containsAll([
+        'PROFILE::ORM|A-01|1.2 มม.|อบดำ (8816)',
+        'PROFILE::ORM|A-02|1.2 มม.|อบดำ (8816)',
+      ]));
+      expect(await AppDatabase.instance.countPendingSyncItems(), greaterThanOrEqualTo(2));
+
+      // Clear dirty keys, then test bulk price adjustment + brand reset tombstones + backup import
+      await AppDatabase.instance.clearDirtyPriceKeys();
+      expect(await AppDatabase.instance.countPendingSyncItems(), 0);
+
+      await AppDatabase.instance.applyBulkPriceAdjustment(
+        currentMergedSkus: const [
+          OrmPriceSku(
+            brand: 'ICONIQ',
+            code: 'IQ-99',
+            name: 'เสากุญแจ',
+            thickness: '1.2 มม.',
+            color: 'อบดำ (8816)',
+            stockM: 6.4,
+            factoryPrice: 500,
+          ),
+        ],
+        brandFilter: 'ICONIQ',
+        percentDelta: 10,
+      );
+      expect(await AppDatabase.instance.countPendingSyncItems(), 1);
+      await AppDatabase.instance.clearDirtyPriceKeys();
+
+      // Brand reset must queue tombstone for deleted SKU
+      final deletedCount = await AppDatabase.instance.resetBrandCustomPrices(brandFilter: 'ICONIQ');
+      expect(deletedCount, 1);
+      final resetDelta = await AppDatabase.instance.listPriceOverridesForSync(
+        sinceIso: '2026-12-01T00:00:00.000Z',
+      );
+      expect(resetDelta.length, 1);
+      expect(resetDelta.first['deletedAt'], isNotNull);
+
+      await AppDatabase.instance.clearDirtyPriceKeys();
+      await AppDatabase.instance.importPricesBackupJson(jsonEncode({
+        'profileOverrides': [
+          const CustomPriceOverride(
+            skuKey: 'ORM|IMP-1|1.2 มม.|อบดำ (8816)',
+            brand: 'ORM',
+            code: 'IMP-1',
+            name: 'นำเข้า',
+            thickness: '1.2 มม.',
+            color: 'อบดำ (8816)',
+            stockM: 6.4,
+            pricePerBar: 777,
+          ).toJson(),
+        ],
+        'materialOverrides': [
+          const CustomMaterialRateOverride(
+            rateKey: 'GLASS|กระจกใส 6 มม.',
+            category: 'GLASS',
+            code: 'GL6',
+            name: 'กระจกใส 6 มม.',
+            unit: 'ตร.ม.',
+            price: 490,
+          ).toJson(),
+        ],
+      }));
+      expect(await AppDatabase.instance.countPendingSyncItems(), 2);
+
+      await db.close();
+    });
+
+    test('P1-3, P1-4, P1-7, P1-8: Empty project_items clear sync, concurrency lock, endTrim persistence, SeedRepo reload & glass rate fallback', () async {
+      final db = await databaseFactoryFfi.openDatabase(inMemoryDatabasePath);
+      await AppDatabase.instance.initForTesting(db);
+
+      // P1-4: Effective fallback glass rate lookup
+      final resolvedGlass = PricingEngine.resolveFallbackGlassRate(
+        fallbackGlassKey: 'GLASS|กระจกใส 6 มม.',
+        glassCatalog: const [
+          MaterialRateItem(
+            rateKey: 'GLASS|กระจกใส 6 มม.',
+            category: 'GLASS',
+            code: 'G6',
+            name: 'กระจกใส 6 มม.',
+            unit: 'ตร.ม.',
+            factoryPrice: 420.0,
+          ),
+        ],
+        materialOverrides: const {},
+      );
+      expect(resolvedGlass, 420.0);
+
+      // P1-7: Empty project_items clears Device B items
+      final itemSnapshot = SavedProjectItem(
+        projectId: 1,
+        sortIndex: 0,
+        refCode: 'D1',
+        installLocation: 'หน้าบ้าน',
+        brandTitle: 'ICONIQ',
+        priceBrandKey: 'ICONIQ',
+        systemTitle: 'บานเลื่อน',
+        patternId: 'iq_slide_2',
+        patternTitle: 'บานเลื่อน 2 บาน',
+        selectedOptions: const {},
+        sizeRows: const [SizeRowInput(widthMm: 2000, heightMm: 2000, qty: 1)],
+        evaluatedSets: const [],
+        hardware: const [],
+      );
+      await AppDatabase.instance.applyCloudProjectDelta({
+        'id': 'prj_clear_test',
+        'name': 'โปรเจกต์ทดสอบล้างรายการ',
+        'note': '',
+        'itemsJson': jsonEncode([
+          {'fullItem': itemSnapshot.toMap()},
+        ]),
+        'updatedAt': '2026-12-05T10:00:00.000Z',
+      });
+      expect((await AppDatabase.instance.listProjects()).single.items.length, 1);
+
+      // Now receive empty itemsJson '[]' from cloud
+      await AppDatabase.instance.applyCloudProjectDelta({
+        'id': 'prj_clear_test',
+        'name': 'โปรเจกต์ทดสอบล้างรายการ',
+        'note': '',
+        'itemsJson': '[]',
+        'updatedAt': '2026-12-05T10:05:00.000Z',
+      });
+      expect((await AppDatabase.instance.listProjects()).single.items, isEmpty);
+
+      // P1-3 & P1-8: Concurrency lock + SeedRepository reload + endTrimMm persistence
+      final mock = _MockTransport()
+        ..companyEndTrimMm = 65
+        ..syncDelay = const Duration(milliseconds: 80);
+      CloudSyncService.instance.transport = mock;
+      await AppDatabase.instance.saveCloudSession(const CloudSession(
+        serverUrl: 'https://akarapol-krachog-aluminum.vercel.app',
+        token: 'tok_lock',
+        userId: 'u_owner_1',
+        email: 'owner@akkaraphon.local',
+        displayName: 'Owner',
+        role: 'OWNER',
+        canViewPayroll: true,
+        expiresAt: '2027-01-01T00:00:00.000Z',
+      ));
+
+      final results = await Future.wait([
+        CloudSyncService.instance.syncNow(),
+        CloudSyncService.instance.syncNow(),
+      ]);
+      expect(results[0].ok, isTrue);
+      expect(results[1].ok, isTrue);
+      final bundleCalls = mock.calls.where((c) => c.uri.path.endsWith('/api/sync/bundle')).length;
+      expect(bundleCalls, 1);
+
+      // endTrimMm persisted to ShopSelectionDefaults (survives getShopSelectionDefaults)
+      expect(BinPacker.activeEndTrimAllowanceMm, 65);
+      final defs = await AppDatabase.instance.getShopSelectionDefaults();
+      expect(defs.endTrimAllowanceMm, 65);
+      expect(BinPacker.activeEndTrimAllowanceMm, 65);
+
+      // Formula override immediately reloaded in SeedRepository memory
+      expect(SeedRepository.instance.getFormulaOverride('c3_af_s2_card'), isNotNull);
+
+      await db.close();
+    });
+
+    test('P0-5: Erp*Model round-trip preserves all Web cloud fields', () {
+      final doc = ErpDocumentModel.fromCloudJson({
+        'id': 'doc_web_1',
+        'docType': 'QT',
+        'docNumber': 'QT2026120077',
+        'issueDate': '2026-12-05',
+        'contactId': 'cnt_99',
+        'customerName': 'บจก. เว็บซิงค์',
+        'installmentNo': 2,
+        'installmentTotal': 3,
+        'installmentLabel': 'งวดที่ 2',
+        'installmentPercent': 30.0,
+        'discountType': 'PERCENT',
+        'discountValue': 5.0,
+        'whtEnabled': true,
+        'whtRate': 2.0,
+        'internalRemark': 'ห้ามลดเพิ่ม',
+        'items': [],
+        'updatedAt': '2026-12-05T10:00:00.000Z',
+      });
+      final docrt = ErpDocumentModel.fromDbMap(doc.toDbMap());
+      expect(docrt.contactId, 'cnt_99');
+      expect(docrt.installmentNo, 2);
+      expect(docrt.installmentTotal, 3);
+      expect(docrt.installmentPercent, 30.0);
+      expect(docrt.discountType, 'PERCENT');
+      expect(docrt.discountValue, 5.0);
+      expect(docrt.whtRate, 2.0);
+      expect(docrt.internalRemark, 'ห้ามลดเพิ่ม');
+
+      final emp = ErpEmployeeModel.fromCloudJson({
+        'id': 'emp_web_1',
+        'empCode': '010',
+        'fullName': 'นายช่าง เว็บ',
+        'idCardNo': '1100200300405',
+        'position': 'หัวหน้าช่าง',
+        'phone': '089-999-8888',
+        'startDate': '2025-01-01',
+        'note': 'ผ่านโปรแล้ว',
+        'updatedAt': '2026-12-05T10:00:00.000Z',
+      });
+      final emprt = ErpEmployeeModel.fromDbMap(emp.toDbMap());
+      expect(emprt.idCardNo, '1100200300405');
+      expect(emprt.position, 'หัวหน้าช่าง');
+      expect(emprt.phone, '089-999-8888');
+      expect(emprt.startDate, '2025-01-01');
+      expect(emprt.note, 'ผ่านโปรแล้ว');
+
+      final exp = ErpExpenseModel.fromCloudJson({
+        'id': 'exp_web_1',
+        'expNumber': 'EXP2026120055',
+        'expenseDate': '2026-12-05',
+        'vendorContactId': 'cnt_v1',
+        'vendorName': 'สื่อโฆษณา',
+        'description': 'ยิงแอด',
+        'referenceNo': 'INV-888',
+        'vatMode': 'EXCLUDE_VAT',
+        'vatRate': 7.0,
+        'amountBeforeVat': 1000.0,
+        'vatAmount': 70.0,
+        'totalAmount': 1070.0,
+        'whtRate': 2.0,
+        'paymentMethod': 'CASH',
+        'note': 'บิลเงินสด',
+        'updatedAt': '2026-12-05T10:00:00.000Z',
+      });
+      final exprt = ErpExpenseModel.fromDbMap(exp.toDbMap());
+      expect(exprt.vendorContactId, 'cnt_v1');
+      expect(exprt.referenceNo, 'INV-888');
+      expect(exprt.vatMode, 'EXCLUDE_VAT');
+      expect(exprt.whtRate, 2.0);
+      expect(exprt.paymentMethod, 'CASH');
+      expect(exprt.note, 'บิลเงินสด');
+
+      final wht = ErpWhtCertModel.fromCloudJson({
+        'id': 'wht_web_1',
+        'certNumber': 'WT2026120055',
+        'bookNo': '001',
+        'seqNo': '0042',
+        'formType': 'PND53',
+        'payeeName': 'บจก. รับเหมา',
+        'paymentDate': '2026-12-05',
+        'incomeTypeCode': '40_2_COMMISSION',
+        'payerCondition': 'PAY_ONCE',
+        'linkedExpenseId': 'exp_web_1',
+        'whtRate': 10.0,
+        'note': 'หมายเหตุ 50 ทวิ',
+        'updatedAt': '2026-12-05T10:00:00.000Z',
+      });
+      final whtrt = ErpWhtCertModel.fromDbMap(wht.toDbMap());
+      expect(whtrt.bookNo, '001');
+      expect(whtrt.seqNo, '0042');
+      expect(whtrt.incomeTypeCode, '40_2_COMMISSION');
+      expect(whtrt.payerCondition, 'PAY_ONCE');
+      expect(whtrt.linkedExpenseId, 'exp_web_1');
+      expect(whtrt.whtRate, 10.0);
+      expect(whtrt.note, 'หมายเหตุ 50 ทวิ');
+    });
+  });
+
+  group('Phase 2 v0.2.2 — Widget Regressions (Controllers, Dropdowns, 360dp Overflow, STAFF Card)', () {
+    Future<void> flushRealAsync(WidgetTester tester, {int rounds = 3}) async {
+      for (int i = 0; i < rounds; i++) {
+        await tester.pump();
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 120)));
+      }
+      await tester.pumpAndSettle();
+    }
+
+    Widget wrapApp(Widget home, {double textScale = 1.0}) {
+      return MaterialApp(
+        theme: ThemeData(fontFamily: 'Sarabun'),
+        builder: (ctx, child) => MediaQuery(
+          data: MediaQuery.of(ctx).copyWith(textScaler: TextScaler.linear(textScale)),
+          child: child!,
+        ),
+        home: home,
+      );
+    }
+
+    testWidgets('P0-1, P0-2, P1-6: Expense (2% WHT) & 50 Tawi (10% WHT) open, focus, save & close cleanly at 360dp with zero controller crash or overflow', (tester) async {
+      late Database db;
+      await tester.runAsync(() async {
+        db = await databaseFactoryFfi.openDatabase(inMemoryDatabasePath);
+        await AppDatabase.instance.initForTesting(db);
+        CloudSyncService.instance.transport = _MockTransport()..offline = true;
+
+        await AppDatabase.instance.upsertErpExpense(ErpExpenseModel(
+          id: 'exp_2pct',
+          expNumber: 'EXP2026120001',
+          expenseDate: '2026-12-05',
+          vendorName: 'ร้านโฆษณา',
+          description: 'ค่าป้ายโฆษณา',
+          vatMode: 'EXCLUDE_VAT',
+          amountBeforeVat: 5000,
+          vatAmount: 350,
+          totalAmount: 5350,
+          whtRate: 2.0,
+          whtAmount: 100,
+          netPaid: 5250,
+          referenceNo: 'REF-123',
+          note: 'keep-me',
+          updatedAt: '2026-12-05T10:00:00.000Z',
+          syncStatus: 'synced',
+        ));
+        await AppDatabase.instance.upsertErpWhtCert(ErpWhtCertModel(
+          id: 'wht_10pct',
+          certNumber: 'WT2026120001',
+          bookNo: 'B1',
+          seqNo: 'S9',
+          formType: 'PND53',
+          payeeName: 'วิทยากรพิเศษ',
+          paymentDate: '2026-12-05',
+          incomeTypeCode: '40_6_PRO',
+          payerCondition: 'PAY_ONCE',
+          amountPaid: 10000,
+          whtRate: 10.0,
+          whtAmount: 1000,
+          linkedExpenseId: 'exp_2pct',
+          note: 'keep-wht',
+          updatedAt: '2026-12-05T10:00:00.000Z',
+          syncStatus: 'synced',
+        ));
+      });
+
+      await tester.binding.setSurfaceSize(const Size(360, 740));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(wrapApp(const ErpExpensesAndWhtScreen()));
+      await flushRealAsync(tester);
+
+      // Tap 2% WHT expense -> focus TextField -> save -> verify transition completes with 0 controller errors
+      await tester.tap(find.text('ร้านโฆษณา'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(TextField).first);
+      await tester.pump();
+      await tester.tap(find.text('บันทึก'));
+      await flushRealAsync(tester);
+      expect(tester.takeException(), isNull);
+
+      // Verify Web fields & EXCLUDE_VAT were preserved on save
+      late ErpExpenseModel savedExp;
+      await tester.runAsync(() async {
+        savedExp = (await AppDatabase.instance.listErpExpenses()).single;
+      });
+      expect(savedExp.vatMode, 'EXCLUDE_VAT');
+      expect(savedExp.amountBeforeVat, 5000.0);
+      expect(savedExp.vatAmount, 350.0);
+      expect(savedExp.totalAmount, 5350.0);
+      expect(savedExp.whtRate, 2.0);
+      expect(savedExp.referenceNo, 'REF-123');
+      expect(savedExp.note, 'keep-me');
+
+      // Switch to 50 Tawi tab, tap 10% WHT cert -> focus -> save -> close cleanly
+      await tester.tap(find.text('หนังสือรับรอง 50 ทวิ'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('วิทยากรพิเศษ'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(TextField).first);
+      await tester.pump();
+      await tester.tap(find.text('บันทึกการแก้ไข'));
+      await flushRealAsync(tester);
+      expect(tester.takeException(), isNull);
+
+      late ErpWhtCertModel savedWht;
+      await tester.runAsync(() async {
+        savedWht = (await AppDatabase.instance.listErpWhtCerts()).single;
+      });
+      expect(savedWht.whtRate, 10.0);
+      expect(savedWht.bookNo, 'B1');
+      expect(savedWht.seqNo, 'S9');
+      expect(savedWht.incomeTypeCode, '40_6_PRO');
+      expect(savedWht.payerCondition, 'PAY_ONCE');
+      expect(savedWht.linkedExpenseId, 'exp_2pct');
+      expect(savedWht.note, 'keep-wht');
+
+      await tester.runAsync(() => db.close());
+    });
+
+    testWidgets('P0-1, P1-6: Payroll create dialog & editor screen have zero overflow and zero controller crash at 360dp @ 1.15x', (tester) async {
+      late Database db;
+      await tester.runAsync(() async {
+        db = await databaseFactoryFfi.openDatabase(inMemoryDatabasePath);
+        await AppDatabase.instance.initForTesting(db);
+        CloudSyncService.instance.transport = _MockTransport()..offline = true;
+      });
+
+      await tester.binding.setSurfaceSize(const Size(360, 740));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(wrapApp(const ErpPayrollScreen(), textScale: 1.15));
+      await flushRealAsync(tester);
+
+      // Open bi-weekly payroll create dialog -> focus title -> cancel cleanly
+      await tester.tap(find.text('สร้างรอบจ่ายครึ่งเดือน'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.byType(TextField).first);
+      await tester.pump();
+      await tester.tap(find.text('ยกเลิก'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      // Render ErpPayrollRunEditorScreen at 360dp @ 1.15x -> check 0 overflow on status ChoiceChips
+      final run = ErpPayrollRunModel(
+        id: 'pr_ui_1',
+        runCode: 'PR2026120001',
+        title: 'ค่าแรงรอบครึ่งเดือนแรก',
+        periodStart: '2026-11-26',
+        periodEnd: '2026-12-10',
+        payDate: '2026-12-15',
+        status: 'DRAFT',
+        items: const [
+          ErpPayrollItemModel(
+            id: 'pri_ui_1',
+            employeeId: 'e1',
+            empCode: '001',
+            employeeName: 'ช่างสมชาย',
+            workDays: 13,
+            wageRate: 600,
+            basePay: 7800,
+            grossPay: 7800,
+            netPay: 7425,
+            ssoEmployee: 375,
+          ),
+        ],
+        updatedAt: '2026-12-05T10:00:00.000Z',
+      );
+      await tester.pumpWidget(wrapApp(ErpPayrollRunEditorScreen(run: run), textScale: 1.15));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      await tester.runAsync(() => db.close());
+    });
+
+    testWidgets('P0-1 & P2-1: Sales Doc sheet line delete/close has zero controller crash & STAFF ErpHubScreen shows info card', (tester) async {
+      late Database db;
+      await tester.runAsync(() async {
+        db = await databaseFactoryFfi.openDatabase(inMemoryDatabasePath);
+        await AppDatabase.instance.initForTesting(db);
+        CloudSyncService.instance.transport = _MockTransport()..offline = true;
+
+        // Test STAFF info card on ErpHubScreen
+        await AppDatabase.instance.saveCloudSession(const CloudSession(
+          serverUrl: 'https://akarapol-krachog-aluminum.vercel.app',
+          token: 'tok_staff',
+          userId: 'u_staff_1',
+          email: 'staff@akkaraphon.local',
+          displayName: 'ช่างหน้างาน',
+          role: 'STAFF',
+          canViewPayroll: false,
+          expiresAt: '2027-01-01T00:00:00.000Z',
+        ));
+        await CloudSyncService.instance.refreshStateFromLocal();
+      });
+
+      await tester.binding.setSurfaceSize(const Size(360, 740));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(wrapApp(const ErpHubScreen()));
+      await flushRealAsync(tester);
+      expect(find.textContaining('STAFF'), findsWidgets);
+
+      // Test Sales Doc bottom sheet: add 2nd line, delete 2nd line, close cleanly
+      await tester.pumpWidget(wrapApp(const ErpSalesDocsScreen(poOnly: false)));
+      await flushRealAsync(tester);
+      await tester.tap(find.text('สร้างเอกสาร'));
+      await flushRealAsync(tester);
+
+      await tester.ensureVisible(find.text('เพิ่มรายการ'));
+      await tester.tap(find.text('เพิ่มรายการ'));
+      await tester.pumpAndSettle();
+
+      final deleteIcons = find.byIcon(Icons.delete_outline);
+      expect(deleteIcons, findsWidgets);
+      await tester.ensureVisible(deleteIcons.last);
+      await tester.tap(deleteIcons.last);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      // Close sheet via Navigator pop -> zero TextEditingController use-after-dispose
+      Navigator.of(tester.element(find.text('สร้างเอกสารขายใหม่'))).pop(false);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      await tester.runAsync(() => db.close());
     });
   });
 }

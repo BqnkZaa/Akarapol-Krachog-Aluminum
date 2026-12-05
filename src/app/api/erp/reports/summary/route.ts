@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { requireApiAuth } from "@/lib/auth";
-import { deduplicateSalesRevenueDocs, round2 } from "@/lib/erp-calc";
+import { deduplicateSalesRevenueDocs, getLastDayOfMonth, round2 } from "@/lib/erp-calc";
 
 export const dynamic = "force-dynamic";
 
@@ -11,10 +11,15 @@ export async function GET(request: Request) {
 
   const { searchParams } = new URL(request.url);
   const now = new Date();
-  const defaultFrom = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
-  const defaultTo = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-31`;
+  const y = now.getFullYear();
+  const m = now.getMonth() + 1;
+  const lastDay = getLastDayOfMonth(y, m);
+  const ym = `${y}-${String(m).padStart(2, "0")}`;
+  const defaultFrom = `${ym}-01`;
+  const defaultTo = `${ym}-${String(lastDay).padStart(2, "0")}`;
   const from = searchParams.get("from") || defaultFrom;
   const to = searchParams.get("to") || defaultTo;
+  const canViewPayroll = auth.user.canViewPayroll || auth.user.role === "OWNER";
 
   const [rawSalesDocs, expenses, whtCerts, payrollRuns] = await Promise.all([
     prisma.erpDocument.findMany({
@@ -42,7 +47,7 @@ export async function GET(request: Request) {
       },
       orderBy: { paymentDate: "asc" },
     }),
-    auth.user.canViewPayroll || auth.user.role === "OWNER"
+    canViewPayroll
       ? prisma.erpPayrollRun.findMany({
           where: {
             deletedAt: null,
@@ -109,6 +114,7 @@ export async function GET(request: Request) {
 
   return NextResponse.json({
     range: { from, to },
+    canViewPayroll,
     summary: {
       salesCount: salesDocs.length,
       salesRevenueBeforeVat,
@@ -123,7 +129,14 @@ export async function GET(request: Request) {
       payrollTotal,
       payrollSsoTotal,
       payrollEmployerSsoTotal,
-      netProfitEstimate: round2(salesRevenueBeforeVat - expenseBeforeVat - payrollTotal - payrollEmployerSsoTotal),
+      // Total employer payroll outlay = net pay + employee-withheld SSF + employer SSF
+      netProfitEstimate: round2(
+        salesRevenueBeforeVat -
+          expenseBeforeVat -
+          payrollTotal -
+          payrollSsoTotal -
+          payrollEmployerSsoTotal
+      ),
       whtCount: whtCerts.length,
       whtByForm,
       expenseByCategory,

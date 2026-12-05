@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { requireApiAuth } from "@/lib/auth";
-import { buildUtf8BomCsv } from "@/lib/erp-calc";
+import { buildUtf8BomCsv, deduplicateSalesRevenueDocs, round2 } from "@/lib/erp-calc";
 
 export const dynamic = "force-dynamic";
 
@@ -15,15 +15,38 @@ export async function GET(request: Request) {
   const to = searchParams.get("to") || "2099-12-31";
 
   if (type === "sales") {
-    const docs = await prisma.erpDocument.findMany({
+    const rawDocs = await prisma.erpDocument.findMany({
       where: {
         deletedAt: null,
         status: { not: "CANCELLED" },
-        docType: { in: ["QT", "BL", "TIV", "RC", "CN", "DN"] },
+        docType: { in: ["TIV", "RC", "CN", "DN"] },
         issueDate: { gte: from, lte: to },
       },
       orderBy: { issueDate: "asc" },
     });
+
+    // Exclude child RC referencing an active TIV (even if the TIV is outside the selected date range)
+    const rcParentIds = rawDocs
+      .filter((d) => d.docType === "RC" && d.parentDocId)
+      .map((d) => d.parentDocId as string);
+    const externalTivParents =
+      rcParentIds.length > 0
+        ? await prisma.erpDocument.findMany({
+            where: {
+              id: { in: rcParentIds },
+              docType: "TIV",
+              deletedAt: null,
+              status: { not: "CANCELLED" },
+            },
+            select: { id: true },
+          })
+        : [];
+    const externalTivSet = new Set(externalTivParents.map((p) => p.id));
+
+    const docs = deduplicateSalesRevenueDocs(rawDocs).filter(
+      (d) => !(d.docType === "RC" && d.parentDocId && externalTivSet.has(d.parentDocId))
+    );
+
     const csv = buildUtf8BomCsv(
       [
         "วันที่",
@@ -39,20 +62,23 @@ export async function GET(request: Request) {
         "หัก ณ ที่จ่าย",
         "รับชำระแล้ว",
       ],
-      docs.map((d) => [
-        d.issueDate,
-        d.docType,
-        d.docNumber,
-        d.status,
-        d.customerName,
-        d.customerTaxId,
-        d.projectName,
-        d.priceBeforeVat,
-        d.vatAmount,
-        d.grandTotal,
-        d.whtAmount,
-        d.paidAmount,
-      ])
+      docs.map((d) => {
+        const sign = d.docType === "CN" ? -1 : 1;
+        return [
+          d.issueDate,
+          d.docType,
+          d.docNumber,
+          d.status,
+          d.customerName,
+          d.customerTaxId,
+          d.projectName,
+          round2(sign * d.priceBeforeVat),
+          round2(sign * d.vatAmount),
+          round2(sign * d.grandTotal),
+          round2(sign * d.whtAmount),
+          round2(sign * d.paidAmount),
+        ];
+      })
     );
     return new NextResponse(csv, {
       headers: {

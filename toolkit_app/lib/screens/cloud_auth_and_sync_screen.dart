@@ -192,28 +192,28 @@ class _CloudAuthAndSyncScreenState extends State<CloudAuthAndSyncScreen> {
               ],
 
               if (syncState.loggedIn) ...[
-                SizedBox(
-                  height: 48,
-                  child: ElevatedButton.icon(
-                    onPressed: _busy || syncState.syncing ? null : _doSync,
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: ToolkitColors.royalBlue,
-                      foregroundColor: Colors.white,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                    ),
-                    icon: _busy || syncState.syncing
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                          )
-                        : const Icon(Icons.sync_rounded),
-                    label: Text(
-                      _busy || syncState.syncing
-                          ? 'กำลังซิงค์ข้อมูล...'
-                          : 'ซิงค์ข้อมูลกับคลาวด์ทันที (โปรเจกต์ • สูตร • ERP)',
-                      style: const TextStyle(fontWeight: FontWeight.w700),
-                    ),
+                ElevatedButton.icon(
+                  onPressed: _busy || syncState.syncing ? null : _doSync,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: ToolkitColors.royalBlue,
+                    foregroundColor: Colors.white,
+                    minimumSize: const Size.fromHeight(48),
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  icon: _busy || syncState.syncing
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                        )
+                      : const Icon(Icons.sync_rounded),
+                  label: Text(
+                    _busy || syncState.syncing
+                        ? 'กำลังซิงค์ข้อมูล...'
+                        : 'ซิงค์ข้อมูลกับคลาวด์ทันที (โปรเจกต์ • สูตร • ERP)',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontWeight: FontWeight.w700),
                   ),
                 ),
                 const SizedBox(height: 10),
@@ -271,26 +271,25 @@ class _CloudAuthAndSyncScreenState extends State<CloudAuthAndSyncScreen> {
                         ),
                       ),
                       const SizedBox(height: 16),
-                      SizedBox(
-                        height: 48,
-                        child: ElevatedButton.icon(
-                          onPressed: _busy ? null : _doLogin,
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: ToolkitColors.royalBlue,
-                            foregroundColor: Colors.white,
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                          ),
-                          icon: _busy
-                              ? const SizedBox(
-                                  width: 18,
-                                  height: 18,
-                                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                                )
-                              : const Icon(Icons.login_rounded),
-                          label: const Text(
-                            'เข้าสู่ระบบและซิงค์ข้อมูล',
-                            style: TextStyle(fontWeight: FontWeight.w700),
-                          ),
+                      ElevatedButton.icon(
+                        onPressed: _busy ? null : _doLogin,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: ToolkitColors.royalBlue,
+                          foregroundColor: Colors.white,
+                          minimumSize: const Size.fromHeight(48),
+                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                        icon: _busy
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                              )
+                            : const Icon(Icons.login_rounded),
+                        label: const Text(
+                          'เข้าสู่ระบบและซิงค์ข้อมูล',
+                          style: TextStyle(fontWeight: FontWeight.w700),
                         ),
                       ),
                     ],

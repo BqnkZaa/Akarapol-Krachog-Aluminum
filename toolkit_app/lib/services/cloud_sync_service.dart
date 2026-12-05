@@ -87,6 +87,7 @@ class CloudSyncService {
 
   CloudHttpTransport transport = DartIoCloudTransport();
   final ValueNotifier<CloudSyncState> state = ValueNotifier(const CloudSyncState());
+  Future<CloudSyncResult>? _inFlightSync;
 
   Future<void> refreshStateFromLocal() async {
     final session = await AppDatabase.instance.getCloudSession();
@@ -137,6 +138,13 @@ class CloudSyncService {
         canViewPayroll: u['canViewPayroll'] as bool? ?? false,
         expiresAt: decoded['expiresAt'] as String? ?? '',
       );
+      final prevSession = await AppDatabase.instance.getCloudSession();
+      if (prevSession == null ||
+          prevSession.userId != session.userId ||
+          prevSession.role != session.role ||
+          prevSession.canViewPayroll != session.canViewPayroll) {
+        await AppDatabase.instance.purgeSyncedErpCache();
+      }
       await AppDatabase.instance.saveCloudSession(session);
       await AppDatabase.instance.saveLastSyncedAt(null); // Force full initial pull
       await refreshStateFromLocal();
@@ -161,10 +169,28 @@ class CloudSyncService {
       } catch (_) {}
     }
     await AppDatabase.instance.saveCloudSession(null);
+    await AppDatabase.instance.saveLastSyncedAt(null);
+    await AppDatabase.instance.purgeSyncedErpCache();
     await refreshStateFromLocal();
   }
 
-  Future<CloudSyncResult> syncNow() async {
+  Future<CloudSyncResult> syncNow() {
+    final active = _inFlightSync;
+    if (active != null) return active;
+    final future = _runSyncWithCleanup();
+    _inFlightSync = future;
+    return future;
+  }
+
+  Future<CloudSyncResult> _runSyncWithCleanup() async {
+    try {
+      return await _performSyncNow();
+    } finally {
+      _inFlightSync = null;
+    }
+  }
+
+  Future<CloudSyncResult> _performSyncNow() async {
     final session = await AppDatabase.instance.getCloudSession();
     if (session == null || session.token.isEmpty) {
       await refreshStateFromLocal();
@@ -188,26 +214,36 @@ class CloudSyncService {
       final db = AppDatabase.instance;
       final since = await db.getLastSyncedAt();
       final pendingProjects = await db.listPendingProjectRawRows();
-      final pendingContacts = (await db.listErpContacts(includeDeleted: true))
-          .where((c) => c.syncStatus != 'synced')
-          .toList();
-      final pendingDocs = (await db.listErpDocuments(includeDeleted: true))
-          .where((d) => d.syncStatus != 'synced')
-          .toList();
-      final pendingEmps = (await db.listErpEmployees(includeDeleted: true))
-          .where((e) => e.syncStatus != 'synced')
-          .toList();
+      final pendingContacts = session.canAccessOffice
+          ? (await db.listErpContacts(includeDeleted: true))
+              .where((c) => c.syncStatus != 'synced')
+              .toList()
+          : <ErpContactModel>[];
+      final pendingDocs = session.canAccessOffice
+          ? (await db.listErpDocuments(includeDeleted: true))
+              .where((d) => d.syncStatus != 'synced')
+              .toList()
+          : <ErpDocumentModel>[];
+      final pendingEmps = session.canAccessPayroll
+          ? (await db.listErpEmployees(includeDeleted: true))
+              .where((e) => e.syncStatus != 'synced')
+              .toList()
+          : <ErpEmployeeModel>[];
       final pendingPayrollRuns = session.canAccessPayroll
           ? (await db.listErpPayrollRuns(includeDeleted: true))
               .where((r) => r.syncStatus != 'synced')
               .toList()
           : <ErpPayrollRunModel>[];
-      final pendingExps = (await db.listErpExpenses(includeDeleted: true))
-          .where((e) => e.syncStatus != 'synced')
-          .toList();
-      final pendingWhts = (await db.listErpWhtCerts(includeDeleted: true))
-          .where((w) => w.syncStatus != 'synced')
-          .toList();
+      final pendingExps = session.canAccessOffice
+          ? (await db.listErpExpenses(includeDeleted: true))
+              .where((e) => e.syncStatus != 'synced')
+              .toList()
+          : <ErpExpenseModel>[];
+      final pendingWhts = session.canAccessOffice
+          ? (await db.listErpWhtCerts(includeDeleted: true))
+              .where((w) => w.syncStatus != 'synced')
+              .toList()
+          : <ErpWhtCertModel>[];
 
       // Build project payloads with exact cost calculation so PC Web sees costs immediately
       final customPriceOv = await db.getAllCustomPrices();
@@ -230,6 +266,12 @@ class CloudSyncService {
         double sellingSub = 0;
         try {
           if (items.isNotEmpty && SeedRepository.instance.allCatalogPrices.isNotEmpty) {
+            final fallbackGlassKey = savedCfg?.selectedGlassKey ?? 'GLASS|กระจกใส 6 มม.';
+            final fallbackGlassRate = PricingEngine.resolveFallbackGlassRate(
+              fallbackGlassKey: fallbackGlassKey,
+              glassCatalog: SeedRepository.instance.glassRates,
+              materialOverrides: matRateOv,
+            );
             final summary = PricingEngine.evaluateProject(
               items: items,
               mode: savedCfg?.modeName == 'fullBars'
@@ -245,8 +287,8 @@ class CloudSyncService {
               ormCatalog: SeedRepository.instance.allCatalogPrices,
               customOverrides: customPriceOv,
               includeGlass: savedCfg?.includeGlass ?? true,
-              fallbackGlassKey: savedCfg?.selectedGlassKey ?? 'GLASS|กระจกใส 6 มม.',
-              fallbackGlassRatePerSqM: 0.0,
+              fallbackGlassKey: fallbackGlassKey,
+              fallbackGlassRatePerSqM: fallbackGlassRate,
               includeHardware: savedCfg?.includeHardware ?? true,
               glassCatalog: SeedRepository.instance.glassRates,
               hardwareCatalog: SeedRepository.instance.hardwareRates,
@@ -354,6 +396,8 @@ class CloudSyncService {
 
       if (resp.statusCode == 401) {
         await db.saveCloudSession(null);
+        await db.saveLastSyncedAt(null);
+        await db.purgeSyncedErpCache();
         await refreshStateFromLocal();
         return const CloudSyncResult(
           ok: false,
@@ -374,34 +418,38 @@ class CloudSyncService {
       final delta = decoded['delta'] as Map<String, dynamic>? ?? {};
       final rekeyedNumbers = (decoded['rekeyedNumbers'] as Map<String, dynamic>?) ?? const {};
 
-      // Mark pushed records as synced
+      // Mark pushed records as synced (strictly gated by RBAC so skipped items stay pending!)
       for (final p in pendingProjects) {
         await db.markProjectSynced(p['localId'] as int, p['cloudId'] as String);
       }
       await db.purgeSyncedDeletedProjects();
-      if (priceOverridesPush.isNotEmpty) {
+      if (session.canAccessOffice && priceOverridesPush.isNotEmpty) {
         await db.clearDirtyPriceKeys();
       }
-      for (final c in pendingContacts) {
-        await db.upsertErpContact(ErpContactModel.fromCloudJson(c.toCloudJson()));
+      if (session.canAccessOffice) {
+        for (final c in pendingContacts) {
+          await db.upsertErpContact(ErpContactModel.fromCloudJson(c.toCloudJson()));
+        }
+        for (final d in pendingDocs) {
+          await db.upsertErpDocument(ErpDocumentModel.fromCloudJson(d.toCloudJson()));
+        }
+        for (final e in pendingExps) {
+          await db.upsertErpExpense(ErpExpenseModel.fromCloudJson(e.toCloudJson()));
+        }
+        for (final w in pendingWhts) {
+          await db.upsertErpWhtCert(ErpWhtCertModel.fromCloudJson(w.toCloudJson()));
+        }
       }
-      for (final d in pendingDocs) {
-        await db.upsertErpDocument(ErpDocumentModel.fromCloudJson(d.toCloudJson()));
-      }
-      for (final e in pendingEmps) {
-        await db.upsertErpEmployee(ErpEmployeeModel.fromCloudJson(e.toCloudJson()));
-      }
-      for (final r in pendingPayrollRuns) {
-        await db.upsertErpPayrollRun(ErpPayrollRunModel.fromCloudJson(r.toJson()));
-      }
-      for (final e in pendingExps) {
-        await db.upsertErpExpense(ErpExpenseModel.fromCloudJson(e.toCloudJson()));
-      }
-      for (final w in pendingWhts) {
-        await db.upsertErpWhtCert(ErpWhtCertModel.fromCloudJson(w.toCloudJson()));
+      if (session.canAccessPayroll) {
+        for (final e in pendingEmps) {
+          await db.upsertErpEmployee(ErpEmployeeModel.fromCloudJson(e.toCloudJson()));
+        }
+        for (final r in pendingPayrollRuns) {
+          await db.upsertErpPayrollRun(ErpPayrollRunModel.fromCloudJson(r.toJson()));
+        }
       }
 
-      // Apply Company Profile -> ShopInfo + BinPacker endTrimMm
+      // Apply Company Profile -> ShopInfo + BinPacker endTrimMm (persisted to ShopSelectionDefaults)
       final company = decoded['company'] as Map<String, dynamic>?;
       if (company != null) {
         final curShop = await db.getShopInfo();
@@ -419,6 +467,12 @@ class CloudSyncService {
         ));
         final endTrim = (company['endTrimMm'] as num?)?.toInt();
         if (endTrim != null && endTrim >= 0 && endTrim <= 150) {
+          final curDefs = await db.getShopSelectionDefaults();
+          if (curDefs.endTrimAllowanceMm != endTrim) {
+            await db.saveShopSelectionDefaults(
+              curDefs.copyWith(endTrimAllowanceMm: endTrim),
+            );
+          }
           BinPacker.activeEndTrimAllowanceMm = endTrim;
         }
       }
@@ -488,6 +542,10 @@ class CloudSyncService {
           } catch (_) {}
         }
       }
+
+      // Refresh in-memory SeedRepository caches so formula overrides & custom systems apply immediately
+      await SeedRepository.instance.reloadFormulaOverrides();
+      await SeedRepository.instance.reloadCustomSystems();
 
       // Apply Cloud Price Overrides (from PC Web /erp/prices or other devices!)
       for (final raw in (delta['priceOverrides'] as List<dynamic>? ?? const [])) {

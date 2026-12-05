@@ -122,10 +122,16 @@ export default function ErpSettingsPage() {
       body: JSON.stringify(company),
     });
     setSaving(false);
+    const d = await res.json();
     if (!res.ok) {
-      const d = await res.json();
       setError(d.error || "บันทึกข้อมูลบริษัทไม่สำเร็จ");
       return;
+    }
+    if (d.company) {
+      setCompany({
+        ...d.company,
+        stampUrl: d.company.stampUrl ?? "",
+      });
     }
     showToast("บันทึกข้อมูลบริษัทเรียบร้อยแล้ว (ซิงค์ไปแอป Android อัตโนมัติ)");
   }
@@ -186,7 +192,10 @@ export default function ErpSettingsPage() {
     if (res.ok) {
       setResetUserId(null);
       setResetPasswordVal("");
-      showToast("เปลี่ยนรหัสผ่านเรียบร้อยแล้ว");
+      showToast("เปลี่ยนรหัสผ่านเรียบร้อยแล้ว (บังคับเข้าสู่ระบบใหม่ในเครื่องอื่นอัตโนมัติ)");
+    } else {
+      const d = await res.json().catch(() => ({}));
+      setError(d.error || "เปลี่ยนรหัสผ่านไม่สำเร็จ");
     }
   }
 

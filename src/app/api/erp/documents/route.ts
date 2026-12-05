@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { logAudit, requireApiAuth } from "@/lib/auth";
-import { calculateDocumentTotals } from "@/lib/erp-calc";
+import { calculateDocumentTotals, parseFiniteNumber } from "@/lib/erp-calc";
 import { nextDocNumber } from "@/lib/erp-sequence";
 
 export const dynamic = "force-dynamic";
@@ -70,17 +70,17 @@ export async function POST(request: Request) {
     }
 
     const vatMode = String(body.vatMode ?? "EXCLUDE_VAT");
-    const vatRate = Number.isFinite(Number(body.vatRate)) ? Number(body.vatRate) : 7;
+    const vatRate = Math.max(0, parseFiniteNumber(body.vatRate, 7));
     const discountType = body.discountType === "PERCENT" ? "PERCENT" : "AMOUNT";
-    const discountValue = Number(body.discountValue) || 0;
+    const discountValue = Math.max(0, parseFiniteNumber(body.discountValue, 0));
     const whtEnabled = Boolean(body.whtEnabled);
-    const whtRate = Number.isFinite(Number(body.whtRate)) ? Number(body.whtRate) : 3;
+    const whtRate = Math.max(0, parseFiniteNumber(body.whtRate, 3));
 
     const calc = calculateDocumentTotals({
       items: rawItems.map((it: Record<string, unknown>) => ({
-        quantity: Number(it.quantity) || 0,
-        unitPrice: Number(it.unitPrice) || 0,
-        discount: Number(it.discount) || 0,
+        quantity: Math.max(0, parseFiniteNumber(it.quantity, 0)),
+        unitPrice: Math.max(0, parseFiniteNumber(it.unitPrice, 0)),
+        discount: Math.max(0, parseFiniteNumber(it.discount, 0)),
       })),
       vatMode,
       vatRate,
@@ -143,10 +143,10 @@ export async function POST(request: Request) {
             itemCode: String(it.itemCode ?? ""),
             description: String(it.description ?? ""),
             subText: String(it.subText ?? ""),
-            quantity: Number(it.quantity) || 0,
+            quantity: Math.max(0, parseFiniteNumber(it.quantity, 0)),
             unit: String(it.unit ?? "ชุด"),
-            unitPrice: Number(it.unitPrice) || 0,
-            discount: Number(it.discount) || 0,
+            unitPrice: Math.max(0, parseFiniteNumber(it.unitPrice, 0)),
+            discount: Math.max(0, parseFiniteNumber(it.discount, 0)),
             lineTotal: calc.itemTotals[idx] ?? 0,
           })),
         },

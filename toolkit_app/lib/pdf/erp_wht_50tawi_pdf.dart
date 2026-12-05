@@ -14,6 +14,14 @@ class ErpWht50TawiPdfGenerator {
 
   static final _money = NumberFormat('#,##0.00');
 
+  static String _fmtRate(double v) {
+    if ((v - v.roundToDouble()).abs() < 1e-6) return v.round().toString();
+    final s = v.toStringAsFixed(2);
+    if (s.endsWith('00')) return s.substring(0, s.length - 3);
+    if (s.endsWith('0')) return s.substring(0, s.length - 1);
+    return s;
+  }
+
   static Future<Uint8List> build({
     required ErpWhtCertModel cert,
     required ShopInfo shop,
@@ -160,7 +168,7 @@ class ErpWht50TawiPdfGenerator {
                         crossAxisAlignment: pw.CrossAxisAlignment.start,
                         children: [
                           pw.Text(cert.incomeDescription, style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
-                          pw.Text('อัตราภาษีหัก ณ ที่จ่าย ${cert.whtRate}%', style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey700)),
+                          pw.Text('อัตราภาษีหัก ณ ที่จ่าย ${_fmtRate(cert.whtRate)}%', style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey700)),
                         ],
                       ),
                     ),
@@ -255,7 +263,22 @@ class ErpWht50TawiPdfGenerator {
             height: 10,
             alignment: pw.Alignment.center,
             decoration: pw.BoxDecoration(border: pw.Border.all(color: PdfColors.black, width: 0.8)),
-            child: checked ? pw.Text('✓', style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold)) : null,
+            child: checked
+                ? pw.CustomPaint(
+                    size: const PdfPoint(8, 8),
+                    painter: (PdfGraphics canvas, PdfPoint size) {
+                      canvas
+                        ..setStrokeColor(PdfColors.black)
+                        ..setLineWidth(1.3)
+                        ..setLineCap(PdfLineCap.round)
+                        ..setLineJoin(PdfLineJoin.round)
+                        ..moveTo(size.x * 0.14, size.y * 0.48)
+                        ..lineTo(size.x * 0.40, size.y * 0.20)
+                        ..lineTo(size.x * 0.86, size.y * 0.82)
+                        ..strokePath();
+                    },
+                  )
+                : null,
           ),
           pw.SizedBox(width: 4),
           pw.Text(label, style: const pw.TextStyle(fontSize: 9.5)),

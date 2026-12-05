@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import '../engine/erp_calc.dart';
+import '../engine/thai_baht_text.dart';
 import '../models/app_models.dart';
 import '../models/erp_models.dart';
 import 'pdf_fonts.dart';
@@ -11,6 +12,16 @@ class ErpDocumentPdfGenerator {
   ErpDocumentPdfGenerator._();
 
   static final _money = NumberFormat('#,##0.00');
+
+  static String _fmtNum(double v) {
+    if ((v - v.roundToDouble()).abs() < 1e-6) {
+      return v.round().toString();
+    }
+    final s = v.toStringAsFixed(2);
+    if (s.endsWith('00')) return s.substring(0, s.length - 3);
+    if (s.endsWith('0')) return s.substring(0, s.length - 1);
+    return s;
+  }
 
   static ({String th, String en, PdfColor accent}) _metaFor(String docType) {
     switch (docType) {
@@ -53,7 +64,7 @@ class ErpDocumentPdfGenerator {
         pw.MultiPage(
           pageFormat: PdfPageFormat.a4,
           margin: const pw.EdgeInsets.all(26),
-          build: (_) => [_buildSheet(doc, shop, isOriginal)],
+          build: (_) => _buildSheet(doc, shop, isOriginal),
         ),
       );
     }
@@ -61,7 +72,7 @@ class ErpDocumentPdfGenerator {
     return pdf.save();
   }
 
-  static pw.Widget _buildSheet(ErpDocumentModel doc, ShopInfo shop, bool isOriginal) {
+  static List<pw.Widget> _buildSheet(ErpDocumentModel doc, ShopInfo shop, bool isOriginal) {
     final meta = _metaFor(doc.docType);
     final shopName = shop.shopName.trim().isNotEmpty
         ? shop.shopName.trim()
@@ -70,10 +81,11 @@ class ErpDocumentPdfGenerator {
         ? shop.address.trim()
         : '43/19 หมู่ 3 ตำบลบึงกาสาม อำเภอหนองเสือ จังหวัดปทุมธานี 12170';
     final shopTax = shop.taxId.trim().isNotEmpty ? shop.taxId.trim() : '0135565024403';
+    final bahtText = doc.bahtText.trim().isNotEmpty
+        ? doc.bahtText.trim()
+        : ThaiBahtText.convert(doc.grandTotal);
 
-    return pw.Column(
-      crossAxisAlignment: pw.CrossAxisAlignment.stretch,
-      children: [
+    return [
         // Header row
         pw.Container(
           padding: const pw.EdgeInsets.only(bottom: 10),
@@ -215,6 +227,7 @@ class ErpDocumentPdfGenerator {
           },
           children: [
             pw.TableRow(
+              repeat: true,
               decoration: pw.BoxDecoration(color: meta.accent),
               children: [
                 _th('#', align: pw.TextAlign.center),
@@ -242,7 +255,7 @@ class ErpDocumentPdfGenerator {
                       ],
                     ),
                   ),
-                  _td('${it.quantity} ${it.unit}', align: pw.TextAlign.right),
+                  _td('${_fmtNum(it.quantity)} ${it.unit}', align: pw.TextAlign.right),
                   _td(_money.format(it.unitPrice), align: pw.TextAlign.right),
                   _td(_money.format(it.lineTotal), align: pw.TextAlign.right, bold: true),
                 ],
@@ -268,7 +281,7 @@ class ErpDocumentPdfGenerator {
                       borderRadius: pw.BorderRadius.circular(4),
                     ),
                     child: pw.Text(
-                      '( ${doc.bahtText} )',
+                      '( $bahtText )',
                       textAlign: pw.TextAlign.center,
                       style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold),
                     ),
@@ -299,7 +312,7 @@ class ErpDocumentPdfGenerator {
                       _totalRow('ส่วนลด', '-${_money.format(doc.discountAmount)}'),
                     _totalRow('มูลค่าก่อนภาษีมูลค่าเพิ่ม', _money.format(doc.priceBeforeVat)),
                     _totalRow(
-                      'ภาษีมูลค่าเพิ่ม ${doc.vatMode == 'NO_VAT' ? 0 : doc.vatRate.toInt()}%',
+                      'ภาษีมูลค่าเพิ่ม ${doc.vatMode == 'NO_VAT' ? '0' : _fmtNum(doc.vatRate)}%',
                       _money.format(doc.vatAmount),
                     ),
                     pw.Container(
@@ -320,7 +333,7 @@ class ErpDocumentPdfGenerator {
                       ),
                     ),
                     if (doc.whtEnabled) ...[
-                      _totalRow('หัก ณ ที่จ่าย ${doc.whtRate.toStringAsFixed(0)}%', '-${_money.format(doc.whtAmount)}'),
+                      _totalRow('หัก ณ ที่จ่าย ${_fmtNum(doc.whtRate)}%', '-${_money.format(doc.whtAmount)}'),
                       _totalRow('ยอดชำระสุทธิ', _money.format(doc.netPayable), bold: true),
                     ],
                   ],
@@ -340,8 +353,7 @@ class ErpDocumentPdfGenerator {
             _sigBox('ผู้มีอำนาจลงนาม'),
           ],
         ),
-      ],
-    );
+    ];
   }
 
   static pw.Widget _kv(String k, String v, {bool boldVal = false}) => pw.Padding(

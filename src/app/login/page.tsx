@@ -37,7 +37,9 @@ function LoginForm() {
         setLoading(false);
         return;
       }
-      router.push(nextPath.startsWith("/") ? nextPath : "/erp");
+      const safeNext =
+        nextPath.startsWith("/") && !nextPath.startsWith("//") ? nextPath : "/erp";
+      router.push(safeNext);
       router.refresh();
     } catch {
       setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");

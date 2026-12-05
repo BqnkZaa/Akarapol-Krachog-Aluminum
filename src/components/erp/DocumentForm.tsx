@@ -72,19 +72,23 @@ export default function DocumentForm({ editDocId }: { editDocId?: string }) {
       .then((d) => {
         if (d?.contacts) setContacts(d.contacts);
       });
-    if (!isEdit && !duplicateFrom) {
-      fetch("/api/erp/company")
-        .then((r) => (r.ok ? r.json() : null))
-        .then((d) => {
-          if (d?.company) {
-            setVatMode((d.company.defaultVatMode as VatMode) || "EXCLUDE_VAT");
-            setVatRate(d.company.defaultVatRate ?? 7);
-            setNotes(d.company.defaultDocNote ?? "");
-            setPaymentTerms(d.company.defaultPayTerms ?? "");
-          }
-        });
-    }
-  }, [docType, isEdit, duplicateFrom]);
+  }, [docType]);
+
+  // Load company default tax/note settings once on mount (never overwrite user edits when switching docType)
+  useEffect(() => {
+    if (isEdit || duplicateFrom) return;
+    fetch("/api/erp/company")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.company) {
+          setVatMode((d.company.defaultVatMode as VatMode) || "EXCLUDE_VAT");
+          setVatRate(d.company.defaultVatRate ?? 7);
+          setNotes(d.company.defaultDocNote ?? "");
+          setPaymentTerms(d.company.defaultPayTerms ?? "");
+        }
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Load existing doc for EDIT or DUPLICATE
   useEffect(() => {

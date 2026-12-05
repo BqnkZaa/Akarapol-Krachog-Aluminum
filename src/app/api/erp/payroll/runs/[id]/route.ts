@@ -1,33 +1,14 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { logAudit, requirePayrollApiAuth } from "@/lib/auth";
-import { calculatePayrollItem, round2 } from "@/lib/erp-calc";
+import { calculatePayrollItem, parseFiniteNumber, round2 } from "@/lib/erp-calc";
+import {
+  getDefaultWorkDaysForCycle,
+  getPriorMonthlySsoMap,
+  sumPayrollRunTotals,
+} from "@/lib/erp-payroll";
 
 export const dynamic = "force-dynamic";
-
-/**
- * Computes prior SSF already deducted in OTHER runs of the exact same YYYY-MM month
- * so monthly SSF never exceeds `ssoMonthlyCap` across two half-month runs (P1-4).
- */
-async function getPriorMonthlySsoMap(runId: string, periodEnd: string): Promise<Record<string, number>> {
-  const ym = periodEnd.slice(0, 7);
-  if (ym.length !== 7) return {};
-  const otherRuns = await prisma.erpPayrollRun.findMany({
-    where: {
-      deletedAt: null,
-      id: { not: runId },
-      periodEnd: { startsWith: ym },
-    },
-    include: { items: { select: { employeeId: true, ssoEmployee: true } } },
-  });
-  const map: Record<string, number> = {};
-  for (const r of otherRuns) {
-    for (const it of r.items) {
-      map[it.employeeId] = round2((map[it.employeeId] || 0) + it.ssoEmployee);
-    }
-  }
-  return map;
-}
 
 export async function GET(
   request: Request,
@@ -47,7 +28,7 @@ export async function GET(
 
   const [company, priorMonthlySso] = await Promise.all([
     prisma.erpCompanyProfile.findUnique({ where: { id: "default" } }),
-    getPriorMonthlySsoMap(run.id, run.periodEnd),
+    getPriorMonthlySsoMap(run.periodEnd, run.id),
   ]);
   return NextResponse.json({ run, company, priorMonthlySso });
 }
@@ -73,9 +54,9 @@ export async function PATCH(
     const company = await prisma.erpCompanyProfile.findUnique({ where: { id: "default" } });
     const ssoRate = company?.ssoRatePercent ?? 5;
     const monthlyCap = company?.ssoMonthlyCap ?? 750;
-    const priorMonthlySso = await getPriorMonthlySsoMap(existing.id, existing.periodEnd);
+    const priorMonthlySso = await getPriorMonthlySsoMap(existing.periodEnd, existing.id);
 
-    // Action: Sync newly added active employees into this draft run (P1-4)
+    // Action: Sync newly added active employees into this run and recompute totals
     if (body.syncNewEmployees === true) {
       const existingEmpIds = new Set(existing.items.map((it) => it.employeeId));
       const allActive = await prisma.erpEmployee.findMany({
@@ -89,113 +70,162 @@ export async function PATCH(
         orderBy: { empCode: "asc" },
       });
       const toAdd = allActive.filter((e) => !existingEmpIds.has(e.id));
-      if (toAdd.length > 0) {
-        await prisma.erpPayrollItem.createMany({
-          data: toAdd.map((emp) => {
-            const workDays = emp.wageType === "MONTHLY" ? 0.5 : 0;
-            const remainingCap = Math.max(0, round2(monthlyCap - (priorMonthlySso[emp.id] || 0)));
-            const calc = calculatePayrollItem({
-              wageType: emp.wageType,
-              workDays,
-              wageRate: emp.baseWageRate,
-              ssoEnabled: emp.ssoEnabled,
-              ssoRatePercent: ssoRate,
-              ssoCapForRun: remainingCap,
-            });
-            return {
-              payrollRunId: id,
-              employeeId: emp.id,
-              empCode: emp.empCode,
-              employeeName: emp.fullName,
-              nickname: emp.nickname,
-              department: emp.department,
-              wageType: emp.wageType,
-              paymentMethod: emp.paymentMethod,
-              bankName: emp.bankName,
-              bankAccountNo: emp.bankAccountNo,
-              workDays,
-              wageRate: emp.baseWageRate,
-              basePay: calc.basePay,
-              ssoEnabled: emp.ssoEnabled,
-              ssoEmployee: calc.ssoEmployee,
-              ssoEmployer: calc.ssoEmployer,
-              grossPay: calc.grossPay,
-              netPay: calc.netPay,
-            };
-          }),
+      const updated = await prisma.$transaction(async (tx) => {
+        if (toAdd.length > 0) {
+          await tx.erpPayrollItem.createMany({
+            data: toAdd.map((emp) => {
+              const workDays = getDefaultWorkDaysForCycle(emp.wageType, existing.cycleType, 0);
+              const remainingCap = Math.max(
+                0,
+                round2(monthlyCap - (priorMonthlySso[emp.id] || 0))
+              );
+              const calc = calculatePayrollItem({
+                wageType: emp.wageType,
+                workDays,
+                wageRate: emp.baseWageRate,
+                ssoEnabled: emp.ssoEnabled,
+                ssoRatePercent: ssoRate,
+                ssoCapForRun: remainingCap,
+              });
+              return {
+                payrollRunId: id,
+                employeeId: emp.id,
+                empCode: emp.empCode,
+                employeeName: emp.fullName,
+                nickname: emp.nickname,
+                department: emp.department,
+                wageType: emp.wageType,
+                paymentMethod: emp.paymentMethod,
+                bankName: emp.bankName,
+                bankAccountNo: emp.bankAccountNo,
+                workDays,
+                wageRate: emp.baseWageRate,
+                basePay: calc.basePay,
+                ssoEnabled: emp.ssoEnabled,
+                ssoEmployee: calc.ssoEmployee,
+                ssoEmployer: calc.ssoEmployer,
+                grossPay: calc.grossPay,
+                netPay: calc.netPay,
+              };
+            }),
+          });
+        }
+        const allItems = await tx.erpPayrollItem.findMany({
+          where: { payrollRunId: id },
+          orderBy: { empCode: "asc" },
         });
-      }
-      const updated = await prisma.erpPayrollRun.findUnique({
-        where: { id },
-        include: { items: { orderBy: { empCode: "asc" } } },
+        const totals = sumPayrollRunTotals(allItems);
+        return tx.erpPayrollRun.update({
+          where: { id },
+          data: totals,
+          include: { items: { orderBy: { empCode: "asc" } } },
+        });
       });
       return NextResponse.json({ run: updated, addedCount: toAdd.length, priorMonthlySso });
     }
 
     if (Array.isArray(body.items)) {
-      let totalGross = 0;
-      let totalAdditions = 0;
-      let totalDeductions = 0;
-      let totalSso = 0;
-      let totalNetPay = 0;
-
-      const empByItemId = new Map(existing.items.map((i) => [i.id, i.employeeId]));
+      const existingItemById = new Map(existing.items.map((i) => [i.id, i]));
 
       await prisma.$transaction(async (tx) => {
         for (const row of body.items as Array<Record<string, unknown>>) {
           const itemId = String(row.id ?? "");
           if (!itemId) continue;
+          const existingItem = existingItemById.get(itemId);
+          // Strictly scope updates to items belonging to this payroll run
+          if (!existingItem) continue;
 
-          const empId = String(row.employeeId ?? empByItemId.get(itemId) ?? "");
+          const empId = existingItem.employeeId;
           const priorSso = priorMonthlySso[empId] || 0;
           const remainingMonthlyCap = Math.max(0, round2(monthlyCap - priorSso));
 
+          const workDays = Math.max(0, parseFiniteNumber(row.workDays, existingItem.workDays));
+          const wageRate = Math.max(0, parseFiniteNumber(row.wageRate, existingItem.wageRate));
+          const otAmount = Math.max(0, parseFiniteNumber(row.otAmount, existingItem.otAmount));
+          const allowanceAmount = Math.max(
+            0,
+            parseFiniteNumber(row.allowanceAmount, existingItem.allowanceAmount)
+          );
+          const otherAddAmount = Math.max(
+            0,
+            parseFiniteNumber(row.otherAddAmount, existingItem.otherAddAmount)
+          );
+          const advanceDeduct = Math.max(
+            0,
+            parseFiniteNumber(row.advanceDeduct, existingItem.advanceDeduct)
+          );
+          const absenceDeduct = Math.max(
+            0,
+            parseFiniteNumber(row.absenceDeduct, existingItem.absenceDeduct)
+          );
+          const otherDeduct = Math.max(
+            0,
+            parseFiniteNumber(row.otherDeduct, existingItem.otherDeduct)
+          );
+          const ssoEnabled =
+            row.ssoEnabled !== undefined ? Boolean(row.ssoEnabled) : existingItem.ssoEnabled;
+          const ssoManualOverride =
+            row.ssoManualOverride !== undefined
+              ? Boolean(row.ssoManualOverride)
+              : existingItem.ssoManualOverride;
+          const ssoManualAmount = Math.max(
+            0,
+            parseFiniteNumber(row.ssoEmployee, existingItem.ssoEmployee)
+          );
+          const paymentMethod =
+            row.paymentMethod !== undefined
+              ? row.paymentMethod === "CASH"
+                ? "CASH"
+                : "TRANSFER"
+              : existingItem.paymentMethod;
+          const wageType = String(row.wageType ?? existingItem.wageType);
+
           const calc = calculatePayrollItem({
-            wageType: String(row.wageType ?? "DAILY"),
-            workDays: Number(row.workDays) || 0,
-            wageRate: Number(row.wageRate) || 0,
-            otAmount: Number(row.otAmount) || 0,
-            allowanceAmount: Number(row.allowanceAmount) || 0,
-            otherAddAmount: Number(row.otherAddAmount) || 0,
-            advanceDeduct: Number(row.advanceDeduct) || 0,
-            absenceDeduct: Number(row.absenceDeduct) || 0,
-            otherDeduct: Number(row.otherDeduct) || 0,
-            ssoEnabled: Boolean(row.ssoEnabled),
+            wageType,
+            workDays,
+            wageRate,
+            otAmount,
+            allowanceAmount,
+            otherAddAmount,
+            advanceDeduct,
+            absenceDeduct,
+            otherDeduct,
+            ssoEnabled,
             ssoRatePercent: ssoRate,
             ssoCapForRun: remainingMonthlyCap,
-            ssoManualOverride: Boolean(row.ssoManualOverride),
-            ssoManualAmount: Number(row.ssoEmployee) || 0,
+            ssoManualOverride,
+            ssoManualAmount,
           });
 
-          totalGross = round2(totalGross + calc.grossPay);
-          totalAdditions = round2(totalAdditions + calc.totalAdditions);
-          totalDeductions = round2(totalDeductions + calc.totalDeductions);
-          totalSso = round2(totalSso + calc.ssoEmployee);
-          totalNetPay = round2(totalNetPay + calc.netPay);
-
-          await tx.erpPayrollItem.update({
-            where: { id: itemId },
+          await tx.erpPayrollItem.updateMany({
+            where: { id: itemId, payrollRunId: id },
             data: {
-              workDays: Number(row.workDays) || 0,
-              wageRate: Number(row.wageRate) || 0,
-              paymentMethod: row.paymentMethod === "CASH" ? "CASH" : "TRANSFER",
+              workDays,
+              wageRate,
+              paymentMethod,
               basePay: calc.basePay,
-              otAmount: Number(row.otAmount) || 0,
-              allowanceAmount: Number(row.allowanceAmount) || 0,
-              otherAddAmount: Number(row.otherAddAmount) || 0,
-              advanceDeduct: Number(row.advanceDeduct) || 0,
-              absenceDeduct: Number(row.absenceDeduct) || 0,
-              otherDeduct: Number(row.otherDeduct) || 0,
-              ssoEnabled: Boolean(row.ssoEnabled),
-              ssoManualOverride: Boolean(row.ssoManualOverride),
+              otAmount,
+              allowanceAmount,
+              otherAddAmount,
+              advanceDeduct,
+              absenceDeduct,
+              otherDeduct,
+              ssoEnabled,
+              ssoManualOverride,
               ssoEmployee: calc.ssoEmployee,
               ssoEmployer: calc.ssoEmployer,
               grossPay: calc.grossPay,
               netPay: calc.netPay,
-              note: String(row.note ?? ""),
+              ...(row.note !== undefined && { note: String(row.note) }),
             },
           });
         }
+
+        // Always recompute run totals from ALL items in the run (handles partial PATCH cleanly)
+        const allRunItems = await tx.erpPayrollItem.findMany({
+          where: { payrollRunId: id },
+        });
+        const totals = sumPayrollRunTotals(allRunItems);
 
         await tx.erpPayrollRun.update({
           where: { id },
@@ -204,11 +234,7 @@ export async function PATCH(
             ...(body.payDate !== undefined && { payDate: String(body.payDate) }),
             ...(body.status !== undefined && { status: String(body.status) }),
             ...(body.note !== undefined && { note: String(body.note) }),
-            totalGross,
-            totalAdditions,
-            totalDeductions,
-            totalSso,
-            totalNetPay,
+            ...totals,
           },
         });
       });

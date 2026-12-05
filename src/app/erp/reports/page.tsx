@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Download, BarChart3, Calendar } from "lucide-react";
-import { formatMoney } from "@/lib/erp-calc";
+import { formatMoney, getLastDayOfMonth } from "@/lib/erp-calc";
 
 interface ReportSummary {
   salesCount: number;
@@ -17,6 +17,7 @@ interface ReportSummary {
   payrollRunCount: number;
   payrollTotal: number;
   payrollSsoTotal: number;
+  payrollEmployerSsoTotal: number;
   netProfitEstimate: number;
   whtCount: number;
   whtByForm: {
@@ -29,16 +30,21 @@ interface ReportSummary {
 
 export default function ErpReportsPage() {
   const now = new Date();
-  const ym = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  const y = now.getFullYear();
+  const m = now.getMonth() + 1;
+  const ym = `${y}-${String(m).padStart(2, "0")}`;
+  const lastDay = String(getLastDayOfMonth(y, m)).padStart(2, "0");
   const [from, setFrom] = useState(`${ym}-01`);
-  const [to, setTo] = useState(`${ym}-31`);
+  const [to, setTo] = useState(`${ym}-${lastDay}`);
   const [summary, setSummary] = useState<ReportSummary | null>(null);
+  const [canViewPayroll, setCanViewPayroll] = useState(false);
 
   async function load(f = from, t = to) {
     const res = await fetch(`/api/erp/reports/summary?from=${f}&to=${t}`);
     if (res.ok) {
       const d = await res.json();
       setSummary(d.summary);
+      setCanViewPayroll(Boolean(d.canViewPayroll));
     }
   }
 
@@ -108,19 +114,21 @@ export default function ErpReportsPage() {
             <Download className="w-4 h-4" />
             รายงานหัก ณ ที่จ่าย 50 ทวิ ภ.ง.ด.3/53 (CSV)
           </a>
-          <a
-            href={`/api/erp/payroll/export?year=${from.slice(0, 4)}`}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-semibold"
-          >
-            <Download className="w-4 h-4" />
-            รายงานค่าแรงลูกน้องสะสมทั้งปี (CSV)
-          </a>
+          {canViewPayroll && (
+            <a
+              href={`/api/erp/payroll/export?year=${from.slice(0, 4)}`}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-semibold"
+            >
+              <Download className="w-4 h-4" />
+              รายงานค่าแรงลูกน้องสะสมทั้งปี (CSV)
+            </a>
+          )}
         </div>
       </div>
 
       {summary && (
         <>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className={`grid grid-cols-1 sm:grid-cols-2 ${canViewPayroll ? "lg:grid-cols-4" : "lg:grid-cols-3"} gap-4`}>
             <div className="bg-white rounded-2xl border border-slate-200 p-5">
               <p className="text-xs font-semibold text-slate-500">รายได้ก่อน VAT ({summary.salesCount} ฉบับ)</p>
               <p className="text-2xl font-bold text-emerald-700 font-mono mt-1">
@@ -135,15 +143,23 @@ export default function ErpReportsPage() {
               </p>
               <p className="text-xs text-slate-500 mt-1">ภาษีซื้อ (VAT Input): ฿{formatMoney(summary.vatInput)}</p>
             </div>
-            <div className="bg-white rounded-2xl border border-slate-200 p-5">
-              <p className="text-xs font-semibold text-slate-500">ค่าแรงลูกน้อง ({summary.payrollRunCount} งวด)</p>
-              <p className="text-2xl font-bold text-indigo-700 font-mono mt-1">
-                ฿{formatMoney(summary.payrollTotal)}
-              </p>
-              <p className="text-xs text-slate-500 mt-1">ประกันสังคมลูกจ้างรวม: ฿{formatMoney(summary.payrollSsoTotal)}</p>
-            </div>
+            {canViewPayroll && (
+              <div className="bg-white rounded-2xl border border-slate-200 p-5">
+                <p className="text-xs font-semibold text-slate-500">ค่าแรงลูกน้อง ({summary.payrollRunCount} งวด)</p>
+                <p className="text-2xl font-bold text-indigo-700 font-mono mt-1">
+                  ฿{formatMoney(summary.payrollTotal)}
+                </p>
+                <p className="text-xs text-slate-500 mt-1">
+                  ปกส. ลูกจ้าง+นายจ้าง: ฿{formatMoney(summary.payrollSsoTotal + (summary.payrollEmployerSsoTotal ?? summary.payrollSsoTotal))}
+                </p>
+              </div>
+            )}
             <div className="bg-slate-900 text-white rounded-2xl p-5">
-              <p className="text-xs font-semibold text-slate-400">กำไรเบื้องต้น (รายรับ − ค่าใช้จ่าย − ค่าแรง)</p>
+              <p className="text-xs font-semibold text-slate-400">
+                {canViewPayroll
+                  ? "กำไรเบื้องต้น (รายรับ − ค่าใช้จ่าย − ค่าแรงและ ปกส.)"
+                  : "กำไรเบื้องต้น (รายรับ − ค่าใช้จ่าย)"}
+              </p>
               <p className="text-2xl font-bold text-emerald-400 font-mono mt-1">
                 ฿{formatMoney(summary.netProfitEstimate)}
               </p>

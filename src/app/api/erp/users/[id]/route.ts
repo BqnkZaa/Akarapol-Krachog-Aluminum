@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
-import { hashPassword, logAudit, requireApiAuth } from "@/lib/auth";
+import { getCurrentSessionTokenHash, hashPassword, logAudit, requireApiAuth } from "@/lib/auth";
 
 export async function PATCH(
   request: Request,
@@ -18,16 +18,31 @@ export async function PATCH(
   try {
     const body = await request.json();
     const data: Record<string, unknown> = {};
+    let passwordReset = false;
 
     if (body.displayName !== undefined) {
       data.displayName = String(body.displayName).trim();
     }
-    if (body.password && String(body.password).length >= 6) {
-      data.passwordHash = hashPassword(String(body.password));
+    if (body.password !== undefined && body.password !== null && String(body.password) !== "") {
+      const pwd = String(body.password);
+      if (pwd.length < 6) {
+        return NextResponse.json(
+          { error: "รหัสผ่านต้องมีความยาวอย่างน้อย 6 ตัวอักษร" },
+          { status: 400 }
+        );
+      }
+      data.passwordHash = hashPassword(pwd);
+      passwordReset = true;
     }
 
     if (auth.user.role === "OWNER") {
       if (body.role && ["OWNER", "OFFICE", "STAFF"].includes(body.role)) {
+        if (isSelf && body.role !== "OWNER") {
+          return NextResponse.json(
+            { error: "ไม่สามารถลดสิทธิ์บัญชีผู้ดูแลระบบ (OWNER) ที่กำลังใช้งานอยู่ได้" },
+            { status: 400 }
+          );
+        }
         data.role = body.role;
       }
       if (body.canViewPayroll !== undefined) {
@@ -52,9 +67,14 @@ export async function PATCH(
       },
     });
 
-    if (data.isActive === false) {
+    if (data.isActive === false || passwordReset) {
+      const currentTokenHash = isSelf && passwordReset ? await getCurrentSessionTokenHash(request) : null;
       await prisma.erpSession.updateMany({
-        where: { userId: id, revokedAt: null },
+        where: {
+          userId: id,
+          revokedAt: null,
+          ...(currentTokenHash ? { tokenHash: { not: currentTokenHash } } : {}),
+        },
         data: { revokedAt: new Date() },
       });
     }

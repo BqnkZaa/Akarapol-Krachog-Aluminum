@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { logAudit, requireApiAuth } from "@/lib/auth";
-import { round2, thaiBahtText } from "@/lib/erp-calc";
+import { parseFiniteNumber, round2, thaiBahtText } from "@/lib/erp-calc";
 import { nextDocNumber } from "@/lib/erp-sequence";
 
 export const dynamic = "force-dynamic";
@@ -36,12 +36,17 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "กรุณาระบุชื่อผู้ถูกหักภาษี ณ ที่จ่าย" }, { status: 400 });
     }
 
-    const amountPaid = round2(Math.max(0, Number(body.amountPaid) || 0));
-    const whtRate = round2(Math.max(0, Number(body.whtRate) || 3));
-    const whtAmount =
-      body.whtAmount !== undefined && body.whtAmount !== null && body.whtAmount !== ""
-        ? round2(Math.max(0, Number(body.whtAmount) || 0))
-        : round2(amountPaid * (whtRate / 100));
+    const amountPaid = round2(Math.max(0, parseFiniteNumber(body.amountPaid, 0)));
+    const whtRate = round2(Math.max(0, parseFiniteNumber(body.whtRate, 3)));
+    const hasExplicitWhtAmount =
+      body.whtAmount !== undefined &&
+      body.whtAmount !== null &&
+      typeof body.whtAmount !== "boolean" &&
+      (typeof body.whtAmount !== "string" || body.whtAmount.trim() !== "") &&
+      Number.isFinite(Number(body.whtAmount));
+    const whtAmount = hasExplicitWhtAmount
+      ? round2(Math.max(0, Number(body.whtAmount)))
+      : round2(amountPaid * (whtRate / 100));
 
     const certNumber = await nextDocNumber("WT", paymentDate);
 

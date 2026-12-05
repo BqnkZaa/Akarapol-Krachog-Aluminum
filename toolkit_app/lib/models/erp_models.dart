@@ -50,12 +50,15 @@ class CloudSession {
 class ErpContactModel {
   final String id;
   final String contactType; // CUSTOMER | VENDOR | BOTH
+  final String code;
   final String name;
   final String branchName;
   final String taxId;
   final String address;
+  final String contactName;
   final String phone;
   final String email;
+  final String note;
   final String updatedAt;
   final String? deletedAt;
   final String syncStatus; // synced | pending
@@ -63,12 +66,15 @@ class ErpContactModel {
   const ErpContactModel({
     required this.id,
     this.contactType = 'CUSTOMER',
+    this.code = '',
     required this.name,
     this.branchName = 'สำนักงานใหญ่',
     this.taxId = '',
     this.address = '',
+    this.contactName = '',
     this.phone = '',
     this.email = '',
+    this.note = '',
     required this.updatedAt,
     this.deletedAt,
     this.syncStatus = 'pending',
@@ -77,12 +83,15 @@ class ErpContactModel {
   Map<String, dynamic> toMap() => {
         'id': id,
         'contact_type': contactType,
+        'code': code,
         'name': name,
         'branch_name': branchName,
         'tax_id': taxId,
         'address': address,
+        'contact_name': contactName,
         'phone': phone,
         'email': email,
+        'note': note,
         'updated_at': updatedAt,
         'deleted_at': deletedAt,
         'sync_status': syncStatus,
@@ -91,12 +100,15 @@ class ErpContactModel {
   factory ErpContactModel.fromMap(Map<String, dynamic> m) => ErpContactModel(
         id: m['id'] as String,
         contactType: m['contact_type'] as String? ?? 'CUSTOMER',
+        code: m['code'] as String? ?? '',
         name: m['name'] as String? ?? '',
         branchName: m['branch_name'] as String? ?? 'สำนักงานใหญ่',
         taxId: m['tax_id'] as String? ?? '',
         address: m['address'] as String? ?? '',
+        contactName: m['contact_name'] as String? ?? '',
         phone: m['phone'] as String? ?? '',
         email: m['email'] as String? ?? '',
+        note: m['note'] as String? ?? '',
         updatedAt: m['updated_at'] as String? ?? DateTime.now().toUtc().toIso8601String(),
         deletedAt: m['deleted_at'] as String?,
         syncStatus: m['sync_status'] as String? ?? 'synced',
@@ -105,12 +117,15 @@ class ErpContactModel {
   Map<String, dynamic> toCloudJson() => {
         'id': id,
         'contactType': contactType,
+        'code': code,
         'name': name,
         'branchName': branchName,
         'taxId': taxId,
         'address': address,
+        'contactName': contactName,
         'phone': phone,
         'email': email,
+        'note': note,
         'updatedAt': updatedAt,
         'deletedAt': deletedAt,
       };
@@ -118,12 +133,15 @@ class ErpContactModel {
   factory ErpContactModel.fromCloudJson(Map<String, dynamic> j) => ErpContactModel(
         id: j['id'] as String,
         contactType: j['contactType'] as String? ?? 'CUSTOMER',
+        code: j['code'] as String? ?? '',
         name: j['name'] as String? ?? '',
         branchName: j['branchName'] as String? ?? 'สำนักงานใหญ่',
         taxId: j['taxId'] as String? ?? '',
         address: j['address'] as String? ?? '',
+        contactName: j['contactName'] as String? ?? '',
         phone: j['phone'] as String? ?? '',
         email: j['email'] as String? ?? '',
+        note: j['note'] as String? ?? '',
         updatedAt: j['updatedAt'] as String? ?? DateTime.now().toUtc().toIso8601String(),
         deletedAt: j['deletedAt'] as String?,
         syncStatus: 'synced',
@@ -185,13 +203,17 @@ class ErpDocumentModel {
   final String? parentDocId;
   final String? rootQtId;
   final String? projectId;
+  final String? contactId;
   final String customerName;
   final String customerTaxId;
   final String customerBranch;
   final String customerAddress;
   final String customerPhone;
   final String projectName;
+  final int? installmentNo;
+  final int? installmentTotal;
   final String installmentLabel;
+  final double? installmentPercent;
   final String vatMode;
   final double vatRate;
   final String discountType;
@@ -209,6 +231,7 @@ class ErpDocumentModel {
   final String bahtText;
   final String notes;
   final String paymentTerms;
+  final String internalRemark;
   final List<ErpDocLineModel> items;
   final String updatedAt;
   final String? deletedAt;
@@ -225,13 +248,17 @@ class ErpDocumentModel {
     this.parentDocId,
     this.rootQtId,
     this.projectId,
+    this.contactId,
     required this.customerName,
     this.customerTaxId = '',
     this.customerBranch = 'สำนักงานใหญ่',
     this.customerAddress = '',
     this.customerPhone = '',
     this.projectName = '',
+    this.installmentNo,
+    this.installmentTotal,
     this.installmentLabel = '',
+    this.installmentPercent,
     this.vatMode = 'EXCLUDE_VAT',
     this.vatRate = 7.0,
     this.discountType = 'AMOUNT',
@@ -249,6 +276,7 @@ class ErpDocumentModel {
     this.bahtText = '',
     this.notes = '',
     this.paymentTerms = '',
+    this.internalRemark = '',
     this.items = const [],
     required this.updatedAt,
     this.deletedAt,
@@ -266,13 +294,17 @@ class ErpDocumentModel {
         'parentDocId': parentDocId,
         'rootQtId': rootQtId,
         'projectId': projectId,
+        'contactId': contactId,
         'customerName': customerName,
         'customerTaxId': customerTaxId,
         'customerBranch': customerBranch,
         'customerAddress': customerAddress,
         'customerPhone': customerPhone,
         'projectName': projectName,
+        'installmentNo': installmentNo,
+        'installmentTotal': installmentTotal,
         'installmentLabel': installmentLabel,
+        'installmentPercent': installmentPercent,
         'vatMode': vatMode,
         'vatRate': vatRate,
         'discountType': discountType,
@@ -290,6 +322,7 @@ class ErpDocumentModel {
         'bahtText': bahtText,
         'notes': notes,
         'paymentTerms': paymentTerms,
+        'internalRemark': internalRemark,
         'items': items.map((e) => e.toJson()).toList(),
         'updatedAt': updatedAt,
         'deletedAt': deletedAt,
@@ -322,13 +355,17 @@ class ErpDocumentModel {
       parentDocId: j['parentDocId'] as String?,
       rootQtId: j['rootQtId'] as String?,
       projectId: j['projectId'] as String?,
+      contactId: j['contactId'] as String?,
       customerName: j['customerName'] as String? ?? '',
       customerTaxId: j['customerTaxId'] as String? ?? '',
       customerBranch: j['customerBranch'] as String? ?? 'สำนักงานใหญ่',
       customerAddress: j['customerAddress'] as String? ?? '',
       customerPhone: j['customerPhone'] as String? ?? '',
       projectName: j['projectName'] as String? ?? '',
+      installmentNo: (j['installmentNo'] as num?)?.toInt(),
+      installmentTotal: (j['installmentTotal'] as num?)?.toInt(),
       installmentLabel: j['installmentLabel'] as String? ?? '',
+      installmentPercent: (j['installmentPercent'] as num?)?.toDouble(),
       vatMode: j['vatMode'] as String? ?? 'EXCLUDE_VAT',
       vatRate: (j['vatRate'] as num?)?.toDouble() ?? 7.0,
       discountType: j['discountType'] as String? ?? 'AMOUNT',
@@ -346,6 +383,7 @@ class ErpDocumentModel {
       bahtText: j['bahtText'] as String? ?? '',
       notes: j['notes'] as String? ?? '',
       paymentTerms: j['paymentTerms'] as String? ?? '',
+      internalRemark: j['internalRemark'] as String? ?? '',
       items: rawItems
           .map((e) => ErpDocLineModel.fromJson(e as Map<String, dynamic>))
           .toList(),
@@ -369,7 +407,10 @@ class ErpEmployeeModel {
   final String empCode;
   final String fullName;
   final String nickname;
+  final String idCardNo;
   final String department;
+  final String position;
+  final String phone;
   final String wageType; // DAILY | MONTHLY
   final double baseWageRate;
   final String paymentMethod; // TRANSFER | CASH
@@ -377,6 +418,8 @@ class ErpEmployeeModel {
   final String bankAccountNo;
   final bool ssoEnabled;
   final bool isActive;
+  final String startDate;
+  final String note;
   final String updatedAt;
   final String? deletedAt;
   final String syncStatus;
@@ -386,7 +429,10 @@ class ErpEmployeeModel {
     required this.empCode,
     required this.fullName,
     this.nickname = '',
+    this.idCardNo = '',
     this.department = 'ประกอบติดตั้ง',
+    this.position = 'ช่างอลูมิเนียม',
+    this.phone = '',
     this.wageType = 'DAILY',
     this.baseWageRate = 500,
     this.paymentMethod = 'TRANSFER',
@@ -394,6 +440,8 @@ class ErpEmployeeModel {
     this.bankAccountNo = '',
     this.ssoEnabled = true,
     this.isActive = true,
+    this.startDate = '',
+    this.note = '',
     required this.updatedAt,
     this.deletedAt,
     this.syncStatus = 'pending',
@@ -404,7 +452,10 @@ class ErpEmployeeModel {
         'empCode': empCode,
         'fullName': fullName,
         'nickname': nickname,
+        'idCardNo': idCardNo,
         'department': department,
+        'position': position,
+        'phone': phone,
         'wageType': wageType,
         'baseWageRate': baseWageRate,
         'paymentMethod': paymentMethod,
@@ -412,6 +463,8 @@ class ErpEmployeeModel {
         'bankAccountNo': bankAccountNo,
         'ssoEnabled': ssoEnabled,
         'isActive': isActive,
+        'startDate': startDate,
+        'note': note,
         'updatedAt': updatedAt,
         'deletedAt': deletedAt,
       };
@@ -432,7 +485,10 @@ class ErpEmployeeModel {
         empCode: j['empCode'] as String? ?? '',
         fullName: j['fullName'] as String? ?? '',
         nickname: j['nickname'] as String? ?? '',
+        idCardNo: j['idCardNo'] as String? ?? '',
         department: j['department'] as String? ?? 'ประกอบติดตั้ง',
+        position: j['position'] as String? ?? 'ช่างอลูมิเนียม',
+        phone: j['phone'] as String? ?? '',
         wageType: j['wageType'] as String? ?? 'DAILY',
         baseWageRate: (j['baseWageRate'] as num?)?.toDouble() ?? 500,
         paymentMethod: j['paymentMethod'] as String? ?? 'TRANSFER',
@@ -440,6 +496,8 @@ class ErpEmployeeModel {
         bankAccountNo: j['bankAccountNo'] as String? ?? '',
         ssoEnabled: j['ssoEnabled'] as bool? ?? true,
         isActive: j['isActive'] as bool? ?? true,
+        startDate: j['startDate'] as String? ?? '',
+        note: j['note'] as String? ?? '',
         updatedAt: j['updatedAt'] as String? ?? DateTime.now().toUtc().toIso8601String(),
         deletedAt: j['deletedAt'] as String?,
         syncStatus: syncStatus,
@@ -473,7 +531,9 @@ class ErpPayrollItemModel {
   final double absenceDeduct;
   final double otherDeduct;
   final bool ssoEnabled;
+  final bool ssoManualOverride;
   final double ssoEmployee;
+  final double ssoEmployer;
   final double grossPay;
   final double netPay;
   final String note;
@@ -499,7 +559,9 @@ class ErpPayrollItemModel {
     this.absenceDeduct = 0,
     this.otherDeduct = 0,
     this.ssoEnabled = true,
+    this.ssoManualOverride = false,
     this.ssoEmployee = 0,
+    this.ssoEmployer = 0,
     this.grossPay = 0,
     this.netPay = 0,
     this.note = '',
@@ -526,7 +588,9 @@ class ErpPayrollItemModel {
         'absenceDeduct': absenceDeduct,
         'otherDeduct': otherDeduct,
         'ssoEnabled': ssoEnabled,
+        'ssoManualOverride': ssoManualOverride,
         'ssoEmployee': ssoEmployee,
+        'ssoEmployer': ssoEmployer,
         'grossPay': grossPay,
         'netPay': netPay,
         'note': note,
@@ -553,7 +617,9 @@ class ErpPayrollItemModel {
         absenceDeduct: (j['absenceDeduct'] as num?)?.toDouble() ?? 0,
         otherDeduct: (j['otherDeduct'] as num?)?.toDouble() ?? 0,
         ssoEnabled: j['ssoEnabled'] as bool? ?? true,
+        ssoManualOverride: j['ssoManualOverride'] as bool? ?? false,
         ssoEmployee: (j['ssoEmployee'] as num?)?.toDouble() ?? 0,
+        ssoEmployer: (j['ssoEmployer'] as num?)?.toDouble() ?? (j['ssoEmployee'] as num?)?.toDouble() ?? 0,
         grossPay: (j['grossPay'] as num?)?.toDouble() ?? 0,
         netPay: (j['netPay'] as num?)?.toDouble() ?? 0,
         note: j['note'] as String? ?? '',
@@ -568,10 +634,12 @@ class ErpPayrollRunModel {
   final String periodStart;
   final String periodEnd;
   final String payDate;
+  final String paymentChannel;
   final String status;
   final double totalGross;
   final double totalSso;
   final double totalNetPay;
+  final String note;
   final List<ErpPayrollItemModel> items;
   final String updatedAt;
   final String? deletedAt;
@@ -585,10 +653,12 @@ class ErpPayrollRunModel {
     required this.periodStart,
     required this.periodEnd,
     required this.payDate,
+    this.paymentChannel = 'ALL',
     this.status = 'DRAFT',
     this.totalGross = 0,
     this.totalSso = 0,
     this.totalNetPay = 0,
+    this.note = '',
     this.items = const [],
     required this.updatedAt,
     this.deletedAt,
@@ -603,10 +673,12 @@ class ErpPayrollRunModel {
         'periodStart': periodStart,
         'periodEnd': periodEnd,
         'payDate': payDate,
+        'paymentChannel': paymentChannel,
         'status': status,
         'totalGross': totalGross,
         'totalSso': totalSso,
         'totalNetPay': totalNetPay,
+        'note': note,
         'items': items.map((e) => e.toJson()).toList(),
         'updatedAt': updatedAt,
         'deletedAt': deletedAt,
@@ -633,10 +705,12 @@ class ErpPayrollRunModel {
       periodStart: j['periodStart'] as String? ?? '',
       periodEnd: j['periodEnd'] as String? ?? '',
       payDate: j['payDate'] as String? ?? '',
+      paymentChannel: j['paymentChannel'] as String? ?? 'ALL',
       status: j['status'] as String? ?? 'DRAFT',
       totalGross: (j['totalGross'] as num?)?.toDouble() ?? 0,
       totalSso: (j['totalSso'] as num?)?.toDouble() ?? 0,
       totalNetPay: (j['totalNetPay'] as num?)?.toDouble() ?? 0,
+      note: j['note'] as String? ?? '',
       items: rawItems
           .map((e) => ErpPayrollItemModel.fromJson(e as Map<String, dynamic>))
           .toList(),
@@ -657,12 +731,15 @@ class ErpExpenseModel {
   final String id;
   final String expNumber;
   final String expenseDate;
+  final String? vendorContactId;
   final String vendorName;
   final String vendorTaxId;
   final String vendorAddress;
   final String category;
   final String description;
+  final String referenceNo;
   final String vatMode;
+  final double vatRate;
   final double amountBeforeVat;
   final double vatAmount;
   final double totalAmount;
@@ -670,6 +747,8 @@ class ErpExpenseModel {
   final double whtAmount;
   final double netPaid;
   final String paymentMethod;
+  final String status;
+  final String note;
   final String updatedAt;
   final String? deletedAt;
   final String syncStatus;
@@ -678,12 +757,15 @@ class ErpExpenseModel {
     required this.id,
     required this.expNumber,
     required this.expenseDate,
+    this.vendorContactId,
     required this.vendorName,
     this.vendorTaxId = '',
     this.vendorAddress = '',
     this.category = 'ค่าวัสดุอุปกรณ์ (อลูมิเนียม/กระจก/ฮาร์ดแวร์)',
     required this.description,
+    this.referenceNo = '',
     this.vatMode = 'NO_VAT',
+    this.vatRate = 7.0,
     this.amountBeforeVat = 0,
     this.vatAmount = 0,
     this.totalAmount = 0,
@@ -691,6 +773,8 @@ class ErpExpenseModel {
     this.whtAmount = 0,
     this.netPaid = 0,
     this.paymentMethod = 'TRANSFER',
+    this.status = 'PAID',
+    this.note = '',
     required this.updatedAt,
     this.deletedAt,
     this.syncStatus = 'pending',
@@ -700,12 +784,15 @@ class ErpExpenseModel {
         'id': id,
         'expNumber': expNumber,
         'expenseDate': expenseDate,
+        'vendorContactId': vendorContactId,
         'vendorName': vendorName,
         'vendorTaxId': vendorTaxId,
         'vendorAddress': vendorAddress,
         'category': category,
         'description': description,
+        'referenceNo': referenceNo,
         'vatMode': vatMode,
+        'vatRate': vatRate,
         'amountBeforeVat': amountBeforeVat,
         'vatAmount': vatAmount,
         'totalAmount': totalAmount,
@@ -713,6 +800,8 @@ class ErpExpenseModel {
         'whtAmount': whtAmount,
         'netPaid': netPaid,
         'paymentMethod': paymentMethod,
+        'status': status,
+        'note': note,
         'updatedAt': updatedAt,
         'deletedAt': deletedAt,
       };
@@ -732,12 +821,15 @@ class ErpExpenseModel {
         id: j['id'] as String,
         expNumber: j['expNumber'] as String? ?? '',
         expenseDate: j['expenseDate'] as String? ?? '',
+        vendorContactId: j['vendorContactId'] as String?,
         vendorName: j['vendorName'] as String? ?? '',
         vendorTaxId: j['vendorTaxId'] as String? ?? '',
         vendorAddress: j['vendorAddress'] as String? ?? '',
         category: j['category'] as String? ?? '',
         description: j['description'] as String? ?? '',
+        referenceNo: j['referenceNo'] as String? ?? '',
         vatMode: j['vatMode'] as String? ?? 'NO_VAT',
+        vatRate: (j['vatRate'] as num?)?.toDouble() ?? 7.0,
         amountBeforeVat: (j['amountBeforeVat'] as num?)?.toDouble() ?? 0,
         vatAmount: (j['vatAmount'] as num?)?.toDouble() ?? 0,
         totalAmount: (j['totalAmount'] as num?)?.toDouble() ?? 0,
@@ -745,6 +837,8 @@ class ErpExpenseModel {
         whtAmount: (j['whtAmount'] as num?)?.toDouble() ?? 0,
         netPaid: (j['netPaid'] as num?)?.toDouble() ?? 0,
         paymentMethod: j['paymentMethod'] as String? ?? 'TRANSFER',
+        status: j['status'] as String? ?? 'PAID',
+        note: j['note'] as String? ?? '',
         updatedAt: j['updatedAt'] as String? ?? DateTime.now().toUtc().toIso8601String(),
         deletedAt: j['deletedAt'] as String?,
         syncStatus: syncStatus,
@@ -760,7 +854,10 @@ class ErpExpenseModel {
 class ErpWhtCertModel {
   final String id;
   final String certNumber;
+  final String bookNo;
+  final String seqNo;
   final String formType; // PND3 | PND53 | PND1A
+  final String? payeeContactId;
   final String payeeName;
   final String payeeTaxId;
   final String payeeAddress;
@@ -772,6 +869,9 @@ class ErpWhtCertModel {
   final double whtAmount;
   final String bahtText;
   final String payerCondition;
+  final String? linkedExpenseId;
+  final String status;
+  final String note;
   final String updatedAt;
   final String? deletedAt;
   final String syncStatus;
@@ -779,7 +879,10 @@ class ErpWhtCertModel {
   const ErpWhtCertModel({
     required this.id,
     required this.certNumber,
+    this.bookNo = '',
+    this.seqNo = '',
     this.formType = 'PND3',
+    this.payeeContactId,
     required this.payeeName,
     this.payeeTaxId = '',
     this.payeeAddress = '',
@@ -791,6 +894,9 @@ class ErpWhtCertModel {
     this.whtAmount = 0,
     this.bahtText = '',
     this.payerCondition = 'WITHHOLD',
+    this.linkedExpenseId,
+    this.status = 'ISSUED',
+    this.note = '',
     required this.updatedAt,
     this.deletedAt,
     this.syncStatus = 'pending',
@@ -799,7 +905,10 @@ class ErpWhtCertModel {
   Map<String, dynamic> toCloudJson() => {
         'id': id,
         'certNumber': certNumber,
+        'bookNo': bookNo,
+        'seqNo': seqNo,
         'formType': formType,
+        'payeeContactId': payeeContactId,
         'payeeName': payeeName,
         'payeeTaxId': payeeTaxId,
         'payeeAddress': payeeAddress,
@@ -811,6 +920,9 @@ class ErpWhtCertModel {
         'whtAmount': whtAmount,
         'bahtText': bahtText,
         'payerCondition': payerCondition,
+        'linkedExpenseId': linkedExpenseId,
+        'status': status,
+        'note': note,
         'updatedAt': updatedAt,
         'deletedAt': deletedAt,
       };
@@ -829,7 +941,10 @@ class ErpWhtCertModel {
       ErpWhtCertModel(
         id: j['id'] as String,
         certNumber: j['certNumber'] as String? ?? '',
+        bookNo: j['bookNo'] as String? ?? '',
+        seqNo: j['seqNo'] as String? ?? '',
         formType: j['formType'] as String? ?? 'PND3',
+        payeeContactId: j['payeeContactId'] as String?,
         payeeName: j['payeeName'] as String? ?? '',
         payeeTaxId: j['payeeTaxId'] as String? ?? '',
         payeeAddress: j['payeeAddress'] as String? ?? '',
@@ -841,6 +956,9 @@ class ErpWhtCertModel {
         whtAmount: (j['whtAmount'] as num?)?.toDouble() ?? 0,
         bahtText: j['bahtText'] as String? ?? '',
         payerCondition: j['payerCondition'] as String? ?? 'WITHHOLD',
+        linkedExpenseId: j['linkedExpenseId'] as String?,
+        status: j['status'] as String? ?? 'ISSUED',
+        note: j['note'] as String? ?? '',
         updatedAt: j['updatedAt'] as String? ?? DateTime.now().toUtc().toIso8601String(),
         deletedAt: j['deletedAt'] as String?,
         syncStatus: syncStatus,

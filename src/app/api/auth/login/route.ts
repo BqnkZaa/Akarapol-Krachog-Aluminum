@@ -8,8 +8,18 @@ import {
 } from "@/lib/auth";
 
 export async function POST(request: Request) {
+  let body: Record<string, unknown>;
   try {
-    const body = await request.json();
+    const parsed = await request.json();
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return NextResponse.json({ error: "รูปแบบข้อมูลไม่ถูกต้อง" }, { status: 400 });
+    }
+    body = parsed as Record<string, unknown>;
+  } catch {
+    return NextResponse.json({ error: "รูปแบบ JSON ไม่ถูกต้อง" }, { status: 400 });
+  }
+
+  try {
     const email = String(body.email ?? "").trim().toLowerCase();
     const password = String(body.password ?? "");
     const channel = body.channel === "APK" ? "APK" : "WEB";

@@ -41,6 +41,9 @@ export default function ErpExpensesPage() {
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [toast, setToast] = useState("");
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [issuingId, setIssuingId] = useState<string | null>(null);
 
   const [expenseDate, setExpenseDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [vendorContactId, setVendorContactId] = useState("");
@@ -103,6 +106,9 @@ export default function ErpExpensesPage() {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (saving) return;
+    setSaving(true);
+    setError("");
     const url = editingId ? `/api/erp/expenses/${editingId}` : "/api/erp/expenses";
     const method = editingId ? "PATCH" : "POST";
     const res = await fetch(url, {
@@ -122,21 +128,32 @@ export default function ErpExpensesPage() {
         paymentMethod,
       }),
     });
+    setSaving(false);
     if (res.ok) {
       setShowForm(false);
       setEditingId(null);
       setToast(editingId ? "แก้ไขรายการค่าใช้จ่ายเรียบร้อยแล้ว" : "บันทึกค่าใช้จ่ายเรียบร้อยแล้ว");
       setTimeout(() => setToast(""), 3500);
       await load();
+    } else {
+      const d = await res.json().catch(() => ({}));
+      setError(d.error || "บันทึกค่าใช้จ่ายไม่สำเร็จ");
     }
   }
 
   async function issue50Tawi(exp: ExpenseRow) {
+    if (issuingId) return;
+    setIssuingId(exp.id);
+    setError("");
+    const isJuristic =
+      /(บริษัท|บจก|บมจ|หจก|ห้างหุ้นส่วน|จำกัด|co\.?\s*,?\s*ltd|ltd\.?|inc\.?)/i.test(
+        exp.vendorName
+      );
     const res = await fetch("/api/erp/wht", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        formType: exp.vendorName.includes("บริษัท") || exp.vendorName.includes("หจก") ? "PND53" : "PND3",
+        formType: isJuristic ? "PND53" : "PND3",
         payeeName: exp.vendorName,
         payeeTaxId: exp.vendorTaxId,
         payeeAddress: exp.vendorAddress,
@@ -148,9 +165,13 @@ export default function ErpExpensesPage() {
         linkedExpenseId: exp.id,
       }),
     });
+    setIssuingId(null);
     if (res.ok) {
       const d = await res.json();
       router.push(`/erp/print/wht/${d.cert.id}`);
+    } else {
+      const d = await res.json().catch(() => ({}));
+      setError(d.error || "ออกหนังสือรับรอง 50 ทวิไม่สำเร็จ");
     }
   }
 
@@ -185,6 +206,11 @@ export default function ErpExpensesPage() {
         <div className="flex items-center gap-2 rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-3 text-sm font-semibold text-emerald-800">
           <CheckCircle2 className="w-4 h-4" />
           {toast}
+        </div>
+      )}
+      {error && (
+        <div className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-sm font-semibold text-red-700">
+          {error}
         </div>
       )}
 
@@ -339,9 +365,10 @@ export default function ErpExpensesPage() {
               </button>
               <button
                 type="submit"
-                className="px-5 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold"
+                disabled={saving}
+                className="px-5 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-sm font-semibold"
               >
-                {editingId ? "บันทึกการแก้ไข" : "บันทึกค่าใช้จ่าย"}
+                {saving ? "กำลังบันทึก..." : editingId ? "บันทึกการแก้ไข" : "บันทึกค่าใช้จ่าย"}
               </button>
             </div>
           </div>
@@ -403,11 +430,12 @@ export default function ErpExpensesPage() {
                     ) : (
                       <button
                         type="button"
+                        disabled={issuingId === exp.id}
                         onClick={() => issue50Tawi(exp)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-semibold"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 disabled:opacity-60 text-amber-900 border border-amber-200 text-xs font-semibold"
                       >
                         <FileCheck2 className="w-3.5 h-3.5" />
-                        ออก 50 ทวิ
+                        {issuingId === exp.id ? "กำลังออก..." : "ออก 50 ทวิ"}
                       </button>
                     )}
                     <button

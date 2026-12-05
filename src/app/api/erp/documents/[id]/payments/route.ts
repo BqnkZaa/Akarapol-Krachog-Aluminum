@@ -1,36 +1,8 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { logAudit, requireApiAuth } from "@/lib/auth";
-import { round2 } from "@/lib/erp-calc";
-
-async function syncParentQtStatus(doc: { rootQtId: string | null; parentDocId: string | null }) {
-  const qtId = doc.rootQtId || doc.parentDocId;
-  if (!qtId) return;
-  const parent = await prisma.erpDocument.findFirst({
-    where: { id: qtId, docType: "QT", deletedAt: null },
-  });
-  if (!parent || parent.status === "CANCELLED") return;
-
-  const children = await prisma.erpDocument.findMany({
-    where: {
-      deletedAt: null,
-      status: { not: "CANCELLED" },
-      OR: [{ rootQtId: qtId }, { parentDocId: qtId }],
-      docType: { in: ["BL", "TIV", "RC"] },
-    },
-    select: { status: true, installmentTotal: true },
-  });
-  if (children.length === 0) return;
-
-  const allCompleted = children.every((c) => c.status === "COMPLETED");
-  const nextParentStatus = allCompleted ? "COMPLETED" : "PARTIAL";
-  if (parent.status !== nextParentStatus) {
-    await prisma.erpDocument.update({
-      where: { id: qtId },
-      data: { status: nextParentStatus },
-    });
-  }
-}
+import { parseFiniteNumber, round2 } from "@/lib/erp-calc";
+import { syncParentQtStatus } from "@/lib/erp-doc-helpers";
 
 export async function POST(
   request: Request,
@@ -49,14 +21,25 @@ export async function POST(
     if (!doc) {
       return NextResponse.json({ error: "ไม่พบเอกสารนี้" }, { status: 404 });
     }
+    if (doc.status === "CANCELLED") {
+      return NextResponse.json(
+        { error: "ไม่สามารถบันทึกรับชำระเงินสำหรับเอกสารที่ถูกยกเลิกแล้วได้" },
+        { status: 400 }
+      );
+    }
 
     const body = await request.json();
-    const amount = round2(Math.max(0, Number(body.amount) || 0));
-    const whtDeducted = round2(Math.max(0, Number(body.whtDeducted) || 0));
-    const netReceived =
-      body.netReceived !== undefined
-        ? round2(Math.max(0, Number(body.netReceived)))
-        : round2(Math.max(0, amount - whtDeducted));
+    const amount = round2(Math.max(0, parseFiniteNumber(body.amount, 0)));
+    const whtDeducted = round2(Math.max(0, parseFiniteNumber(body.whtDeducted, 0)));
+    const hasExplicitNet =
+      body.netReceived !== undefined &&
+      body.netReceived !== null &&
+      typeof body.netReceived !== "boolean" &&
+      (typeof body.netReceived !== "string" || body.netReceived.trim() !== "") &&
+      Number.isFinite(Number(body.netReceived));
+    const netReceived = hasExplicitNet
+      ? round2(Math.max(0, Number(body.netReceived)))
+      : round2(Math.max(0, amount - whtDeducted));
 
     if (amount <= 0) {
       return NextResponse.json({ error: "กรุณาระบุจำนวนเงินรับชำระมากกว่า 0" }, { status: 400 });
@@ -123,6 +106,12 @@ export async function DELETE(
     const doc = await prisma.erpDocument.findFirst({ where: { id, deletedAt: null } });
     if (!doc) {
       return NextResponse.json({ error: "ไม่พบเอกสารนี้" }, { status: 404 });
+    }
+    if (doc.status === "CANCELLED") {
+      return NextResponse.json(
+        { error: "ไม่สามารถแก้ไขรายการรับชำระของเอกสารที่ถูกยกเลิกแล้วได้" },
+        { status: 400 }
+      );
     }
 
     await prisma.erpDocumentPayment.deleteMany({

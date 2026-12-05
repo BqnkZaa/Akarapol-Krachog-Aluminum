@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { logAudit, requireApiAuth } from "@/lib/auth";
-import { round2 } from "@/lib/erp-calc";
+import { parseFiniteNumber, round2 } from "@/lib/erp-calc";
 
 export const dynamic = "force-dynamic";
 
@@ -59,25 +59,45 @@ export async function PATCH(
   const { id } = await context.params;
   try {
     const body = await request.json();
-    const existing = await prisma.erpSyncProject.findUnique({ where: { id } });
+    const existing = await prisma.erpSyncProject.findFirst({ where: { id, deletedAt: null } });
     if (!existing) {
       return NextResponse.json({ error: "ไม่พบโปรเจกต์นี้" }, { status: 404 });
     }
 
-    const materialCost = body.materialCost !== undefined ? round2(Number(body.materialCost) || 0) : existing.materialCost;
-    const glassCost = body.glassCost !== undefined ? round2(Number(body.glassCost) || 0) : existing.glassCost;
-    const hardwareCost = body.hardwareCost !== undefined ? round2(Number(body.hardwareCost) || 0) : existing.hardwareCost;
-    const laborCost = body.laborCost !== undefined ? round2(Number(body.laborCost) || 0) : existing.laborCost;
+    const materialCost =
+      body.materialCost !== undefined
+        ? round2(Math.max(0, parseFiniteNumber(body.materialCost, existing.materialCost)))
+        : existing.materialCost;
+    const glassCost =
+      body.glassCost !== undefined
+        ? round2(Math.max(0, parseFiniteNumber(body.glassCost, existing.glassCost)))
+        : existing.glassCost;
+    const hardwareCost =
+      body.hardwareCost !== undefined
+        ? round2(Math.max(0, parseFiniteNumber(body.hardwareCost, existing.hardwareCost)))
+        : existing.hardwareCost;
+    const laborCost =
+      body.laborCost !== undefined
+        ? round2(Math.max(0, parseFiniteNumber(body.laborCost, existing.laborCost)))
+        : existing.laborCost;
     const profitPercent =
-      body.profitPercent !== undefined ? Number(body.profitPercent) || 0 : existing.profitPercent;
+      body.profitPercent !== undefined
+        ? parseFiniteNumber(body.profitPercent, existing.profitPercent)
+        : existing.profitPercent;
     const vatEnabled = body.vatEnabled !== undefined ? Boolean(body.vatEnabled) : existing.vatEnabled;
 
     const baseCost = round2(materialCost + glassCost + hardwareCost);
     const computedSelling = round2(baseCost * (1 + profitPercent / 100) + laborCost);
-    const sellingSubtotal =
-      body.overrideSellingSubtotal !== undefined && body.overrideSellingSubtotal !== null
-        ? round2(Number(body.overrideSellingSubtotal) || 0)
-        : computedSelling;
+    const hasOverrideSelling =
+      body.overrideSellingSubtotal !== undefined &&
+      body.overrideSellingSubtotal !== null &&
+      typeof body.overrideSellingSubtotal !== "boolean" &&
+      (typeof body.overrideSellingSubtotal !== "string" ||
+        body.overrideSellingSubtotal.trim() !== "") &&
+      Number.isFinite(Number(body.overrideSellingSubtotal));
+    const sellingSubtotal = hasOverrideSelling
+      ? round2(Math.max(0, Number(body.overrideSellingSubtotal)))
+      : computedSelling;
     const grandTotal = vatEnabled ? round2(sellingSubtotal * 1.07) : sellingSubtotal;
 
     const project = await prisma.erpSyncProject.update({

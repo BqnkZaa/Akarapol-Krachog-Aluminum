@@ -12,6 +12,28 @@ import 'theme_tokens.dart';
 
 final _money = NumberFormat('#,##0.00');
 
+double? _parseNum(String raw) => double.tryParse(raw.trim().replaceAll(',', ''));
+
+String _fmtRate(double v) {
+  if ((v - v.roundToDouble()).abs() < 1e-6) return v.round().toString();
+  final s = v.toStringAsFixed(2);
+  if (s.endsWith('00')) return s.substring(0, s.length - 3);
+  if (s.endsWith('0')) return s.substring(0, s.length - 1);
+  return s;
+}
+
+String _nextSeqCode(String prefix, Iterable<String> existingCodes, {int pad = 4}) {
+  int maxSeq = 0;
+  for (final code in existingCodes) {
+    if (code.startsWith(prefix)) {
+      final tail = code.substring(prefix.length);
+      final parsed = int.tryParse(tail) ?? 0;
+      if (parsed > maxSeq) maxSeq = parsed;
+    }
+  }
+  return '$prefix${(maxSeq + 1).toString().padLeft(pad, '0')}';
+}
+
 class ErpPayrollScreen extends StatefulWidget {
   const ErpPayrollScreen({super.key});
 
@@ -42,232 +64,33 @@ class _ErpPayrollScreenState extends State<ErpPayrollScreen> {
   }
 
   Future<void> _addOrEditEmployee({ErpEmployeeModel? existing}) async {
-    final codeCtrl = TextEditingController(
-      text: existing?.empCode ?? (_employees.length + 1).toString().padLeft(3, '0'),
-    );
-    final nameCtrl = TextEditingController(text: existing?.fullName ?? '');
-    final nickCtrl = TextEditingController(text: existing?.nickname ?? '');
-    final rateCtrl = TextEditingController(
-      text: existing != null ? existing.baseWageRate.toStringAsFixed(0) : '500',
-    );
-    String wageType = existing?.wageType ?? 'DAILY';
-    String payMethod = existing?.paymentMethod ?? 'TRANSFER';
-    bool sso = existing?.ssoEnabled ?? true;
+    String defaultCode = existing?.empCode ?? '001';
+    if (existing == null) {
+      final allEmps = await AppDatabase.instance.listErpEmployees(includeDeleted: true);
+      int maxSeq = 0;
+      for (final e in allEmps) {
+        final parsed = int.tryParse(e.empCode.trim()) ?? 0;
+        if (parsed > maxSeq) maxSeq = parsed;
+      }
+      defaultCode = (maxSeq + 1).toString().padLeft(3, '0');
+    }
+    if (!mounted) return;
 
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlg) => AlertDialog(
-          title: Text(existing != null ? 'แก้ไขข้อมูลช่าง' : 'เพิ่มช่าง / พนักงาน'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(controller: codeCtrl, decoration: const InputDecoration(labelText: 'รหัส (เช่น 001)')),
-                TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'ชื่อ-นามสกุล *')),
-                TextField(controller: nickCtrl, decoration: const InputDecoration(labelText: 'ชื่อเล่น')),
-                DropdownButtonFormField<String>(
-                  initialValue: wageType,
-                  decoration: const InputDecoration(labelText: 'รูปแบบค่าจ้าง'),
-                  items: const [
-                    DropdownMenuItem(value: 'DAILY', child: Text('รายวัน (บาท/วัน)')),
-                    DropdownMenuItem(value: 'MONTHLY', child: Text('รายเดือน (บาท/เดือน)')),
-                  ],
-                  onChanged: (v) => setDlg(() => wageType = v ?? 'DAILY'),
-                ),
-                TextField(
-                  controller: rateCtrl,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  decoration: InputDecoration(
-                    labelText: wageType == 'DAILY' ? 'ค่าแรงรายวัน (บาท/วัน)' : 'เงินเดือนเต็มเดือน (บาท)',
-                  ),
-                ),
-                DropdownButtonFormField<String>(
-                  initialValue: payMethod,
-                  items: const [
-                    DropdownMenuItem(value: 'TRANSFER', child: Text('เงินโอน (Transfer)')),
-                    DropdownMenuItem(value: 'CASH', child: Text('เงินสด (Cash)')),
-                  ],
-                  onChanged: (v) => setDlg(() => payMethod = v ?? 'TRANSFER'),
-                ),
-                CheckboxListTile(
-                  contentPadding: EdgeInsets.zero,
-                  value: sso,
-                  onChanged: (v) => setDlg(() => sso = v ?? true),
-                  title: const Text('หักประกันสังคม 5%'),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('ยกเลิก')),
-            ElevatedButton(
-              onPressed: () async {
-                if (nameCtrl.text.trim().isEmpty) return;
-                await AppDatabase.instance.upsertErpEmployee(ErpEmployeeModel(
-                  id: existing?.id ?? AppDatabase.instance.generateLocalId('emp'),
-                  empCode: codeCtrl.text.trim(),
-                  fullName: nameCtrl.text.trim(),
-                  nickname: nickCtrl.text.trim(),
-                  department: existing?.department ?? 'ประกอบติดตั้ง',
-                  wageType: wageType,
-                  baseWageRate: double.tryParse(rateCtrl.text) ?? 500,
-                  paymentMethod: payMethod,
-                  bankName: existing?.bankName ?? '',
-                  bankAccountNo: existing?.bankAccountNo ?? '',
-                  ssoEnabled: sso,
-                  isActive: existing?.isActive ?? true,
-                  updatedAt: DateTime.now().toUtc().toIso8601String(),
-                  syncStatus: 'pending',
-                ));
-                CloudSyncService.instance.syncNow();
-                if (ctx.mounted) Navigator.pop(ctx, true);
-              },
-              child: const Text('บันทึก'),
-            ),
-          ],
-        ),
+      builder: (_) => _ErpEmployeeDialog(
+        existing: existing,
+        defaultEmpCode: defaultCode,
       ),
     );
-    codeCtrl.dispose();
-    nameCtrl.dispose();
-    nickCtrl.dispose();
-    rateCtrl.dispose();
     if (ok == true) await _load();
   }
 
   Future<void> _createBiWeeklyPayrollRun() async {
-    final now = DateTime.now();
-    String cycleType = now.day <= 15 ? 'FIRST_HALF' : 'SECOND_HALF';
-    DateTime calcStart(String c) {
-      if (c == 'FIRST_HALF') {
-        final prevMonth = DateTime(now.year, now.month - 1, 26);
-        return prevMonth;
-      }
-      return DateTime(now.year, now.month, 11);
-    }
-
-    DateTime calcEnd(String c) {
-      if (c == 'FIRST_HALF') return DateTime(now.year, now.month, 10);
-      return DateTime(now.year, now.month, 25);
-    }
-
-    final titleCtrl = TextEditingController();
-    void syncTitle(String c) {
-      final s = DateFormat('yyyy-MM-dd').format(calcStart(c));
-      final e = DateFormat('yyyy-MM-dd').format(calcEnd(c));
-      final label = c == 'FIRST_HALF' ? 'รอบครึ่งเดือนแรก' : 'รอบครึ่งเดือนหลัง';
-      titleCtrl.text = 'ค่าแรง$label (${ErpCalc.formatThaiDate(s)} – ${ErpCalc.formatThaiDate(e)})';
-    }
-
-    syncTitle(cycleType);
-
     final createdRun = await showDialog<ErpPayrollRunModel?>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlg) => AlertDialog(
-          title: const Text('สร้างรอบจ่ายค่าแรงครึ่งเดือน'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                DropdownButtonFormField<String>(
-                  initialValue: cycleType,
-                  decoration: const InputDecoration(labelText: 'รอบตัดยอด'),
-                  items: const [
-                    DropdownMenuItem(value: 'FIRST_HALF', child: Text('รอบที่ 1: วันที่ 26 – 10 (จ่ายวันที่ 15)')),
-                    DropdownMenuItem(value: 'SECOND_HALF', child: Text('รอบที่ 2: วันที่ 11 – 25 (จ่ายสิ้นเดือน)')),
-                  ],
-                  onChanged: (v) {
-                    if (v == null) return;
-                    setDlg(() {
-                      cycleType = v;
-                      syncTitle(v);
-                    });
-                  },
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: titleCtrl,
-                  decoration: const InputDecoration(labelText: 'ชื่อรอบจ่ายค่าแรง'),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  'ระบบจะดึงรายชื่อช่างที่ใช้งานอยู่ ${_employees.where((e) => e.isActive).length} คนเข้าตารางให้อัตโนมัติ',
-                  style: const TextStyle(fontSize: 12, color: ToolkitColors.slateMuted),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, null), child: const Text('ยกเลิก')),
-            ElevatedButton(
-              onPressed: () async {
-                final db = AppDatabase.instance;
-                final sIso = DateFormat('yyyy-MM-dd').format(calcStart(cycleType));
-                final eIso = DateFormat('yyyy-MM-dd').format(calcEnd(cycleType));
-                final payIso = DateFormat('yyyy-MM-dd').format(now);
-                final ym = DateFormat('yyyyMM').format(now);
-                final seq = (_runs.length + 1).toString().padLeft(4, '0');
-                final activeEmps = _employees.where((e) => e.isActive).toList();
-                final items = activeEmps.map((emp) {
-                  final defaultDays = emp.wageType == 'MONTHLY' ? 0.5 : 13.0;
-                  final calc = ErpCalc.calculatePayrollItem(
-                    workDays: defaultDays,
-                    wageRate: emp.baseWageRate,
-                    ssoEnabled: emp.ssoEnabled,
-                  );
-                  return ErpPayrollItemModel(
-                    id: db.generateLocalId('pri'),
-                    employeeId: emp.id,
-                    empCode: emp.empCode,
-                    employeeName: emp.fullName,
-                    nickname: emp.nickname,
-                    department: emp.department,
-                    wageType: emp.wageType,
-                    paymentMethod: emp.paymentMethod,
-                    bankName: emp.bankName,
-                    bankAccountNo: emp.bankAccountNo,
-                    workDays: defaultDays,
-                    wageRate: emp.baseWageRate,
-                    basePay: calc.basePay,
-                    ssoEnabled: emp.ssoEnabled,
-                    ssoEmployee: calc.ssoEmployee,
-                    grossPay: calc.grossPay,
-                    netPay: calc.netPay,
-                  );
-                }).toList();
-                final totalGross = ErpCalc.round2(items.fold(0.0, (a, b) => a + b.grossPay));
-                final totalSso = ErpCalc.round2(items.fold(0.0, (a, b) => a + b.ssoEmployee));
-                final totalNet = ErpCalc.round2(items.fold(0.0, (a, b) => a + b.netPay));
-                final run = ErpPayrollRunModel(
-                  id: db.generateLocalId('pr'),
-                  runCode: 'PR$ym$seq',
-                  title: titleCtrl.text.trim().isNotEmpty ? titleCtrl.text.trim() : 'ค่าแรงรอบ $ym',
-                  cycleType: cycleType,
-                  periodStart: sIso,
-                  periodEnd: eIso,
-                  payDate: payIso,
-                  status: 'DRAFT',
-                  totalGross: totalGross,
-                  totalSso: totalSso,
-                  totalNetPay: totalNet,
-                  items: items,
-                  updatedAt: now.toUtc().toIso8601String(),
-                  syncStatus: 'pending',
-                );
-                await db.upsertErpPayrollRun(run);
-                CloudSyncService.instance.syncNow();
-                if (ctx.mounted) Navigator.pop(ctx, run);
-              },
-              child: const Text('สร้างและกรอกวันทำงาน'),
-            ),
-          ],
-        ),
-      ),
+      builder: (_) => _ErpCreatePayrollRunDialog(employees: _employees),
     );
-    titleCtrl.dispose();
     if (createdRun != null && mounted) {
       await _load();
       if (!mounted) return;
@@ -358,31 +181,35 @@ class _ErpPayrollScreenState extends State<ErpPayrollScreen> {
                                   style: const TextStyle(fontSize: 12, color: ToolkitColors.slateMuted),
                                 ),
                                 const SizedBox(height: 8),
-                                Row(
-                                  mainAxisAlignment: MainAxisAlignment.end,
-                                  children: [
-                                    OutlinedButton.icon(
-                                      onPressed: () async {
-                                        await Navigator.push(
-                                          context,
-                                          MaterialPageRoute(builder: (_) => ErpPayrollRunEditorScreen(run: r)),
-                                        );
-                                        await _load();
-                                      },
-                                      icon: const Icon(Icons.edit_calendar_outlined, size: 16),
-                                      label: const Text('กรอกวันทำงาน/แก้ไข', style: TextStyle(fontSize: 12)),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    ElevatedButton.icon(
-                                      onPressed: () => _sharePayslips(r),
-                                      style: ElevatedButton.styleFrom(
-                                        backgroundColor: ToolkitColors.royalBlue,
-                                        foregroundColor: Colors.white,
+                                Align(
+                                  alignment: Alignment.centerRight,
+                                  child: Wrap(
+                                    spacing: 8,
+                                    runSpacing: 6,
+                                    alignment: WrapAlignment.end,
+                                    children: [
+                                      OutlinedButton.icon(
+                                        onPressed: () async {
+                                          await Navigator.push(
+                                            context,
+                                            MaterialPageRoute(builder: (_) => ErpPayrollRunEditorScreen(run: r)),
+                                          );
+                                          await _load();
+                                        },
+                                        icon: const Icon(Icons.edit_calendar_outlined, size: 16),
+                                        label: const Text('กรอกวันทำงาน/แก้ไข', style: TextStyle(fontSize: 12)),
                                       ),
-                                      icon: const Icon(Icons.picture_as_pdf_outlined, size: 16),
-                                      label: const Text('สลิป PDF', style: TextStyle(fontSize: 12)),
-                                    ),
-                                  ],
+                                      ElevatedButton.icon(
+                                        onPressed: () => _sharePayslips(r),
+                                        style: ElevatedButton.styleFrom(
+                                          backgroundColor: ToolkitColors.royalBlue,
+                                          foregroundColor: Colors.white,
+                                        ),
+                                        icon: const Icon(Icons.picture_as_pdf_outlined, size: 16),
+                                        label: const Text('สลิป PDF', style: TextStyle(fontSize: 12)),
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ],
                             ),
@@ -510,7 +337,9 @@ class _ErpPayrollRunEditorScreenState extends State<ErpPayrollRunEditorScreen> {
       absenceDeduct: abs,
       otherDeduct: it.otherDeduct,
       ssoEnabled: sso,
+      ssoManualOverride: false,
       ssoEmployee: calc.ssoEmployee,
+      ssoEmployer: calc.ssoEmployer,
       grossPay: calc.grossPay,
       netPay: calc.netPay,
       note: it.note,
@@ -573,97 +402,33 @@ class _ErpPayrollRunEditorScreenState extends State<ErpPayrollRunEditorScreen> {
 
   Future<void> _editItemDialog(int idx) async {
     final it = _items[idx];
-    final daysCtrl = TextEditingController(text: it.workDays.toString());
-    final otCtrl = TextEditingController(text: it.otAmount.toStringAsFixed(0));
-    final allowCtrl = TextEditingController(text: it.allowanceAmount.toStringAsFixed(0));
-    final otherAddCtrl = TextEditingController(text: it.otherAddAmount.toStringAsFixed(0));
-    final advCtrl = TextEditingController(text: it.advanceDeduct.toStringAsFixed(0));
-    final absCtrl = TextEditingController(text: it.absenceDeduct.toStringAsFixed(0));
-    bool sso = it.ssoEnabled;
-
-    final ok = await showDialog<bool>(
+    final res = await showDialog<
+        ({
+          double workDays,
+          double otAmount,
+          double allowanceAmount,
+          double otherAddAmount,
+          double advanceDeduct,
+          double absenceDeduct,
+          bool ssoEnabled,
+        })?>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlg) => AlertDialog(
-          title: Text('${it.empCode} ${it.employeeName}'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: daysCtrl,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  decoration: InputDecoration(
-                    labelText: it.wageType == 'DAILY'
-                        ? 'จำนวนวันทำงาน (รองรับครึ่งวัน เช่น 12.5)'
-                        : 'สัดส่วนเดือน (ครึ่งเดือน = 0.5)',
-                  ),
-                ),
-                TextField(
-                  controller: otCtrl,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  decoration: const InputDecoration(labelText: 'ค่าล่วงเวลา OT (บาท)'),
-                ),
-                TextField(
-                  controller: allowCtrl,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  decoration: const InputDecoration(labelText: 'เบี้ยเลี้ยง / ค่าเดินทาง (บาท)'),
-                ),
-                TextField(
-                  controller: otherAddCtrl,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  decoration: const InputDecoration(labelText: 'เงินเพิ่มอื่นๆ (บาท)'),
-                ),
-                TextField(
-                  controller: advCtrl,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  decoration: const InputDecoration(labelText: 'หักเบิกล่วงหน้า (บาท)'),
-                ),
-                TextField(
-                  controller: absCtrl,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  decoration: const InputDecoration(labelText: 'หักขาด/สาย (บาท)'),
-                ),
-                CheckboxListTile(
-                  contentPadding: EdgeInsets.zero,
-                  value: sso,
-                  onChanged: (v) => setDlg(() => sso = v ?? false),
-                  title: const Text('หักประกันสังคม 5% (เพดานครึ่งเดือน 375฿)'),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('ยกเลิก')),
-            ElevatedButton(
-              onPressed: () {
-                setState(() {
-                  _items[idx] = _recalc(
-                    it,
-                    workDays: double.tryParse(daysCtrl.text) ?? it.workDays,
-                    otAmount: double.tryParse(otCtrl.text) ?? 0,
-                    allowanceAmount: double.tryParse(allowCtrl.text) ?? 0,
-                    otherAddAmount: double.tryParse(otherAddCtrl.text) ?? 0,
-                    advanceDeduct: double.tryParse(advCtrl.text) ?? 0,
-                    absenceDeduct: double.tryParse(absCtrl.text) ?? 0,
-                    ssoEnabled: sso,
-                  );
-                });
-                Navigator.pop(ctx, true);
-              },
-              child: const Text('อัปเดตแถวนี้'),
-            ),
-          ],
-        ),
-      ),
+      builder: (_) => _ErpEditPayrollItemDialog(item: it),
     );
-    daysCtrl.dispose();
-    otCtrl.dispose();
-    allowCtrl.dispose();
-    otherAddCtrl.dispose();
-    advCtrl.dispose();
-    absCtrl.dispose();
-    if (ok == true) setState(() {});
+    if (res != null && mounted) {
+      setState(() {
+        _items[idx] = _recalc(
+          it,
+          workDays: res.workDays,
+          otAmount: res.otAmount,
+          allowanceAmount: res.allowanceAmount,
+          otherAddAmount: res.otherAddAmount,
+          advanceDeduct: res.advanceDeduct,
+          absenceDeduct: res.absenceDeduct,
+          ssoEnabled: res.ssoEnabled,
+        );
+      });
+    }
   }
 
   ErpPayrollRunModel _buildUpdatedRun() {
@@ -678,10 +443,12 @@ class _ErpPayrollRunEditorScreenState extends State<ErpPayrollRunEditorScreen> {
       periodStart: widget.run.periodStart,
       periodEnd: widget.run.periodEnd,
       payDate: widget.run.payDate,
+      paymentChannel: widget.run.paymentChannel,
       status: _status,
       totalGross: totalGross,
       totalSso: totalSso,
       totalNetPay: totalNet,
+      note: widget.run.note,
       items: _items,
       updatedAt: DateTime.now().toUtc().toIso8601String(),
       syncStatus: 'pending',
@@ -748,6 +515,8 @@ class _ErpPayrollRunEditorScreenState extends State<ErpPayrollRunEditorScreen> {
                   children: [
                     Text(
                       'จ่ายสุทธิรวม ฿${_money.format(totalNet)}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                         fontWeight: FontWeight.w700,
                         fontSize: 15,
@@ -756,17 +525,20 @@ class _ErpPayrollRunEditorScreenState extends State<ErpPayrollRunEditorScreen> {
                     ),
                     Text(
                       'รวมรับ ฿${_money.format(totalGross)} • ปกส. ฿${_money.format(totalSso)}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontSize: 11.5, color: ToolkitColors.slateMuted),
                     ),
                   ],
                 ),
               ),
+              const SizedBox(width: 8),
               ElevatedButton.icon(
                 onPressed: _saving ? null : _saveRun,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: ToolkitColors.royalBlue,
                   foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                 ),
                 icon: const Icon(Icons.cloud_upload_outlined, size: 18),
                 label: Text(_saving ? 'กำลังบันทึก...' : 'บันทึก & ซิงค์'),
@@ -808,21 +580,20 @@ class _ErpPayrollRunEditorScreenState extends State<ErpPayrollRunEditorScreen> {
                   ),
                 ),
                 const SizedBox(height: 8),
-                Row(
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     const Text('สถานะรอบ:', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
-                    const SizedBox(width: 8),
                     for (final st in ['DRAFT', 'APPROVED', 'PAID'])
-                      Padding(
-                        padding: const EdgeInsets.only(right: 6),
-                        child: ChoiceChip(
-                          label: Text(
-                            st == 'DRAFT' ? 'ร่าง' : (st == 'APPROVED' ? 'อนุมัติแล้ว' : 'จ่ายเงินแล้ว'),
-                            style: const TextStyle(fontSize: 11.5),
-                          ),
-                          selected: _status == st,
-                          onSelected: (_) => setState(() => _status = st),
+                      ChoiceChip(
+                        label: Text(
+                          st == 'DRAFT' ? 'ร่าง' : (st == 'APPROVED' ? 'อนุมัติแล้ว' : 'จ่ายเงินแล้ว'),
+                          style: const TextStyle(fontSize: 11.5),
                         ),
+                        selected: _status == st,
+                        onSelected: (_) => setState(() => _status = st),
                       ),
                   ],
                 ),
@@ -922,179 +693,18 @@ class _ErpExpensesAndWhtScreenState extends State<ErpExpensesAndWhtScreen> {
   }
 
   Future<void> _addOrEditExpense({ErpExpenseModel? existing}) async {
-    final vendorCtrl = TextEditingController(text: existing?.vendorName ?? '');
-    final descCtrl = TextEditingController(text: existing?.description ?? '');
-    final amountCtrl = TextEditingController(
-      text: existing != null ? existing.totalAmount.toStringAsFixed(2) : '',
-    );
-    double whtRate = existing?.whtRate ?? 0;
-
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlg) => AlertDialog(
-          title: Text(existing != null ? 'แก้ไขค่าใช้จ่าย (${existing.expNumber})' : 'บันทึกค่าใช้จ่าย (EXP)'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(controller: vendorCtrl, decoration: const InputDecoration(labelText: 'ชื่อผู้รับเงิน / ร้านค้า *')),
-                TextField(controller: descCtrl, decoration: const InputDecoration(labelText: 'รายละเอียดค่าใช้จ่าย *')),
-                TextField(
-                  controller: amountCtrl,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  decoration: const InputDecoration(labelText: 'จำนวนเงิน (บาท) *'),
-                ),
-                DropdownButtonFormField<double>(
-                  initialValue: whtRate,
-                  decoration: const InputDecoration(labelText: 'หัก ณ ที่จ่าย'),
-                  items: const [
-                    DropdownMenuItem(value: 0, child: Text('ไม่หัก (0%)')),
-                    DropdownMenuItem(value: 1, child: Text('1% (ขนส่ง)')),
-                    DropdownMenuItem(value: 3, child: Text('3% (ค่าบริการ/รับเหมา)')),
-                    DropdownMenuItem(value: 5, child: Text('5% (ค่าเช่า)')),
-                  ],
-                  onChanged: (v) => setDlg(() => whtRate = v ?? 0),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('ยกเลิก')),
-            ElevatedButton(
-              onPressed: () async {
-                if (vendorCtrl.text.trim().isEmpty || descCtrl.text.trim().isEmpty) return;
-                final now = DateTime.now();
-                final amt = double.tryParse(amountCtrl.text) ?? 0;
-                final calc = ErpCalc.calculateExpenseTotals(amount: amt, whtRate: whtRate);
-                final seq = (_expenses.length + 1).toString().padLeft(4, '0');
-                await AppDatabase.instance.upsertErpExpense(ErpExpenseModel(
-                  id: existing?.id ?? AppDatabase.instance.generateLocalId('exp'),
-                  expNumber: existing?.expNumber ?? 'EXP${DateFormat('yyyyMM').format(now)}$seq',
-                  expenseDate: existing?.expenseDate ?? DateFormat('yyyy-MM-dd').format(now),
-                  vendorName: vendorCtrl.text.trim(),
-                  vendorTaxId: existing?.vendorTaxId ?? '',
-                  vendorAddress: existing?.vendorAddress ?? '',
-                  category: existing?.category ?? 'ค่าวัสดุอุปกรณ์ (อลูมิเนียม/กระจก/ฮาร์ดแวร์)',
-                  description: descCtrl.text.trim(),
-                  amountBeforeVat: calc.amountBeforeVat,
-                  vatAmount: calc.vatAmount,
-                  totalAmount: calc.totalAmount,
-                  whtRate: whtRate,
-                  whtAmount: calc.whtAmount,
-                  netPaid: calc.netPaid,
-                  updatedAt: now.toUtc().toIso8601String(),
-                  syncStatus: 'pending',
-                ));
-                CloudSyncService.instance.syncNow();
-                if (ctx.mounted) Navigator.pop(ctx, true);
-              },
-              child: const Text('บันทึก'),
-            ),
-          ],
-        ),
-      ),
+      builder: (_) => _ErpExpenseDialog(existing: existing),
     );
-    vendorCtrl.dispose();
-    descCtrl.dispose();
-    amountCtrl.dispose();
     if (ok == true) await _load();
   }
 
   Future<void> _addOrEditWhtCert({ErpWhtCertModel? existing}) async {
-    final nameCtrl = TextEditingController(text: existing?.payeeName ?? '');
-    final taxCtrl = TextEditingController(text: existing?.payeeTaxId ?? '');
-    final addrCtrl = TextEditingController(text: existing?.payeeAddress ?? '');
-    final descCtrl = TextEditingController(
-      text: existing?.incomeDescription ?? 'ค่าจ้างทำของ / ค่าบริการติดตั้ง',
-    );
-    final amtCtrl = TextEditingController(
-      text: existing != null ? existing.amountPaid.toStringAsFixed(2) : '',
-    );
-    String formType = existing?.formType ?? 'PND3';
-    double rate = existing?.whtRate ?? 3.0;
-
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlg) => AlertDialog(
-          title: Text(existing != null ? 'แก้ไข 50 ทวิ (${existing.certNumber})' : 'ออกหนังสือรับรอง 50 ทวิ'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                DropdownButtonFormField<String>(
-                  initialValue: formType,
-                  decoration: const InputDecoration(labelText: 'ประเภทแบบ'),
-                  items: const [
-                    DropdownMenuItem(value: 'PND3', child: Text('ภ.ง.ด.3 (บุคคลธรรมดา)')),
-                    DropdownMenuItem(value: 'PND53', child: Text('ภ.ง.ด.53 (นิติบุคคล)')),
-                    DropdownMenuItem(value: 'PND1A', child: Text('ภ.ง.ด.1ก (เงินเดือน)')),
-                  ],
-                  onChanged: (v) => setDlg(() => formType = v ?? 'PND3'),
-                ),
-                TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'ชื่อผู้ถูกหักภาษี *')),
-                TextField(controller: taxCtrl, decoration: const InputDecoration(labelText: 'เลขบัตร ปชช. / Tax ID')),
-                TextField(controller: addrCtrl, decoration: const InputDecoration(labelText: 'ที่อยู่')),
-                TextField(controller: descCtrl, decoration: const InputDecoration(labelText: 'ประเภทเงินได้')),
-                TextField(
-                  controller: amtCtrl,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  decoration: const InputDecoration(labelText: 'จำนวนเงินที่จ่าย (บาท) *'),
-                ),
-                DropdownButtonFormField<double>(
-                  initialValue: rate,
-                  decoration: const InputDecoration(labelText: 'อัตราหัก (%)'),
-                  items: const [
-                    DropdownMenuItem(value: 1.0, child: Text('1%')),
-                    DropdownMenuItem(value: 2.0, child: Text('2%')),
-                    DropdownMenuItem(value: 3.0, child: Text('3%')),
-                    DropdownMenuItem(value: 5.0, child: Text('5%')),
-                  ],
-                  onChanged: (v) => setDlg(() => rate = v ?? 3.0),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('ยกเลิก')),
-            ElevatedButton(
-              onPressed: () async {
-                if (nameCtrl.text.trim().isEmpty) return;
-                final now = DateTime.now();
-                final paid = ErpCalc.round2(double.tryParse(amtCtrl.text) ?? 0);
-                final tax = ErpCalc.round2(paid * (rate / 100.0));
-                final seq = (_certs.length + 1).toString().padLeft(4, '0');
-                await AppDatabase.instance.upsertErpWhtCert(ErpWhtCertModel(
-                  id: existing?.id ?? AppDatabase.instance.generateLocalId('wht'),
-                  certNumber: existing?.certNumber ?? 'WT${DateFormat('yyyyMM').format(now)}$seq',
-                  formType: formType,
-                  payeeName: nameCtrl.text.trim(),
-                  payeeTaxId: taxCtrl.text.trim(),
-                  payeeAddress: addrCtrl.text.trim(),
-                  paymentDate: existing?.paymentDate ?? DateFormat('yyyy-MM-dd').format(now),
-                  incomeDescription: descCtrl.text.trim(),
-                  amountPaid: paid,
-                  whtRate: rate,
-                  whtAmount: tax,
-                  bahtText: ThaiBahtText.convert(tax),
-                  updatedAt: now.toUtc().toIso8601String(),
-                  syncStatus: 'pending',
-                ));
-                CloudSyncService.instance.syncNow();
-                if (ctx.mounted) Navigator.pop(ctx, true);
-              },
-              child: Text(existing != null ? 'บันทึกการแก้ไข' : 'ออก 50 ทวิ'),
-            ),
-          ],
-        ),
-      ),
+      builder: (_) => _ErpWhtCertDialog(existing: existing),
     );
-    nameCtrl.dispose();
-    taxCtrl.dispose();
-    addrCtrl.dispose();
-    descCtrl.dispose();
-    amtCtrl.dispose();
     if (ok == true) await _load();
   }
 
@@ -1184,34 +794,59 @@ class _ErpExpensesAndWhtScreenState extends State<ErpExpensesAndWhtScreen> {
                               borderRadius: BorderRadius.circular(12),
                               border: Border.all(color: ToolkitColors.cardBorder),
                             ),
-                            child: Row(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        '${c.certNumber} (${c.formType})',
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          color: ToolkitColors.royalBlue,
+                                        ),
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      'หัก ฿${_money.format(c.whtAmount)}',
+                                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 2),
+                                Text(c.payeeName, style: const TextStyle(fontWeight: FontWeight.w600)),
+                                Text(
+                                  'จ่าย ฿${_money.format(c.amountPaid)} • อัตรา ${_fmtRate(c.whtRate)}%',
+                                  style: const TextStyle(fontSize: 12, color: ToolkitColors.slateMuted),
+                                ),
+                                const SizedBox(height: 8),
+                                Align(
+                                  alignment: Alignment.centerRight,
+                                  child: Wrap(
+                                    spacing: 8,
+                                    runSpacing: 6,
+                                    alignment: WrapAlignment.end,
                                     children: [
-                                      Text('${c.certNumber} (${c.formType})', style: const TextStyle(fontWeight: FontWeight.w700, color: ToolkitColors.royalBlue)),
-                                      Text(c.payeeName, style: const TextStyle(fontWeight: FontWeight.w600)),
-                                      Text(
-                                        'จ่าย ฿${_money.format(c.amountPaid)} • หัก ${c.whtRate}% = ฿${_money.format(c.whtAmount)}',
-                                        style: const TextStyle(fontSize: 12, color: ToolkitColors.slateMuted),
+                                      OutlinedButton.icon(
+                                        onPressed: () => _addOrEditWhtCert(existing: c),
+                                        icon: const Icon(Icons.edit_outlined, size: 16),
+                                        label: const Text('แก้ไข', style: TextStyle(fontSize: 12)),
+                                      ),
+                                      ElevatedButton.icon(
+                                        onPressed: () => _shareWhtPdf(c),
+                                        style: ElevatedButton.styleFrom(
+                                          backgroundColor: ToolkitColors.royalBlue,
+                                          foregroundColor: Colors.white,
+                                        ),
+                                        icon: const Icon(Icons.picture_as_pdf_outlined, size: 16),
+                                        label: const Text('50 ทวิ PDF', style: TextStyle(fontSize: 12)),
                                       ),
                                     ],
                                   ),
-                                ),
-                                IconButton(
-                                  tooltip: 'แก้ไข 50 ทวิ',
-                                  onPressed: () => _addOrEditWhtCert(existing: c),
-                                  icon: const Icon(Icons.edit_outlined, size: 18),
-                                ),
-                                ElevatedButton.icon(
-                                  onPressed: () => _shareWhtPdf(c),
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: ToolkitColors.royalBlue,
-                                    foregroundColor: Colors.white,
-                                  ),
-                                  icon: const Icon(Icons.picture_as_pdf_outlined, size: 16),
-                                  label: const Text('50 ทวิ PDF', style: TextStyle(fontSize: 12)),
                                 ),
                               ],
                             ),
@@ -1223,6 +858,806 @@ class _ErpExpensesAndWhtScreenState extends State<ErpExpensesAndWhtScreen> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _ErpEmployeeDialog extends StatefulWidget {
+  final ErpEmployeeModel? existing;
+  final String defaultEmpCode;
+
+  const _ErpEmployeeDialog({
+    required this.existing,
+    required this.defaultEmpCode,
+  });
+
+  @override
+  State<_ErpEmployeeDialog> createState() => _ErpEmployeeDialogState();
+}
+
+class _ErpEmployeeDialogState extends State<_ErpEmployeeDialog> {
+  static const _wageTypes = ['DAILY', 'MONTHLY'];
+  static const _payMethods = ['TRANSFER', 'CASH'];
+
+  late final TextEditingController _codeCtrl;
+  late final TextEditingController _nameCtrl;
+  late final TextEditingController _nickCtrl;
+  late final TextEditingController _rateCtrl;
+  late String _wageType;
+  late String _payMethod;
+  late bool _sso;
+  String? _errorText;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final ex = widget.existing;
+    _codeCtrl = TextEditingController(text: ex?.empCode ?? widget.defaultEmpCode);
+    _nameCtrl = TextEditingController(text: ex?.fullName ?? '');
+    _nickCtrl = TextEditingController(text: ex?.nickname ?? '');
+    _rateCtrl = TextEditingController(
+      text: ex != null ? ex.baseWageRate.toStringAsFixed(0) : '500',
+    );
+    final rawWage = ex?.wageType ?? 'DAILY';
+    _wageType = _wageTypes.contains(rawWage) ? rawWage : 'DAILY';
+    final rawPay = ex?.paymentMethod ?? 'TRANSFER';
+    _payMethod = _payMethods.contains(rawPay) ? rawPay : 'TRANSFER';
+    _sso = ex?.ssoEnabled ?? true;
+  }
+
+  @override
+  void dispose() {
+    _codeCtrl.dispose();
+    _nameCtrl.dispose();
+    _nickCtrl.dispose();
+    _rateCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ex = widget.existing;
+    return AlertDialog(
+      title: Text(ex != null ? 'แก้ไขข้อมูลช่าง' : 'เพิ่มช่าง / พนักงาน'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(controller: _codeCtrl, decoration: const InputDecoration(labelText: 'รหัส (เช่น 001)')),
+            TextField(controller: _nameCtrl, decoration: const InputDecoration(labelText: 'ชื่อ-นามสกุล *')),
+            TextField(controller: _nickCtrl, decoration: const InputDecoration(labelText: 'ชื่อเล่น')),
+            DropdownButtonFormField<String>(
+              initialValue: _wageTypes.contains(_wageType) ? _wageType : 'DAILY',
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'รูปแบบค่าจ้าง'),
+              items: const [
+                DropdownMenuItem(value: 'DAILY', child: Text('รายวัน (บาท/วัน)', overflow: TextOverflow.ellipsis)),
+                DropdownMenuItem(value: 'MONTHLY', child: Text('รายเดือน (บาท/เดือน)', overflow: TextOverflow.ellipsis)),
+              ],
+              onChanged: (v) => setState(() => _wageType = v ?? 'DAILY'),
+            ),
+            TextField(
+              controller: _rateCtrl,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: InputDecoration(
+                labelText: _wageType == 'DAILY' ? 'ค่าแรงรายวัน (บาท/วัน)' : 'เงินเดือนเต็มเดือน (บาท)',
+              ),
+            ),
+            DropdownButtonFormField<String>(
+              initialValue: _payMethods.contains(_payMethod) ? _payMethod : 'TRANSFER',
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'ช่องทางการจ่ายเงิน'),
+              items: const [
+                DropdownMenuItem(value: 'TRANSFER', child: Text('เงินโอน (Transfer)', overflow: TextOverflow.ellipsis)),
+                DropdownMenuItem(value: 'CASH', child: Text('เงินสด (Cash)', overflow: TextOverflow.ellipsis)),
+              ],
+              onChanged: (v) => setState(() => _payMethod = v ?? 'TRANSFER'),
+            ),
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              value: _sso,
+              onChanged: (v) => setState(() => _sso = v ?? true),
+              title: const Text('หักประกันสังคม 5%'),
+            ),
+            if (_errorText != null) ...[
+              const SizedBox(height: 6),
+              Text(
+                _errorText!,
+                style: const TextStyle(color: Color(0xFFB91C1C), fontSize: 12.5, fontWeight: FontWeight.w600),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('ยกเลิก')),
+        ElevatedButton(
+          onPressed: _saving
+              ? null
+              : () async {
+                  if (_nameCtrl.text.trim().isEmpty) {
+                    setState(() => _errorText = 'กรุณากรอกชื่อ-นามสกุลช่าง / พนักงาน');
+                    return;
+                  }
+                  setState(() {
+                    _errorText = null;
+                    _saving = true;
+                  });
+                  await AppDatabase.instance.upsertErpEmployee(ErpEmployeeModel(
+                    id: ex?.id ?? AppDatabase.instance.generateLocalId('emp'),
+                    empCode: _codeCtrl.text.trim().isNotEmpty
+                        ? _codeCtrl.text.trim()
+                        : widget.defaultEmpCode,
+                    fullName: _nameCtrl.text.trim(),
+                    nickname: _nickCtrl.text.trim(),
+                    idCardNo: ex?.idCardNo ?? '',
+                    department: ex?.department ?? 'ประกอบติดตั้ง',
+                    position: ex?.position ?? 'ช่างอลูมิเนียม',
+                    phone: ex?.phone ?? '',
+                    wageType: _wageType,
+                    baseWageRate: _parseNum(_rateCtrl.text) ?? 500,
+                    paymentMethod: _payMethod,
+                    bankName: ex?.bankName ?? '',
+                    bankAccountNo: ex?.bankAccountNo ?? '',
+                    ssoEnabled: _sso,
+                    isActive: ex?.isActive ?? true,
+                    startDate: ex?.startDate ?? '',
+                    note: ex?.note ?? '',
+                    updatedAt: DateTime.now().toUtc().toIso8601String(),
+                    syncStatus: 'pending',
+                  ));
+                  CloudSyncService.instance.syncNow();
+                  if (context.mounted) Navigator.pop(context, true);
+                },
+          child: const Text('บันทึก'),
+        ),
+      ],
+    );
+  }
+}
+
+class _ErpCreatePayrollRunDialog extends StatefulWidget {
+  final List<ErpEmployeeModel> employees;
+  const _ErpCreatePayrollRunDialog({required this.employees});
+
+  @override
+  State<_ErpCreatePayrollRunDialog> createState() => _ErpCreatePayrollRunDialogState();
+}
+
+class _ErpCreatePayrollRunDialogState extends State<_ErpCreatePayrollRunDialog> {
+  static const _cycleTypes = ['FIRST_HALF', 'SECOND_HALF'];
+
+  late final DateTime _now;
+  late String _cycleType;
+  late final TextEditingController _titleCtrl;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _now = DateTime.now();
+    _cycleType = _now.day <= 15 ? 'FIRST_HALF' : 'SECOND_HALF';
+    _titleCtrl = TextEditingController();
+    _syncTitle(_cycleType);
+  }
+
+  DateTime _calcStart(String c) {
+    if (c == 'FIRST_HALF') {
+      return DateTime(_now.year, _now.month - 1, 26);
+    }
+    return DateTime(_now.year, _now.month, 11);
+  }
+
+  DateTime _calcEnd(String c) {
+    if (c == 'FIRST_HALF') return DateTime(_now.year, _now.month, 10);
+    return DateTime(_now.year, _now.month, 25);
+  }
+
+  void _syncTitle(String c) {
+    final s = DateFormat('yyyy-MM-dd').format(_calcStart(c));
+    final e = DateFormat('yyyy-MM-dd').format(_calcEnd(c));
+    final label = c == 'FIRST_HALF' ? 'รอบครึ่งเดือนแรก' : 'รอบครึ่งเดือนหลัง';
+    _titleCtrl.text = 'ค่าแรง$label (${ErpCalc.formatThaiDate(s)} – ${ErpCalc.formatThaiDate(e)})';
+  }
+
+  @override
+  void dispose() {
+    _titleCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final activeCount = widget.employees.where((e) => e.isActive).length;
+    return AlertDialog(
+      title: const Text('สร้างรอบจ่ายค่าแรงครึ่งเดือน'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            DropdownButtonFormField<String>(
+              initialValue: _cycleTypes.contains(_cycleType) ? _cycleType : 'SECOND_HALF',
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'รอบตัดยอด'),
+              items: const [
+                DropdownMenuItem(
+                  value: 'FIRST_HALF',
+                  child: Text('รอบที่ 1: วันที่ 26 – 10 (จ่ายวันที่ 15)', overflow: TextOverflow.ellipsis),
+                ),
+                DropdownMenuItem(
+                  value: 'SECOND_HALF',
+                  child: Text('รอบที่ 2: วันที่ 11 – 25 (จ่ายสิ้นเดือน)', overflow: TextOverflow.ellipsis),
+                ),
+              ],
+              onChanged: (v) {
+                if (v == null) return;
+                setState(() {
+                  _cycleType = v;
+                  _syncTitle(v);
+                });
+              },
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _titleCtrl,
+              decoration: const InputDecoration(labelText: 'ชื่อรอบจ่ายค่าแรง'),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'ระบบจะดึงรายชื่อช่างที่ใช้งานอยู่ $activeCount คนเข้าตารางให้อัตโนมัติ',
+              style: const TextStyle(fontSize: 12, color: ToolkitColors.slateMuted),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, null), child: const Text('ยกเลิก')),
+        ElevatedButton(
+          onPressed: _saving
+              ? null
+              : () async {
+                  setState(() => _saving = true);
+                  final db = AppDatabase.instance;
+                  final sIso = DateFormat('yyyy-MM-dd').format(_calcStart(_cycleType));
+                  final eIso = DateFormat('yyyy-MM-dd').format(_calcEnd(_cycleType));
+                  final payIso = DateFormat('yyyy-MM-dd').format(_now);
+                  final ym = DateFormat('yyyyMM').format(_now);
+                  final allRuns = await db.listErpPayrollRuns(includeDeleted: true);
+                  final runCode = _nextSeqCode('PR$ym', allRuns.map((r) => r.runCode));
+                  final activeEmps = widget.employees.where((e) => e.isActive).toList();
+                  final items = activeEmps.map((emp) {
+                    final defaultDays = emp.wageType == 'MONTHLY' ? 0.5 : 13.0;
+                    final calc = ErpCalc.calculatePayrollItem(
+                      workDays: defaultDays,
+                      wageRate: emp.baseWageRate,
+                      ssoEnabled: emp.ssoEnabled,
+                    );
+                    return ErpPayrollItemModel(
+                      id: db.generateLocalId('pri'),
+                      employeeId: emp.id,
+                      empCode: emp.empCode,
+                      employeeName: emp.fullName,
+                      nickname: emp.nickname,
+                      department: emp.department,
+                      wageType: emp.wageType,
+                      paymentMethod: emp.paymentMethod,
+                      bankName: emp.bankName,
+                      bankAccountNo: emp.bankAccountNo,
+                      workDays: defaultDays,
+                      wageRate: emp.baseWageRate,
+                      basePay: calc.basePay,
+                      ssoEnabled: emp.ssoEnabled,
+                      ssoEmployee: calc.ssoEmployee,
+                      ssoEmployer: calc.ssoEmployer,
+                      grossPay: calc.grossPay,
+                      netPay: calc.netPay,
+                    );
+                  }).toList();
+                  final totalGross = ErpCalc.round2(items.fold(0.0, (a, b) => a + b.grossPay));
+                  final totalSso = ErpCalc.round2(items.fold(0.0, (a, b) => a + b.ssoEmployee));
+                  final totalNet = ErpCalc.round2(items.fold(0.0, (a, b) => a + b.netPay));
+                  final run = ErpPayrollRunModel(
+                    id: db.generateLocalId('pr'),
+                    runCode: runCode,
+                    title: _titleCtrl.text.trim().isNotEmpty ? _titleCtrl.text.trim() : 'ค่าแรงรอบ $ym',
+                    cycleType: _cycleType,
+                    periodStart: sIso,
+                    periodEnd: eIso,
+                    payDate: payIso,
+                    status: 'DRAFT',
+                    totalGross: totalGross,
+                    totalSso: totalSso,
+                    totalNetPay: totalNet,
+                    items: items,
+                    updatedAt: DateTime.now().toUtc().toIso8601String(),
+                    syncStatus: 'pending',
+                  );
+                  await db.upsertErpPayrollRun(run);
+                  CloudSyncService.instance.syncNow();
+                  if (context.mounted) Navigator.pop(context, run);
+                },
+          child: const Text('สร้างและกรอกวันทำงาน'),
+        ),
+      ],
+    );
+  }
+}
+
+class _ErpEditPayrollItemDialog extends StatefulWidget {
+  final ErpPayrollItemModel item;
+  const _ErpEditPayrollItemDialog({required this.item});
+
+  @override
+  State<_ErpEditPayrollItemDialog> createState() => _ErpEditPayrollItemDialogState();
+}
+
+class _ErpEditPayrollItemDialogState extends State<_ErpEditPayrollItemDialog> {
+  late final TextEditingController _daysCtrl;
+  late final TextEditingController _otCtrl;
+  late final TextEditingController _allowCtrl;
+  late final TextEditingController _otherAddCtrl;
+  late final TextEditingController _advCtrl;
+  late final TextEditingController _absCtrl;
+  late bool _sso;
+
+  @override
+  void initState() {
+    super.initState();
+    final it = widget.item;
+    _daysCtrl = TextEditingController(text: it.workDays.toString());
+    _otCtrl = TextEditingController(text: it.otAmount.toStringAsFixed(0));
+    _allowCtrl = TextEditingController(text: it.allowanceAmount.toStringAsFixed(0));
+    _otherAddCtrl = TextEditingController(text: it.otherAddAmount.toStringAsFixed(0));
+    _advCtrl = TextEditingController(text: it.advanceDeduct.toStringAsFixed(0));
+    _absCtrl = TextEditingController(text: it.absenceDeduct.toStringAsFixed(0));
+    _sso = it.ssoEnabled;
+  }
+
+  @override
+  void dispose() {
+    _daysCtrl.dispose();
+    _otCtrl.dispose();
+    _allowCtrl.dispose();
+    _otherAddCtrl.dispose();
+    _advCtrl.dispose();
+    _absCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final it = widget.item;
+    return AlertDialog(
+      title: Text('${it.empCode} ${it.employeeName}'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: _daysCtrl,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: InputDecoration(
+                labelText: it.wageType == 'DAILY'
+                    ? 'จำนวนวันทำงาน (รองรับครึ่งวัน เช่น 12.5)'
+                    : 'สัดส่วนเดือน (ครึ่งเดือน = 0.5)',
+              ),
+            ),
+            TextField(
+              controller: _otCtrl,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(labelText: 'ค่าล่วงเวลา OT (บาท)'),
+            ),
+            TextField(
+              controller: _allowCtrl,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(labelText: 'เบี้ยเลี้ยง / ค่าเดินทาง (บาท)'),
+            ),
+            TextField(
+              controller: _otherAddCtrl,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(labelText: 'เงินเพิ่มอื่นๆ (บาท)'),
+            ),
+            TextField(
+              controller: _advCtrl,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(labelText: 'หักเบิกล่วงหน้า (บาท)'),
+            ),
+            TextField(
+              controller: _absCtrl,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(labelText: 'หักขาด/สาย (บาท)'),
+            ),
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              value: _sso,
+              onChanged: (v) => setState(() => _sso = v ?? false),
+              title: const Text('หักประกันสังคม 5% (เพดานครึ่งเดือน 375฿)'),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, null), child: const Text('ยกเลิก')),
+        ElevatedButton(
+          onPressed: () {
+            Navigator.pop(context, (
+              workDays: _parseNum(_daysCtrl.text) ?? it.workDays,
+              otAmount: _parseNum(_otCtrl.text) ?? 0.0,
+              allowanceAmount: _parseNum(_allowCtrl.text) ?? 0.0,
+              otherAddAmount: _parseNum(_otherAddCtrl.text) ?? 0.0,
+              advanceDeduct: _parseNum(_advCtrl.text) ?? 0.0,
+              absenceDeduct: _parseNum(_absCtrl.text) ?? 0.0,
+              ssoEnabled: _sso,
+            ));
+          },
+          child: const Text('อัปเดตแถวนี้'),
+        ),
+      ],
+    );
+  }
+}
+
+class _ErpExpenseDialog extends StatefulWidget {
+  final ErpExpenseModel? existing;
+  const _ErpExpenseDialog({required this.existing});
+
+  @override
+  State<_ErpExpenseDialog> createState() => _ErpExpenseDialogState();
+}
+
+class _ErpExpenseDialogState extends State<_ErpExpenseDialog> {
+  static const _vatModes = ['NO_VAT', 'EXCLUDE_VAT', 'INCLUDE_VAT'];
+  static const _presetWhtRates = <double>[0.0, 1.0, 2.0, 3.0, 5.0];
+
+  late final TextEditingController _vendorCtrl;
+  late final TextEditingController _descCtrl;
+  late final TextEditingController _amountCtrl;
+  late String _vatMode;
+  late double _whtRate;
+  late List<double> _whtOptions;
+  String? _errorText;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final ex = widget.existing;
+    final rawVat = ex?.vatMode ?? 'NO_VAT';
+    _vatMode = _vatModes.contains(rawVat) ? rawVat : 'NO_VAT';
+    _vendorCtrl = TextEditingController(text: ex?.vendorName ?? '');
+    _descCtrl = TextEditingController(text: ex?.description ?? '');
+    final initAmt = ex != null
+        ? (_vatMode == 'EXCLUDE_VAT' ? ex.amountBeforeVat : ex.totalAmount)
+        : null;
+    _amountCtrl = TextEditingController(
+      text: initAmt != null ? initAmt.toStringAsFixed(2) : '',
+    );
+    _whtRate = ex?.whtRate ?? 0.0;
+    final opts = List<double>.from(_presetWhtRates);
+    if (!opts.any((r) => (r - _whtRate).abs() < 1e-6)) {
+      opts.add(_whtRate);
+      opts.sort();
+    } else {
+      _whtRate = opts.firstWhere((r) => (r - _whtRate).abs() < 1e-6);
+    }
+    _whtOptions = opts;
+  }
+
+  @override
+  void dispose() {
+    _vendorCtrl.dispose();
+    _descCtrl.dispose();
+    _amountCtrl.dispose();
+    super.dispose();
+  }
+
+  String _whtLabel(double rate) {
+    if ((rate - 0.0).abs() < 1e-6) return 'ไม่หัก (0%)';
+    if ((rate - 1.0).abs() < 1e-6) return '1% (ขนส่ง)';
+    if ((rate - 2.0).abs() < 1e-6) return '2% (โฆษณา)';
+    if ((rate - 3.0).abs() < 1e-6) return '3% (ค่าบริการ/รับเหมา)';
+    if ((rate - 5.0).abs() < 1e-6) return '5% (ค่าเช่า)';
+    return '${_fmtRate(rate)}% (กำหนดเอง)';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ex = widget.existing;
+    final amtLabel = _vatMode == 'EXCLUDE_VAT'
+        ? 'จำนวนเงินก่อน VAT (บาท) *'
+        : (_vatMode == 'INCLUDE_VAT' ? 'จำนวนเงินรวม VAT (บาท) *' : 'จำนวนเงิน (บาท) *');
+
+    return AlertDialog(
+      title: Text(ex != null ? 'แก้ไขค่าใช้จ่าย (${ex.expNumber})' : 'บันทึกค่าใช้จ่าย (EXP)'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(controller: _vendorCtrl, decoration: const InputDecoration(labelText: 'ชื่อผู้รับเงิน / ร้านค้า *')),
+            TextField(controller: _descCtrl, decoration: const InputDecoration(labelText: 'รายละเอียดค่าใช้จ่าย *')),
+            DropdownButtonFormField<String>(
+              initialValue: _vatModes.contains(_vatMode) ? _vatMode : 'NO_VAT',
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'ภาษีมูลค่าเพิ่ม (VAT)'),
+              items: const [
+                DropdownMenuItem(value: 'NO_VAT', child: Text('ไม่มี VAT (0%)', overflow: TextOverflow.ellipsis)),
+                DropdownMenuItem(value: 'EXCLUDE_VAT', child: Text('แยก VAT 7% (Exclude)', overflow: TextOverflow.ellipsis)),
+                DropdownMenuItem(value: 'INCLUDE_VAT', child: Text('รวม VAT 7% แล้ว (Include)', overflow: TextOverflow.ellipsis)),
+              ],
+              onChanged: (v) => setState(() => _vatMode = v ?? 'NO_VAT'),
+            ),
+            TextField(
+              controller: _amountCtrl,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: InputDecoration(labelText: amtLabel),
+            ),
+            DropdownButtonFormField<double>(
+              initialValue: _whtOptions.contains(_whtRate) ? _whtRate : _whtOptions.first,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'หัก ณ ที่จ่าย'),
+              items: _whtOptions
+                  .map((r) => DropdownMenuItem<double>(
+                        value: r,
+                        child: Text(_whtLabel(r), overflow: TextOverflow.ellipsis),
+                      ))
+                  .toList(),
+              onChanged: (v) => setState(() => _whtRate = v ?? 0.0),
+            ),
+            if (_errorText != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _errorText!,
+                style: const TextStyle(color: Color(0xFFB91C1C), fontSize: 12.5, fontWeight: FontWeight.w600),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('ยกเลิก')),
+        ElevatedButton(
+          onPressed: _saving
+              ? null
+              : () async {
+                  if (_vendorCtrl.text.trim().isEmpty) {
+                    setState(() => _errorText = 'กรุณากรอกชื่อผู้รับเงิน / ร้านค้า');
+                    return;
+                  }
+                  if (_descCtrl.text.trim().isEmpty) {
+                    setState(() => _errorText = 'กรุณากรอกรายละเอียดค่าใช้จ่าย');
+                    return;
+                  }
+                  setState(() {
+                    _errorText = null;
+                    _saving = true;
+                  });
+                  final db = AppDatabase.instance;
+                  final now = DateTime.now();
+                  final amt = _parseNum(_amountCtrl.text) ?? 0.0;
+                  final vatRate = ex?.vatRate ?? 7.0;
+                  final calc = ErpCalc.calculateExpenseTotals(
+                    amount: amt,
+                    vatMode: _vatMode,
+                    vatRate: vatRate,
+                    whtRate: _whtRate,
+                  );
+                  String expNumber = ex?.expNumber ?? '';
+                  if (expNumber.isEmpty) {
+                    final allExps = await db.listErpExpenses(includeDeleted: true);
+                    expNumber = _nextSeqCode(
+                      'EXP${DateFormat('yyyyMM').format(now)}',
+                      allExps.map((e) => e.expNumber),
+                    );
+                  }
+                  await db.upsertErpExpense(ErpExpenseModel(
+                    id: ex?.id ?? db.generateLocalId('exp'),
+                    expNumber: expNumber,
+                    expenseDate: ex?.expenseDate ?? DateFormat('yyyy-MM-dd').format(now),
+                    vendorContactId: ex?.vendorContactId,
+                    vendorName: _vendorCtrl.text.trim(),
+                    vendorTaxId: ex?.vendorTaxId ?? '',
+                    vendorAddress: ex?.vendorAddress ?? '',
+                    category: ex?.category ?? 'ค่าวัสดุอุปกรณ์ (อลูมิเนียม/กระจก/ฮาร์ดแวร์)',
+                    description: _descCtrl.text.trim(),
+                    referenceNo: ex?.referenceNo ?? '',
+                    vatMode: _vatMode,
+                    vatRate: vatRate,
+                    amountBeforeVat: calc.amountBeforeVat,
+                    vatAmount: calc.vatAmount,
+                    totalAmount: calc.totalAmount,
+                    whtRate: _whtRate,
+                    whtAmount: calc.whtAmount,
+                    netPaid: calc.netPaid,
+                    paymentMethod: ex?.paymentMethod ?? 'TRANSFER',
+                    status: ex?.status ?? 'PAID',
+                    note: ex?.note ?? '',
+                    updatedAt: now.toUtc().toIso8601String(),
+                    syncStatus: 'pending',
+                  ));
+                  CloudSyncService.instance.syncNow();
+                  if (context.mounted) Navigator.pop(context, true);
+                },
+          child: const Text('บันทึก'),
+        ),
+      ],
+    );
+  }
+}
+
+class _ErpWhtCertDialog extends StatefulWidget {
+  final ErpWhtCertModel? existing;
+  const _ErpWhtCertDialog({required this.existing});
+
+  @override
+  State<_ErpWhtCertDialog> createState() => _ErpWhtCertDialogState();
+}
+
+class _ErpWhtCertDialogState extends State<_ErpWhtCertDialog> {
+  static const _formTypes = ['PND3', 'PND53', 'PND1A'];
+  static const _quickRates = [0.0, 1.0, 2.0, 3.0, 5.0, 10.0];
+
+  late final TextEditingController _nameCtrl;
+  late final TextEditingController _taxCtrl;
+  late final TextEditingController _addrCtrl;
+  late final TextEditingController _descCtrl;
+  late final TextEditingController _amtCtrl;
+  late final TextEditingController _rateCtrl;
+  late String _formType;
+  String? _errorText;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final ex = widget.existing;
+    _nameCtrl = TextEditingController(text: ex?.payeeName ?? '');
+    _taxCtrl = TextEditingController(text: ex?.payeeTaxId ?? '');
+    _addrCtrl = TextEditingController(text: ex?.payeeAddress ?? '');
+    _descCtrl = TextEditingController(
+      text: ex?.incomeDescription ?? 'ค่าจ้างทำของ / ค่าบริการติดตั้ง',
+    );
+    _amtCtrl = TextEditingController(
+      text: ex != null ? ex.amountPaid.toStringAsFixed(2) : '',
+    );
+    final initRate = ex?.whtRate ?? 3.0;
+    _rateCtrl = TextEditingController(text: _fmtRate(initRate));
+    final rawForm = ex?.formType ?? 'PND3';
+    _formType = _formTypes.contains(rawForm) ? rawForm : 'PND3';
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _taxCtrl.dispose();
+    _addrCtrl.dispose();
+    _descCtrl.dispose();
+    _amtCtrl.dispose();
+    _rateCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ex = widget.existing;
+    final parsedRate = _parseNum(_rateCtrl.text);
+
+    return AlertDialog(
+      title: Text(ex != null ? 'แก้ไข 50 ทวิ (${ex.certNumber})' : 'ออกหนังสือรับรอง 50 ทวิ'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            DropdownButtonFormField<String>(
+              initialValue: _formTypes.contains(_formType) ? _formType : 'PND3',
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'ประเภทแบบ'),
+              items: const [
+                DropdownMenuItem(value: 'PND3', child: Text('ภ.ง.ด.3 (บุคคลธรรมดา)', overflow: TextOverflow.ellipsis)),
+                DropdownMenuItem(value: 'PND53', child: Text('ภ.ง.ด.53 (นิติบุคคล)', overflow: TextOverflow.ellipsis)),
+                DropdownMenuItem(value: 'PND1A', child: Text('ภ.ง.ด.1ก (เงินเดือน)', overflow: TextOverflow.ellipsis)),
+              ],
+              onChanged: (v) => setState(() => _formType = v ?? 'PND3'),
+            ),
+            TextField(controller: _nameCtrl, decoration: const InputDecoration(labelText: 'ชื่อผู้ถูกหักภาษี *')),
+            TextField(controller: _taxCtrl, decoration: const InputDecoration(labelText: 'เลขบัตร ปชช. / Tax ID')),
+            TextField(controller: _addrCtrl, decoration: const InputDecoration(labelText: 'ที่อยู่')),
+            TextField(controller: _descCtrl, decoration: const InputDecoration(labelText: 'ประเภทเงินได้')),
+            TextField(
+              controller: _amtCtrl,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(labelText: 'จำนวนเงินที่จ่าย (บาท) *'),
+            ),
+            TextField(
+              controller: _rateCtrl,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              onChanged: (_) => setState(() {}),
+              decoration: const InputDecoration(labelText: 'อัตราภาษีหัก ณ ที่จ่าย (%)'),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: _quickRates.map((r) {
+                final selected = parsedRate != null && (parsedRate - r).abs() < 1e-6;
+                return ChoiceChip(
+                  label: Text('${_fmtRate(r)}%', style: const TextStyle(fontSize: 11.5)),
+                  selected: selected,
+                  onSelected: (_) => setState(() => _rateCtrl.text = _fmtRate(r)),
+                );
+              }).toList(),
+            ),
+            if (_errorText != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _errorText!,
+                style: const TextStyle(color: Color(0xFFB91C1C), fontSize: 12.5, fontWeight: FontWeight.w600),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('ยกเลิก')),
+        ElevatedButton(
+          onPressed: _saving
+              ? null
+              : () async {
+                  if (_nameCtrl.text.trim().isEmpty) {
+                    setState(() => _errorText = 'กรุณากรอกชื่อผู้ถูกหักภาษี');
+                    return;
+                  }
+                  setState(() {
+                    _errorText = null;
+                    _saving = true;
+                  });
+                  final db = AppDatabase.instance;
+                  final now = DateTime.now();
+                  final paid = ErpCalc.round2(_parseNum(_amtCtrl.text) ?? 0.0);
+                  final rate = ErpCalc.round2((_parseNum(_rateCtrl.text) ?? 3.0).clamp(0.0, 100.0));
+                  final tax = ErpCalc.round2(paid * (rate / 100.0));
+                  String certNumber = ex?.certNumber ?? '';
+                  if (certNumber.isEmpty) {
+                    final allCerts = await db.listErpWhtCerts(includeDeleted: true);
+                    certNumber = _nextSeqCode(
+                      'WT${DateFormat('yyyyMM').format(now)}',
+                      allCerts.map((c) => c.certNumber),
+                    );
+                  }
+                  await db.upsertErpWhtCert(ErpWhtCertModel(
+                    id: ex?.id ?? db.generateLocalId('wht'),
+                    certNumber: certNumber,
+                    bookNo: ex?.bookNo ?? '',
+                    seqNo: ex?.seqNo ?? '',
+                    formType: _formType,
+                    payeeContactId: ex?.payeeContactId,
+                    payeeName: _nameCtrl.text.trim(),
+                    payeeTaxId: _taxCtrl.text.trim(),
+                    payeeAddress: _addrCtrl.text.trim(),
+                    paymentDate: ex?.paymentDate ?? DateFormat('yyyy-MM-dd').format(now),
+                    incomeTypeCode: ex?.incomeTypeCode ?? '40_8_SERVICE',
+                    incomeDescription: _descCtrl.text.trim(),
+                    amountPaid: paid,
+                    whtRate: rate,
+                    whtAmount: tax,
+                    bahtText: ThaiBahtText.convert(tax),
+                    payerCondition: ex?.payerCondition ?? 'WITHHOLD',
+                    linkedExpenseId: ex?.linkedExpenseId,
+                    status: ex?.status ?? 'ISSUED',
+                    note: ex?.note ?? '',
+                    updatedAt: now.toUtc().toIso8601String(),
+                    syncStatus: 'pending',
+                  ));
+                  CloudSyncService.instance.syncNow();
+                  if (context.mounted) Navigator.pop(context, true);
+                },
+          child: Text(ex != null ? 'บันทึกการแก้ไข' : 'ออก 50 ทวิ'),
+        ),
+      ],
     );
   }
 }

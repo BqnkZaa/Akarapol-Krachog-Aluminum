@@ -268,16 +268,46 @@ export default function PrintWht50TawiPage() {
 
   const [cert, setCert] = useState<WhtDetail | null>(null);
   const [company, setCompany] = useState<CompanyInfo | null>(null);
+  const [loadError, setLoadError] = useState("");
   const [printMode, setPrintMode] = useState<"BOTH" | "ONE">("BOTH");
 
   useEffect(() => {
+    setLoadError("");
     fetch(`/api/erp/wht/${id}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
+      .then(async (r) => {
+        if (!r.ok) {
+          const d = await r.json().catch(() => ({}));
+          setLoadError(
+            d.error ||
+              (r.status === 403
+                ? "บัญชีนี้ไม่มีสิทธิ์เข้าถึงหนังสือรับรอง 50 ทวิ"
+                : "ไม่พบหนังสือรับรอง 50 ทวิ")
+          );
+          return;
+        }
+        const d = await r.json();
         if (d?.cert) setCert(d.cert);
         if (d?.company) setCompany(d.company);
-      });
+      })
+      .catch(() => setLoadError("ไม่สามารถโหลดแบบฟอร์ม 50 ทวิได้ กรุณาลองใหม่"));
   }, [id]);
+
+  if (loadError) {
+    return (
+      <div className="min-h-screen bg-slate-100 flex items-center justify-center p-6">
+        <div className="bg-white rounded-2xl border border-slate-200 p-8 max-w-md w-full text-center space-y-4">
+          <p className="text-sm font-bold text-red-700">{loadError}</p>
+          <Link
+            href="/erp/wht"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            กลับรายการ 50 ทวิ
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   if (!cert || !company) {
     return <div className="p-12 text-center text-sm text-slate-500">กำลังเตรียมแบบฟอร์ม 50 ทวิ...</div>;

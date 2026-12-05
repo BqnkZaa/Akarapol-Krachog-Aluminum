@@ -8,10 +8,14 @@ export async function GET(request: Request) {
   const auth = await requireApiAuth(request);
   if (auth.error) return auth.error;
 
+  const canOffice = auth.user.role === "OWNER" || auth.user.role === "OFFICE";
+
   const [formulaOverrides, customSystems, priceOverrides] = await Promise.all([
     prisma.erpFormulaOverride.findMany({ where: { deletedAt: null } }),
     prisma.erpCustomSystem.findMany({ where: { deletedAt: null }, orderBy: { updatedAt: "desc" } }),
-    prisma.erpPriceOverride.findMany({ where: { deletedAt: null } }),
+    canOffice
+      ? prisma.erpPriceOverride.findMany({ where: { deletedAt: null } })
+      : Promise.resolve([]),
   ]);
 
   return NextResponse.json({

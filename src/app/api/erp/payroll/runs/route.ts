@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { logAudit, requirePayrollApiAuth } from "@/lib/auth";
-import { calculatePayrollItem, round2 } from "@/lib/erp-calc";
+import { calculatePayrollItem, parseFiniteNumber, round2 } from "@/lib/erp-calc";
+import { getDefaultWorkDaysForCycle, getPriorMonthlySsoMap } from "@/lib/erp-payroll";
 import { nextDocNumber } from "@/lib/erp-sequence";
 
 export const dynamic = "force-dynamic";
@@ -40,12 +41,12 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "กรุณาระบุชื่อรอบจ่ายและวันที่เริ่ม-สิ้นสุดงวด" }, { status: 400 });
     }
 
-    const company = await prisma.erpCompanyProfile.findUnique({ where: { id: "default" } });
+    const [company, priorMonthlySso] = await Promise.all([
+      prisma.erpCompanyProfile.findUnique({ where: { id: "default" } }),
+      getPriorMonthlySsoMap(periodEnd),
+    ]);
     const ssoRate = company?.ssoRatePercent ?? 5;
-    const ssoCap =
-      cycleType === "MONTHLY"
-        ? company?.ssoMonthlyCap ?? 750
-        : round2((company?.ssoMonthlyCap ?? 750) / 2);
+    const monthlyCap = company?.ssoMonthlyCap ?? 750;
 
     const employees = await prisma.erpEmployee.findMany({
       where: {
@@ -56,18 +57,22 @@ export async function POST(request: Request) {
       orderBy: { empCode: "asc" },
     });
 
-    const defaultWorkDays = Number(body.defaultWorkDays) || 0;
+    const defaultWorkDays = Math.max(0, parseFiniteNumber(body.defaultWorkDays, 0));
     const runCode = await nextDocNumber("PR", periodEnd);
 
     const itemCreates = employees.map((emp) => {
-      const workDays = emp.wageType === "MONTHLY" ? 0.5 : defaultWorkDays;
+      const workDays = getDefaultWorkDaysForCycle(emp.wageType, cycleType, defaultWorkDays);
+      const remainingMonthlyCap = Math.max(
+        0,
+        round2(monthlyCap - (priorMonthlySso[emp.id] || 0))
+      );
       const calc = calculatePayrollItem({
         wageType: emp.wageType,
         workDays,
         wageRate: emp.baseWageRate,
         ssoEnabled: emp.ssoEnabled,
         ssoRatePercent: ssoRate,
-        ssoCapForRun: ssoCap,
+        ssoCapForRun: remainingMonthlyCap,
       });
       return {
         employeeId: emp.id,

@@ -989,7 +989,7 @@ export default function FormulaStudioClient({
         formulaJson: JSON.stringify(toAppFormulaOverrideJson(ov)),
       }));
       const customSystemsPayload = systems
-        .filter((s) => s.id !== STARTER_ID || s.cuts.length > 0)
+        .filter((s) => !(s.id === STARTER_ID && s.updatedAt === STARTER_TS))
         .map((sys) => {
           const appObj = toAppCustomSystemJson(sys);
           return {
@@ -1340,11 +1340,18 @@ export default function FormulaStudioClient({
 
   const resetActiveBuiltinToFactory = () => {
     if (!activeBuiltin) return;
+    const targetPatternId = activeBuiltin.id;
     setBuiltinOverrides((prev) => {
       const next = { ...prev };
-      delete next[activeBuiltin.id];
+      delete next[targetPatternId];
       return next;
     });
+    if (cloudUser && (cloudUser.role === "OWNER" || cloudUser.role === "OFFICE")) {
+      void fetch(
+        `/api/erp/formulas?kind=formula&id=${encodeURIComponent(targetPatternId)}`,
+        { method: "DELETE" }
+      ).catch(() => {});
+    }
     showToast(`คืนค่าสูตรมาตรฐานโรงงานของ "${activeBuiltin.title}" แล้ว`);
   };
 
@@ -2026,15 +2033,28 @@ export default function FormulaStudioClient({
                               title="ลบชุดสูตรนี้"
                               onClick={(e) => {
                                 e.stopPropagation();
+                                const targetSysId = sys.id;
+                                const isStarter =
+                                  sys.id === STARTER_ID && sys.updatedAt === STARTER_TS;
                                 setSystems((prev) => {
                                   const next = prev.filter(
-                                    (x) => x.id !== sys.id
+                                    (x) => x.id !== targetSysId
                                   );
-                                  if (activeId === sys.id && next[0]) {
+                                  if (activeId === targetSysId && next[0]) {
                                     setActiveId(next[0].id);
                                   }
                                   return next;
                                 });
+                                if (
+                                  !isStarter &&
+                                  cloudUser &&
+                                  (cloudUser.role === "OWNER" || cloudUser.role === "OFFICE")
+                                ) {
+                                  void fetch(
+                                    `/api/erp/formulas?kind=system&id=${encodeURIComponent(targetSysId)}`,
+                                    { method: "DELETE" }
+                                  ).catch(() => {});
+                                }
                               }}
                               className="p-1 text-slate-400 hover:text-red-600 rounded cursor-pointer"
                             >

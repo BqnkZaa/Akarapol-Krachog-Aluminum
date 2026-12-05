@@ -73,6 +73,7 @@ function DocumentA4Sheet({
 }) {
   const meta = DOC_TYPE_META[doc.docType] ?? DOC_TYPE_META.QT;
   const isOriginal = copyMode === "ORIGINAL";
+  const hasLineDiscount = doc.items.some((it) => it.discount > 0);
 
   return (
     <div className="a4-sheet bg-white text-slate-900 w-[210mm] min-h-[297mm] mx-auto p-[12mm] shadow-lg print:shadow-none print:m-0 flex flex-col justify-between text-[12px] leading-snug">
@@ -170,6 +171,9 @@ function DocumentA4Sheet({
               <th className="py-2 px-2 text-left border border-slate-300">รายละเอียด / Description</th>
               <th className="py-2 px-2 text-right w-20 border border-slate-300">จำนวน</th>
               <th className="py-2 px-2 text-right w-28 border border-slate-300">ราคาต่อหน่วย</th>
+              {hasLineDiscount && (
+                <th className="py-2 px-2 text-right w-24 border border-slate-300">ส่วนลด</th>
+              )}
               <th className="py-2 px-2 text-right w-28 border border-slate-300">จำนวนเงิน (บาท)</th>
             </tr>
           </thead>
@@ -187,6 +191,11 @@ function DocumentA4Sheet({
                 <td className="py-2 px-2 text-right border border-slate-200 align-top font-mono">
                   {formatMoney(it.unitPrice)}
                 </td>
+                {hasLineDiscount && (
+                  <td className="py-2 px-2 text-right border border-slate-200 align-top font-mono text-red-700">
+                    {it.discount > 0 ? `-${formatMoney(it.discount)}` : "-"}
+                  </td>
+                )}
                 <td className="py-2 px-2 text-right border border-slate-200 align-top font-mono font-semibold">
                   {formatMoney(it.lineTotal)}
                 </td>
@@ -309,16 +318,49 @@ export default function PrintDocumentPage() {
 
   const [doc, setDoc] = useState<PrintDoc | null>(null);
   const [company, setCompany] = useState<PrintCompany | null>(null);
+  const [loadError, setLoadError] = useState("");
   const [mode, setMode] = useState<"ORIGINAL" | "COPY" | "BOTH">("BOTH");
 
   useEffect(() => {
-    Promise.all([fetch(`/api/erp/documents/${id}`), fetch("/api/erp/company")]).then(
-      async ([dRes, cRes]) => {
-        if (dRes.ok) setDoc((await dRes.json()).document);
-        if (cRes.ok) setCompany((await cRes.json()).company);
-      }
-    );
+    setLoadError("");
+    Promise.all([fetch(`/api/erp/documents/${id}`), fetch("/api/erp/company")])
+      .then(async ([dRes, cRes]) => {
+        if (!dRes.ok) {
+          const d = await dRes.json().catch(() => ({}));
+          setLoadError(
+            d.error ||
+              (dRes.status === 403
+                ? "บัญชีนี้ไม่มีสิทธิ์เข้าถึงเอกสารนี้"
+                : "ไม่พบเอกสารสำหรับพิมพ์")
+          );
+          return;
+        }
+        if (!cRes.ok) {
+          setLoadError("โหลดข้อมูลบริษัทไม่สำเร็จ");
+          return;
+        }
+        setDoc((await dRes.json()).document);
+        setCompany((await cRes.json()).company);
+      })
+      .catch(() => setLoadError("ไม่สามารถโหลดเอกสารได้ กรุณาลองใหม่"));
   }, [id]);
+
+  if (loadError) {
+    return (
+      <div className="min-h-screen bg-slate-100 flex items-center justify-center p-6">
+        <div className="bg-white rounded-2xl border border-slate-200 p-8 max-w-md w-full text-center space-y-4">
+          <p className="text-sm font-bold text-red-700">{loadError}</p>
+          <Link
+            href="/erp/sales"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            กลับไปหน้ารายการเอกสาร
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   if (!doc || !company) {
     return <div className="p-12 text-center text-sm text-slate-500">กำลังเตรียมเอกสาร A4...</div>;

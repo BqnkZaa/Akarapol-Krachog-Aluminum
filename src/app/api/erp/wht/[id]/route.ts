@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { logAudit, requireApiAuth } from "@/lib/auth";
-import { round2, thaiBahtText } from "@/lib/erp-calc";
+import { parseFiniteNumber, round2, thaiBahtText } from "@/lib/erp-calc";
 
 export const dynamic = "force-dynamic";
 
@@ -41,13 +41,22 @@ export async function PATCH(
 
     const body = await request.json();
     const amountPaid =
-      body.amountPaid !== undefined ? round2(Math.max(0, Number(body.amountPaid) || 0)) : existing.amountPaid;
+      body.amountPaid !== undefined
+        ? round2(Math.max(0, parseFiniteNumber(body.amountPaid, existing.amountPaid)))
+        : existing.amountPaid;
     const whtRate =
-      body.whtRate !== undefined ? round2(Math.max(0, Number(body.whtRate) || 0)) : existing.whtRate;
-    const whtAmount =
-      body.whtAmount !== undefined && body.whtAmount !== null && body.whtAmount !== ""
-        ? round2(Math.max(0, Number(body.whtAmount) || 0))
-        : round2(amountPaid * (whtRate / 100));
+      body.whtRate !== undefined
+        ? round2(Math.max(0, parseFiniteNumber(body.whtRate, existing.whtRate)))
+        : existing.whtRate;
+    const hasExplicitWhtAmount =
+      body.whtAmount !== undefined &&
+      body.whtAmount !== null &&
+      typeof body.whtAmount !== "boolean" &&
+      (typeof body.whtAmount !== "string" || body.whtAmount.trim() !== "") &&
+      Number.isFinite(Number(body.whtAmount));
+    const whtAmount = hasExplicitWhtAmount
+      ? round2(Math.max(0, Number(body.whtAmount)))
+      : round2(amountPaid * (whtRate / 100));
 
     const cert = await prisma.erpWhtCertificate.update({
       where: { id },

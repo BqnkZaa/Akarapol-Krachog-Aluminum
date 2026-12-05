@@ -31,75 +31,108 @@ export default async function ErpDashboardPage() {
   const canOffice = user?.role === "OWNER" || user?.role === "OFFICE";
   const canPayroll = user?.role === "OWNER" || (user?.role === "OFFICE" && user?.canViewPayroll);
 
-  const [projects, monthSalesDocs, pendingDocs, monthExpenses, latestPayroll] = await Promise.all([
-    prisma.erpSyncProject.findMany({
-      where: { deletedAt: null },
-      orderBy: { updatedAt: "desc" },
-      take: 6,
-    }),
-    canOffice
-      ? prisma.erpDocument.findMany({
-          where: {
-            deletedAt: null,
-            status: { not: "CANCELLED" },
-            docType: { in: ["TIV", "RC", "CN", "DN"] },
-            issueDate: { startsWith: monthPrefix },
-          },
-          select: {
-            id: true,
-            docType: true,
-            status: true,
-            parentDocId: true,
-            priceBeforeVat: true,
-            vatAmount: true,
-            grandTotal: true,
-            paidAmount: true,
-          },
-        })
-      : [],
-    canOffice
-      ? prisma.erpDocument.findMany({
-          where: {
-            deletedAt: null,
-            docType: { in: ["QT", "BL", "TIV", "RC"] },
-            status: { not: "CANCELLED" },
-          },
-          orderBy: { updatedAt: "desc" },
-          take: 100,
-        })
-      : [],
-    canOffice
-      ? prisma.erpExpense.findMany({
-          where: {
-            deletedAt: null,
-            status: { not: "CANCELLED" },
-            expenseDate: { startsWith: monthPrefix },
-          },
-          select: { totalAmount: true },
-        })
-      : [],
-    canPayroll
-      ? prisma.erpPayrollRun.findFirst({
-          where: { deletedAt: null },
-          orderBy: { periodStart: "desc" },
-          include: { _count: { select: { items: true } } },
-        })
-      : null,
-  ]);
+  const [projects, monthSalesDocs, receivableDocs, activePendingList, monthExpenses, latestPayroll] =
+    await Promise.all([
+      prisma.erpSyncProject.findMany({
+        where: { deletedAt: null },
+        orderBy: { updatedAt: "desc" },
+        take: 6,
+      }),
+      canOffice
+        ? prisma.erpDocument.findMany({
+            where: {
+              deletedAt: null,
+              status: { not: "CANCELLED" },
+              docType: { in: ["TIV", "RC", "CN", "DN"] },
+              issueDate: { startsWith: monthPrefix },
+            },
+            select: {
+              id: true,
+              docType: true,
+              status: true,
+              parentDocId: true,
+              priceBeforeVat: true,
+              vatAmount: true,
+              grandTotal: true,
+              paidAmount: true,
+            },
+          })
+        : [],
+      canOffice
+        ? prisma.erpDocument.findMany({
+            where: {
+              deletedAt: null,
+              docType: { in: ["BL", "TIV", "RC"] },
+              status: { not: "CANCELLED" },
+            },
+            select: {
+              id: true,
+              docType: true,
+              status: true,
+              parentDocId: true,
+              priceBeforeVat: true,
+              vatAmount: true,
+              grandTotal: true,
+              paidAmount: true,
+            },
+          })
+        : [],
+      canOffice
+        ? prisma.erpDocument.findMany({
+            where: {
+              deletedAt: null,
+              docType: { in: ["QT", "BL", "TIV"] },
+              status: { in: ["PENDING", "PARTIAL", "APPROVED"] },
+            },
+            orderBy: { updatedAt: "desc" },
+            take: 6,
+          })
+        : [],
+      canOffice
+        ? prisma.erpExpense.findMany({
+            where: {
+              deletedAt: null,
+              status: { not: "CANCELLED" },
+              expenseDate: { startsWith: monthPrefix },
+            },
+            select: { totalAmount: true },
+          })
+        : [],
+      canPayroll
+        ? prisma.erpPayrollRun.findFirst({
+            where: { deletedAt: null },
+            orderBy: { periodStart: "desc" },
+            include: { _count: { select: { items: true } } },
+          })
+        : null,
+    ]);
 
-  const dedupMonthSales = deduplicateSalesRevenueDocs(monthSalesDocs);
+  // Exclude cross-month child RCs whose parent TIV was issued in an earlier month
+  const rcParentIds = monthSalesDocs
+    .filter((d) => d.docType === "RC" && d.parentDocId)
+    .map((d) => d.parentDocId as string);
+  const externalTivParents =
+    canOffice && rcParentIds.length > 0
+      ? await prisma.erpDocument.findMany({
+          where: {
+            id: { in: rcParentIds },
+            docType: "TIV",
+            deletedAt: null,
+            status: { not: "CANCELLED" },
+          },
+          select: { id: true },
+        })
+      : [];
+  const externalTivSet = new Set(externalTivParents.map((p) => p.id));
+
+  const dedupMonthSales = deduplicateSalesRevenueDocs(monthSalesDocs).filter(
+    (d) => !(d.docType === "RC" && d.parentDocId && externalTivSet.has(d.parentDocId))
+  );
   const monthRevenue = round2(
     dedupMonthSales.reduce((acc, d) => acc + (d.docType === "CN" ? -1 : 1) * d.grandTotal, 0)
   );
   const monthExpenseTotal = monthExpenses.reduce((acc, e) => acc + e.totalAmount, 0);
-  const openReceivables = calculateOpenReceivables(pendingDocs);
-  const activePendingList = pendingDocs
-    .filter(
-      (d) =>
-        (d.docType === "QT" || d.docType === "BL" || d.docType === "TIV") &&
-        (d.status === "PENDING" || d.status === "PARTIAL" || d.status === "APPROVED")
-    )
-    .slice(0, 6);
+  const openReceivables = calculateOpenReceivables(receivableDocs);
 
   return (
     <div className="space-y-6">

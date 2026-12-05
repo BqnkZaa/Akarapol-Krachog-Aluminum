@@ -56,7 +56,9 @@ class ErpPayrollPdfGenerator {
 
   static pw.Widget _slipCard(ErpPayrollRunModel run, ErpPayrollItemModel it, String companyName) {
     final accent = PdfColor.fromHex('#1E3A8A');
-    final totalDeduct = ErpCalc.round2(it.advanceDeduct + it.otherDeduct + it.ssoEmployee);
+    final totalDeduct = ErpCalc.round2(
+      it.advanceDeduct + it.absenceDeduct + it.otherDeduct + it.ssoEmployee,
+    );
 
     return pw.Container(
       padding: const pw.EdgeInsets.all(14),
@@ -121,6 +123,7 @@ class ErpPayrollPdfGenerator {
                     _line('ค่าจ้าง (${it.workDays} × ${_money.format(it.wageRate)})', _money.format(it.basePay)),
                     if (it.otAmount > 0) _line('ค่าล่วงเวลา (OT)', _money.format(it.otAmount)),
                     if (it.allowanceAmount > 0) _line('เบี้ยเลี้ยง', _money.format(it.allowanceAmount)),
+                    if (it.otherAddAmount > 0) _line('เงินเพิ่มอื่นๆ', _money.format(it.otherAddAmount)),
                     pw.Divider(height: 8, color: PdfColors.grey300),
                     _line('รวมรายได้', _money.format(it.grossPay), bold: true),
                   ],
@@ -133,6 +136,7 @@ class ErpPayrollPdfGenerator {
                   children: [
                     pw.Text('รายการหัก (Deductions)', style: pw.TextStyle(fontSize: 9.5, fontWeight: pw.FontWeight.bold, color: PdfColors.red800)),
                     if (it.advanceDeduct > 0) _line('เบิกล่วงหน้า', _money.format(it.advanceDeduct)),
+                    if (it.absenceDeduct > 0) _line('หักขาด/สาย', _money.format(it.absenceDeduct)),
                     if (it.otherDeduct > 0) _line('หักอื่นๆ', _money.format(it.otherDeduct)),
                     _line('ประกันสังคม (5%)', _money.format(it.ssoEmployee)),
                     pw.Divider(height: 8, color: PdfColors.grey300),

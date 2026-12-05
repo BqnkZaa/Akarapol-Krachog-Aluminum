@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { logAudit, requireApiAuth } from "@/lib/auth";
-import { calculateExpenseTotals } from "@/lib/erp-calc";
+import { calculateExpenseTotals, parseFiniteNumber } from "@/lib/erp-calc";
 
 export async function PATCH(
   request: Request,
@@ -13,15 +13,27 @@ export async function PATCH(
   const { id } = await context.params;
   try {
     const body = await request.json();
-    const existing = await prisma.erpExpense.findUnique({ where: { id } });
+    const existing = await prisma.erpExpense.findFirst({ where: { id, deletedAt: null } });
     if (!existing) {
       return NextResponse.json({ error: "ไม่พบรายการค่าใช้จ่าย" }, { status: 404 });
     }
 
     const vatMode = String(body.vatMode ?? existing.vatMode);
-    const vatRate = body.vatRate !== undefined ? Number(body.vatRate) : existing.vatRate;
-    const whtRate = body.whtRate !== undefined ? Number(body.whtRate) : existing.whtRate;
-    const amount = body.amount !== undefined ? Number(body.amount) : existing.amountBeforeVat;
+    const vatRate =
+      body.vatRate !== undefined
+        ? Math.max(0, parseFiniteNumber(body.vatRate, existing.vatRate))
+        : existing.vatRate;
+    const whtRate =
+      body.whtRate !== undefined
+        ? Math.max(0, parseFiniteNumber(body.whtRate, existing.whtRate))
+        : existing.whtRate;
+    // When INCLUDE_VAT, calculateExpenseTotals expects VAT-inclusive gross total (totalAmount)
+    const fallbackAmount =
+      vatMode === "INCLUDE_VAT" ? existing.totalAmount : existing.amountBeforeVat;
+    const amount =
+      body.amount !== undefined
+        ? Math.max(0, parseFiniteNumber(body.amount, fallbackAmount))
+        : fallbackAmount;
 
     const calc = calculateExpenseTotals({ amount, vatMode, vatRate, whtRate });
 

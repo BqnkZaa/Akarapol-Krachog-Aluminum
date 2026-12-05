@@ -37,6 +37,8 @@ export default function ErpContactsPage() {
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState(EMPTY_FORM);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
 
   async function load(type = filterType, search = q) {
     const res = await fetch(
@@ -55,6 +57,9 @@ export default function ErpContactsPage() {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (saving) return;
+    setSaving(true);
+    setError("");
     const url = editingId ? `/api/erp/contacts/${editingId}` : "/api/erp/contacts";
     const method = editingId ? "PATCH" : "POST";
     const res = await fetch(url, {
@@ -62,11 +67,15 @@ export default function ErpContactsPage() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(form),
     });
+    setSaving(false);
     if (res.ok) {
       setShowForm(false);
       setEditingId(null);
       setForm(EMPTY_FORM);
       await load();
+    } else {
+      const d = await res.json().catch(() => ({}));
+      setError(d.error || "บันทึกข้อมูลลูกค้า/คู่ค้าไม่สำเร็จ");
     }
   }
 
@@ -115,6 +124,12 @@ export default function ErpContactsPage() {
           เพิ่มลูกค้า / คู่ค้า
         </button>
       </div>
+
+      {error && (
+        <div className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-sm font-semibold text-red-700">
+          {error}
+        </div>
+      )}
 
       {showForm && (
         <form onSubmit={handleSubmit} className="bg-white rounded-2xl border border-blue-200 p-6 space-y-4 shadow-sm">
@@ -187,9 +202,10 @@ export default function ErpContactsPage() {
             </button>
             <button
               type="submit"
-              className="px-5 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold"
+              disabled={saving}
+              className="px-5 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-sm font-semibold"
             >
-              บันทึก
+              {saving ? "กำลังบันทึก..." : "บันทึก"}
             </button>
           </div>
         </form>

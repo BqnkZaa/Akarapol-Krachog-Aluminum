@@ -49,6 +49,15 @@ export async function POST(
       discount: number;
     }> = [];
 
+    const vatRate = company?.defaultVatRate ?? 7;
+    const grossFactor = vatMode === "INCLUDE_VAT" ? 1 + vatRate / 100 : 1;
+    const lumpSumUnitPrice =
+      vatMode === "INCLUDE_VAT"
+        ? project.vatEnabled && project.grandTotal > 0 && Math.abs(vatRate - 7) < 0.001
+          ? round2(project.grandTotal)
+          : round2((project.sellingSubtotal || project.grandTotal) * grossFactor)
+        : round2(project.sellingSubtotal || project.grandTotal);
+
     if (mode === "LUMP_SUM" || parsedItems.length === 0) {
       docLines = [
         {
@@ -60,12 +69,13 @@ export async function POST(
               : project.note,
           quantity: 1,
           unit: "งาน",
-          unitPrice: round2(project.sellingSubtotal || project.grandTotal),
+          unitPrice: lumpSumUnitPrice,
           discount: 0,
         },
       ];
     } else {
-      const totalSelling = round2(project.sellingSubtotal || 0);
+      const totalSelling =
+        vatMode === "INCLUDE_VAT" ? lumpSumUnitPrice : round2(project.sellingSubtotal || 0);
       const count = parsedItems.length;
       const perItemFallback = count > 0 ? round2(totalSelling / count) : 0;
 
@@ -87,7 +97,7 @@ export async function POST(
 
         const itemPrice =
           Number(item.sellingPrice ?? item.unitSellingPrice) > 0
-            ? round2(Number(item.sellingPrice ?? item.unitSellingPrice))
+            ? round2(Number(item.sellingPrice ?? item.unitSellingPrice) * grossFactor)
             : round2(perItemFallback / totalSets);
 
         return {

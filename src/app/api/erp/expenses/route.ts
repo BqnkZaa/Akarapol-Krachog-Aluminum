@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { logAudit, requireApiAuth } from "@/lib/auth";
-import { calculateExpenseTotals } from "@/lib/erp-calc";
+import { calculateExpenseTotals, parseFiniteNumber } from "@/lib/erp-calc";
 import { nextDocNumber } from "@/lib/erp-sequence";
 
 export const dynamic = "force-dynamic";
@@ -55,10 +55,10 @@ export async function POST(request: Request) {
     }
 
     const vatMode = String(body.vatMode ?? "NO_VAT");
-    const vatRate = Number.isFinite(Number(body.vatRate)) ? Number(body.vatRate) : 7;
-    const whtRate = Number.isFinite(Number(body.whtRate)) ? Number(body.whtRate) : 0;
+    const vatRate = Math.max(0, parseFiniteNumber(body.vatRate, 7));
+    const whtRate = Math.max(0, parseFiniteNumber(body.whtRate, 0));
     const calc = calculateExpenseTotals({
-      amount: Number(body.amount) || 0,
+      amount: Math.max(0, parseFiniteNumber(body.amount, 0)),
       vatMode,
       vatRate,
       whtRate,

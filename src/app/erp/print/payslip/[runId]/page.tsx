@@ -50,16 +50,48 @@ export default function PrintPayslipPage() {
 
   const [run, setRun] = useState<SlipRun | null>(null);
   const [companyName, setCompanyName] = useState("บริษัท อัครพลกระจกอลูมิเนียม จำกัด");
+  const [ssoRate, setSsoRate] = useState(5);
+  const [loadError, setLoadError] = useState("");
   const [viewMode, setViewMode] = useState<"SLIPS" | "SUMMARY">("SLIPS");
 
   useEffect(() => {
+    setLoadError("");
     fetch(`/api/erp/payroll/runs/${runId}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
+      .then(async (r) => {
+        if (!r.ok) {
+          const d = await r.json().catch(() => ({}));
+          setLoadError(
+            d.error ||
+              (r.status === 403
+                ? "บัญชีนี้ไม่มีสิทธิ์เข้าถึงสลิปค่าแรง"
+                : "ไม่พบรอบจ่ายค่าแรงนี้")
+          );
+          return;
+        }
+        const d = await r.json();
         if (d?.run) setRun(d.run);
         if (d?.company?.nameTh) setCompanyName(d.company.nameTh);
-      });
+        if (d?.company?.ssoRatePercent !== undefined) setSsoRate(d.company.ssoRatePercent);
+      })
+      .catch(() => setLoadError("ไม่สามารถโหลดสลิปค่าจ้างได้ กรุณาลองใหม่"));
   }, [runId]);
+
+  if (loadError) {
+    return (
+      <div className="min-h-screen bg-slate-100 flex items-center justify-center p-6">
+        <div className="bg-white rounded-2xl border border-slate-200 p-8 max-w-md w-full text-center space-y-4">
+          <p className="text-sm font-bold text-red-700">{loadError}</p>
+          <Link
+            href="/erp/payroll/runs"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            กลับไปหน้ารอบจ่ายค่าแรง
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   if (!run) {
     return <div className="p-12 text-center text-sm text-slate-500">กำลังเตรียมสลิปค่าจ้าง...</div>;
@@ -209,7 +241,7 @@ export default function PrintPayslipPage() {
                       </div>
                     )}
                     <div className="flex justify-between">
-                      <span>ประกันสังคม (5%)</span>
+                      <span>ประกันสังคม ({ssoRate}%)</span>
                       <span className="font-mono">{formatMoney(it.ssoEmployee)}</span>
                     </div>
                     <div className="flex justify-between font-bold pt-1 border-t border-slate-100">

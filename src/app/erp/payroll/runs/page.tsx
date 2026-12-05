@@ -33,6 +33,7 @@ export default function PayrollRunsPage() {
   const [payDate, setPayDate] = useState("");
   const [paymentChannel, setPaymentChannel] = useState<"ALL" | "TRANSFER" | "CASH">("ALL");
   const [creating, setCreating] = useState(false);
+  const [error, setError] = useState("");
 
   const currentYear = new Date().getFullYear();
 
@@ -76,7 +77,9 @@ export default function PayrollRunsPage() {
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
+    if (creating) return;
     setCreating(true);
+    setError("");
     const res = await fetch("/api/erp/payroll/runs", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -93,6 +96,9 @@ export default function PayrollRunsPage() {
     if (res.ok) {
       const d = await res.json();
       router.push(`/erp/payroll/runs/${d.run.id}`);
+    } else {
+      const d = await res.json().catch(() => ({}));
+      setError(d.error || "สร้างรอบจ่ายค่าแรงไม่สำเร็จ");
     }
   }
 
@@ -129,6 +135,12 @@ export default function PayrollRunsPage() {
           </button>
         </div>
       </div>
+
+      {error && (
+        <div className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-sm font-semibold text-red-700">
+          {error}
+        </div>
+      )}
 
       {showNew && (
         <form onSubmit={handleCreate} className="bg-white rounded-2xl border border-blue-200 p-6 space-y-4 shadow-sm">
