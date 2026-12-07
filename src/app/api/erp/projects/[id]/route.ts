@@ -5,6 +5,24 @@ import { parseFiniteNumber, round2 } from "@/lib/erp-calc";
 
 export const dynamic = "force-dynamic";
 
+function stripFullItemFromItemsJson(itemsJson: string): string {
+  try {
+    const parsed: unknown = JSON.parse(itemsJson);
+    if (!Array.isArray(parsed)) return itemsJson;
+    const stripped = parsed.map((item) => {
+      if (item && typeof item === "object" && !Array.isArray(item)) {
+        const record = { ...(item as Record<string, unknown>) };
+        delete record.fullItem;
+        return record;
+      }
+      return item;
+    });
+    return JSON.stringify(stripped);
+  } catch {
+    return itemsJson;
+  }
+}
+
 export async function GET(
   request: Request,
   context: { params: Promise<{ id: string }> }
@@ -27,11 +45,17 @@ export async function GET(
     return NextResponse.json({ error: "ไม่พบโปรเจกต์นี้" }, { status: 404 });
   }
 
+  // Strip bulky fullItem blobs from response only (keep raw Postgres row 100% intact)
+  const lightProject = {
+    ...project,
+    itemsJson: stripFullItemFromItemsJson(project.itemsJson),
+  };
+
   // P0-4 RBAC: Strip all financial/cost/profit/sales data for STAFF role
   if (auth.user.role === "STAFF") {
     return NextResponse.json({
       project: {
-        ...project,
+        ...lightProject,
         materialCost: 0,
         glassCost: 0,
         hardwareCost: 0,
@@ -46,7 +70,7 @@ export async function GET(
     });
   }
 
-  return NextResponse.json({ project });
+  return NextResponse.json({ project: lightProject });
 }
 
 export async function PATCH(
@@ -139,7 +163,12 @@ export async function PATCH(
       grandTotal,
     });
 
-    return NextResponse.json({ project });
+    return NextResponse.json({
+      project: {
+        ...project,
+        itemsJson: stripFullItemFromItemsJson(project.itemsJson),
+      },
+    });
   } catch (err) {
     console.error("[api/erp/projects/[id]] PATCH error:", err);
     return NextResponse.json({ error: "บันทึกข้อมูลโปรเจกต์ไม่สำเร็จ" }, { status: 500 });

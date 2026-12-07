@@ -787,6 +787,19 @@ class AppDatabase {
     await _setFlag('dirty_price_override_keys_v1', null);
   }
 
+  Future<void> removeDirtyPriceKeys(Iterable<String> keys) async {
+    final toRemove = keys.toSet();
+    if (toRemove.isEmpty) return;
+    final current = await _getDirtyPriceKeys();
+    current.removeAll(toRemove);
+    _cachedDirtyPriceKeys = Set<String>.from(current);
+    if (current.isEmpty) {
+      await _setFlag('dirty_price_override_keys_v1', null);
+    } else {
+      await _setFlag('dirty_price_override_keys_v1', jsonEncode(current.toList()));
+    }
+  }
+
   Future<void> upsertCustomPrice(
     CustomPriceOverride override, {
     String? updatedAt,
@@ -1631,15 +1644,22 @@ class AppDatabase {
     }
 
     // P0-3: Restore full project_items onto other synced APK devices when fullItem snapshot is present
-    final rawItemsStr = proj['itemsJson'];
-    if (rawItemsStr is String && rawItemsStr.trim().startsWith('[')) {
+    final rawItems = proj['itemsJson'];
+    List<dynamic>? decodedList;
+    if (rawItems is List<dynamic>) {
+      decodedList = rawItems;
+    } else if (rawItems is String && rawItems.trim().startsWith('[')) {
       try {
-        final decodedList = jsonDecode(rawItemsStr) as List<dynamic>;
+        decodedList = jsonDecode(rawItems) as List<dynamic>;
+      } catch (_) {}
+    }
+    if (decodedList != null) {
+      try {
         final fullItems = <Map<String, dynamic>>[];
         for (int i = 0; i < decodedList.length; i++) {
           final entry = decodedList[i];
-          if (entry is Map<String, dynamic> && entry['fullItem'] is Map<String, dynamic>) {
-            fullItems.add(Map<String, dynamic>.from(entry['fullItem'] as Map<String, dynamic>));
+          if (entry is Map && entry['fullItem'] is Map) {
+            fullItems.add(Map<String, dynamic>.from(entry['fullItem'] as Map));
           }
         }
         if (decodedList.isEmpty || fullItems.isNotEmpty) {
@@ -1659,16 +1679,21 @@ class AppDatabase {
 
     // P0-3: Restore pricingConfig (profit %, labor cost) edited on PC Web
     final rawPricing = proj['pricingConfigJson'];
-    if (rawPricing is String && rawPricing.trim().startsWith('{')) {
+    Map<String, dynamic>? cfgMap;
+    if (rawPricing is Map) {
+      cfgMap = Map<String, dynamic>.from(rawPricing);
+    } else if (rawPricing is String && rawPricing.trim().startsWith('{')) {
       try {
-        final cfgMap = jsonDecode(rawPricing) as Map<String, dynamic>;
-        if (cfgMap.isNotEmpty) {
-          await saveProjectPricingConfig(
-            localProjectId,
-            ProjectPricingConfig.fromJson(cfgMap),
-            markProjectPending: false,
-          );
-        }
+        cfgMap = jsonDecode(rawPricing) as Map<String, dynamic>;
+      } catch (_) {}
+    }
+    if (cfgMap != null && cfgMap.isNotEmpty) {
+      try {
+        await saveProjectPricingConfig(
+          localProjectId,
+          ProjectPricingConfig.fromJson(cfgMap),
+          markProjectPending: false,
+        );
       } catch (_) {}
     }
   }

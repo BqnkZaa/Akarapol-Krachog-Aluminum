@@ -4,6 +4,7 @@
  * Enforces RBAC (OWNER / OFFICE / STAFF) and Last-Write-Wins (updatedAt UTC) with soft-delete tombstones.
  */
 
+import { gunzipSync } from "node:zlib";
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { requireApiAuth } from "@/lib/auth";
@@ -19,6 +20,88 @@ import { getPriorMonthlySsoMap } from "@/lib/erp-payroll";
 import { nextDocNumber } from "@/lib/erp-sequence";
 
 export const dynamic = "force-dynamic";
+
+const MAX_GZIP_DECOMPRESSED_BYTES = 30 * 1024 * 1024;
+const MAX_PROJECT_PAGE_BYTES = 1_200_000;
+
+type JsonRecord = Record<string, unknown>;
+type SyncProjectRow = Awaited<ReturnType<typeof prisma.erpSyncProject.findMany>>[number];
+
+async function parseSyncRequestBody(
+  request: Request
+): Promise<{ body: JsonRecord } | { error: NextResponse }> {
+  const contentEncoding = request.headers.get("content-encoding")?.toLowerCase() ?? "";
+  if (contentEncoding.includes("gzip")) {
+    try {
+      const compressed = Buffer.from(await request.arrayBuffer());
+      const decompressed = gunzipSync(compressed, {
+        maxOutputLength: MAX_GZIP_DECOMPRESSED_BYTES,
+      });
+      const parsed: unknown = JSON.parse(decompressed.toString("utf8"));
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return {
+          error: NextResponse.json(
+            { error: "รูปแบบข้อมูลซิงค์ (JSON) ไม่ถูกต้อง" },
+            { status: 400 }
+          ),
+        };
+      }
+      return { body: parsed as JsonRecord };
+    } catch (err) {
+      console.error("[api/sync/bundle] Invalid gzip/JSON body:", err);
+      return {
+        error: NextResponse.json(
+          { error: "ข้อมูลคำขอ (gzip/JSON) ไม่ถูกต้องหรือมีขนาดเกินกำหนด" },
+          { status: 400 }
+        ),
+      };
+    }
+  }
+
+  const parsed: unknown = await request.json().catch(() => ({}));
+  const body =
+    parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as JsonRecord)
+      : {};
+  return { body };
+}
+
+function paginateProjects(rawProjects: SyncProjectRow[], canOffice: boolean) {
+  // P0-4 RBAC: Strip cost/pricing numbers from projects for STAFF devices
+  const sanitizedProjects = canOffice
+    ? rawProjects
+    : rawProjects.map((p) => ({
+        ...p,
+        materialCost: 0,
+        glassCost: 0,
+        hardwareCost: 0,
+        laborCost: 0,
+        profitPercent: 0,
+        sellingSubtotal: 0,
+        grandTotal: 0,
+        pricingConfigJson: "{}",
+        costSummaryJson: "{}",
+      }));
+
+  const pageProjects: SyncProjectRow[] = [];
+  let pageBytes = 0;
+  for (const proj of sanitizedProjects) {
+    const projBytes = Buffer.byteLength(JSON.stringify(proj), "utf8");
+    if (pageProjects.length > 0 && pageBytes + projBytes > MAX_PROJECT_PAGE_BYTES) {
+      break;
+    }
+    pageProjects.push(proj);
+    pageBytes += projBytes;
+  }
+
+  const hasMore = pageProjects.length < sanitizedProjects.length;
+  const nextCursor =
+    hasMore && pageProjects.length > 0
+      ? pageProjects[pageProjects.length - 1].id
+      : null;
+
+  return { pageProjects, hasMore, nextCursor };
+}
 
 function parseIsoOrNull(val: unknown): Date | null {
   if (!val || typeof val !== "string") return null;
@@ -43,9 +126,14 @@ export async function POST(request: Request) {
   const canPayroll = user.role === "OWNER" || (user.role === "OFFICE" && user.canViewPayroll);
 
   try {
-    const body = await request.json().catch(() => ({}));
+    const parsedReq = await parseSyncRequestBody(request);
+    if ("error" in parsedReq) return parsedReq.error;
+    const body = parsedReq.body;
     const sinceDate = parseIsoOrNull(body.since);
-    const mutations = body.mutations ?? {};
+    const mutations: JsonRecord =
+      body.mutations && typeof body.mutations === "object" && !Array.isArray(body.mutations)
+        ? (body.mutations as JsonRecord)
+        : {};
     const appliedCounts: Record<string, number> = {
       projects: 0,
       formulaOverrides: 0,
@@ -58,6 +146,7 @@ export async function POST(request: Request) {
       expenses: 0,
       whtCerts: 0,
     };
+    const appliedProjectIds: string[] = [];
     const rekeyedNumbers: Record<string, string> = {};
     const rekeyedDocIds: string[] = [];
     const rekeyedExpIds: string[] = [];
@@ -140,6 +229,9 @@ export async function POST(request: Request) {
           });
         }
         appliedCounts.projects++;
+        if (!appliedProjectIds.includes(id)) {
+          appliedProjectIds.push(id);
+        }
       }
     }
 
@@ -710,17 +802,93 @@ export async function POST(request: Request) {
       }
     }
 
-    // ─── PULL DELTA ────────────────────────────────────────────
-    const serverTime = new Date().toISOString();
-    const updatedFilter = sinceDate ? { updatedAt: { gt: sinceDate } } : {};
+    // Fast-path pushOnly batch mode: skip Pull Delta queries completely
+    if (body.pushOnly === true) {
+      return NextResponse.json({
+        ok: true,
+        pushOnly: true,
+        serverTime: new Date().toISOString(),
+        appliedCounts,
+        appliedProjectIds,
+        rekeyedNumbers,
+      });
+    }
 
+    // ─── PULL DELTA (Byte-Budgeted Keyset-Paginated) ──────────
+    const pullCursor =
+      typeof body.pullCursor === "string" && body.pullCursor.trim().length > 0
+        ? body.pullCursor.trim()
+        : null;
+    const snapshotDate = parseIsoOrNull(body.snapshotAt) ?? new Date();
+    const snapshotIso = snapshotDate.toISOString();
+    const excludeProjectIds = Array.isArray(body.excludeProjectIds)
+      ? Array.from(
+          new Set(
+            body.excludeProjectIds
+              .map((x) => (typeof x === "string" ? x.trim() : ""))
+              .filter((x) => x.length > 0)
+          )
+        )
+      : [];
+
+    const updatedFilter = sinceDate ? { updatedAt: { gt: sinceDate } } : {};
+    const projectUpdatedAtFilter = sinceDate
+      ? { gt: sinceDate, lte: snapshotDate }
+      : { lte: snapshotDate };
+    const projectIdFilter: { gt?: string; notIn?: string[] } = {};
+    if (pullCursor) {
+      projectIdFilter.gt = pullCursor;
+    }
+    if (excludeProjectIds.length > 0) {
+      projectIdFilter.notIn = excludeProjectIds;
+    }
+    const projectWhere = {
+      updatedAt: projectUpdatedAtFilter,
+      ...(Object.keys(projectIdFilter).length > 0 ? { id: projectIdFilter } : {}),
+    };
+
+    // Page 2+: pull remaining projects only; skip non-project queries and return company: null
+    if (pullCursor !== null) {
+      const rawProjects = await prisma.erpSyncProject.findMany({
+        where: projectWhere,
+        orderBy: { id: "asc" },
+      });
+      const { pageProjects, hasMore, nextCursor } = paginateProjects(rawProjects, canOffice);
+
+      return NextResponse.json({
+        ok: true,
+        serverTime: snapshotIso,
+        snapshotAt: snapshotIso,
+        hasMore,
+        nextCursor,
+        user,
+        company: null,
+        appliedCounts,
+        appliedProjectIds,
+        rekeyedNumbers,
+        delta: {
+          projects: pageProjects,
+          formulaOverrides: [],
+          customSystems: [],
+          priceOverrides: [],
+          contacts: [],
+          documents: [],
+          employees: [],
+          payrollRuns: [],
+          expenses: [],
+          whtCerts: [],
+        },
+      });
+    }
+
+    // Page 1: pull non-project entities + first byte-budgeted page of projects
     const [company, rawProjects, formulaOverrides, customSystems, priceOverrides] = await Promise.all([
       prisma.erpCompanyProfile.upsert({
         where: { id: "default" },
         create: { id: "default" },
         update: {},
       }),
-      prisma.erpSyncProject.findMany({ where: updatedFilter, orderBy: { updatedAt: "desc" } }),
+      prisma.erpSyncProject.findMany({ where: projectWhere, orderBy: { id: "asc" } }),
       prisma.erpFormulaOverride.findMany({ where: updatedFilter }),
       prisma.erpCustomSystem.findMany({ where: updatedFilter }),
       canOffice
@@ -728,21 +896,7 @@ export async function POST(request: Request) {
         : Promise.resolve([]),
     ]);
 
-    // P0-4 RBAC: Strip cost/pricing numbers from projects for STAFF devices
-    const projects = canOffice
-      ? rawProjects
-      : rawProjects.map((p) => ({
-          ...p,
-          materialCost: 0,
-          glassCost: 0,
-          hardwareCost: 0,
-          laborCost: 0,
-          profitPercent: 0,
-          sellingSubtotal: 0,
-          grandTotal: 0,
-          pricingConfigJson: "{}",
-          costSummaryJson: "{}",
-        }));
+    const { pageProjects, hasMore, nextCursor } = paginateProjects(rawProjects, canOffice);
 
     const docWhere =
       rekeyedDocIds.length > 0 && sinceDate
@@ -787,13 +941,17 @@ export async function POST(request: Request) {
 
     return NextResponse.json({
       ok: true,
-      serverTime,
+      serverTime: snapshotIso,
+      snapshotAt: snapshotIso,
+      hasMore,
+      nextCursor,
       user,
       company,
       appliedCounts,
+      appliedProjectIds,
       rekeyedNumbers,
       delta: {
-        projects,
+        projects: pageProjects,
         formulaOverrides,
         customSystems,
         priceOverrides,

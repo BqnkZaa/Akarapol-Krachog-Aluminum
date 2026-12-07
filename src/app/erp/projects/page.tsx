@@ -13,6 +13,7 @@ interface ProjectRow {
   customerPhone: string;
   status: string;
   itemsJson: string;
+  itemCount?: number;
   materialCost: number;
   glassCost: number;
   hardwareCost: number;
@@ -179,7 +180,8 @@ export default function ErpProjectsPage() {
                     <div className="min-w-0">
                       <h3 className="font-bold text-slate-900 truncate">{p.name}</h3>
                       <p className="text-xs text-slate-500 truncate">
-                        ลูกค้า: {p.customerName || "-"} · {countItems(p.itemsJson)} ช่องเปิด
+                        ลูกค้า: {p.customerName || "-"} ·{" "}
+                        {typeof p.itemCount === "number" ? p.itemCount : countItems(p.itemsJson)} ช่องเปิด
                       </p>
                     </div>
                     <span className="shrink-0 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-800 border border-blue-200">

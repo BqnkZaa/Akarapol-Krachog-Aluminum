@@ -5,6 +5,15 @@ import { parseFiniteNumber, round2 } from "@/lib/erp-calc";
 
 export const dynamic = "force-dynamic";
 
+function countItemsJson(itemsJson: string): number {
+  try {
+    const parsed = JSON.parse(itemsJson);
+    return Array.isArray(parsed) ? parsed.length : 0;
+  } catch {
+    return 0;
+  }
+}
+
 export async function GET(request: Request) {
   const auth = await requireApiAuth(request);
   if (auth.error) return auth.error;
@@ -35,10 +44,17 @@ export async function GET(request: Request) {
     orderBy: { updatedAt: "desc" },
   });
 
+  // Compute itemCount server-side and trim heavy itemsJson from list payload (DB remains untouched)
+  const lightProjects = projects.map((p) => ({
+    ...p,
+    itemCount: countItemsJson(p.itemsJson),
+    itemsJson: "[]",
+  }));
+
   // P0-4 RBAC: Strip all financial/cost/profit/sales data for STAFF role
   if (auth.user.role === "STAFF") {
     return NextResponse.json({
-      projects: projects.map((p) => ({
+      projects: lightProjects.map((p) => ({
         ...p,
         materialCost: 0,
         glassCost: 0,
@@ -54,7 +70,7 @@ export async function GET(request: Request) {
     });
   }
 
-  return NextResponse.json({ projects });
+  return NextResponse.json({ projects: lightProjects });
 }
 
 export async function POST(request: Request) {

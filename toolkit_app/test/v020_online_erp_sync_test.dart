@@ -428,7 +428,8 @@ void main() {
       final pushedProjs = muts['projects'] as List<dynamic>;
       expect(pushedProjs.length, 1);
       final pushedProj = pushedProjs.first as Map<String, dynamic>;
-      final pushedItems = jsonDecode(pushedProj['itemsJson'] as String) as List<dynamic>;
+      expect(pushedProj['itemsJson'], isA<List<dynamic>>());
+      final pushedItems = pushedProj['itemsJson'] as List<dynamic>;
       expect((pushedItems.first as Map<String, dynamic>)['fullItem'], isNotNull);
       expect(jsonDecode(pushedProj['pricingConfigJson'] as String)['profitPercent'], 32.5);
       expect((muts['priceOverrides'] as List<dynamic>).isNotEmpty, isTrue);

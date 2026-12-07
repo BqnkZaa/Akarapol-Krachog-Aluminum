@@ -210,7 +210,9 @@ class _CloudAuthAndSyncScreenState extends State<CloudAuthAndSyncScreen> {
                       : const Icon(Icons.sync_rounded),
                   label: Text(
                     _busy || syncState.syncing
-                        ? 'กำลังซิงค์ข้อมูล...'
+                        ? (syncState.syncing && syncState.progressMessage != null
+                            ? syncState.progressMessage!
+                            : 'กำลังซิงค์ข้อมูล...')
                         : 'ซิงค์ข้อมูลกับคลาวด์ทันที (โปรเจกต์ • สูตร • ERP)',
                     textAlign: TextAlign.center,
                     style: const TextStyle(fontWeight: FontWeight.w700),
