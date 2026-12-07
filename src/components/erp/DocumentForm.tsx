@@ -3,8 +3,9 @@
 import { useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft, Plus, Trash2, Save, UserPlus } from "lucide-react";
+import { ArrowLeft, Plus, Trash2, Save, UserPlus, X } from "lucide-react";
 import { calculateDocumentTotals, formatMoney, VatMode } from "@/lib/erp-calc";
+import { normalizeWebImageUrl } from "@/lib/pattern-image-map";
 import { DOC_TYPE_META } from "@/components/erp/erp-labels";
 
 interface ContactOption {
@@ -21,6 +22,7 @@ interface LineItem {
   itemCode: string;
   description: string;
   subText: string;
+  imageUrl?: string;
   quantity: number;
   unit: string;
   unitPrice: number;
@@ -57,7 +59,7 @@ export default function DocumentForm({ editDocId }: { editDocId?: string }) {
   const [notes, setNotes] = useState("ยืนราคา 30 วัน นับจากวันที่เสนอราคา");
   const [paymentTerms, setPaymentTerms] = useState("มัดจำ 50% ก่อนผลิต ส่วนที่เหลือชำระวันส่งมอบงาน");
   const [items, setItems] = useState<LineItem[]>([
-    { itemCode: "01", description: "", subText: "", quantity: 1, unit: "ชุด", unitPrice: 0, discount: 0 },
+    { itemCode: "01", description: "", subText: "", imageUrl: "", quantity: 1, unit: "ชุด", unitPrice: 0, discount: 0 },
   ]);
 
   const [contacts, setContacts] = useState<ContactOption[]>([]);
@@ -130,6 +132,7 @@ export default function DocumentForm({ editDocId }: { editDocId?: string }) {
               itemCode: String(it.itemCode ?? String(idx + 1).padStart(2, "0")),
               description: String(it.description ?? ""),
               subText: String(it.subText ?? ""),
+              imageUrl: normalizeWebImageUrl(typeof it.imageUrl === "string" ? it.imageUrl : ""),
               quantity: Number(it.quantity) || 1,
               unit: String(it.unit ?? "ชุด"),
               unitPrice: Number(it.unitPrice) || 0,
@@ -210,6 +213,7 @@ export default function DocumentForm({ editDocId }: { editDocId?: string }) {
         itemCode: String(prev.length + 1).padStart(2, "0"),
         description: "",
         subText: "",
+        imageUrl: "",
         quantity: 1,
         unit: "ชุด",
         unitPrice: 0,
@@ -537,20 +541,45 @@ export default function DocumentForm({ editDocId }: { editDocId?: string }) {
                       className="w-full px-2 py-1.5 rounded-lg border border-slate-200 text-xs font-mono"
                     />
                   </td>
-                  <td className="p-2 align-top space-y-1">
-                    <input
-                      required
-                      placeholder="ชื่องาน / รายละเอียด *"
-                      value={it.description}
-                      onChange={(e) => updateItem(idx, { description: e.target.value })}
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-sm"
-                    />
-                    <input
-                      placeholder="รายละเอียดเพิ่มเติม (ขนาด / สี / กระจก)"
-                      value={it.subText}
-                      onChange={(e) => updateItem(idx, { subText: e.target.value })}
-                      className="w-full px-2.5 py-1 rounded-lg border border-slate-100 bg-slate-50 text-xs text-slate-600"
-                    />
+                  <td className="p-2 align-top">
+                    <div className="flex items-start gap-2">
+                      {normalizeWebImageUrl(it.imageUrl) && (
+                        <div className="relative shrink-0 mt-0.5">
+                          <div className="w-10 h-10 rounded-lg border border-slate-200 bg-white p-0.5 flex items-center justify-center overflow-hidden">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={normalizeWebImageUrl(it.imageUrl)}
+                              alt={it.description || "รูปผังบาน"}
+                              className="max-w-full max-h-full object-contain"
+                            />
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => updateItem(idx, { imageUrl: "" })}
+                            title="ลบรูปผังบานแถวนี้"
+                            className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-slate-700 hover:bg-red-600 text-white flex items-center justify-center shadow-xs"
+                          >
+                            <X className="w-2.5 h-2.5" />
+                          </button>
+                        </div>
+                      )}
+                      <div className="flex-1 min-w-0 space-y-1">
+                        <input
+                          required
+                          placeholder="ชื่องาน / รายละเอียด *"
+                          value={it.description}
+                          onChange={(e) => updateItem(idx, { description: e.target.value })}
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-sm"
+                        />
+                        <textarea
+                          rows={it.subText.includes("\n") ? Math.min(4, it.subText.split("\n").length) : 1}
+                          placeholder="รายละเอียดเพิ่มเติม (รุ่น / ความหนา / สี / กระจก / ขนาด)"
+                          value={it.subText}
+                          onChange={(e) => updateItem(idx, { subText: e.target.value })}
+                          className="w-full px-2.5 py-1 rounded-lg border border-slate-100 bg-slate-50 text-xs text-slate-600 resize-y leading-snug"
+                        />
+                      </div>
+                    </div>
                   </td>
                   <td className="p-2 align-top">
                     <input
@@ -586,7 +615,7 @@ export default function DocumentForm({ editDocId }: { editDocId?: string }) {
                       className="w-full px-2 py-1.5 rounded-lg border border-slate-200 text-right font-mono text-sm"
                     />
                   </td>
-                  <td className="p-2 align-top text-right font-mono font-semibold text-slate-800 pt-3">
+                  <td className="p-2 align-top text-right font-sans tabular-nums font-semibold text-slate-800 pt-3">
                     {formatMoney(calc.itemTotals[idx] ?? 0)}
                   </td>
                   <td className="p-2 align-top pt-2.5">
@@ -691,35 +720,35 @@ export default function DocumentForm({ editDocId }: { editDocId?: string }) {
           <div className="border-t border-slate-100 pt-3 space-y-1.5 text-sm">
             <div className="flex justify-between text-slate-600">
               <span>รวมเป็นเงิน</span>
-              <span className="font-mono">฿{formatMoney(calc.subtotal)}</span>
+              <span className="font-sans tabular-nums">฿{formatMoney(calc.subtotal)}</span>
             </div>
             {calc.discountAmount > 0 && (
               <div className="flex justify-between text-red-600">
                 <span>ส่วนลดท้ายเอกสาร</span>
-                <span className="font-mono">-฿{formatMoney(calc.discountAmount)}</span>
+                <span className="font-sans tabular-nums">-฿{formatMoney(calc.discountAmount)}</span>
               </div>
             )}
             <div className="flex justify-between text-slate-600">
               <span>มูลค่าก่อนภาษีมูลค่าเพิ่ม</span>
-              <span className="font-mono">฿{formatMoney(calc.priceBeforeVat)}</span>
+              <span className="font-sans tabular-nums">฿{formatMoney(calc.priceBeforeVat)}</span>
             </div>
             <div className="flex justify-between text-slate-600">
               <span>ภาษีมูลค่าเพิ่ม ({vatMode === "NO_VAT" ? 0 : vatRate}%)</span>
-              <span className="font-mono">฿{formatMoney(calc.vatAmount)}</span>
+              <span className="font-sans tabular-nums">฿{formatMoney(calc.vatAmount)}</span>
             </div>
             <div className="flex justify-between font-bold text-base text-slate-900 pt-2 border-t border-slate-200">
               <span>จำนวนเงินรวมทั้งสิ้น</span>
-              <span className="font-mono text-blue-700">฿{formatMoney(calc.grandTotal)}</span>
+              <span className="font-sans tabular-nums text-blue-700">฿{formatMoney(calc.grandTotal)}</span>
             </div>
             {whtEnabled && (
               <>
                 <div className="flex justify-between text-amber-700 text-xs font-semibold">
                   <span>หัก ณ ที่จ่าย {whtRate}%</span>
-                  <span className="font-mono">-฿{formatMoney(calc.whtAmount)}</span>
+                  <span className="font-sans tabular-nums">-฿{formatMoney(calc.whtAmount)}</span>
                 </div>
                 <div className="flex justify-between text-emerald-700 font-bold">
                   <span>ยอดชำระสุทธิหลังหัก ณ ที่จ่าย</span>
-                  <span className="font-mono">฿{formatMoney(calc.netPayable)}</span>
+                  <span className="font-sans tabular-nums">฿{formatMoney(calc.netPayable)}</span>
                 </div>
               </>
             )}

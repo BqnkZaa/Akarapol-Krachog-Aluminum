@@ -3,6 +3,7 @@ import prisma from "@/lib/prisma";
 import { logAudit, requireApiAuth } from "@/lib/auth";
 import { calculateDocumentTotals, parseFiniteNumber, round2 } from "@/lib/erp-calc";
 import { syncParentQtStatus } from "@/lib/erp-doc-helpers";
+import { normalizeWebImageUrl } from "@/lib/pattern-image-map";
 
 export const dynamic = "force-dynamic";
 
@@ -192,6 +193,7 @@ export async function PATCH(
                     itemCode: String(it.itemCode ?? ""),
                     description: String(it.description ?? ""),
                     subText: String(it.subText ?? ""),
+                    imageUrl: normalizeWebImageUrl(typeof it.imageUrl === "string" ? it.imageUrl : ""),
                     quantity: Math.max(0, parseFiniteNumber(it.quantity, 0)),
                     unit: String(it.unit ?? "ชุด"),
                     unitPrice: Math.max(0, parseFiniteNumber(it.unitPrice, 0)),

@@ -17,6 +17,7 @@ import {
   Copy,
 } from "lucide-react";
 import { formatMoney, formatThaiDate, round2 } from "@/lib/erp-calc";
+import { normalizeWebImageUrl } from "@/lib/pattern-image-map";
 import { DOC_STATUS_META, DOC_TYPE_META } from "@/components/erp/erp-labels";
 
 interface DocDetail {
@@ -54,6 +55,7 @@ interface DocDetail {
     itemCode: string;
     description: string;
     subText: string;
+    imageUrl?: string;
     quantity: number;
     unit: string;
     unitPrice: number;
@@ -266,6 +268,7 @@ export default function SalesDocDetailPage() {
   const sMeta = DOC_STATUS_META[doc.status] ?? DOC_STATUS_META.PENDING;
   const sumSplitPct = round2(installments.reduce((acc, x) => acc + (Number(x.percent) || 0), 0));
   const hasLineDiscount = doc.items.some((it) => it.discount > 0);
+  const hasItemImages = doc.items.some((it) => Boolean(normalizeWebImageUrl(it.imageUrl)));
 
   return (
     <div className="space-y-6">
@@ -534,7 +537,7 @@ export default function SalesDocDetailPage() {
                   />
                   <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-500">%</span>
                 </div>
-                <span className="w-28 text-right text-xs font-mono font-bold text-indigo-900">
+                <span className="w-28 text-right text-xs font-sans tabular-nums font-bold text-indigo-900">
                   ฿{formatMoney(round2(doc.grandTotal * (inst.percent / 100)))}
                 </span>
                 <button
@@ -738,7 +741,8 @@ export default function SalesDocDetailPage() {
           <table className="w-full text-sm">
             <thead className="bg-slate-50 border-y border-slate-200 text-xs font-bold text-slate-600">
               <tr>
-                <th className="px-3 py-2.5 text-left w-14">#</th>
+                <th className="px-3 py-2.5 text-left w-12">#</th>
+                {hasItemImages && <th className="px-2 py-2.5 text-center w-[68px]">รูปแบบ</th>}
                 <th className="px-3 py-2.5 text-left">รายการ</th>
                 <th className="px-3 py-2.5 text-right w-24">จำนวน</th>
                 <th className="px-3 py-2.5 text-right w-32">ราคา/หน่วย</th>
@@ -747,25 +751,52 @@ export default function SalesDocDetailPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {doc.items.map((it, idx) => (
-                <tr key={it.id}>
-                  <td className="px-3 py-3 text-slate-500">{idx + 1}</td>
-                  <td className="px-3 py-3">
-                    <p className="font-medium text-slate-900">{it.description}</p>
-                    {it.subText && <p className="text-xs text-slate-500 mt-0.5">{it.subText}</p>}
-                  </td>
-                  <td className="px-3 py-3 text-right whitespace-nowrap font-mono">
-                    {it.quantity} {it.unit}
-                  </td>
-                  <td className="px-3 py-3 text-right font-mono">{formatMoney(it.unitPrice)}</td>
-                  {hasLineDiscount && (
-                    <td className="px-3 py-3 text-right font-mono text-red-600">
-                      {it.discount > 0 ? `-${formatMoney(it.discount)}` : "-"}
+              {doc.items.map((it, idx) => {
+                const imgSrc = normalizeWebImageUrl(it.imageUrl);
+                return (
+                  <tr key={it.id}>
+                    <td className="px-3 py-3 text-slate-500 align-top">{idx + 1}</td>
+                    {hasItemImages && (
+                      <td className="px-2 py-2.5 align-top text-center">
+                        {imgSrc ? (
+                          <div className="w-[52px] h-[52px] mx-auto rounded-lg border border-slate-200 bg-white p-1 flex items-center justify-center overflow-hidden">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={imgSrc}
+                              alt={it.description}
+                              className="max-w-full max-h-full object-contain"
+                            />
+                          </div>
+                        ) : (
+                          <span className="text-xs text-slate-300">—</span>
+                        )}
+                      </td>
+                    )}
+                    <td className="px-3 py-3 align-top">
+                      <p className="font-medium text-slate-900">{it.description}</p>
+                      {it.subText && (
+                        <p className="text-xs text-slate-500 mt-0.5 whitespace-pre-line leading-relaxed">
+                          {it.subText}
+                        </p>
+                      )}
                     </td>
-                  )}
-                  <td className="px-3 py-3 text-right font-mono font-semibold">{formatMoney(it.lineTotal)}</td>
-                </tr>
-              ))}
+                    <td className="px-3 py-3 text-right align-top whitespace-nowrap font-sans tabular-nums">
+                      {it.quantity} {it.unit}
+                    </td>
+                    <td className="px-3 py-3 text-right align-top font-sans tabular-nums">
+                      {formatMoney(it.unitPrice)}
+                    </td>
+                    {hasLineDiscount && (
+                      <td className="px-3 py-3 text-right align-top font-sans tabular-nums text-red-600">
+                        {it.discount > 0 ? `-${formatMoney(it.discount)}` : "-"}
+                      </td>
+                    )}
+                    <td className="px-3 py-3 text-right align-top font-sans tabular-nums font-semibold">
+                      {formatMoney(it.lineTotal)}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -794,7 +825,7 @@ export default function SalesDocDetailPage() {
                         {formatThaiDate(p.paymentDate)} ({p.paymentMethod}) {p.referenceNo}
                       </span>
                       <span className="inline-flex items-center gap-2">
-                        <span className="font-mono font-bold">฿{formatMoney(p.amount)}</span>
+                        <span className="font-sans tabular-nums font-bold">฿{formatMoney(p.amount)}</span>
                         <button
                           type="button"
                           onClick={() => handleDeletePayment(p.id)}
@@ -814,35 +845,35 @@ export default function SalesDocDetailPage() {
           <div className="space-y-1.5 text-sm">
             <div className="flex justify-between text-slate-600">
               <span>รวมเป็นเงิน</span>
-              <span className="font-mono">฿{formatMoney(doc.subtotal)}</span>
+              <span className="font-sans tabular-nums">฿{formatMoney(doc.subtotal)}</span>
             </div>
             {doc.discountAmount > 0 && (
               <div className="flex justify-between text-red-600">
                 <span>ส่วนลด</span>
-                <span className="font-mono">-฿{formatMoney(doc.discountAmount)}</span>
+                <span className="font-sans tabular-nums">-฿{formatMoney(doc.discountAmount)}</span>
               </div>
             )}
             <div className="flex justify-between text-slate-600">
               <span>มูลค่าก่อนภาษีมูลค่าเพิ่ม</span>
-              <span className="font-mono">฿{formatMoney(doc.priceBeforeVat)}</span>
+              <span className="font-sans tabular-nums">฿{formatMoney(doc.priceBeforeVat)}</span>
             </div>
             <div className="flex justify-between text-slate-600">
               <span>ภาษีมูลค่าเพิ่ม ({doc.vatMode === "NO_VAT" ? 0 : doc.vatRate}%)</span>
-              <span className="font-mono">฿{formatMoney(doc.vatAmount)}</span>
+              <span className="font-sans tabular-nums">฿{formatMoney(doc.vatAmount)}</span>
             </div>
             <div className="flex justify-between font-bold text-base text-slate-900 pt-2 border-t border-slate-200">
               <span>จำนวนเงินรวมทั้งสิ้น</span>
-              <span className="font-mono text-blue-700">฿{formatMoney(doc.grandTotal)}</span>
+              <span className="font-sans tabular-nums text-blue-700">฿{formatMoney(doc.grandTotal)}</span>
             </div>
             {doc.whtEnabled && (
               <>
                 <div className="flex justify-between text-amber-700 text-xs font-semibold">
                   <span>หักภาษี ณ ที่จ่าย {doc.whtRate}%</span>
-                  <span className="font-mono">-฿{formatMoney(doc.whtAmount)}</span>
+                  <span className="font-sans tabular-nums">-฿{formatMoney(doc.whtAmount)}</span>
                 </div>
                 <div className="flex justify-between text-emerald-700 font-bold">
                   <span>ยอดชำระสุทธิ</span>
-                  <span className="font-mono">฿{formatMoney(doc.netPayable)}</span>
+                  <span className="font-sans tabular-nums">฿{formatMoney(doc.netPayable)}</span>
                 </div>
               </>
             )}

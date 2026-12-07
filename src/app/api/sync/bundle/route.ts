@@ -14,10 +14,12 @@ import {
   calculatePayrollItem,
   parseFiniteNumber,
   round2,
+  sanitizeProfileDiscounts,
   thaiBahtText,
 } from "@/lib/erp-calc";
 import { getPriorMonthlySsoMap } from "@/lib/erp-payroll";
 import { nextDocNumber } from "@/lib/erp-sequence";
+import { normalizeWebImageUrl } from "@/lib/pattern-image-map";
 
 export const dynamic = "force-dynamic";
 
@@ -145,6 +147,7 @@ export async function POST(request: Request) {
       payrollRuns: 0,
       expenses: 0,
       whtCerts: 0,
+      companyProfileDiscounts: 0,
     };
     const appliedProjectIds: string[] = [];
     const rekeyedNumbers: Record<string, string> = {};
@@ -451,6 +454,7 @@ export async function POST(request: Request) {
                 itemCode: String(it.itemCode ?? ""),
                 description: String(it.description ?? ""),
                 subText: String(it.subText ?? ""),
+                imageUrl: normalizeWebImageUrl(typeof it.imageUrl === "string" ? it.imageUrl : ""),
                 quantity: Math.max(0, parseFiniteNumber(it.quantity, 0)),
                 unit: String(it.unit ?? "ชุด"),
                 unitPrice: Math.max(0, parseFiniteNumber(it.unitPrice, 0)),
@@ -799,6 +803,24 @@ export async function POST(request: Request) {
           }
         });
         appliedCounts.payrollRuns++;
+      }
+    }
+
+    // 7. Company Profile Dealer Discounts (OWNER & OFFICE 2-way sync)
+    if (
+      canOffice &&
+      mutations.companyProfileDiscounts !== undefined &&
+      mutations.companyProfileDiscounts !== null
+    ) {
+      const sanitizedDiscounts = sanitizeProfileDiscounts(mutations.companyProfileDiscounts);
+      if (sanitizedDiscounts !== null) {
+        const serialized = JSON.stringify(sanitizedDiscounts);
+        await prisma.erpCompanyProfile.upsert({
+          where: { id: "default" },
+          create: { id: "default", profileDiscountsJson: serialized },
+          update: { profileDiscountsJson: serialized },
+        });
+        appliedCounts.companyProfileDiscounts++;
       }
     }
 

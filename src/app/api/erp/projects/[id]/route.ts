@@ -1,9 +1,32 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { logAudit, requireApiAuth } from "@/lib/auth";
-import { parseFiniteNumber, round2 } from "@/lib/erp-calc";
+import {
+  computeProjectSellingSubtotal,
+  parseFiniteNumber,
+  parseProfitBaseMode,
+  round2,
+} from "@/lib/erp-calc";
+import { normalizeWebImageUrl, resolveWebPatternImage } from "@/lib/pattern-image-map";
 
 export const dynamic = "force-dynamic";
+
+function parseJsonObject(raw: unknown): Record<string, unknown> {
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    return { ...(raw as Record<string, unknown>) };
+  }
+  if (typeof raw === "string" && raw.trim()) {
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return { ...(parsed as Record<string, unknown>) };
+      }
+    } catch {
+      return {};
+    }
+  }
+  return {};
+}
 
 function stripFullItemFromItemsJson(itemsJson: string): string {
   try {
@@ -13,6 +36,18 @@ function stripFullItemFromItemsJson(itemsJson: string): string {
       if (item && typeof item === "object" && !Array.isArray(item)) {
         const record = { ...(item as Record<string, unknown>) };
         delete record.fullItem;
+        const patternId =
+          typeof record.patternId === "string"
+            ? record.patternId
+            : typeof record.pattern_id === "string"
+            ? record.pattern_id
+            : "";
+        const normalizedImg =
+          normalizeWebImageUrl(typeof record.imageUrl === "string" ? record.imageUrl : "") ||
+          resolveWebPatternImage(patternId);
+        if (normalizedImg) {
+          record.imageUrl = normalizedImg;
+        }
         return record;
       }
       return item;
@@ -110,8 +145,29 @@ export async function PATCH(
         : existing.profitPercent;
     const vatEnabled = body.vatEnabled !== undefined ? Boolean(body.vatEnabled) : existing.vatEnabled;
 
+    const existingPricingCfg = parseJsonObject(existing.pricingConfigJson);
+    const mergedPricingCfg =
+      body.pricingConfigJson !== undefined
+        ? { ...existingPricingCfg, ...parseJsonObject(body.pricingConfigJson) }
+        : existingPricingCfg;
+    const hasExplicitProfitBaseMode =
+      body.profitBaseMode === "materialOnly" || body.profitBaseMode === "materialPlusLabor";
+    const profitBaseMode = hasExplicitProfitBaseMode
+      ? parseProfitBaseMode(body.profitBaseMode)
+      : parseProfitBaseMode(mergedPricingCfg.profitBaseMode);
+    if (hasExplicitProfitBaseMode) {
+      mergedPricingCfg.profitBaseMode = profitBaseMode;
+    }
+    const shouldUpdatePricingCfg =
+      body.pricingConfigJson !== undefined || hasExplicitProfitBaseMode;
+
     const baseCost = round2(materialCost + glassCost + hardwareCost);
-    const computedSelling = round2(baseCost * (1 + profitPercent / 100) + laborCost);
+    const computedSelling = computeProjectSellingSubtotal({
+      baseCost,
+      laborCost,
+      profitPercent,
+      profitBaseMode,
+    });
     const hasOverrideSelling =
       body.overrideSellingSubtotal !== undefined &&
       body.overrideSellingSubtotal !== null &&
@@ -139,11 +195,8 @@ export async function PATCH(
         ...(body.itemsJson !== undefined && {
           itemsJson: typeof body.itemsJson === "string" ? body.itemsJson : JSON.stringify(body.itemsJson),
         }),
-        ...(body.pricingConfigJson !== undefined && {
-          pricingConfigJson:
-            typeof body.pricingConfigJson === "string"
-              ? body.pricingConfigJson
-              : JSON.stringify(body.pricingConfigJson),
+        ...(shouldUpdatePricingCfg && {
+          pricingConfigJson: JSON.stringify(mergedPricingCfg),
         }),
         materialCost,
         glassCost,
@@ -158,6 +211,7 @@ export async function PATCH(
 
     await logAudit(auth.user.id, "UPDATE_PROJECT_PRICING", "PROJECT", id, {
       profitPercent,
+      profitBaseMode,
       laborCost,
       sellingSubtotal,
       grandTotal,

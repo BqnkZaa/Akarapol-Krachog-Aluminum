@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:printing/printing.dart';
+import '../data/alupro_image_registry.dart';
 import '../data/app_database.dart';
 import '../data/seed_repository.dart';
 import '../engine/erp_calc.dart';
 import '../engine/pricing_engine.dart';
+import '../engine/quotation_spec_formatter.dart';
 import '../models/app_models.dart';
 import '../models/erp_models.dart';
 import '../pdf/erp_document_pdf.dart';
@@ -344,6 +346,7 @@ class _EditableDocLine {
   final TextEditingController priceCtrl;
   final String itemCode;
   final String subText;
+  final String imageUrl;
   final double discount;
 
   _EditableDocLine({
@@ -353,6 +356,7 @@ class _EditableDocLine {
     double price = 0,
     this.itemCode = '',
     this.subText = '',
+    this.imageUrl = '',
     this.discount = 0.0,
   })  : descCtrl = TextEditingController(text: desc),
         qtyCtrl = TextEditingController(
@@ -951,6 +955,7 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
                   price: it.unitPrice,
                   itemCode: it.itemCode,
                   subText: it.subText,
+                  imageUrl: it.imageUrl,
                   discount: it.discount,
                 ))
             .toList()
@@ -983,15 +988,21 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
   Future<void> _importFromProject(SavedProject proj) async {
     _projectNameCtrl.text = proj.name;
     double totalSelling = 0;
+    ProjectPricingConfig? cfg;
+    List<ProjectItemPricingBreakdown> breakdowns = const [];
     try {
-      if (proj.id != null &&
-          proj.items.isNotEmpty &&
+      final db = AppDatabase.instance;
+      await db.getShopSelectionDefaults();
+      final activeDiscounts = PricingEngine.activeBrandProfileDiscounts;
+      if (proj.id != null) {
+        cfg = await db.getProjectPricingConfig(proj.id!);
+      }
+      if (proj.items.isNotEmpty &&
           SeedRepository.instance.allCatalogPrices.isNotEmpty) {
-        final db = AppDatabase.instance;
-        final cfg = await db.getProjectPricingConfig(proj.id!);
         final defaults = await db.getPricingMarkupDefaults();
         final customPrices = await db.getAllCustomPrices();
         final matRates = await db.getAllCustomMaterialRates();
+        final useItemOwnSpecs = cfg?.useItemOwnMaterialSpecs ?? true;
         final fallbackGlassKey = cfg?.selectedGlassKey ?? 'GLASS|กระจกใส 6 มม.';
         final fallbackGlassRate = PricingEngine.resolveFallbackGlassRate(
           fallbackGlassKey: fallbackGlassKey,
@@ -1015,18 +1026,29 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
           glassCatalog: SeedRepository.instance.glassRates,
           hardwareCatalog: SeedRepository.instance.hardwareRates,
           materialOverrides: matRates,
-          useItemOwnMaterialSpecs: cfg?.useItemOwnMaterialSpecs ?? true,
+          useItemOwnMaterialSpecs: useItemOwnSpecs,
           laborMode: cfg?.laborMode ?? defaults.laborMode,
           laborRate: cfg?.laborRate ?? defaults.laborRate,
           profitPercent: cfg?.profitPercent ?? defaults.profitPercent,
           profitBaseMode: cfg?.profitBaseMode ?? defaults.profitBaseMode,
+          brandProfileDiscounts: activeDiscounts,
+        );
+        breakdowns = PricingEngine.evaluateProjectBreakdown(
+          items: proj.items,
+          projectSummary: summary,
+          ormCatalog: SeedRepository.instance.allCatalogPrices,
+          customOverrides: customPrices,
+          glassCatalog: SeedRepository.instance.glassRates,
+          hardwareCatalog: SeedRepository.instance.hardwareRates,
+          materialOverrides: matRates,
+          useItemOwnMaterialSpecs: useItemOwnSpecs,
+          brandProfileDiscounts: activeDiscounts,
         );
         totalSelling = summary.suggestedSellingPrice;
       }
     } catch (_) {}
 
     if (!mounted) return;
-    final totalUnits = proj.items.fold<int>(0, (s, it) => s + it.totalUnits);
     final oldLines = List<_EditableDocLine>.from(_lines);
     final nextLines = <_EditableDocLine>[];
     if (proj.items.isEmpty) {
@@ -1037,16 +1059,51 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
         price: totalSelling,
       ));
     } else {
-      final perUnit = totalUnits > 0 ? ErpCalc.round2(totalSelling / totalUnits) : 0.0;
+      final fallbackUnitPrices = PricingEngine.allocateUnitSellingPrices(
+        items: proj.items
+            .map((it) => (
+                  areaSqM: it.totalOpeningAreaSqM,
+                  qty: it.totalUnits > 0 ? it.totalUnits : 1,
+                ))
+            .toList(),
+        targetTotal: totalSelling,
+      );
       for (int i = 0; i < proj.items.length; i++) {
         final it = proj.items[i];
-        final tag = it.displayOrderTag(i + 1);
-        final loc = it.installLocation.isNotEmpty ? ' (${it.installLocation})' : '';
+        final b = i < breakdowns.length ? breakdowns[i] : null;
+        final title = QuotationSpecFormatter.formatLineTitle(it, i + 1);
+        final specSub = QuotationSpecFormatter.buildItemSpecSubtitleForProject(
+          item: it,
+          pricingConfig: cfg,
+        );
+        final sizeSummary = QuotationSpecFormatter.formatQuotationSize(it);
+        final fullSubText = (sizeSummary.isNotEmpty && sizeSummary != '-')
+            ? (specSub.isNotEmpty
+                ? '$specSub\nขนาด: $sizeSummary'
+                : 'ขนาด: $sizeSummary')
+            : specSub;
+        final rawAsset = AluproImageRegistry.instance
+                .resolvePatternAsset(it.patternId)
+                ?.trim() ??
+            '';
+        final imageUrl =
+            rawAsset.startsWith('assets/') ? '/$rawAsset' : rawAsset;
+        final qty = (b?.totalUnits ?? (it.totalUnits > 0 ? it.totalUnits : 1))
+            .toDouble();
+        final unitPrice = (b != null && b.unitSellingPrice > 0)
+            ? b.unitSellingPrice
+            : (i < fallbackUnitPrices.length ? fallbackUnitPrices[i] : 0.0);
+        final itemCode = it.refCode.trim().isNotEmpty
+            ? it.refCode.trim()
+            : (i + 1).toString().padLeft(2, '0');
         nextLines.add(_EditableDocLine(
-          desc: '[$tag] ${it.brandTitle} ${it.systemTitle} — ${it.patternTitle}$loc [${it.sizeSummaryText}]',
-          qty: it.totalUnits.toDouble(),
+          itemCode: itemCode,
+          desc: title,
+          subText: fullSubText,
+          imageUrl: imageUrl,
+          qty: qty,
           unit: 'ชุด',
-          price: perUnit,
+          price: unitPrice,
         ));
       }
     }
@@ -1165,6 +1222,7 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
               : (i + 1).toString().padLeft(2, '0'),
           description: validLines[i].descCtrl.text.trim(),
           subText: validLines[i].subText,
+          imageUrl: validLines[i].imageUrl,
           quantity: calcInputs[i].quantity,
           unit: validLines[i].unitCtrl.text.trim().isNotEmpty
               ? validLines[i].unitCtrl.text.trim()
@@ -1402,6 +1460,31 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
                   children: [
                     Row(
                       children: [
+                        if (l.imageUrl.isNotEmpty &&
+                            l.imageUrl.startsWith('/assets/'))
+                          Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: Container(
+                              width: 42,
+                              height: 42,
+                              padding: const EdgeInsets.all(2),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(6),
+                                border:
+                                    Border.all(color: ToolkitColors.cardBorder),
+                              ),
+                              child: Image.asset(
+                                l.imageUrl.substring(1),
+                                fit: BoxFit.contain,
+                                errorBuilder: (_, _, _) => const Icon(
+                                  Icons.image_not_supported_outlined,
+                                  size: 18,
+                                  color: ToolkitColors.slateMuted,
+                                ),
+                              ),
+                            ),
+                          ),
                         Expanded(
                           child: TextField(
                             controller: l.descCtrl,
@@ -1425,6 +1508,28 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
                           ),
                       ],
                     ),
+                    if (l.subText.trim().isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(
+                              color: ToolkitColors.cardBorder.withValues(alpha: 0.7)),
+                        ),
+                        child: Text(
+                          l.subText.trim(),
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            color: ToolkitColors.slateMuted,
+                            height: 1.35,
+                          ),
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 8),
                     Row(
                       children: [

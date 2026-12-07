@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 import '../engine/bin_packer.dart';
+import '../engine/pricing_engine.dart';
 import '../models/app_models.dart';
 import '../models/erp_models.dart';
 
@@ -152,6 +153,7 @@ class AppDatabase {
   ShopSelectionDefaults? _cachedShopSelectionDefaults;
   Map<String, PatternFormulaOverride>? _cachedFormulaOverrides;
   Set<String>? _cachedDirtyPriceKeys;
+  bool? _cachedCompanyDiscountsDirty;
 
   Future<Database> get database async {
     if (_db != null) return _db!;
@@ -179,6 +181,7 @@ class AppDatabase {
     _cachedShopSelectionDefaults = null;
     _cachedFormulaOverrides = null;
     _cachedDirtyPriceKeys = null;
+    _cachedCompanyDiscountsDirty = null;
   }
 
   Future<void> initForTesting(Database testDb) async {
@@ -190,8 +193,11 @@ class AppDatabase {
     _cachedProjectPricingConfigs = {};
     _cachedShopSelectionDefaults = const ShopSelectionDefaults();
     BinPacker.activeEndTrimAllowanceMm = BinPacker.defaultEndTrimAllowanceMm;
+    PricingEngine.activeBrandProfileDiscounts =
+        ShopSelectionDefaults.defaultBrandProfileDiscounts;
     _cachedFormulaOverrides = {};
     _cachedDirtyPriceKeys = {};
+    _cachedCompanyDiscountsDirty = false;
     await _ensureAllTables(testDb);
   }
 
@@ -566,6 +572,24 @@ class AppDatabase {
     BinPacker.activeEndTrimAllowanceMm =
         (defs.endTrimAllowanceMm ?? BinPacker.defaultEndTrimAllowanceMm)
             .clamp(0, 200);
+    PricingEngine.activeBrandProfileDiscounts =
+        ShopSelectionDefaults.normalizeBrandProfileDiscounts(
+      defs.brandProfileDiscounts,
+    );
+  }
+
+  Future<bool> isCompanyDiscountsDirty() async {
+    if (_cachedCompanyDiscountsDirty != null) {
+      return _cachedCompanyDiscountsDirty!;
+    }
+    final raw = await _getFlag('dirty_company_profile_discounts_v1');
+    _cachedCompanyDiscountsDirty = raw == '1';
+    return _cachedCompanyDiscountsDirty!;
+  }
+
+  Future<void> markCompanyDiscountsDirty(bool dirty) async {
+    _cachedCompanyDiscountsDirty = dirty;
+    await _setFlag('dirty_company_profile_discounts_v1', dirty ? '1' : null);
   }
 
   Future<ShopSelectionDefaults> getShopSelectionDefaults() async {
@@ -1849,6 +1873,9 @@ class AppDatabase {
     }
     final dirtyPrices = await _getDirtyPriceKeys();
     total += dirtyPrices.length;
+    if (await isCompanyDiscountsDirty()) {
+      total += 1;
+    }
     return total;
   }
 }

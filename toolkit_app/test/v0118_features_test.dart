@@ -424,6 +424,7 @@ void main() {
         glassCatalog: SeedRepository.instance.glassRates,
         hardwareCatalog: SeedRepository.instance.hardwareRates,
         useItemOwnMaterialSpecs: true,
+        brandProfileDiscounts: const {},
       );
 
       // SS-X109 must have TWO distinct price lines: 2850 (อบดำ) and 3835 (ลายไม้)!

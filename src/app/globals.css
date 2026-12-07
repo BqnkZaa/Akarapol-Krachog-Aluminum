@@ -9,7 +9,12 @@
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --font-sans: var(--font-sarabun), var(--font-geist-sans), sans-serif;
-  --font-mono: var(--font-geist-mono), monospace;
+  --font-mono: var(--font-geist-mono), var(--font-sarabun), monospace;
+}
+
+.money-thb {
+  font-family: var(--font-sarabun), var(--font-geist-sans), sans-serif;
+  font-variant-numeric: tabular-nums;
 }
 
 body {

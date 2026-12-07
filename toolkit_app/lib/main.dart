@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'data/app_database.dart';
 import 'data/seed_repository.dart';
+import 'engine/pricing_engine.dart';
 import 'screens/home_and_aux_screens.dart';
 import 'screens/theme_tokens.dart';
 import 'services/cloud_sync_service.dart';
@@ -15,7 +16,8 @@ Future<void> main() async {
     ),
   );
   await SeedRepository.instance.ensureLoaded();
-  await AppDatabase.instance.getShopSelectionDefaults();
+  final shopDefs = await AppDatabase.instance.getShopSelectionDefaults();
+  PricingEngine.activeBrandProfileDiscounts = shopDefs.brandProfileDiscounts;
   await CloudSyncService.instance.refreshStateFromLocal();
   if (CloudSyncService.instance.state.value.loggedIn) {
     // Non-blocking background cloud sync (app boots instantly even offline)

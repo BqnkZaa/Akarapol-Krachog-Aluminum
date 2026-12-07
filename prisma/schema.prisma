@@ -500,9 +500,10 @@ model ErpCompanyProfile {
   ssoRatePercent  Float   @default(5)
   ssoMonthlyCap   Float   @default(750) // Configurable Thai SSF ceiling (750 / 875 etc.)
   defaultDocNote  String  @default("ยืนราคา 30 วัน นับจากวันที่เสนอราคา")
-  defaultPayTerms String  @default("มัดจำ 50% ก่อนผลิต ส่วนที่เหลือชำระวันส่งมอบงาน")
-  endTrimMm       Int     @default(40)
-  updatedAt       DateTime @updatedAt
+  defaultPayTerms      String   @default("มัดจำ 50% ก่อนผลิต ส่วนที่เหลือชำระวันส่งมอบงาน")
+  endTrimMm            Int      @default(40)
+  profileDiscountsJson String   @default("{\"ALUMET\":28}")
+  updatedAt            DateTime @updatedAt
 
   @@map("erp_company_profile")
 }
@@ -731,6 +732,7 @@ model ErpDocumentItem {
   itemCode    String  @default("")
   description String
   subText     String  @default("")
+  imageUrl    String  @default("")
   quantity    Float   @default(1)
   unit        String  @default("ชุด")
   unitPrice   Float   @default(0)

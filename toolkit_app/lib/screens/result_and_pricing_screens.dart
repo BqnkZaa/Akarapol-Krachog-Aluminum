@@ -2071,6 +2071,7 @@ class _PricingWorkspaceWidgetState extends State<PricingWorkspaceWidget> {
   Future<void> _reloadOverrides() async {
     final ov = await AppDatabase.instance.getAllCustomPrices();
     final matOv = await AppDatabase.instance.getAllCustomMaterialRates();
+    final loadedShopDefs = await AppDatabase.instance.getShopSelectionDefaults();
     final projCfg = (widget.projectId != null && !_markupLoaded)
         ? await AppDatabase.instance.getProjectPricingConfig(widget.projectId!)
         : null;
@@ -2078,7 +2079,7 @@ class _PricingWorkspaceWidgetState extends State<PricingWorkspaceWidget> {
         ? await AppDatabase.instance.getPricingMarkupDefaults()
         : null;
     final shopDefaults = (!_markupLoaded && projCfg == null)
-        ? await AppDatabase.instance.getShopSelectionDefaults()
+        ? loadedShopDefs
         : null;
     if (!mounted) return;
     setState(() {
@@ -2892,6 +2893,91 @@ class _PricingWorkspaceWidgetState extends State<PricingWorkspaceWidget> {
     super.dispose();
   }
 
+  Future<void> _openDealerDiscountsDialog() async {
+    final updated = await showDealerProfileDiscountsDialog(context);
+    if (updated != null && mounted) {
+      setState(() {});
+      _notifyParent(persistProject: false);
+      showToolkitSnackBar(
+        context,
+        'อัปเดตส่วนลดดีลเลอร์เส้นอะลูมิเนียมเรียบร้อยแล้ว',
+      );
+    }
+  }
+
+  Widget _buildDealerDiscountPill() {
+    final brandsInJob = <String>[];
+    for (final g in widget.barGroups) {
+      final b = g.brand.trim().toUpperCase();
+      if (b.isNotEmpty && !brandsInJob.contains(b)) {
+        brandsInJob.add(b);
+      }
+    }
+    final activeLabels = <String>[];
+    for (final b in brandsInJob) {
+      final pct = PricingEngine.discountPercentForBrand(b);
+      if (pct > 0) {
+        activeLabels.add('$b -${PricingEngine.formatDiscountPercent(pct)}%');
+      }
+    }
+    final hasDiscount = activeLabels.isNotEmpty;
+    final text = hasDiscount
+        ? 'ส่วนลดเส้น ${activeLabels.join(', ')} · แตะปรับ'
+        : 'ตั้งส่วนลดดีลเลอร์เส้นอะลูมิเนียม (%) · แตะปรับ';
+
+    return InkWell(
+      key: const ValueKey('pricing_dealer_discount_chip'),
+      borderRadius: BorderRadius.circular(10),
+      onTap: _openDealerDiscountsDialog,
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        decoration: BoxDecoration(
+          color: hasDiscount
+              ? const Color(0xFFECFDF5)
+              : const Color(0xFFF8FAFC),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: hasDiscount
+                ? const Color(0xFF6EE7B7)
+                : ToolkitColors.cardBorder,
+          ),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              Icons.local_offer_outlined,
+              size: 15,
+              color: hasDiscount
+                  ? const Color(0xFF047857)
+                  : ToolkitColors.royalBlue,
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                text,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: hasDiscount
+                      ? const Color(0xFF065F46)
+                      : ToolkitColors.slateDark,
+                ),
+              ),
+            ),
+            Icon(
+              Icons.tune_rounded,
+              size: 15,
+              color: hasDiscount
+                  ? const Color(0xFF047857)
+                  : ToolkitColors.slateMuted,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_loading) {
@@ -2962,11 +3048,12 @@ class _PricingWorkspaceWidgetState extends State<PricingWorkspaceWidget> {
                     size: 16, color: ToolkitColors.royalBlue),
                 label: const Text('ข้อมูลร้านของฉัน',
                     style: TextStyle(fontSize: 12.5)),
-                onPressed: () {
-                  Navigator.push(
+                onPressed: () async {
+                  await Navigator.push(
                     context,
                     MaterialPageRoute(builder: (_) => const ShopInfoScreen()),
                   );
+                  _reloadOverrides();
                 },
               ),
             ],
@@ -3230,6 +3317,10 @@ class _PricingWorkspaceWidgetState extends State<PricingWorkspaceWidget> {
                     ),
                   ],
                 ),
+              if (widget.barGroups.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                _buildDealerDiscountPill(),
+              ],
               Align(
                 alignment: Alignment.centerRight,
                 child: TextButton.icon(
@@ -6099,6 +6190,275 @@ class _CustomPriceScreenState extends State<CustomPriceScreen>
 }
 
 // =============================================================================
+// Dealer Profile Discounts Dialog (ส่วนลดดีลเลอร์เส้นอะลูมิเนียมรายแบรนด์ %)
+// =============================================================================
+Future<Map<String, double>?> showDealerProfileDiscountsDialog(
+  BuildContext context,
+) async {
+  final defs = await AppDatabase.instance.getShopSelectionDefaults();
+  if (!context.mounted) return null;
+  return showDialog<Map<String, double>>(
+    context: context,
+    builder: (_) => DealerProfileDiscountsDialog(
+      initialDiscounts: defs.brandProfileDiscounts,
+    ),
+  );
+}
+
+class DealerProfileDiscountsDialog extends StatefulWidget {
+  final Map<String, double> initialDiscounts;
+
+  const DealerProfileDiscountsDialog({
+    super.key,
+    required this.initialDiscounts,
+  });
+
+  @override
+  State<DealerProfileDiscountsDialog> createState() =>
+      _DealerProfileDiscountsDialogState();
+}
+
+class _DealerProfileDiscountsDialogState
+    extends State<DealerProfileDiscountsDialog> {
+  late final List<({String key, String label, String subtitle})> _brands;
+  late final Map<String, TextEditingController> _ctrls;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final knownKeys =
+        PricingEngine.dealerDiscountBrands.map((b) => b.key).toSet();
+    final extraBrands = widget.initialDiscounts.keys
+        .map((k) => k.trim().toUpperCase())
+        .where((k) => k.isNotEmpty && !knownKeys.contains(k))
+        .map((k) => (key: k, label: k, subtitle: 'แบรนด์กำหนดเอง'))
+        .toList();
+    _brands = [...PricingEngine.dealerDiscountBrands, ...extraBrands];
+    _ctrls = {
+      for (final b in _brands)
+        b.key: TextEditingController(
+          text: () {
+            final pct = PricingEngine.discountPercentForBrand(
+              b.key,
+              discounts: widget.initialDiscounts,
+            );
+            return pct > 0 ? PricingEngine.formatDiscountPercent(pct) : '0';
+          }(),
+        ),
+    };
+  }
+
+  @override
+  void dispose() {
+    for (final ctrl in _ctrls.values) {
+      ctrl.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    final nextMap = <String, double>{};
+    for (final b in _brands) {
+      final raw = _ctrls[b.key]?.text.trim() ?? '';
+      final parsed = double.tryParse(raw.replaceAll(',', '')) ?? 0.0;
+      final clamped = PricingEngine.round2(parsed.clamp(0.0, 90.0));
+      if (b.key == 'ALUMET' || clamped > 0) {
+        nextMap[b.key] = clamped;
+      }
+    }
+    final normalized =
+        ShopSelectionDefaults.normalizeBrandProfileDiscounts(nextMap);
+    final curDefs = await AppDatabase.instance.getShopSelectionDefaults();
+    await AppDatabase.instance.saveShopSelectionDefaults(
+      curDefs.copyWith(brandProfileDiscounts: normalized),
+    );
+    PricingEngine.activeBrandProfileDiscounts = normalized;
+    await AppDatabase.instance.markCompanyDiscountsDirty(true);
+    if (!mounted) return;
+    Navigator.pop(context, normalized);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final alumetVal =
+        double.tryParse((_ctrls['ALUMET']?.text ?? '').trim()) ?? 0.0;
+
+    return AlertDialog(
+      title: const Row(
+        children: [
+          Icon(Icons.local_offer_outlined,
+              size: 20, color: ToolkitColors.royalBlue),
+          SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'ส่วนลดดีลเลอร์เส้นอะลูมิเนียม (%)',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+            ),
+          ),
+        ],
+      ),
+      content: SizedBox(
+        width: 420,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEFF6FF),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: const Color(0xFFBFDBFE)),
+                ),
+                child: const Text(
+                  'หักเฉพาะราคาตั้งจากใบราคาโรงงาน (0–90%) · ไม่หักซ้ำกับรหัสที่ตั้งราคาซื้อสุทธิเอง และไม่หักกระจก/ฮาร์ดแวร์ · ซิงค์ 2 ทางกับเว็บ ERP อัตโนมัติ',
+                  style: TextStyle(
+                    fontSize: 11.8,
+                    color: ToolkitColors.deepNavy,
+                    height: 1.4,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              const Text(
+                'ทางลัดส่วนลด ALUMET:',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: ToolkitColors.slateDark,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: const [0.0, 20.0, 25.0, 28.0, 30.0, 35.0].map((p) {
+                  final selected = (alumetVal - p).abs() < 0.01;
+                  return ChoiceChip(
+                    key: ValueKey('dealer_alumet_preset_${p.round()}'),
+                    visualDensity: VisualDensity.compact,
+                    label: Text(
+                      '${p.round()}%',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight:
+                            selected ? FontWeight.w700 : FontWeight.w500,
+                      ),
+                    ),
+                    selected: selected,
+                    onSelected: (_) {
+                      setState(() {
+                        _ctrls['ALUMET']?.text = p.round().toString();
+                      });
+                    },
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 10),
+              ..._brands.map((b) {
+                final isPrimary = b.key == 'ALUMET';
+                return Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: isPrimary
+                        ? const Color(0xFFF0FDF4)
+                        : const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: isPrimary
+                          ? const Color(0xFF86EFAC)
+                          : ToolkitColors.cardBorder,
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              b.label,
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w700,
+                                color: isPrimary
+                                    ? const Color(0xFF065F46)
+                                    : ToolkitColors.slateDark,
+                              ),
+                            ),
+                            Text(
+                              b.subtitle,
+                              style: const TextStyle(
+                                fontSize: 11,
+                                color: ToolkitColors.slateMuted,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      SizedBox(
+                        width: 86,
+                        child: TextField(
+                          key: ValueKey('dealer_discount_field_${b.key}'),
+                          controller: _ctrls[b.key],
+                          keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true),
+                          textAlign: TextAlign.right,
+                          onChanged: (_) {
+                            if (isPrimary) setState(() {});
+                          },
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                          ),
+                          decoration: const InputDecoration(
+                            suffixText: '%',
+                            isDense: true,
+                            filled: true,
+                            fillColor: Colors.white,
+                            contentPadding: EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 8),
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.pop(context, null),
+          child: const Text('ยกเลิก'),
+        ),
+        FilledButton(
+          key: const ValueKey('dealer_discount_save_btn'),
+          style: FilledButton.styleFrom(
+            backgroundColor: ToolkitColors.royalBlue,
+          ),
+          onPressed: _saving ? null : _save,
+          child: const Text(
+            'บันทึกส่วนลด',
+            style: TextStyle(fontWeight: FontWeight.w700),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// =============================================================================
 // Shop Info Screen (ข้อมูลร้านของฉัน — 7 Fields + Logo <= 2 MB)
 // =============================================================================
 class ShopInfoScreen extends StatefulWidget {
@@ -6118,6 +6478,8 @@ class _ShopInfoScreenState extends State<ShopInfoScreen> {
   final _taxIdCtrl = TextEditingController();
   String? _logoPath;
   int _endTrimAllowanceMm = BinPacker.defaultEndTrimAllowanceMm;
+  Map<String, double> _brandProfileDiscounts =
+      ShopSelectionDefaults.defaultBrandProfileDiscounts;
   bool _loading = true;
 
   @override
@@ -6142,6 +6504,8 @@ class _ShopInfoScreenState extends State<ShopInfoScreen> {
       _logoPath = info.logoPath;
       _endTrimAllowanceMm =
           defs.endTrimAllowanceMm ?? BinPacker.defaultEndTrimAllowanceMm;
+      _brandProfileDiscounts =
+          Map<String, double>.from(defs.brandProfileDiscounts);
       _loading = false;
     });
   }
@@ -6198,7 +6562,10 @@ class _ShopInfoScreenState extends State<ShopInfoScreen> {
     await AppDatabase.instance.saveShopInfo(info);
     final curDefs = await AppDatabase.instance.getShopSelectionDefaults();
     await AppDatabase.instance.saveShopSelectionDefaults(
-      curDefs.copyWith(endTrimAllowanceMm: _endTrimAllowanceMm),
+      curDefs.copyWith(
+        endTrimAllowanceMm: _endTrimAllowanceMm,
+        brandProfileDiscounts: _brandProfileDiscounts,
+      ),
     );
     if (!mounted) return;
     showToolkitSnackBar(context, 'บันทึกข้อมูลร้านเรียบร้อยแล้ว');
@@ -6354,6 +6721,110 @@ class _ShopInfoScreenState extends State<ShopInfoScreen> {
                                       () => _endTrimAllowanceMm = opt.$1),
                                 );
                               }).toList(),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF0FDF4),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: const Color(0xFFBBF7D0)),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Row(
+                              children: [
+                                Icon(Icons.local_offer_outlined,
+                                    size: 16, color: Color(0xFF047857)),
+                                SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    'ส่วนลดดีลเลอร์เส้นอะลูมิเนียม (%)',
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                      color: Color(0xFF065F46),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            const Text(
+                              'หักเฉพาะราคาตั้งจากใบราคาโรงงาน ไม่หักซ้ำกับรหัสที่ตั้งราคาซื้อสุทธิเอง และซิงค์ 2 ทางกับเว็บ ERP',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: ToolkitColors.slateMuted,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: () {
+                                final active = _brandProfileDiscounts.entries
+                                    .where((e) => e.value > 0)
+                                    .toList();
+                                if (active.isEmpty) {
+                                  return [
+                                    const Chip(
+                                      visualDensity: VisualDensity.compact,
+                                      label: Text(
+                                        'ยังไม่ตั้งส่วนลด (ใช้ราคาตั้งเต็ม 100%)',
+                                        style: TextStyle(fontSize: 11.5),
+                                      ),
+                                    ),
+                                  ];
+                                }
+                                return active
+                                    .map(
+                                      (e) => Chip(
+                                        visualDensity: VisualDensity.compact,
+                                        backgroundColor: Colors.white,
+                                        side: const BorderSide(
+                                            color: Color(0xFF86EFAC)),
+                                        label: Text(
+                                          '${e.key} -${PricingEngine.formatDiscountPercent(e.value)}%',
+                                          style: const TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w700,
+                                            color: Color(0xFF065F46),
+                                          ),
+                                        ),
+                                      ),
+                                    )
+                                    .toList();
+                              }(),
+                            ),
+                            const SizedBox(height: 8),
+                            OutlinedButton.icon(
+                              key: const ValueKey(
+                                  'shop_info_dealer_discounts_btn'),
+                              onPressed: () async {
+                                final updated =
+                                    await showDealerProfileDiscountsDialog(
+                                        context);
+                                if (updated != null && context.mounted) {
+                                  setState(
+                                    () => _brandProfileDiscounts =
+                                        Map<String, double>.from(updated),
+                                  );
+                                  showToolkitSnackBar(
+                                    context,
+                                    'บันทึกส่วนลดดีลเลอร์เส้นอะลูมิเนียมเรียบร้อยแล้ว',
+                                  );
+                                }
+                              },
+                              icon: const Icon(Icons.tune_rounded, size: 17),
+                              label: const Text(
+                                'ตั้งค่าส่วนลดดีลเลอร์รายแบรนด์ (%)',
+                                style: TextStyle(fontWeight: FontWeight.w700),
+                              ),
                             ),
                           ],
                         ),

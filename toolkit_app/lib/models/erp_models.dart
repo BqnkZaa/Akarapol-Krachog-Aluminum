@@ -152,6 +152,7 @@ class ErpDocLineModel {
   final String itemCode;
   final String description;
   final String subText;
+  final String imageUrl;
   final double quantity;
   final String unit;
   final double unitPrice;
@@ -162,6 +163,7 @@ class ErpDocLineModel {
     this.itemCode = '',
     required this.description,
     this.subText = '',
+    this.imageUrl = '',
     this.quantity = 1,
     this.unit = 'ชุด',
     this.unitPrice = 0,
@@ -173,6 +175,7 @@ class ErpDocLineModel {
         'itemCode': itemCode,
         'description': description,
         'subText': subText,
+        'imageUrl': imageUrl,
         'quantity': quantity,
         'unit': unit,
         'unitPrice': unitPrice,
@@ -184,6 +187,7 @@ class ErpDocLineModel {
         itemCode: j['itemCode'] as String? ?? '',
         description: j['description'] as String? ?? '',
         subText: j['subText'] as String? ?? '',
+        imageUrl: j['imageUrl'] as String? ?? '',
         quantity: (j['quantity'] as num?)?.toDouble() ?? 1,
         unit: j['unit'] as String? ?? 'ชุด',
         unitPrice: (j['unitPrice'] as num?)?.toDouble() ?? 0,

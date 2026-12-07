@@ -1535,6 +1535,14 @@ enum ProfitBaseMode {
   materialAndLabor, // กำไรคิดจาก (ต้นทุนวัสดุ + ค่าแรง)
 }
 
+ProfitBaseMode parseProfitBaseMode(Object? raw) {
+  final s = raw?.toString().trim() ?? '';
+  if (s == 'materialAndLabor' || s == 'materialPlusLabor') {
+    return ProfitBaseMode.materialAndLabor;
+  }
+  return ProfitBaseMode.materialOnly;
+}
+
 class PricingMarkupDefaults {
   final double profitPercent;
   final ProfitBaseMode profitBaseMode;
@@ -1572,10 +1580,7 @@ class PricingMarkupDefaults {
       PricingMarkupDefaults(
         profitPercent:
             ((j['profitPercent'] as num?)?.toDouble() ?? 20.0).clamp(0.0, 200.0),
-        profitBaseMode: ProfitBaseMode.values.firstWhere(
-          (e) => e.name == (j['profitBaseMode'] as String? ?? 'materialOnly'),
-          orElse: () => ProfitBaseMode.materialOnly,
-        ),
+        profitBaseMode: parseProfitBaseMode(j['profitBaseMode']),
         laborMode: LaborCostMode.values.firstWhere(
           (e) => e.name == (j['laborMode'] as String? ?? 'perSqM'),
           orElse: () => LaborCostMode.perSqM,
@@ -1646,10 +1651,7 @@ class ProjectPricingConfig {
         includeHardware: j['includeHardware'] as bool? ?? true,
         profitPercent:
             ((j['profitPercent'] as num?)?.toDouble() ?? 20.0).clamp(0.0, 200.0),
-        profitBaseMode: ProfitBaseMode.values.firstWhere(
-          (e) => e.name == (j['profitBaseMode'] as String? ?? 'materialOnly'),
-          orElse: () => ProfitBaseMode.materialOnly,
-        ),
+        profitBaseMode: parseProfitBaseMode(j['profitBaseMode']),
         laborMode: LaborCostMode.values.firstWhere(
           (e) => e.name == (j['laborMode'] as String? ?? 'perSqM'),
           orElse: () => LaborCostMode.perSqM,
@@ -1663,11 +1665,46 @@ class ProjectPricingConfig {
 /// shortcut across input, pricing, and quotation screens (stored in `app_flags`
 /// with zero SQLite schema migration).
 class ShopSelectionDefaults {
+  static const Map<String, double> defaultBrandProfileDiscounts = {
+    'ALUMET': 28.0,
+  };
+
+  static Map<String, double> normalizeBrandProfileDiscounts(Object? raw) {
+    Object? decoded = raw;
+    if (decoded is String) {
+      final trimmed = decoded.trim();
+      if (trimmed.isEmpty) return const {};
+      try {
+        decoded = jsonDecode(trimmed);
+      } catch (_) {
+        return const {};
+      }
+    }
+    if (decoded is! Map) return const {};
+    final out = <String, double>{};
+    for (final entry in decoded.entries) {
+      final key = entry.key.toString().trim().toUpperCase();
+      if (key.isEmpty) continue;
+      final val = entry.value;
+      double? numVal;
+      if (val is num) {
+        numVal = val.toDouble();
+      } else if (val != null) {
+        numVal = double.tryParse(val.toString().trim());
+      }
+      if (numVal == null || numVal.isNaN || numVal.isInfinite) continue;
+      final clamped = (numVal.clamp(0.0, 90.0) * 100.0).round() / 100.0;
+      out[key] = clamped;
+    }
+    return Map<String, double>.unmodifiable(out);
+  }
+
   final Map<String, String> brandAluThicknesses;
   final Map<String, String> brandAluColors;
   final Map<String, String> brandGlassTypes;
   final Map<String, String> brandGlassThicknesses;
   final Map<String, String> optionDefaults;
+  final Map<String, double> brandProfileDiscounts;
   final String? pricingMode;
   final double? pricingWastePct;
   final bool? pricingUseItemOwnSpecs;
@@ -1687,6 +1724,7 @@ class ShopSelectionDefaults {
     this.brandGlassTypes = const {},
     this.brandGlassThicknesses = const {},
     this.optionDefaults = const {},
+    this.brandProfileDiscounts = defaultBrandProfileDiscounts,
     this.pricingMode,
     this.pricingWastePct,
     this.pricingUseItemOwnSpecs,
@@ -1707,6 +1745,7 @@ class ShopSelectionDefaults {
     Map<String, String>? brandGlassTypes,
     Map<String, String>? brandGlassThicknesses,
     Map<String, String>? optionDefaults,
+    Map<String, double>? brandProfileDiscounts,
     String? pricingMode,
     double? pricingWastePct,
     bool? pricingUseItemOwnSpecs,
@@ -1727,6 +1766,9 @@ class ShopSelectionDefaults {
         brandGlassThicknesses:
             brandGlassThicknesses ?? this.brandGlassThicknesses,
         optionDefaults: optionDefaults ?? this.optionDefaults,
+        brandProfileDiscounts: brandProfileDiscounts != null
+            ? normalizeBrandProfileDiscounts(brandProfileDiscounts)
+            : this.brandProfileDiscounts,
         pricingMode: pricingMode ?? this.pricingMode,
         pricingWastePct: pricingWastePct ?? this.pricingWastePct,
         pricingUseItemOwnSpecs:
@@ -1748,6 +1790,7 @@ class ShopSelectionDefaults {
         'brandGlassTypes': brandGlassTypes,
         'brandGlassThicknesses': brandGlassThicknesses,
         'optionDefaults': optionDefaults,
+        'brandProfileDiscounts': brandProfileDiscounts,
         if (pricingMode != null) 'pricingMode': pricingMode,
         if (pricingWastePct != null) 'pricingWastePct': pricingWastePct,
         if (pricingUseItemOwnSpecs != null)
@@ -1773,12 +1816,19 @@ class ShopSelectionDefaults {
       return const {};
     }
 
+    final hasDiscounts = j.containsKey('brandProfileDiscounts') &&
+        j['brandProfileDiscounts'] != null;
+    final discounts = hasDiscounts
+        ? normalizeBrandProfileDiscounts(j['brandProfileDiscounts'])
+        : defaultBrandProfileDiscounts;
+
     return ShopSelectionDefaults(
       brandAluThicknesses: mapOf(j['brandAluThicknesses']),
       brandAluColors: mapOf(j['brandAluColors']),
       brandGlassTypes: mapOf(j['brandGlassTypes']),
       brandGlassThicknesses: mapOf(j['brandGlassThicknesses']),
       optionDefaults: mapOf(j['optionDefaults']),
+      brandProfileDiscounts: discounts,
       pricingMode: j['pricingMode'] as String?,
       pricingWastePct: (j['pricingWastePct'] as num?)?.toDouble(),
       pricingUseItemOwnSpecs: j['pricingUseItemOwnSpecs'] as bool?,

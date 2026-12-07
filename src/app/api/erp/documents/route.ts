@@ -3,6 +3,7 @@ import prisma from "@/lib/prisma";
 import { logAudit, requireApiAuth } from "@/lib/auth";
 import { calculateDocumentTotals, parseFiniteNumber } from "@/lib/erp-calc";
 import { nextDocNumber } from "@/lib/erp-sequence";
+import { normalizeWebImageUrl } from "@/lib/pattern-image-map";
 
 export const dynamic = "force-dynamic";
 
@@ -143,6 +144,7 @@ export async function POST(request: Request) {
             itemCode: String(it.itemCode ?? ""),
             description: String(it.description ?? ""),
             subText: String(it.subText ?? ""),
+            imageUrl: normalizeWebImageUrl(typeof it.imageUrl === "string" ? it.imageUrl : ""),
             quantity: Math.max(0, parseFiniteNumber(it.quantity, 0)),
             unit: String(it.unit ?? "ชุด"),
             unitPrice: Math.max(0, parseFiniteNumber(it.unitPrice, 0)),

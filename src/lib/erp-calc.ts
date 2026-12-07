@@ -448,3 +448,71 @@ export function calculateOpenReceivables<T extends SalesChainDocLike>(docs: T[])
   }
   return total;
 }
+
+export type ProfitBaseMode = "materialOnly" | "materialPlusLabor";
+
+export function parseProfitBaseMode(raw: unknown): ProfitBaseMode {
+  return raw === "materialPlusLabor" ? "materialPlusLabor" : "materialOnly";
+}
+
+export function computeProjectSellingSubtotal(params: {
+  baseCost: number;
+  laborCost: number;
+  profitPercent: number;
+  profitBaseMode: ProfitBaseMode;
+}): number {
+  const { baseCost, laborCost, profitPercent, profitBaseMode } = params;
+  return profitBaseMode === "materialPlusLabor"
+    ? round2((baseCost + laborCost) * (1 + profitPercent / 100))
+    : round2(baseCost * (1 + profitPercent / 100) + laborCost);
+}
+
+export const DEFAULT_PROFILE_DISCOUNTS: Record<string, number> = {
+  ALUMET: 28,
+};
+
+export const KNOWN_PROFILE_DISCOUNT_BRANDS = [
+  "ALUMET",
+  "ORM",
+  "MARKET",
+  "ALUFRAME",
+  "SCHIMMER",
+  "SMART_PLUS",
+  "FUJI",
+  "UAI",
+] as const;
+
+/**
+ * Validates and sanitizes a brand -> discount% map (object or JSON string).
+ * Uppercases brand keys and clamps each numeric discount cleanly into [0, 90].
+ * Returns null if the input is not a valid object or valid JSON object.
+ */
+export function sanitizeProfileDiscounts(raw: unknown): Record<string, number> | null {
+  let obj: unknown = raw;
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!trimmed) return {};
+    try {
+      obj = JSON.parse(trimmed);
+    } catch {
+      return null;
+    }
+  }
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) {
+    return null;
+  }
+  const out: Record<string, number> = {};
+  for (const [key, val] of Object.entries(obj as Record<string, unknown>)) {
+    const brand = key.trim().toUpperCase();
+    if (!/^[A-Z0-9_-]{1,40}$/.test(brand)) continue;
+    const num = parseFiniteNumber(val, Number.NaN);
+    if (!Number.isFinite(num)) continue;
+    out[brand] = round2(Math.min(90, Math.max(0, num)));
+  }
+  return out;
+}
+
+export function parseProfileDiscountsJson(raw: unknown): Record<string, number> {
+  const sanitized = sanitizeProfileDiscounts(raw);
+  return sanitized ?? { ...DEFAULT_PROFILE_DISCOUNTS };
+}

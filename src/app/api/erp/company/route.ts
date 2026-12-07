@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { logAudit, requireApiAuth } from "@/lib/auth";
-import { parseFiniteNumber } from "@/lib/erp-calc";
+import { parseFiniteNumber, sanitizeProfileDiscounts } from "@/lib/erp-calc";
 
 export async function GET(request: Request) {
   const auth = await requireApiAuth(request);
@@ -21,9 +21,29 @@ export async function PATCH(request: Request) {
 
   try {
     const body = await request.json();
+
+    let profileDiscountsPatch: { profileDiscountsJson: string } | undefined;
+    const rawDiscounts =
+      body.profileDiscountsJson !== undefined
+        ? body.profileDiscountsJson
+        : body.profileDiscounts;
+    if (rawDiscounts !== undefined) {
+      const sanitized = sanitizeProfileDiscounts(rawDiscounts);
+      if (sanitized === null) {
+        return NextResponse.json(
+          { error: "รูปแบบข้อมูลส่วนลดดีลเลอร์เส้นอะลูมิเนียม (JSON) ไม่ถูกต้อง" },
+          { status: 400 }
+        );
+      }
+      profileDiscountsPatch = { profileDiscountsJson: JSON.stringify(sanitized) };
+    }
+
     const company = await prisma.erpCompanyProfile.upsert({
       where: { id: "default" },
-      create: { id: "default" },
+      create: {
+        id: "default",
+        ...(profileDiscountsPatch ?? {}),
+      },
       update: {
         ...(body.nameTh !== undefined && { nameTh: String(body.nameTh).trim() }),
         ...(body.nameEn !== undefined && { nameEn: String(body.nameEn).trim() }),
@@ -55,9 +75,13 @@ export async function PATCH(request: Request) {
         ...(body.endTrimMm !== undefined && {
           endTrimMm: Math.max(0, Math.round(parseFiniteNumber(body.endTrimMm, 40))),
         }),
+        ...(profileDiscountsPatch ?? {}),
       },
     });
-    await logAudit(auth.user.id, "UPDATE_COMPANY", "COMPANY", company.id, { nameTh: company.nameTh });
+    await logAudit(auth.user.id, "UPDATE_COMPANY", "COMPANY", company.id, {
+      nameTh: company.nameTh,
+      ...(profileDiscountsPatch ?? {}),
+    });
     return NextResponse.json({ company });
   } catch (err) {
     console.error("[api/erp/company] PATCH error:", err);

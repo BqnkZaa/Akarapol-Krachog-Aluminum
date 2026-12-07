@@ -1,4 +1,6 @@
+import 'dart:io';
 import 'dart:typed_data';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -12,6 +14,29 @@ class ErpDocumentPdfGenerator {
   ErpDocumentPdfGenerator._();
 
   static final _money = NumberFormat('#,##0.00');
+
+  static Future<pw.MemoryImage?> _loadPatternImage(String rawPath) async {
+    var clean = rawPath.trim();
+    if (clean.isEmpty) return null;
+    if (clean.startsWith('/assets/')) {
+      clean = clean.substring(1);
+    }
+    try {
+      // 1. Direct filesystem file (custom user upload or headless test CWD)
+      final file = File(clean);
+      if (file.existsSync()) {
+        return pw.MemoryImage(file.readAsBytesSync());
+      }
+      // 2. Flutter bundled asset (Android / iOS / widget tests)
+      if (clean.startsWith('assets/')) {
+        final bd = await rootBundle.load(clean);
+        return pw.MemoryImage(bd.buffer.asUint8List());
+      }
+    } catch (_) {
+      return null;
+    }
+    return null;
+  }
 
   static String _fmtNum(double v) {
     if ((v - v.roundToDouble()).abs() < 1e-6) {
@@ -53,6 +78,21 @@ class ErpDocumentPdfGenerator {
     final fonts = await PdfFonts.load(testFontsDir: testFontsDir);
     final pdf = pw.Document(theme: fonts.theme);
 
+    // Preload unique pattern diagram images for document line items
+    final imageCache = <String, pw.MemoryImage?>{};
+    final lineImages = <pw.MemoryImage?>[];
+    for (final it in doc.items) {
+      final rawUrl = it.imageUrl.trim();
+      if (rawUrl.isEmpty) {
+        lineImages.add(null);
+        continue;
+      }
+      if (!imageCache.containsKey(rawUrl)) {
+        imageCache[rawUrl] = await _loadPatternImage(rawUrl);
+      }
+      lineImages.add(imageCache[rawUrl]);
+    }
+
     final pagesToBuild = copyMode == 'ORIGINAL'
         ? [true]
         : copyMode == 'COPY'
@@ -64,7 +104,7 @@ class ErpDocumentPdfGenerator {
         pw.MultiPage(
           pageFormat: PdfPageFormat.a4,
           margin: const pw.EdgeInsets.all(26),
-          build: (_) => _buildSheet(doc, shop, isOriginal),
+          build: (_) => _buildSheet(doc, shop, isOriginal, lineImages),
         ),
       );
     }
@@ -72,7 +112,13 @@ class ErpDocumentPdfGenerator {
     return pdf.save();
   }
 
-  static List<pw.Widget> _buildSheet(ErpDocumentModel doc, ShopInfo shop, bool isOriginal) {
+  static List<pw.Widget> _buildSheet(
+    ErpDocumentModel doc,
+    ShopInfo shop,
+    bool isOriginal,
+    List<pw.MemoryImage?> lineImages,
+  ) {
+    final showImageCol = lineImages.any((img) => img != null);
     final meta = _metaFor(doc.docType);
     final shopName = shop.shopName.trim().isNotEmpty
         ? shop.shopName.trim()
@@ -218,19 +264,30 @@ class ErpDocumentPdfGenerator {
         // Items table
         pw.Table(
           border: pw.TableBorder.all(color: PdfColors.grey300, width: 0.6),
-          columnWidths: const {
-            0: pw.FixedColumnWidth(26),
-            1: pw.FlexColumnWidth(4.5),
-            2: pw.FixedColumnWidth(58),
-            3: pw.FixedColumnWidth(72),
-            4: pw.FixedColumnWidth(78),
-          },
+          defaultVerticalAlignment: pw.TableCellVerticalAlignment.middle,
+          columnWidths: showImageCol
+              ? const {
+                  0: pw.FixedColumnWidth(24),
+                  1: pw.FixedColumnWidth(54),
+                  2: pw.FlexColumnWidth(4.0),
+                  3: pw.FixedColumnWidth(54),
+                  4: pw.FixedColumnWidth(68),
+                  5: pw.FixedColumnWidth(74),
+                }
+              : const {
+                  0: pw.FixedColumnWidth(26),
+                  1: pw.FlexColumnWidth(4.5),
+                  2: pw.FixedColumnWidth(58),
+                  3: pw.FixedColumnWidth(72),
+                  4: pw.FixedColumnWidth(78),
+                },
           children: [
             pw.TableRow(
               repeat: true,
               decoration: pw.BoxDecoration(color: meta.accent),
               children: [
                 _th('#', align: pw.TextAlign.center),
+                if (showImageCol) _th('รูปแบบ', align: pw.TextAlign.center),
                 _th('รายละเอียด / Description'),
                 _th('จำนวน', align: pw.TextAlign.right),
                 _th('ราคา/หน่วย', align: pw.TextAlign.right),
@@ -240,18 +297,64 @@ class ErpDocumentPdfGenerator {
             ...doc.items.asMap().entries.map((entry) {
               final idx = entry.key;
               final it = entry.value;
+              final img = idx < lineImages.length ? lineImages[idx] : null;
+              final subLines = it.subText
+                  .split('\n')
+                  .map((s) => s.trim())
+                  .where((s) => s.isNotEmpty)
+                  .toList();
               return pw.TableRow(
                 decoration: idx.isOdd ? const pw.BoxDecoration(color: PdfColors.grey100) : null,
                 children: [
                   _td('${idx + 1}', align: pw.TextAlign.center),
+                  if (showImageCol)
+                    pw.Container(
+                      padding: const pw.EdgeInsets.all(4),
+                      alignment: pw.Alignment.center,
+                      child: img != null
+                          ? pw.Container(
+                              width: 46,
+                              height: 46,
+                              padding: const pw.EdgeInsets.all(2),
+                              decoration: pw.BoxDecoration(
+                                color: PdfColors.white,
+                                borderRadius: pw.BorderRadius.circular(3),
+                                border: pw.Border.all(
+                                  color: PdfColors.grey300,
+                                  width: 0.5,
+                                ),
+                              ),
+                              child: pw.Image(img, fit: pw.BoxFit.contain),
+                            )
+                          : pw.Text(
+                              '-',
+                              style: const pw.TextStyle(
+                                fontSize: 8.5,
+                                color: PdfColors.grey500,
+                              ),
+                            ),
+                    ),
                   pw.Padding(
                     padding: const pw.EdgeInsets.all(5),
                     child: pw.Column(
                       crossAxisAlignment: pw.CrossAxisAlignment.start,
                       children: [
-                        pw.Text(it.description, style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
-                        if (it.subText.isNotEmpty)
-                          pw.Text(it.subText, style: const pw.TextStyle(fontSize: 8.5, color: PdfColors.grey700)),
+                        pw.Text(
+                          it.description,
+                          style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold),
+                        ),
+                        ...subLines.map(
+                          (s) => pw.Padding(
+                            padding: const pw.EdgeInsets.only(top: 1.5),
+                            child: pw.Text(
+                              s,
+                              style: const pw.TextStyle(
+                                fontSize: 8.5,
+                                color: PdfColors.grey700,
+                              ),
+                            ),
+                          ),
+                        ),
                       ],
                     ),
                   ),

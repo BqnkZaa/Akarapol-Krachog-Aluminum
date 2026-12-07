@@ -529,6 +529,68 @@ class QuotationSpecFormatter {
     return outLines.join('\n');
   }
 
+  /// Builds the structured multi-line specification subtitle for a project item
+  /// using item-intrinsic specs when available (or falling back to the saved
+  /// project-level [ProjectPricingConfig] defaults when an item has none or
+  /// global project specs are enforced).
+  static String buildItemSpecSubtitleForProject({
+    required SavedProjectItem item,
+    ProjectPricingConfig? pricingConfig,
+  }) {
+    final useOwn = pricingConfig?.useItemOwnMaterialSpecs ?? true;
+    final cfgThick = pricingConfig?.selectedThickness.trim() ?? '';
+    final cfgColor = pricingConfig?.selectedColor.trim() ?? '';
+    final cfgGlassKey = pricingConfig?.selectedGlassKey.trim() ?? '';
+
+    final hasOwnThick = detectItemIntrinsicThickness(item) != null;
+    final globalAluThick = (useOwn && hasOwnThick)
+        ? 'ตามรายการ'
+        : (cfgThick.isNotEmpty ? cfgThick : 'ตามรายการ');
+
+    final rawItemColor = (item.selectedOptions['pricing_alu_color']?.trim() ??
+                '')
+            .isNotEmpty
+        ? item.selectedOptions['pricing_alu_color']!.trim()
+        : (item.selectedOptions['spec_alu_color']?.trim() ?? '');
+    final hasOwnColor = rawItemColor.isNotEmpty &&
+        rawItemColor != 'ไม่ระบุ' &&
+        rawItemColor != 'ตามรายการ';
+    final globalAluColor = (useOwn && hasOwnColor)
+        ? 'ตามรายการ'
+        : (cfgColor.isNotEmpty
+            ? normalizePricingColorForQuotation(
+                cfgColor,
+                brandKey: item.priceBrandKey,
+              )
+            : 'ตามรายการ');
+
+    final ownGlass = detectItemGlassSpec(item);
+    final hasOwnGlass =
+        ownGlass.glassType != 'ไม่ระบุ' || ownGlass.glassThickness != 'ไม่ระบุ';
+    String globalGlassType = 'ตามรายการ';
+    String globalGlassThick = 'ตามรายการ';
+    if (!useOwn || !hasOwnGlass) {
+      if (pricingConfig != null && !pricingConfig.includeGlass) {
+        globalGlassType = 'ไม่รวมกระจก';
+        globalGlassThick = 'ไม่ระบุ';
+      } else if (cfgGlassKey.isNotEmpty) {
+        final parsed = parseGlassRateKey(cfgGlassKey);
+        if (parsed.glassType != 'ไม่ระบุ') {
+          globalGlassType = parsed.glassType;
+          globalGlassThick = parsed.glassThickness;
+        }
+      }
+    }
+
+    return buildItemSpecSubtitle(
+      item: item,
+      globalAluThickness: globalAluThick,
+      globalAluColor: globalAluColor,
+      globalGlassType: globalGlassType,
+      globalGlassThickness: globalGlassThick,
+    );
+  }
+
   /// Formats clean quotation dimensions in millimeters (`1500 × 2000 มม.`).
   static String formatQuotationSize(SavedProjectItem item) {
     if (item.sizeRows.isEmpty) return '-';

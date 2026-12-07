@@ -178,6 +178,7 @@ void main() {
       glassRatePerSqM: 205.0,
       includeHardware: true,
       hardwareCatalog: SeedRepository.instance.hardwareRates,
+      brandProfileDiscounts: const {},
     );
 
     expect(summary.matchedCount, 10);

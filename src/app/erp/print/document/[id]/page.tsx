@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { Printer, ArrowLeft } from "lucide-react";
 import Link from "next/link";
 import { formatMoney, formatThaiDate } from "@/lib/erp-calc";
+import { normalizeWebImageUrl } from "@/lib/pattern-image-map";
 import { DOC_TYPE_META } from "@/components/erp/erp-labels";
 
 interface PrintCompany {
@@ -54,6 +55,7 @@ interface PrintDoc {
     itemCode: string;
     description: string;
     subText: string;
+    imageUrl?: string;
     quantity: number;
     unit: string;
     unitPrice: number;
@@ -74,6 +76,7 @@ function DocumentA4Sheet({
   const meta = DOC_TYPE_META[doc.docType] ?? DOC_TYPE_META.QT;
   const isOriginal = copyMode === "ORIGINAL";
   const hasLineDiscount = doc.items.some((it) => it.discount > 0);
+  const hasItemImages = doc.items.some((it) => Boolean(normalizeWebImageUrl(it.imageUrl)));
 
   return (
     <div className="a4-sheet bg-white text-slate-900 w-[210mm] min-h-[297mm] mx-auto p-[12mm] shadow-lg print:shadow-none print:m-0 flex flex-col justify-between text-[12px] leading-snug">
@@ -167,40 +170,68 @@ function DocumentA4Sheet({
         <table className="w-full border-collapse">
           <thead>
             <tr style={{ backgroundColor: meta.accentHex }} className="text-white text-[11px]">
-              <th className="py-2 px-2 text-center w-10 border border-slate-300">#</th>
+              <th className="py-2 px-2 text-center w-9 border border-slate-300">#</th>
+              {hasItemImages && (
+                <th className="py-2 px-1.5 text-center w-[68px] border border-slate-300">รูปแบบ</th>
+              )}
               <th className="py-2 px-2 text-left border border-slate-300">รายละเอียด / Description</th>
               <th className="py-2 px-2 text-right w-20 border border-slate-300">จำนวน</th>
-              <th className="py-2 px-2 text-right w-28 border border-slate-300">ราคาต่อหน่วย</th>
+              <th className="py-2 px-2 text-right w-26 border border-slate-300">ราคาต่อหน่วย</th>
               {hasLineDiscount && (
-                <th className="py-2 px-2 text-right w-24 border border-slate-300">ส่วนลด</th>
+                <th className="py-2 px-2 text-right w-22 border border-slate-300">ส่วนลด</th>
               )}
               <th className="py-2 px-2 text-right w-28 border border-slate-300">จำนวนเงิน (บาท)</th>
             </tr>
           </thead>
           <tbody>
-            {doc.items.map((it, idx) => (
-              <tr key={it.id} className={idx % 2 === 1 ? "bg-slate-50/70" : ""}>
-                <td className="py-2 px-2 text-center border border-slate-200 align-top">{idx + 1}</td>
-                <td className="py-2 px-2 border border-slate-200 align-top">
-                  <p className="font-semibold text-slate-900">{it.description}</p>
-                  {it.subText && <p className="text-[10.5px] text-slate-600 mt-0.5">{it.subText}</p>}
-                </td>
-                <td className="py-2 px-2 text-right border border-slate-200 align-top whitespace-nowrap font-mono">
-                  {it.quantity} {it.unit}
-                </td>
-                <td className="py-2 px-2 text-right border border-slate-200 align-top font-mono">
-                  {formatMoney(it.unitPrice)}
-                </td>
-                {hasLineDiscount && (
-                  <td className="py-2 px-2 text-right border border-slate-200 align-top font-mono text-red-700">
-                    {it.discount > 0 ? `-${formatMoney(it.discount)}` : "-"}
+            {doc.items.map((it, idx) => {
+              const imgSrc = normalizeWebImageUrl(it.imageUrl);
+              return (
+                <tr key={it.id} className={idx % 2 === 1 ? "bg-slate-50/70" : ""}>
+                  <td className="py-2 px-2 text-center border border-slate-200 align-top">
+                    {idx + 1}
                   </td>
-                )}
-                <td className="py-2 px-2 text-right border border-slate-200 align-top font-mono font-semibold">
-                  {formatMoney(it.lineTotal)}
-                </td>
-              </tr>
-            ))}
+                  {hasItemImages && (
+                    <td className="py-1.5 px-1.5 text-center border border-slate-200 align-top">
+                      {imgSrc ? (
+                        <div className="w-[56px] h-[56px] mx-auto rounded-md border border-slate-200 bg-white p-1 flex items-center justify-center overflow-hidden">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={imgSrc}
+                            alt={it.description}
+                            className="max-w-full max-h-full object-contain"
+                          />
+                        </div>
+                      ) : (
+                        <span className="text-[10px] text-slate-300">—</span>
+                      )}
+                    </td>
+                  )}
+                  <td className="py-2 px-2 border border-slate-200 align-top">
+                    <p className="font-semibold text-slate-900">{it.description}</p>
+                    {it.subText && (
+                      <p className="text-[10.5px] text-slate-600 mt-0.5 whitespace-pre-line leading-snug">
+                        {it.subText}
+                      </p>
+                    )}
+                  </td>
+                  <td className="py-2 px-2 text-right border border-slate-200 align-top whitespace-nowrap font-sans tabular-nums">
+                    {it.quantity} {it.unit}
+                  </td>
+                  <td className="py-2 px-2 text-right border border-slate-200 align-top font-sans tabular-nums">
+                    {formatMoney(it.unitPrice)}
+                  </td>
+                  {hasLineDiscount && (
+                    <td className="py-2 px-2 text-right border border-slate-200 align-top font-sans tabular-nums text-red-700">
+                      {it.discount > 0 ? `-${formatMoney(it.discount)}` : "-"}
+                    </td>
+                  )}
+                  <td className="py-2 px-2 text-right border border-slate-200 align-top font-sans tabular-nums font-semibold">
+                    {formatMoney(it.lineTotal)}
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
 
@@ -234,40 +265,40 @@ function DocumentA4Sheet({
             <div className="divide-y divide-slate-200">
               <div className="flex justify-between px-3 py-1.5">
                 <span className="text-slate-600">รวมเป็นเงิน</span>
-                <span className="font-mono">{formatMoney(doc.subtotal)}</span>
+                <span className="font-sans tabular-nums">{formatMoney(doc.subtotal)}</span>
               </div>
               {doc.discountAmount > 0 && (
                 <div className="flex justify-between px-3 py-1.5 text-red-700">
                   <span>ส่วนลด</span>
-                  <span className="font-mono">-{formatMoney(doc.discountAmount)}</span>
+                  <span className="font-sans tabular-nums">-{formatMoney(doc.discountAmount)}</span>
                 </div>
               )}
               <div className="flex justify-between px-3 py-1.5">
                 <span className="text-slate-600">มูลค่าก่อนภาษีมูลค่าเพิ่ม</span>
-                <span className="font-mono">{formatMoney(doc.priceBeforeVat)}</span>
+                <span className="font-sans tabular-nums">{formatMoney(doc.priceBeforeVat)}</span>
               </div>
               <div className="flex justify-between px-3 py-1.5">
                 <span className="text-slate-600">
                   ภาษีมูลค่าเพิ่ม {doc.vatMode === "NO_VAT" ? 0 : doc.vatRate}%
                 </span>
-                <span className="font-mono">{formatMoney(doc.vatAmount)}</span>
+                <span className="font-sans tabular-nums">{formatMoney(doc.vatAmount)}</span>
               </div>
               <div
                 className="flex justify-between px-3 py-2 font-bold text-[13px] text-white"
                 style={{ backgroundColor: meta.accentHex }}
               >
                 <span>จำนวนเงินรวมทั้งสิ้น</span>
-                <span className="font-mono">฿{formatMoney(doc.grandTotal)}</span>
+                <span className="font-sans tabular-nums">฿{formatMoney(doc.grandTotal)}</span>
               </div>
               {doc.whtEnabled && (
                 <>
                   <div className="flex justify-between px-3 py-1.5 text-amber-800 font-semibold bg-amber-50/50">
                     <span>หักภาษี ณ ที่จ่าย {doc.whtRate}%</span>
-                    <span className="font-mono">-{formatMoney(doc.whtAmount)}</span>
+                    <span className="font-sans tabular-nums">-{formatMoney(doc.whtAmount)}</span>
                   </div>
                   <div className="flex justify-between px-3 py-1.5 font-bold text-emerald-800 bg-emerald-50/60">
                     <span>ยอดชำระสุทธิ</span>
-                    <span className="font-mono">฿{formatMoney(doc.netPayable)}</span>
+                    <span className="font-sans tabular-nums">฿{formatMoney(doc.netPayable)}</span>
                   </div>
                 </>
               )}

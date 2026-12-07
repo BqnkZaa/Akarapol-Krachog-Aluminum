@@ -1,10 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
+import '../data/alupro_image_registry.dart';
 import '../data/app_database.dart';
 import '../data/seed_repository.dart';
 import '../engine/bin_packer.dart';
 import '../engine/pricing_engine.dart';
+import '../engine/quotation_spec_formatter.dart';
 import '../models/app_models.dart';
 import '../models/erp_models.dart';
 
@@ -113,6 +115,7 @@ class _PushChunk {
   final List<Map<String, dynamic>> formulaOverrides;
   final List<Map<String, dynamic>> customSystems;
   final List<Map<String, dynamic>> priceOverrides;
+  final Map<String, double>? companyProfileDiscounts;
   final List<ErpContactModel> contacts;
   final List<ErpDocumentModel> documents;
   final List<ErpEmployeeModel> employees;
@@ -127,6 +130,7 @@ class _PushChunk {
     this.formulaOverrides = const [],
     this.customSystems = const [],
     this.priceOverrides = const [],
+    this.companyProfileDiscounts,
     this.contacts = const [],
     this.documents = const [],
     this.employees = const [],
@@ -141,6 +145,7 @@ class _PushChunk {
       formulaOverrides.isEmpty &&
       customSystems.isEmpty &&
       priceOverrides.isEmpty &&
+      companyProfileDiscounts == null &&
       contacts.isEmpty &&
       documents.isEmpty &&
       employees.isEmpty &&
@@ -153,6 +158,8 @@ class _PushChunk {
         'formulaOverrides': formulaOverrides,
         'customSystems': customSystems,
         'priceOverrides': priceOverrides,
+        if (companyProfileDiscounts != null)
+          'companyProfileDiscounts': companyProfileDiscounts,
         'contacts': contacts.map((c) => c.toCloudJson()).toList(),
         'documents': documents.map((d) => d.toCloudJson()).toList(),
         'employees': employees.map((e) => e.toCloudJson()).toList(),
@@ -296,6 +303,7 @@ class CloudSyncService {
     required List<Map<String, dynamic>> formulaOverrides,
     required List<Map<String, dynamic>> customSystems,
     required List<Map<String, dynamic>> priceOverrides,
+    Map<String, double>? companyProfileDiscounts,
     required List<ErpContactModel> pendingContacts,
     required List<ErpDocumentModel> pendingDocs,
     required List<ErpEmployeeModel> pendingEmps,
@@ -307,6 +315,7 @@ class CloudSyncService {
         formulaOverrides.isNotEmpty ||
         customSystems.isNotEmpty ||
         priceOverrides.isNotEmpty ||
+        companyProfileDiscounts != null ||
         pendingContacts.isNotEmpty ||
         pendingDocs.isNotEmpty ||
         pendingEmps.isNotEmpty ||
@@ -324,6 +333,7 @@ class CloudSyncService {
         formulaOverrides: formulaOverrides,
         customSystems: customSystems,
         priceOverrides: priceOverrides,
+        companyProfileDiscounts: companyProfileDiscounts,
         contacts: pendingContacts,
         documents: pendingDocs,
         employees: pendingEmps,
@@ -343,6 +353,7 @@ class CloudSyncService {
             formulaOverrides: formulaOverrides,
             customSystems: customSystems,
             priceOverrides: priceOverrides,
+            companyProfileDiscounts: companyProfileDiscounts,
             contacts: pendingContacts,
             documents: pendingDocs,
             employees: pendingEmps,
@@ -397,18 +408,23 @@ class CloudSyncService {
     var curFormulas = <Map<String, dynamic>>[];
     var curCustomSys = <Map<String, dynamic>>[];
     var curPrices = <Map<String, dynamic>>[];
+    Map<String, double>? curDiscounts = companyProfileDiscounts;
     var curContacts = <ErpContactModel>[];
     var curDocs = <ErpDocumentModel>[];
     var curEmps = <ErpEmployeeModel>[];
     var curRuns = <ErpPayrollRunModel>[];
     var curExps = <ErpExpenseModel>[];
     var curWhts = <ErpWhtCertModel>[];
-    var otherBytes = _chunkEnvelopeOverheadBytes;
+    var otherBytes = _chunkEnvelopeOverheadBytes +
+        (curDiscounts != null
+            ? utf8.encode(jsonEncode(curDiscounts)).length + 32
+            : 0);
 
     bool otherHasData() =>
         curFormulas.isNotEmpty ||
         curCustomSys.isNotEmpty ||
         curPrices.isNotEmpty ||
+        curDiscounts != null ||
         curContacts.isNotEmpty ||
         curDocs.isNotEmpty ||
         curEmps.isNotEmpty ||
@@ -422,6 +438,7 @@ class CloudSyncService {
         formulaOverrides: curFormulas,
         customSystems: curCustomSys,
         priceOverrides: curPrices,
+        companyProfileDiscounts: curDiscounts,
         contacts: curContacts,
         documents: curDocs,
         employees: curEmps,
@@ -433,6 +450,7 @@ class CloudSyncService {
       curFormulas = <Map<String, dynamic>>[];
       curCustomSys = <Map<String, dynamic>>[];
       curPrices = <Map<String, dynamic>>[];
+      curDiscounts = null;
       curContacts = <ErpContactModel>[];
       curDocs = <ErpDocumentModel>[];
       curEmps = <ErpEmployeeModel>[];
@@ -490,6 +508,9 @@ class CloudSyncService {
       if (pushedKeys.isNotEmpty) {
         await db.removeDirtyPriceKeys(pushedKeys);
       }
+    }
+    if (session.canAccessOffice && chunk.companyProfileDiscounts != null) {
+      await db.markCompanyDiscountsDirty(false);
     }
     if (session.canAccessOffice) {
       for (final c in chunk.contacts) {
@@ -570,14 +591,27 @@ class CloudSyncService {
       logoPath: curShop.logoPath,
     ));
     final endTrim = (company['endTrimMm'] as num?)?.toInt();
-    if (endTrim != null && endTrim >= 0 && endTrim <= 150) {
+    final hasValidTrim = endTrim != null && endTrim >= 0 && endTrim <= 150;
+    final rawDiscounts = company['profileDiscountsJson'];
+    final hasValidDiscounts = rawDiscounts is Map ||
+        (rawDiscounts is String && rawDiscounts.trim().startsWith('{'));
+    final parsedDiscounts = hasValidDiscounts
+        ? ShopSelectionDefaults.normalizeBrandProfileDiscounts(rawDiscounts)
+        : null;
+
+    if (hasValidTrim || parsedDiscounts != null) {
       final curDefs = await db.getShopSelectionDefaults();
-      if (curDefs.endTrimAllowanceMm != endTrim) {
-        await db.saveShopSelectionDefaults(
-          curDefs.copyWith(endTrimAllowanceMm: endTrim),
-        );
+      final nextDefs = curDefs.copyWith(
+        endTrimAllowanceMm: hasValidTrim ? endTrim : null,
+        brandProfileDiscounts: parsedDiscounts,
+      );
+      await db.saveShopSelectionDefaults(nextDefs);
+      if (hasValidTrim) {
+        BinPacker.activeEndTrimAllowanceMm = endTrim;
       }
-      BinPacker.activeEndTrimAllowanceMm = endTrim;
+      if (parsedDiscounts != null) {
+        PricingEngine.activeBrandProfileDiscounts = parsedDiscounts;
+      }
     }
   }
 
@@ -783,6 +817,8 @@ class CloudSyncService {
           : <ErpWhtCertModel>[];
 
       // Build project payloads with exact cost calculation so PC Web sees costs immediately
+      final shopDefs = await db.getShopSelectionDefaults();
+      final activeDiscounts = PricingEngine.activeBrandProfileDiscounts;
       final customPriceOv = await db.getAllCustomPrices();
       final matRateOv = await db.getAllCustomMaterialRates();
       final markupDefaults = await db.getPricingMarkupDefaults();
@@ -795,12 +831,14 @@ class CloudSyncService {
         final laborMode = savedCfg?.laborMode ?? markupDefaults.laborMode;
         final laborRate = savedCfg?.laborRate ?? markupDefaults.laborRate;
         final profitBaseMode = savedCfg?.profitBaseMode ?? markupDefaults.profitBaseMode;
+        final useItemOwnSpecs = savedCfg?.useItemOwnMaterialSpecs ?? true;
 
         double matCost = 0;
         double glassCost = 0;
         double hwCost = 0;
         double laborCost = laborMode == LaborCostMode.flatBaht ? laborRate : 0;
         double sellingSub = 0;
+        List<ProjectItemPricingBreakdown> breakdowns = const [];
         try {
           if (items.isNotEmpty && SeedRepository.instance.allCatalogPrices.isNotEmpty) {
             final fallbackGlassKey = savedCfg?.selectedGlassKey ?? 'GLASS|กระจกใส 6 มม.';
@@ -830,11 +868,23 @@ class CloudSyncService {
               glassCatalog: SeedRepository.instance.glassRates,
               hardwareCatalog: SeedRepository.instance.hardwareRates,
               materialOverrides: matRateOv,
-              useItemOwnMaterialSpecs: savedCfg?.useItemOwnMaterialSpecs ?? true,
+              useItemOwnMaterialSpecs: useItemOwnSpecs,
               laborMode: laborMode,
               laborRate: laborRate,
               profitPercent: profitPct,
               profitBaseMode: profitBaseMode,
+              brandProfileDiscounts: activeDiscounts,
+            );
+            breakdowns = PricingEngine.evaluateProjectBreakdown(
+              items: items,
+              projectSummary: summary,
+              ormCatalog: SeedRepository.instance.allCatalogPrices,
+              customOverrides: customPriceOv,
+              glassCatalog: SeedRepository.instance.glassRates,
+              hardwareCatalog: SeedRepository.instance.hardwareRates,
+              materialOverrides: matRateOv,
+              useItemOwnMaterialSpecs: useItemOwnSpecs,
+              brandProfileDiscounts: activeDiscounts,
             );
             matCost = summary.aluminumCost;
             glassCost = summary.glassCost;
@@ -846,27 +896,60 @@ class CloudSyncService {
 
         final grandTotal = sellingSub * 1.07;
 
-        // Send itemsJson as a structured JSON List (no outer jsonEncode double-escaping)
-        final structuredItems = items
-            .map((it) => {
-                  'refCode': it.refCode,
-                  'installLocation': it.installLocation,
-                  'brandTitle': it.brandTitle,
-                  'priceBrandKey': it.priceBrandKey,
-                  'systemTitle': it.systemTitle,
-                  'patternId': it.patternId,
-                  'patternTitle': it.patternTitle,
-                  'sizeRows': it.sizeRows.map((s) => s.toJson()).toList(),
-                  'fullItem': it.toMap(),
-                })
-            .toList();
+        // Send itemsJson as a structured JSON List with full specs, pattern imageUrl & per-item breakdown
+        final structuredItems = List.generate(items.length, (i) {
+          final it = items[i];
+          final b = i < breakdowns.length ? breakdowns[i] : null;
+          final rawAsset = AluproImageRegistry.instance
+                  .resolvePatternAsset(it.patternId)
+                  ?.trim() ??
+              '';
+          final imageUrl = rawAsset.startsWith('/assets/')
+              ? rawAsset
+              : (rawAsset.startsWith('assets/') ? '/$rawAsset' : '');
+
+          return {
+            'refCode': it.refCode,
+            'installLocation': it.installLocation,
+            'brandTitle': it.brandTitle,
+            'priceBrandKey': it.priceBrandKey,
+            'systemTitle': it.systemTitle,
+            'patternId': it.patternId,
+            'patternTitle': it.patternTitle,
+            'specTitle': QuotationSpecFormatter.formatLineTitle(it, i + 1),
+            'specSubtitle':
+                QuotationSpecFormatter.buildItemSpecSubtitleForProject(
+              item: it,
+              pricingConfig: savedCfg,
+            ),
+            'sizeSummary': QuotationSpecFormatter.formatQuotationSize(it),
+            'imageUrl': imageUrl,
+            'totalUnits': b?.totalUnits ?? (it.totalUnits > 0 ? it.totalUnits : 1),
+            'openingAreaSqM':
+                b?.openingAreaSqM ?? PricingEngine.round2(it.totalOpeningAreaSqM),
+            'allocatedMaterialCost': b?.allocatedMaterialCost ?? 0.0,
+            'laborCost': b?.laborCost ?? 0.0,
+            'unitSellingPrice': b?.unitSellingPrice ?? 0.0,
+            'sellingPrice': b?.suggestedTotalPrice ?? 0.0,
+            'sizeRows': it.sizeRows.map((s) => s.toJson()).toList(),
+            'fullItem': it.toMap(),
+          };
+        });
+
+        final pricingCfgMap = <String, dynamic>{
+          if (savedCfg != null) ...savedCfg.toJson(),
+          'profitBaseMode': profitBaseMode == ProfitBaseMode.materialAndLabor
+              ? 'materialPlusLabor'
+              : 'materialOnly',
+          'brandProfileDiscounts': activeDiscounts,
+        };
 
         projMutations.add({
           'id': p['cloudId'],
           'name': p['name'],
           'note': p['note'],
           'itemsJson': structuredItems,
-          'pricingConfigJson': savedCfg != null ? jsonEncode(savedCfg.toJson()) : '{}',
+          'pricingConfigJson': jsonEncode(pricingCfgMap),
           'materialCost': matCost,
           'glassCost': glassCost,
           'hardwareCost': hwCost,
@@ -880,7 +963,7 @@ class CloudSyncService {
         });
       }
 
-      // Include local formula overrides, custom systems & price overrides on push if office/owner
+      // Include local formula overrides, custom systems, price overrides & dealer discounts on push if office/owner
       final formulaOverridesMap = session.canAccessOffice
           ? await db.getAllFormulaOverrides()
           : <String, PatternFormulaOverride>{};
@@ -890,6 +973,10 @@ class CloudSyncService {
       final priceOverridesPush = session.canAccessOffice
           ? await db.listPriceOverridesForSync(sinceIso: since)
           : <Map<String, dynamic>>[];
+      final companyDiscountsPush =
+          (session.canAccessOffice && await db.isCompanyDiscountsDirty())
+              ? shopDefs.brandProfileDiscounts
+              : null;
 
       final formulaMutations = formulaOverridesMap.values
           .map((ov) => {
@@ -924,6 +1011,7 @@ class CloudSyncService {
         formulaOverrides: formulaMutations,
         customSystems: customSystemMutations,
         priceOverrides: priceOverridesPush,
+        companyProfileDiscounts: companyDiscountsPush,
         pendingContacts: pendingContacts,
         pendingDocs: pendingDocs,
         pendingEmps: pendingEmps,
@@ -1116,6 +1204,7 @@ class CloudSyncService {
 
       final pushedTotal = projMutations.length +
           priceOverridesPush.length +
+          (companyDiscountsPush != null ? 1 : 0) +
           pendingContacts.length +
           pendingDocs.length +
           pendingEmps.length +

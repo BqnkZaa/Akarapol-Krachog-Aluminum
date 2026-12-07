@@ -17,6 +17,7 @@ import {
 } from "@/lib/erp-calc";
 import { syncParentQtStatus } from "@/lib/erp-doc-helpers";
 import { nextDocNumber } from "@/lib/erp-sequence";
+import { normalizeWebImageUrl } from "@/lib/pattern-image-map";
 
 const VALID_TARGETS = ["BL", "TIV", "RC", "CN", "DN"] as const;
 
@@ -201,6 +202,7 @@ export async function POST(
             itemCode: it.itemCode,
             description: it.description,
             subText: it.subText,
+            imageUrl: normalizeWebImageUrl(it.imageUrl),
             quantity: it.quantity,
             unit: it.unit,
             unitPrice: it.unitPrice,

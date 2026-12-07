@@ -15,6 +15,7 @@ class ProfileCostLine {
   final double? lineCost;
   final String? effectiveThickness;
   final String? effectiveColor;
+  final double appliedDiscountPercent;
 
   const ProfileCostLine({
     required this.group,
@@ -24,6 +25,7 @@ class ProfileCostLine {
     this.lineCost,
     this.effectiveThickness,
     this.effectiveColor,
+    this.appliedDiscountPercent = 0.0,
   });
 
   bool get isMatched => unitPricePerBar != null && lineCost != null;
@@ -365,7 +367,110 @@ class PricingEngine {
     '2.0 มม.',
   ];
 
+  static const List<({String key, String label, String subtitle})>
+      dealerDiscountBrands = [
+    (
+      key: 'ALUMET',
+      label: 'ALUMET',
+      subtitle: 'Smart X / NEX / ICONIQ / Folding',
+    ),
+    (
+      key: 'ORM',
+      label: 'ORM',
+      subtitle: 'Asian Trop / Pano Suit / Folding',
+    ),
+    (
+      key: 'MARKET',
+      label: 'MARKET',
+      subtitle: 'ชุดตลาดมาตรฐาน',
+    ),
+    (
+      key: 'ALUFRAME',
+      label: 'ALUFRAME',
+      subtitle: 'อลูเฟรม / Modern Prime / SEN',
+    ),
+    (
+      key: 'SCHIMMER',
+      label: 'SCHIMMER',
+      subtitle: 'SMS HOMELIFE 200 / 240 / 250 / 260',
+    ),
+    (
+      key: 'SMART_PLUS',
+      label: 'SMART PLUS',
+      subtitle: 'Semi Euro / Euro 45° & 90°',
+    ),
+    (
+      key: 'FUJI',
+      label: 'FUJI',
+      subtitle: 'Fuji Eurotech / Folding',
+    ),
+    (
+      key: 'UAI',
+      label: 'UAI',
+      subtitle: 'Super Frame / UAI-0024 / UAI-0025',
+    ),
+  ];
+
+  /// Active dealer profile discount map (Brand UPPERCASE -> % off factory list price).
+  /// Loaded from `ShopSelectionDefaults.brandProfileDiscounts` on startup & sync.
+  static Map<String, double> activeBrandProfileDiscounts =
+      ShopSelectionDefaults.defaultBrandProfileDiscounts;
+
   static double round2(double v) => (v * 100.0).round() / 100.0;
+
+  static String formatDiscountPercent(double pct) {
+    if ((pct - pct.roundToDouble()).abs() < 0.005) {
+      return pct.round().toString();
+    }
+    final s = pct.toStringAsFixed(2);
+    if (s.endsWith('0')) return s.substring(0, s.length - 1);
+    return s;
+  }
+
+  static String _fmtBahtCompact(double v) {
+    final isInt = (v - v.roundToDouble()).abs() < 0.005;
+    final fixed = isInt ? v.round().toString() : v.toStringAsFixed(2);
+    final parts = fixed.split('.');
+    final intPart = parts[0].replaceAllMapped(
+      RegExp(r'\B(?=(\d{3})+(?!\d))'),
+      (_) => ',',
+    );
+    return parts.length > 1 ? '$intPart.${parts[1]}' : intPart;
+  }
+
+  /// Returns the dealer discount percentage (clamped 0..90%) for [brand].
+  static double discountPercentForBrand(
+    String brand, {
+    Map<String, double>? discounts,
+  }) {
+    final map = discounts ?? activeBrandProfileDiscounts;
+    if (map.isEmpty) return 0.0;
+    final upper = brand.trim().toUpperCase();
+    if (upper.isEmpty) return 0.0;
+    double? raw = map[upper];
+    if (raw == null) {
+      for (final entry in map.entries) {
+        if (entry.key.trim().toUpperCase() == upper) {
+          raw = entry.value;
+          break;
+        }
+      }
+    }
+    if (raw == null || raw.isNaN || raw.isInfinite) return 0.0;
+    return round2(raw.clamp(0.0, 90.0));
+  }
+
+  /// Computes net per-bar aluminum profile price after dealer discount.
+  /// CRITICAL RULE: Never double-discount manual net overrides (`sku.customPrice != null`).
+  static double applyProfileDiscount(
+    OrmPriceSku sku, {
+    Map<String, double>? discounts,
+  }) {
+    if (sku.customPrice != null) return sku.customPrice!;
+    final pct = discountPercentForBrand(sku.brand, discounts: discounts);
+    if (pct <= 0) return sku.factoryPrice;
+    return round2(sku.factoryPrice * (1.0 - pct / 100.0));
+  }
 
   static SellingPriceBreakdown computeSellingBreakdown({
     required double materialCost,
@@ -730,6 +835,7 @@ class PricingEngine {
     double laborRate = 0.0,
     double profitPercent = 0.0,
     ProfitBaseMode profitBaseMode = ProfitBaseMode.materialOnly,
+    Map<String, double>? brandProfileDiscounts,
   }) {
     final mergedGlass = mergeMaterialRates(
       glassCatalog,
@@ -846,6 +952,7 @@ class PricingEngine {
       laborRate: laborRate,
       profitPercent: profitPercent,
       profitBaseMode: profitBaseMode,
+      brandProfileDiscounts: brandProfileDiscounts,
     );
   }
 
@@ -863,6 +970,7 @@ class PricingEngine {
     List<MaterialRateItem> hardwareCatalog = const [],
     Map<String, CustomMaterialRateOverride> materialOverrides = const {},
     bool useItemOwnMaterialSpecs = true,
+    Map<String, double>? brandProfileDiscounts,
   }) {
     if (items.isEmpty) return const [];
 
@@ -943,6 +1051,7 @@ class PricingEngine {
         laborRate: 0.0,
         profitPercent: 0.0,
         profitBaseMode: projectSummary.profitBaseMode,
+        brandProfileDiscounts: brandProfileDiscounts,
       );
 
       standaloneEvals.add((
@@ -1065,6 +1174,31 @@ class PricingEngine {
     }
     return out;
   }
+
+  /// Alias for [evaluateProjectItems] used by Cloud Sync & ERP Quotation import
+  /// to produce per-opening allocated cost & selling breakdowns.
+  static List<ProjectItemPricingBreakdown> evaluateProjectBreakdown({
+    required List<SavedProjectItem> items,
+    required PricingSummary projectSummary,
+    required List<OrmPriceSku> ormCatalog,
+    required Map<String, CustomPriceOverride> customOverrides,
+    List<MaterialRateItem> glassCatalog = const [],
+    List<MaterialRateItem> hardwareCatalog = const [],
+    Map<String, CustomMaterialRateOverride> materialOverrides = const {},
+    bool useItemOwnMaterialSpecs = true,
+    Map<String, double>? brandProfileDiscounts,
+  }) =>
+      evaluateProjectItems(
+        items: items,
+        projectSummary: projectSummary,
+        ormCatalog: ormCatalog,
+        customOverrides: customOverrides,
+        glassCatalog: glassCatalog,
+        hardwareCatalog: hardwareCatalog,
+        materialOverrides: materialOverrides,
+        useItemOwnMaterialSpecs: useItemOwnMaterialSpecs,
+        brandProfileDiscounts: brandProfileDiscounts,
+      );
 
   static String colorFamily(String rawColor) {
     final c = rawColor.trim().toLowerCase();
@@ -1524,6 +1658,7 @@ class PricingEngine {
     double laborRate = 0.0,
     double profitPercent = 0.0,
     ProfitBaseMode profitBaseMode = ProfitBaseMode.materialOnly,
+    Map<String, double>? brandProfileDiscounts,
   }) {
     final lines = <ProfileCostLine>[];
     final effectiveColors = <String>{};
@@ -1565,7 +1700,16 @@ class PricingEngine {
         continue;
       }
 
-      final barPrice = sku.effectivePrice;
+      final discountPct = sku.customPrice != null
+          ? 0.0
+          : discountPercentForBrand(
+              sku.brand,
+              discounts: brandProfileDiscounts,
+            );
+      final barPrice = applyProfileDiscount(
+        sku,
+        discounts: brandProfileDiscounts,
+      );
       final stockM = sku.stockM > 0 ? sku.stockM : (grp.stockLengthMm / 1000.0);
       double cost;
       if (mode == PricingMode.actualLength) {
@@ -1588,16 +1732,21 @@ class PricingEngine {
       final priceOrigin = sku.customPrice != null
           ? ' · ราคาแก้เอง'
           : (sku.isEstimated ? ' · ราคาประมาณการ' : '');
+      final discountNote = (discountPct > 0 && sku.customPrice == null)
+          ? ' · ลด ${formatDiscountPercent(discountPct)}% จาก ฿${_fmtBahtCompact(sku.factoryPrice)}'
+          : '';
 
       lines.add(
         ProfileCostLine(
           group: grp,
           matchedSku: sku,
-          matchNote: '$codeHint${sku.thickness} · ${sku.color}$priceOrigin',
+          matchNote:
+              '$codeHint${sku.thickness} · ${sku.color}$priceOrigin$discountNote',
           unitPricePerBar: barPrice,
           lineCost: cost,
           effectiveThickness: effThick,
           effectiveColor: effColor,
+          appliedDiscountPercent: discountPct,
         ),
       );
     }
