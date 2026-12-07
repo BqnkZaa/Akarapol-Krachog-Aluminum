@@ -19,6 +19,7 @@ export async function POST(
     const issueDate = String(body.issueDate ?? new Date().toISOString().slice(0, 10));
     const vatMode = String(body.vatMode ?? "EXCLUDE_VAT");
     const whtEnabled = Boolean(body.whtEnabled);
+    const showStamp = body.showStamp !== false;
 
     const project = await prisma.erpSyncProject.findFirst({
       where: { id, deletedAt: null },
@@ -287,6 +288,7 @@ export async function POST(
         whtAmount: calc.whtAmount,
         netPayable: calc.netPayable,
         bahtText: calc.bahtText,
+        showStamp,
         notes: company?.defaultDocNote ?? "",
         paymentTerms: company?.defaultPayTerms ?? "",
         createdById: auth.user.id,

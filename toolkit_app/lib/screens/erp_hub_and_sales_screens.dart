@@ -537,6 +537,7 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
                     netPayable: totals.netPayable,
                     bahtText: totals.bahtText,
                     internalRemark: qt.internalRemark,
+                    showStamp: qt.showStamp,
                     items: [
                       ErpDocLineModel(
                         itemCode: '01',
@@ -621,6 +622,7 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
       notes: src.notes,
       paymentTerms: src.paymentTerms,
       internalRemark: src.internalRemark,
+      showStamp: src.showStamp,
       items: src.items,
       updatedAt: now.toUtc().toIso8601String(),
       syncStatus: 'pending',
@@ -898,6 +900,7 @@ class _ErpDocFormSheet extends StatefulWidget {
 class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
   static const _salesDocTypes = ['QT', 'BL', 'TIV', 'RC', 'CN', 'DN'];
   static const _vatModes = ['EXCLUDE_VAT', 'INCLUDE_VAT', 'NO_VAT'];
+  static const _whtRateOptions = [1.0, 1.5, 2.0, 3.0, 5.0];
 
   late final TextEditingController _customerCtrl;
   late final TextEditingController _taxCtrl;
@@ -905,14 +908,17 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
   late final TextEditingController _phoneCtrl;
   late final TextEditingController _projectNameCtrl;
   late final TextEditingController _notesCtrl;
+  late final TextEditingController _discountCtrl;
 
   late String _docType;
   late String _vatMode;
+  late String _lastActiveVatMode;
   late double _vatRate;
   late String _discountType;
   late double _discountValue;
   late bool _whtEnabled;
   late double _whtRate;
+  late bool _showStamp;
   late bool _autoSaveContact;
   String? _contactId;
   int? _selectedProjectId;
@@ -938,11 +944,17 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
         : (_salesDocTypes.contains(rawDocType) ? rawDocType : 'QT');
     final rawVat = ex?.vatMode ?? 'EXCLUDE_VAT';
     _vatMode = _vatModes.contains(rawVat) ? rawVat : 'EXCLUDE_VAT';
+    _lastActiveVatMode = _vatMode == 'INCLUDE_VAT' ? 'INCLUDE_VAT' : 'EXCLUDE_VAT';
     _vatRate = ex?.vatRate ?? 7.0;
-    _discountType = ex?.discountType ?? 'AMOUNT';
-    _discountValue = ex?.discountValue ?? 0.0;
+    final rawDiscountType = ex?.discountType ?? 'PERCENT';
+    _discountType = rawDiscountType == 'AMOUNT' ? 'AMOUNT' : 'PERCENT';
+    _discountValue = (ex?.discountValue ?? 0.0).clamp(0.0, double.infinity);
+    _discountCtrl = TextEditingController(
+      text: _discountValue > 0 ? _fmtRate(_discountValue) : '',
+    );
     _whtEnabled = ex?.whtEnabled ?? false;
     _whtRate = ex?.whtRate ?? 3.0;
+    _showStamp = ex?.showStamp ?? true;
     _autoSaveContact = ex == null;
     _contactId = ex?.contactId;
 
@@ -973,7 +985,17 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
     _phoneCtrl.dispose();
     _projectNameCtrl.dispose();
     _notesCtrl.dispose();
+    _discountCtrl.dispose();
     super.dispose();
+  }
+
+  List<double> _availableWhtRates() {
+    final rates = List<double>.from(_whtRateOptions);
+    if (!rates.any((r) => (r - _whtRate).abs() < 1e-6)) {
+      rates.add(_whtRate);
+      rates.sort();
+    }
+    return rates;
   }
 
   void _disposeLinesAfterFrame(List<_EditableDocLine> removed) {
@@ -1140,12 +1162,14 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
               discount: l.discount,
             ))
         .toList();
+    final effectiveDiscount = (_parseNum(_discountCtrl.text) ?? 0.0).clamp(0.0, double.infinity);
+    _discountValue = effectiveDiscount;
     final totals = ErpCalc.calculateDocumentTotals(
       items: calcInputs,
       vatMode: _vatMode,
       vatRate: _vatRate,
       discountType: _discountType,
-      discountValue: _discountValue,
+      discountValue: effectiveDiscount,
       whtEnabled: _whtEnabled,
       whtRate: _whtRate,
     );
@@ -1214,6 +1238,7 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
       notes: _notesCtrl.text.trim(),
       paymentTerms: ex?.paymentTerms ?? '',
       internalRemark: ex?.internalRemark ?? '',
+      showStamp: _showStamp,
       items: List.generate(
         validLines.length,
         (i) => ErpDocLineModel(
@@ -1238,6 +1263,471 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
     await db.upsertErpDocument(doc);
     CloudSyncService.instance.syncNow();
     if (mounted) Navigator.pop(context, true);
+  }
+
+  Widget _buildFlowTotalsCard(ErpDocTotals previewTotals) {
+    final vatEnabled = _vatMode != 'NO_VAT';
+    final whtRates = _availableWhtRates();
+    final selectedWhtRate = whtRates.firstWhere(
+      (r) => (r - _whtRate).abs() < 1e-6,
+      orElse: () => whtRates.first,
+    );
+
+    return Container(
+      key: const ValueKey('flow_totals_card'),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: ToolkitColors.cardBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // 1. รวมเป็นเงิน
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'รวมเป็นเงิน',
+                  style: TextStyle(fontSize: 13, color: ToolkitColors.slateBody),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                '฿${_moneyFmt.format(previewTotals.subtotal)}',
+                style: const TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                  color: ToolkitColors.slateDark,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+
+          // 2. ส่วนลด + compact numeric TextField + % / ฿ toggle chip
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    const Text(
+                      'ส่วนลด',
+                      style: TextStyle(fontSize: 13, color: ToolkitColors.slateBody),
+                    ),
+                    SizedBox(
+                      width: 68,
+                      child: TextField(
+                        key: const ValueKey('flow_discount_field'),
+                        controller: _discountCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        textAlign: TextAlign.right,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: ToolkitColors.slateDark,
+                        ),
+                        onChanged: (v) {
+                          final parsed = _parseNum(v);
+                          setState(() {
+                            _discountValue = (parsed == null || parsed < 0) ? 0.0 : parsed;
+                          });
+                        },
+                        decoration: InputDecoration(
+                          hintText: '0.00',
+                          hintStyle: const TextStyle(
+                            fontSize: 12.5,
+                            color: ToolkitColors.slateMuted,
+                          ),
+                          isDense: true,
+                          filled: true,
+                          fillColor: Colors.white,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 6,
+                          ),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(6),
+                            borderSide: const BorderSide(color: ToolkitColors.cardBorder),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(6),
+                            borderSide: const BorderSide(color: ToolkitColors.cardBorder),
+                          ),
+                        ),
+                      ),
+                    ),
+                    InkWell(
+                      key: const ValueKey('flow_discount_type_chip'),
+                      borderRadius: BorderRadius.circular(6),
+                      onTap: () {
+                        setState(() {
+                          _discountType =
+                              _discountType == 'PERCENT' ? 'AMOUNT' : 'PERCENT';
+                        });
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: ToolkitColors.softBlueBg,
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(color: const Color(0xFF93C5FD)),
+                        ),
+                        child: Text(
+                          _discountType == 'PERCENT' ? '%' : '฿',
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: ToolkitColors.royalBlue,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                '฿${_moneyFmt.format(previewTotals.discountAmount)}',
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                  color: previewTotals.discountAmount > 0
+                      ? ToolkitColors.royalBlue
+                      : ToolkitColors.slateMuted,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+
+          // 3. จำนวนเงินหลังหักส่วนลด
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'จำนวนเงินหลังหักส่วนลด',
+                  style: TextStyle(fontSize: 13, color: ToolkitColors.slateBody),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                '฿${_moneyFmt.format(previewTotals.afterDiscount)}',
+                style: const TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                  color: ToolkitColors.slateDark,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+
+          // 4. ภาษีมูลค่าเพิ่ม 7% + Switch.adaptive
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 2,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      'ภาษีมูลค่าเพิ่ม ${_fmtRate(_vatRate)}%',
+                      style: const TextStyle(
+                        fontSize: 13,
+                        color: ToolkitColors.slateBody,
+                      ),
+                    ),
+                    SizedBox(
+                      height: 30,
+                      child: FittedBox(
+                        fit: BoxFit.contain,
+                        child: Switch.adaptive(
+                          key: const ValueKey('flow_vat_switch'),
+                          value: vatEnabled,
+                          activeTrackColor: ToolkitColors.royalBlue,
+                          onChanged: (on) {
+                            setState(() {
+                              _vatMode = on ? _lastActiveVatMode : 'NO_VAT';
+                            });
+                          },
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                '฿${_moneyFmt.format(previewTotals.vatAmount)}',
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                  color: vatEnabled ? ToolkitColors.slateDark : ToolkitColors.slateMuted,
+                ),
+              ),
+            ],
+          ),
+          if (vatEnabled) ...[
+            const SizedBox(height: 4),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                ChoiceChip(
+                  key: const ValueKey('flow_vat_exclude_chip'),
+                  label: const Text('ไม่รวมภาษี', style: TextStyle(fontSize: 11.5)),
+                  selected: _vatMode == 'EXCLUDE_VAT',
+                  visualDensity: VisualDensity.compact,
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  onSelected: (_) {
+                    setState(() {
+                      _vatMode = 'EXCLUDE_VAT';
+                      _lastActiveVatMode = 'EXCLUDE_VAT';
+                    });
+                  },
+                ),
+                ChoiceChip(
+                  key: const ValueKey('flow_vat_include_chip'),
+                  label: const Text('รวมภาษีแล้ว', style: TextStyle(fontSize: 11.5)),
+                  selected: _vatMode == 'INCLUDE_VAT',
+                  visualDensity: VisualDensity.compact,
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  onSelected: (_) {
+                    setState(() {
+                      _vatMode = 'INCLUDE_VAT';
+                      _lastActiveVatMode = 'INCLUDE_VAT';
+                    });
+                  },
+                ),
+              ],
+            ),
+            if (_vatMode == 'INCLUDE_VAT') ...[
+              const SizedBox(height: 4),
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'มูลค่าก่อนภาษีมูลค่าเพิ่ม',
+                      style: TextStyle(fontSize: 12, color: ToolkitColors.slateMuted),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    '฿${_moneyFmt.format(previewTotals.priceBeforeVat)}',
+                    style: const TextStyle(fontSize: 12.5, color: ToolkitColors.slateMuted),
+                  ),
+                ],
+              ),
+            ],
+          ],
+          const SizedBox(height: 8),
+
+          // 5. รวมทั้งสิ้น (bold blue)
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'รวมทั้งสิ้น',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: ToolkitColors.royalBlue,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                '฿${_moneyFmt.format(previewTotals.grandTotal)}',
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  color: ToolkitColors.royalBlue,
+                ),
+              ),
+            ],
+          ),
+
+          const Divider(height: 18, color: ToolkitColors.cardBorder),
+
+          // 6. หัก ณ ที่จ่าย + Switch.adaptive + compact rate DropdownButton<double>
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 2,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    const Text(
+                      'หัก ณ ที่จ่าย',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: ToolkitColors.slateDark,
+                      ),
+                    ),
+                    SizedBox(
+                      height: 30,
+                      child: FittedBox(
+                        fit: BoxFit.contain,
+                        child: Switch.adaptive(
+                          key: const ValueKey('flow_wht_switch'),
+                          value: _whtEnabled,
+                          activeTrackColor: ToolkitColors.royalBlue,
+                          onChanged: (v) => setState(() => _whtEnabled = v),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                constraints: const BoxConstraints(minHeight: 34),
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(
+                    color: _whtEnabled
+                        ? ToolkitColors.royalBlue
+                        : ToolkitColors.cardBorder,
+                  ),
+                ),
+                child: DropdownButtonHideUnderline(
+                  child: DropdownButton<double>(
+                    key: const ValueKey('flow_wht_rate_dropdown'),
+                    value: selectedWhtRate,
+                    isDense: true,
+                    icon: Icon(
+                      Icons.keyboard_arrow_down_rounded,
+                      size: 18,
+                      color: _whtEnabled
+                          ? ToolkitColors.slateDark
+                          : ToolkitColors.slateMuted,
+                    ),
+                    style: TextStyle(
+                      fontFamily: 'Sarabun',
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: _whtEnabled
+                          ? ToolkitColors.slateDark
+                          : ToolkitColors.slateMuted,
+                    ),
+                    items: whtRates
+                        .map(
+                          (r) => DropdownMenuItem<double>(
+                            value: r,
+                            child: Text('${_fmtRate(r)}%'),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (v) {
+                      if (v == null) return;
+                      setState(() {
+                        _whtRate = v;
+                        _whtEnabled = true;
+                      });
+                    },
+                  ),
+                ),
+              ),
+            ],
+          ),
+
+          if (_whtEnabled) ...[
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'ภาษีหัก ณ ที่จ่าย ${_fmtRate(_whtRate)}%',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: ToolkitColors.slateBody,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  '฿${_moneyFmt.format(previewTotals.whtAmount)}',
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    color: ToolkitColors.slateDark,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    'ยอดชำระ',
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      color: ToolkitColors.slateDark,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  '฿${_moneyFmt.format(previewTotals.netPayable)}',
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    color: ToolkitColors.successGreen,
+                  ),
+                ),
+              ],
+            ),
+          ],
+
+          const Divider(height: 18, color: ToolkitColors.cardBorder),
+
+          // 7. ลายเซ็นอิเล็กทรอนิกส์และตรายาง + Switch.adaptive
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              const Expanded(
+                child: Text(
+                  'ลายเซ็นอิเล็กทรอนิกส์และตรายาง',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: ToolkitColors.slateDark,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              SizedBox(
+                height: 30,
+                child: FittedBox(
+                  fit: BoxFit.contain,
+                  child: Switch.adaptive(
+                    key: const ValueKey('flow_show_stamp_switch'),
+                    value: _showStamp,
+                    activeTrackColor: ToolkitColors.royalBlue,
+                    onChanged: (v) => setState(() => _showStamp = v),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -1434,9 +1924,12 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(
-                  'รายการสินค้า/งาน (${_lines.length} รายการ)',
-                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                Expanded(
+                  child: Text(
+                    'รายการสินค้า/งาน (${_lines.length} รายการ)',
+                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
                 TextButton.icon(
                   onPressed: () => setState(() => _lines.add(_EditableDocLine())),
@@ -1577,29 +2070,6 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
               );
             }),
             const SizedBox(height: 6),
-            DropdownButtonFormField<String>(
-              initialValue: _vatModes.contains(_vatMode) ? _vatMode : 'EXCLUDE_VAT',
-              isExpanded: true,
-              decoration: const InputDecoration(
-                labelText: 'ภาษีมูลค่าเพิ่ม (VAT 7%)',
-                border: OutlineInputBorder(),
-              ),
-              items: const [
-                DropdownMenuItem(value: 'EXCLUDE_VAT', child: Text('ไม่รวมภาษี (Exclude VAT 7%)', overflow: TextOverflow.ellipsis)),
-                DropdownMenuItem(value: 'INCLUDE_VAT', child: Text('รวมภาษีแล้ว (Include VAT 7%)', overflow: TextOverflow.ellipsis)),
-                DropdownMenuItem(value: 'NO_VAT', child: Text('ไม่มี VAT (0%)', overflow: TextOverflow.ellipsis)),
-              ],
-              onChanged: (v) => setState(() => _vatMode = v ?? 'EXCLUDE_VAT'),
-            ),
-            CheckboxListTile(
-              contentPadding: EdgeInsets.zero,
-              value: _whtEnabled,
-              onChanged: (v) => setState(() => _whtEnabled = v ?? false),
-              title: Text(
-                'หักภาษี ณ ที่จ่าย ${_fmtRate(_whtRate)}% (WHT)',
-                style: const TextStyle(fontSize: 13.5),
-              ),
-            ),
             TextField(
               controller: _notesCtrl,
               decoration: const InputDecoration(
@@ -1607,67 +2077,8 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
                 border: OutlineInputBorder(),
               ),
             ),
-            const SizedBox(height: 10),
-            Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: const Color(0xFFEFF6FF),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Column(
-                children: [
-                  if (previewTotals.discountAmount > 0)
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        const Text('ส่วนลด', style: TextStyle(fontSize: 12.5)),
-                        Text('-฿${_moneyFmt.format(previewTotals.discountAmount)}'),
-                      ],
-                    ),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text('ยอดก่อน VAT', style: TextStyle(fontSize: 12.5)),
-                      Text('฿${_moneyFmt.format(previewTotals.priceBeforeVat)}'),
-                    ],
-                  ),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text('VAT ${_fmtRate(_vatRate)}%', style: const TextStyle(fontSize: 12.5)),
-                      Text('฿${_moneyFmt.format(previewTotals.vatAmount)}'),
-                    ],
-                  ),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text('ยอดรวมสุทธิ', style: TextStyle(fontWeight: FontWeight.w700)),
-                      Text(
-                        '฿${_moneyFmt.format(previewTotals.grandTotal)}',
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w700,
-                          color: ToolkitColors.royalBlue,
-                        ),
-                      ),
-                    ],
-                  ),
-                  if (_whtEnabled)
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          'ยอดรับจริงหลังหัก WHT ${_fmtRate(_whtRate)}%',
-                          style: const TextStyle(fontSize: 12, color: Colors.teal),
-                        ),
-                        Text(
-                          '฿${_moneyFmt.format(previewTotals.netPayable)}',
-                          style: const TextStyle(fontWeight: FontWeight.w700, color: Colors.teal),
-                        ),
-                      ],
-                    ),
-                ],
-              ),
-            ),
+            const SizedBox(height: 12),
+            _buildFlowTotalsCard(previewTotals),
             if (_errorText != null) ...[
               const SizedBox(height: 8),
               Text(

@@ -2,9 +2,9 @@
 
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
-import { Printer, ArrowLeft } from "lucide-react";
+import { Printer, ArrowLeft, Stamp } from "lucide-react";
 import Link from "next/link";
-import { formatMoney, formatThaiDate } from "@/lib/erp-calc";
+import { formatMoney, formatThaiDate, round2 } from "@/lib/erp-calc";
 import { normalizeWebImageUrl } from "@/lib/pattern-image-map";
 import { DOC_TYPE_META } from "@/components/erp/erp-labels";
 
@@ -19,6 +19,7 @@ interface PrintCompany {
   email: string;
   logoUrl: string;
   stampUrl?: string | null;
+  signatureUrl?: string | null;
   bankInfo: string;
 }
 
@@ -38,8 +39,11 @@ interface PrintDoc {
   installmentLabel: string;
   vatMode: string;
   vatRate: number;
+  discountType?: string;
+  discountValue?: number;
   subtotal: number;
   discountAmount: number;
+  afterDiscount?: number;
   priceBeforeVat: number;
   vatAmount: number;
   grandTotal: number;
@@ -48,6 +52,7 @@ interface PrintDoc {
   whtAmount: number;
   netPayable: number;
   bahtText: string;
+  showStamp?: boolean;
   notes: string;
   paymentTerms: string;
   items: {
@@ -68,15 +73,21 @@ function DocumentA4Sheet({
   company,
   doc,
   copyMode,
+  showStamp,
 }: {
   company: PrintCompany;
   doc: PrintDoc;
   copyMode: "ORIGINAL" | "COPY";
+  showStamp: boolean;
 }) {
   const meta = DOC_TYPE_META[doc.docType] ?? DOC_TYPE_META.QT;
   const isOriginal = copyMode === "ORIGINAL";
   const hasLineDiscount = doc.items.some((it) => it.discount > 0);
   const hasItemImages = doc.items.some((it) => Boolean(normalizeWebImageUrl(it.imageUrl)));
+  const afterDiscount =
+    doc.afterDiscount !== undefined
+      ? doc.afterDiscount
+      : round2(Math.max(0, doc.subtotal - doc.discountAmount));
 
   return (
     <div className="a4-sheet bg-white text-slate-900 w-[210mm] min-h-[297mm] mx-auto p-[12mm] shadow-lg print:shadow-none print:m-0 flex flex-col justify-between text-[12px] leading-snug">
@@ -265,39 +276,50 @@ function DocumentA4Sheet({
             <div className="divide-y divide-slate-200">
               <div className="flex justify-between px-3 py-1.5">
                 <span className="text-slate-600">รวมเป็นเงิน</span>
-                <span className="font-sans tabular-nums">{formatMoney(doc.subtotal)}</span>
+                <span className="font-sans tabular-nums">฿{formatMoney(doc.subtotal)}</span>
               </div>
               {doc.discountAmount > 0 && (
                 <div className="flex justify-between px-3 py-1.5 text-red-700">
-                  <span>ส่วนลด</span>
-                  <span className="font-sans tabular-nums">-{formatMoney(doc.discountAmount)}</span>
+                  <span>
+                    ส่วนลด
+                    {doc.discountType === "PERCENT" && doc.discountValue
+                      ? ` (${doc.discountValue}%)`
+                      : ""}
+                  </span>
+                  <span className="font-sans tabular-nums">-฿{formatMoney(doc.discountAmount)}</span>
                 </div>
               )}
               <div className="flex justify-between px-3 py-1.5">
-                <span className="text-slate-600">มูลค่าก่อนภาษีมูลค่าเพิ่ม</span>
-                <span className="font-sans tabular-nums">{formatMoney(doc.priceBeforeVat)}</span>
+                <span className="text-slate-600">จำนวนเงินหลังหักส่วนลด</span>
+                <span className="font-sans tabular-nums">฿{formatMoney(afterDiscount)}</span>
               </div>
+              {doc.vatMode === "INCLUDE_VAT" && (
+                <div className="flex justify-between px-3 py-1.5 text-[10.5px] text-slate-500">
+                  <span>มูลค่าก่อนภาษีมูลค่าเพิ่ม</span>
+                  <span className="font-sans tabular-nums">฿{formatMoney(doc.priceBeforeVat)}</span>
+                </div>
+              )}
               <div className="flex justify-between px-3 py-1.5">
                 <span className="text-slate-600">
                   ภาษีมูลค่าเพิ่ม {doc.vatMode === "NO_VAT" ? 0 : doc.vatRate}%
                 </span>
-                <span className="font-sans tabular-nums">{formatMoney(doc.vatAmount)}</span>
+                <span className="font-sans tabular-nums">฿{formatMoney(doc.vatAmount)}</span>
               </div>
               <div
                 className="flex justify-between px-3 py-2 font-bold text-[13px] text-white"
                 style={{ backgroundColor: meta.accentHex }}
               >
-                <span>จำนวนเงินรวมทั้งสิ้น</span>
+                <span>รวมทั้งสิ้น</span>
                 <span className="font-sans tabular-nums">฿{formatMoney(doc.grandTotal)}</span>
               </div>
               {doc.whtEnabled && (
                 <>
                   <div className="flex justify-between px-3 py-1.5 text-amber-800 font-semibold bg-amber-50/50">
-                    <span>หัก ณ ที่จ่าย ({doc.whtRate}%)</span>
+                    <span>ภาษีหัก ณ ที่จ่าย {doc.whtRate}%</span>
                     <span className="font-sans tabular-nums">-฿{formatMoney(doc.whtAmount)}</span>
                   </div>
                   <div className="flex justify-between px-3 py-1.5 font-bold text-emerald-800 bg-emerald-50/60">
-                    <span>ยอดชำระสุทธิ</span>
+                    <span>ยอดชำระ</span>
                     <span className="font-sans tabular-nums">฿{formatMoney(doc.netPayable)}</span>
                   </div>
                 </>
@@ -309,30 +331,44 @@ function DocumentA4Sheet({
 
       {/* Signature Footer */}
       <div className="pt-8 grid grid-cols-3 gap-6 text-center text-[11px]">
-        <div className="space-y-8">
+        <div className="flex flex-col justify-between">
           <p className="font-semibold text-slate-700">ผู้รับสินค้า / ลูกค้าอนุมัติ</p>
+          <div className="h-16" />
           <div className="border-t border-slate-400 pt-1.5">
             <p>( .................................................... )</p>
             <p className="text-[10px] text-slate-500 mt-0.5">วันที่ ........ / ........ / ............</p>
           </div>
         </div>
-        <div className="space-y-8">
+        <div className="flex flex-col justify-between">
           <p className="font-semibold text-slate-700">ผู้จัดทำเอกสาร</p>
+          <div className="h-16" />
           <div className="border-t border-slate-400 pt-1.5">
             <p>( .................................................... )</p>
             <p className="text-[10px] text-slate-500 mt-0.5">วันที่ {formatThaiDate(doc.issueDate)}</p>
           </div>
         </div>
-        <div className="space-y-8 relative">
+        <div className="flex flex-col justify-between relative">
           <p className="font-semibold text-slate-700">ผู้มีอำนาจลงนาม / {company.nameTh}</p>
-          {company.stampUrl && (
-            /* eslint-disable-next-line @next/next/no-img-element */
-            <img
-              src={company.stampUrl}
-              alt="ตราประทับบริษัท"
-              className="w-20 h-20 object-contain mx-auto -my-5 opacity-90 pointer-events-none"
-            />
-          )}
+          <div className="h-16 flex items-center justify-center gap-1.5 py-1">
+            {showStamp && company.signatureUrl && (
+              /* eslint-disable-next-line @next/next/no-img-element */
+              <img
+                src={company.signatureUrl}
+                alt="ลายเซ็นอิเล็กทรอนิกส์"
+                className="max-h-14 max-w-[125px] object-contain pointer-events-none"
+              />
+            )}
+            {showStamp && company.stampUrl && (
+              /* eslint-disable-next-line @next/next/no-img-element */
+              <img
+                src={company.stampUrl}
+                alt="ตราประทับบริษัท"
+                className={`w-16 h-16 object-contain opacity-90 pointer-events-none ${
+                  company.signatureUrl ? "-ml-3" : ""
+                }`}
+              />
+            )}
+          </div>
           <div className="border-t border-slate-400 pt-1.5">
             <p>( .................................................... )</p>
             <p className="text-[10px] text-slate-500 mt-0.5">ประทับตราบริษัท (ถ้ามี)</p>
@@ -351,6 +387,7 @@ export default function PrintDocumentPage() {
   const [company, setCompany] = useState<PrintCompany | null>(null);
   const [loadError, setLoadError] = useState("");
   const [mode, setMode] = useState<"ORIGINAL" | "COPY" | "BOTH">("BOTH");
+  const [showStampOnPrint, setShowStampOnPrint] = useState(true);
 
   useEffect(() => {
     setLoadError("");
@@ -370,7 +407,9 @@ export default function PrintDocumentPage() {
           setLoadError("โหลดข้อมูลบริษัทไม่สำเร็จ");
           return;
         }
-        setDoc((await dRes.json()).document);
+        const loadedDoc = (await dRes.json()).document as PrintDoc;
+        setDoc(loadedDoc);
+        setShowStampOnPrint(loadedDoc.showStamp !== false);
         setCompany((await cRes.json()).company);
       })
       .catch(() => setLoadError("ไม่สามารถโหลดเอกสารได้ กรุณาลองใหม่"));
@@ -416,7 +455,19 @@ export default function PrintDocumentPage() {
           </Link>
           <span className="text-sm font-bold">{doc.docNumber}</span>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowStampOnPrint((v) => !v)}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+              showStampOnPrint
+                ? "bg-sky-600/20 border-sky-400/60 text-sky-200 hover:bg-sky-600/30"
+                : "bg-slate-800 border-slate-700 text-slate-400 hover:bg-slate-700"
+            }`}
+          >
+            <Stamp className="w-3.5 h-3.5" />
+            ลายเซ็น/ตรายาง: {showStampOnPrint ? "แสดง" : "ซ่อน"}
+          </button>
           {(["ORIGINAL", "COPY", "BOTH"] as const).map((m) => (
             <button
               key={m}
@@ -442,10 +493,20 @@ export default function PrintDocumentPage() {
 
       <div className="space-y-6 print:space-y-0">
         {(mode === "ORIGINAL" || mode === "BOTH") && (
-          <DocumentA4Sheet company={company} doc={doc} copyMode="ORIGINAL" />
+          <DocumentA4Sheet
+            company={company}
+            doc={doc}
+            copyMode="ORIGINAL"
+            showStamp={showStampOnPrint}
+          />
         )}
         {(mode === "COPY" || mode === "BOTH") && (
-          <DocumentA4Sheet company={company} doc={doc} copyMode="COPY" />
+          <DocumentA4Sheet
+            company={company}
+            doc={doc}
+            copyMode="COPY"
+            showStamp={showStampOnPrint}
+          />
         )}
       </div>
     </div>

@@ -236,6 +236,7 @@ class ErpDocumentModel {
   final String notes;
   final String paymentTerms;
   final String internalRemark;
+  final bool showStamp;
   final List<ErpDocLineModel> items;
   final String updatedAt;
   final String? deletedAt;
@@ -281,6 +282,7 @@ class ErpDocumentModel {
     this.notes = '',
     this.paymentTerms = '',
     this.internalRemark = '',
+    this.showStamp = true,
     this.items = const [],
     required this.updatedAt,
     this.deletedAt,
@@ -327,6 +329,7 @@ class ErpDocumentModel {
         'notes': notes,
         'paymentTerms': paymentTerms,
         'internalRemark': internalRemark,
+        'showStamp': showStamp,
         'items': items.map((e) => e.toJson()).toList(),
         'updatedAt': updatedAt,
         'deletedAt': deletedAt,
@@ -388,6 +391,7 @@ class ErpDocumentModel {
       notes: j['notes'] as String? ?? '',
       paymentTerms: j['paymentTerms'] as String? ?? '',
       internalRemark: j['internalRemark'] as String? ?? '',
+      showStamp: j['showStamp'] != false,
       items: rawItems
           .map((e) => ErpDocLineModel.fromJson(e as Map<String, dynamic>))
           .toList(),

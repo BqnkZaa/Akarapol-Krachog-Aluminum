@@ -56,6 +56,9 @@ export async function PATCH(request: Request) {
         ...(body.website !== undefined && { website: String(body.website).trim() }),
         ...(body.logoUrl !== undefined && { logoUrl: String(body.logoUrl).trim() }),
         ...(body.stampUrl !== undefined && { stampUrl: body.stampUrl ? String(body.stampUrl).trim() : null }),
+        ...(body.signatureUrl !== undefined && {
+          signatureUrl: body.signatureUrl ? String(body.signatureUrl).trim() : null,
+        }),
         ...(body.bankInfo !== undefined && { bankInfo: String(body.bankInfo) }),
         ...(body.defaultVatMode !== undefined && { defaultVatMode: String(body.defaultVatMode) }),
         ...(body.defaultVatRate !== undefined && {

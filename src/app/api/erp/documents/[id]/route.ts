@@ -65,7 +65,10 @@ export async function PATCH(
   try {
     const existing = await prisma.erpDocument.findFirst({
       where: { id, deletedAt: null },
-      include: { items: true, payments: true },
+      include: {
+        items: { orderBy: { sortOrder: "asc" } },
+        payments: { orderBy: { paymentDate: "asc" } },
+      },
     });
     if (!existing) {
       return NextResponse.json({ error: "ไม่พบเอกสารนี้" }, { status: 404 });
@@ -87,6 +90,7 @@ export async function PATCH(
       ...(body.customerAddress !== undefined && { customerAddress: String(body.customerAddress) }),
       ...(body.customerPhone !== undefined && { customerPhone: String(body.customerPhone) }),
       ...(body.projectName !== undefined && { projectName: String(body.projectName) }),
+      ...(body.showStamp !== undefined && { showStamp: Boolean(body.showStamp) }),
       ...(body.notes !== undefined && { notes: String(body.notes) }),
       ...(body.paymentTerms !== undefined && { paymentTerms: String(body.paymentTerms) }),
       ...(body.internalRemark !== undefined && { internalRemark: String(body.internalRemark) }),
@@ -101,12 +105,15 @@ export async function PATCH(
       body.whtEnabled !== undefined ||
       body.whtRate !== undefined;
 
-    // Quick status / metadata-only update (preserves accompanying notes, dueDate, etc.)
+    // Quick status / metadata-only update (e.g. toggling showStamp or status without changing financial totals)
     if (!hasFinancialChange) {
       const updated = await prisma.erpDocument.update({
         where: { id },
         data: metadataPatch,
-        include: { items: { orderBy: { sortOrder: "asc" } }, payments: true },
+        include: {
+          items: { orderBy: { sortOrder: "asc" } },
+          payments: { orderBy: { paymentDate: "asc" } },
+        },
       });
       if (body.status !== undefined && existing.docType !== "QT") {
         await syncParentQtStatus(existing);
@@ -118,13 +125,26 @@ export async function PATCH(
       return NextResponse.json({ document: updated });
     }
 
-    const rawItems = Array.isArray(body.items) ? body.items : existing.items;
-    const vatMode = String(body.vatMode ?? existing.vatMode);
+    const hasIncomingItems = Array.isArray(body.items);
+    if (hasIncomingItems && body.items.length === 0) {
+      return NextResponse.json(
+        { error: "กรุณาเพิ่มอย่างน้อย 1 รายการในเอกสาร" },
+        { status: 400 }
+      );
+    }
+
+    const incomingItems: Array<Record<string, unknown>> = hasIncomingItems ? body.items : [];
+    const vatMode = body.vatMode !== undefined ? String(body.vatMode) : existing.vatMode;
     const vatRate =
       body.vatRate !== undefined
         ? Math.max(0, parseFiniteNumber(body.vatRate, existing.vatRate))
         : existing.vatRate;
-    const discountType = body.discountType ?? existing.discountType;
+    const discountType =
+      body.discountType !== undefined
+        ? body.discountType === "PERCENT"
+          ? "PERCENT"
+          : "AMOUNT"
+        : existing.discountType;
     const discountValue =
       body.discountValue !== undefined
         ? Math.max(0, parseFiniteNumber(body.discountValue, existing.discountValue))
@@ -137,11 +157,17 @@ export async function PATCH(
         : existing.whtRate;
 
     const calc = calculateDocumentTotals({
-      items: rawItems.map((it: Record<string, unknown>) => ({
-        quantity: Math.max(0, parseFiniteNumber(it.quantity, 0)),
-        unitPrice: Math.max(0, parseFiniteNumber(it.unitPrice, 0)),
-        discount: Math.max(0, parseFiniteNumber(it.discount, 0)),
-      })),
+      items: hasIncomingItems
+        ? incomingItems.map((it) => ({
+            quantity: Math.max(0, parseFiniteNumber(it.quantity, 0)),
+            unitPrice: Math.max(0, parseFiniteNumber(it.unitPrice, 0)),
+            discount: Math.max(0, parseFiniteNumber(it.discount, 0)),
+          }))
+        : existing.items.map((it) => ({
+            quantity: Math.max(0, parseFiniteNumber(it.quantity, 0)),
+            unitPrice: Math.max(0, parseFiniteNumber(it.unitPrice, 0)),
+            discount: Math.max(0, parseFiniteNumber(it.discount, 0)),
+          })),
       vatMode,
       vatRate,
       discountType,
@@ -161,52 +187,62 @@ export async function PATCH(
       computedStatus = effectivePaid >= calc.grandTotal - 0.01 ? "COMPLETED" : "PARTIAL";
     }
 
-    const updated = await prisma.$transaction(async (tx) => {
-      if (Array.isArray(body.items)) {
-        await tx.erpDocumentItem.deleteMany({ where: { documentId: id } });
-      }
-      return tx.erpDocument.update({
-        where: { id },
-        data: {
-          ...metadataPatch,
-          status: computedStatus,
-          vatMode,
-          vatRate,
-          discountType,
-          discountValue,
-          discountAmount: calc.discountAmount,
-          subtotal: calc.subtotal,
-          afterDiscount: calc.afterDiscount,
-          priceBeforeVat: calc.priceBeforeVat,
-          vatAmount: calc.vatAmount,
-          grandTotal: calc.grandTotal,
-          whtEnabled,
-          whtRate,
-          whtAmount: calc.whtAmount,
-          netPayable: calc.netPayable,
-          bahtText: calc.bahtText,
-          ...(Array.isArray(body.items)
-            ? {
-                items: {
-                  create: rawItems.map((it: Record<string, unknown>, idx: number) => ({
-                    sortOrder: idx,
-                    itemCode: String(it.itemCode ?? ""),
-                    description: String(it.description ?? ""),
-                    subText: String(it.subText ?? ""),
-                    imageUrl: normalizeWebImageUrl(typeof it.imageUrl === "string" ? it.imageUrl : ""),
-                    quantity: Math.max(0, parseFiniteNumber(it.quantity, 0)),
-                    unit: String(it.unit ?? "ชุด"),
-                    unitPrice: Math.max(0, parseFiniteNumber(it.unitPrice, 0)),
-                    discount: Math.max(0, parseFiniteNumber(it.discount, 0)),
-                    lineTotal: calc.itemTotals[idx] ?? 0,
-                  })),
-                },
-              }
-            : {}),
-        },
-        include: { items: { orderBy: { sortOrder: "asc" } }, payments: true },
-      });
-    });
+    const headerUpdateData = {
+      ...metadataPatch,
+      status: computedStatus,
+      vatMode,
+      vatRate,
+      discountType,
+      discountValue,
+      discountAmount: calc.discountAmount,
+      subtotal: calc.subtotal,
+      afterDiscount: calc.afterDiscount,
+      priceBeforeVat: calc.priceBeforeVat,
+      vatAmount: calc.vatAmount,
+      grandTotal: calc.grandTotal,
+      whtEnabled,
+      whtRate,
+      whtAmount: calc.whtAmount,
+      netPayable: calc.netPayable,
+      bahtText: calc.bahtText,
+    };
+
+    const updated = hasIncomingItems
+      ? await prisma.$transaction(async (tx) => {
+          await tx.erpDocumentItem.deleteMany({ where: { documentId: id } });
+          return tx.erpDocument.update({
+            where: { id },
+            data: {
+              ...headerUpdateData,
+              items: {
+                create: incomingItems.map((it, idx) => ({
+                  sortOrder: idx,
+                  itemCode: String(it.itemCode ?? ""),
+                  description: String(it.description ?? ""),
+                  subText: String(it.subText ?? ""),
+                  imageUrl: normalizeWebImageUrl(typeof it.imageUrl === "string" ? it.imageUrl : ""),
+                  quantity: Math.max(0, parseFiniteNumber(it.quantity, 0)),
+                  unit: String(it.unit ?? "ชุด"),
+                  unitPrice: Math.max(0, parseFiniteNumber(it.unitPrice, 0)),
+                  discount: Math.max(0, parseFiniteNumber(it.discount, 0)),
+                  lineTotal: calc.itemTotals[idx] ?? 0,
+                })),
+              },
+            },
+            include: {
+              items: { orderBy: { sortOrder: "asc" } },
+              payments: { orderBy: { paymentDate: "asc" } },
+            },
+          });
+        })
+      : await prisma.erpDocument.update({
+          where: { id },
+          data: headerUpdateData,
+          include: {
+            items: { orderBy: { sortOrder: "asc" } },
+            payments: { orderBy: { paymentDate: "asc" } },
+          },
+        });
 
     if (updated.status !== existing.status && existing.docType !== "QT") {
       await syncParentQtStatus(existing);

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import {
@@ -16,9 +16,17 @@ import {
   Edit3,
   Copy,
 } from "lucide-react";
-import { formatMoney, formatThaiDate, round2 } from "@/lib/erp-calc";
+import {
+  calculateDocumentTotals,
+  DiscountType,
+  formatMoney,
+  formatThaiDate,
+  round2,
+  VatMode,
+} from "@/lib/erp-calc";
 import { normalizeWebImageUrl } from "@/lib/pattern-image-map";
 import { DOC_STATUS_META, DOC_TYPE_META } from "@/components/erp/erp-labels";
+import FlowTotalsCard, { FlowTotalsSaveStatus } from "@/components/erp/FlowTotalsCard";
 
 interface DocDetail {
   id: string;
@@ -37,8 +45,11 @@ interface DocDetail {
   installmentLabel: string;
   vatMode: string;
   vatRate: number;
+  discountType: string;
+  discountValue: number;
   subtotal: number;
   discountAmount: number;
+  afterDiscount: number;
   priceBeforeVat: number;
   vatAmount: number;
   grandTotal: number;
@@ -48,6 +59,7 @@ interface DocDetail {
   netPayable: number;
   paidAmount: number;
   bahtText: string;
+  showStamp: boolean;
   notes: string;
   paymentTerms: string;
   items: {
@@ -96,6 +108,13 @@ export default function SalesDocDetailPage() {
   const [toast, setToast] = useState("");
   const [error, setError] = useState("");
   const [loadError, setLoadError] = useState("");
+  const [totalsSaveStatus, setTotalsSaveStatus] = useState<FlowTotalsSaveStatus>("idle");
+  const [totalsSaveError, setTotalsSaveError] = useState("");
+
+  const latestDocRef = useRef<DocDetail | null>(null);
+  const saveSeqRef = useRef(0);
+  const discountTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const savedBadgeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Split installment modal
   const [showSplit, setShowSplit] = useState(false);
@@ -113,25 +132,30 @@ export default function SalesDocDetailPage() {
   const [payMethod, setPayMethod] = useState("TRANSFER");
   const [payRef, setPayRef] = useState("");
 
+  function syncPaymentDefaults(targetDoc: DocDetail) {
+    const remain = round2(Math.max(0, targetDoc.grandTotal - targetDoc.paidAmount));
+    const alreadyWht = round2(
+      (targetDoc.payments || []).reduce(
+        (acc, p) => acc + (Number(p.whtDeducted) || 0),
+        0
+      )
+    );
+    const remainWht = targetDoc.whtEnabled
+      ? round2(Math.max(0, targetDoc.whtAmount - alreadyWht))
+      : 0;
+    setPayAmount(remain);
+    setPayWht(remainWht);
+  }
+
   async function load() {
     setLoadError("");
     const res = await fetch(`/api/erp/documents/${id}`);
     if (res.ok) {
       const d = await res.json();
+      latestDocRef.current = d.document;
       setDoc(d.document);
       setRelated(d.relatedDocs || []);
-      const remain = round2(Math.max(0, d.document.grandTotal - d.document.paidAmount));
-      const alreadyWht = round2(
-        ((d.document.payments || []) as Array<{ whtDeducted?: number }>).reduce(
-          (acc, p) => acc + (Number(p.whtDeducted) || 0),
-          0
-        )
-      );
-      const remainWht = d.document.whtEnabled
-        ? round2(Math.max(0, d.document.whtAmount - alreadyWht))
-        : 0;
-      setPayAmount(remain);
-      setPayWht(remainWht);
+      syncPaymentDefaults(d.document);
     } else {
       const d = await res.json().catch(() => ({}));
       setLoadError(
@@ -147,6 +171,157 @@ export default function SalesDocDetailPage() {
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
+
+  useEffect(() => {
+    return () => {
+      if (discountTimerRef.current) clearTimeout(discountTimerRef.current);
+      if (savedBadgeTimerRef.current) clearTimeout(savedBadgeTimerRef.current);
+    };
+  }, []);
+
+  async function persistTotalsToServer(targetDoc: DocDetail, seq: number) {
+    try {
+      const res = await fetch(`/api/erp/documents/${targetDoc.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          vatMode: targetDoc.vatMode,
+          vatRate: targetDoc.vatRate,
+          discountType: targetDoc.discountType,
+          discountValue: targetDoc.discountValue,
+          whtEnabled: targetDoc.whtEnabled,
+          whtRate: targetDoc.whtRate,
+          showStamp: targetDoc.showStamp,
+        }),
+      });
+      if (seq !== saveSeqRef.current) return;
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setTotalsSaveStatus("error");
+        setTotalsSaveError(d.error || "บันทึกไม่สำเร็จ");
+        await load();
+        return;
+      }
+      if (d.document) {
+        latestDocRef.current = d.document;
+        setDoc(d.document);
+        syncPaymentDefaults(d.document);
+        setRelated((prev) =>
+          prev.map((r) =>
+            r.id === d.document.id
+              ? { ...r, grandTotal: d.document.grandTotal, status: d.document.status }
+              : r
+          )
+        );
+      }
+      setTotalsSaveStatus("saved");
+      if (savedBadgeTimerRef.current) clearTimeout(savedBadgeTimerRef.current);
+      savedBadgeTimerRef.current = setTimeout(() => {
+        setTotalsSaveStatus((curr) => (curr === "saved" ? "idle" : curr));
+      }, 2400);
+    } catch {
+      if (seq !== saveSeqRef.current) return;
+      setTotalsSaveStatus("error");
+      setTotalsSaveError("เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ");
+      await load();
+    }
+  }
+
+  function applyTotalsChange(
+    patch: Partial<{
+      vatMode: VatMode;
+      vatRate: number;
+      discountType: DiscountType;
+      discountValue: number;
+      whtEnabled: boolean;
+      whtRate: number;
+      showStamp: boolean;
+    }>,
+    debounceMs = 0
+  ) {
+    const current = latestDocRef.current;
+    if (!current || current.status === "CANCELLED") return;
+
+    const nextVatMode = patch.vatMode ?? current.vatMode;
+    const nextVatRate = patch.vatRate ?? current.vatRate;
+    const nextDiscountType: DiscountType =
+      (patch.discountType ?? current.discountType) === "PERCENT" ? "PERCENT" : "AMOUNT";
+    let nextDiscountValue =
+      patch.discountValue !== undefined ? patch.discountValue : current.discountValue;
+    if (patch.discountType === "PERCENT" && nextDiscountValue > 100) {
+      nextDiscountValue = 100;
+    }
+    const nextWhtEnabled =
+      patch.whtEnabled !== undefined ? patch.whtEnabled : current.whtEnabled;
+    const nextWhtRate = patch.whtRate !== undefined ? patch.whtRate : current.whtRate;
+    const nextShowStamp =
+      patch.showStamp !== undefined ? patch.showStamp : current.showStamp !== false;
+
+    const calc = calculateDocumentTotals({
+      items: current.items.map((it) => ({
+        quantity: it.quantity,
+        unitPrice: it.unitPrice,
+        discount: it.discount,
+      })),
+      vatMode: nextVatMode,
+      vatRate: nextVatRate,
+      discountType: nextDiscountType,
+      discountValue: nextDiscountValue,
+      whtEnabled: nextWhtEnabled,
+      whtRate: nextWhtRate,
+    });
+
+    const optimisticDoc: DocDetail = {
+      ...current,
+      vatMode: nextVatMode,
+      vatRate: nextVatRate,
+      discountType: nextDiscountType,
+      discountValue: nextDiscountValue,
+      discountAmount: calc.discountAmount,
+      subtotal: calc.subtotal,
+      afterDiscount: calc.afterDiscount,
+      priceBeforeVat: calc.priceBeforeVat,
+      vatAmount: calc.vatAmount,
+      grandTotal: calc.grandTotal,
+      whtEnabled: nextWhtEnabled,
+      whtRate: nextWhtRate,
+      whtAmount: calc.whtAmount,
+      netPayable: calc.netPayable,
+      bahtText: calc.bahtText,
+      showStamp: nextShowStamp,
+    };
+
+    latestDocRef.current = optimisticDoc;
+    setDoc(optimisticDoc);
+    syncPaymentDefaults(optimisticDoc);
+    setRelated((prev) =>
+      prev.map((r) =>
+        r.id === optimisticDoc.id ? { ...r, grandTotal: optimisticDoc.grandTotal } : r
+      )
+    );
+
+    if (discountTimerRef.current) {
+      clearTimeout(discountTimerRef.current);
+      discountTimerRef.current = null;
+    }
+    if (savedBadgeTimerRef.current) {
+      clearTimeout(savedBadgeTimerRef.current);
+      savedBadgeTimerRef.current = null;
+    }
+
+    const seq = ++saveSeqRef.current;
+    setTotalsSaveStatus("saving");
+    setTotalsSaveError("");
+
+    if (debounceMs > 0) {
+      discountTimerRef.current = setTimeout(() => {
+        discountTimerRef.current = null;
+        void persistTotalsToServer(optimisticDoc, seq);
+      }, debounceMs);
+    } else {
+      void persistTotalsToServer(optimisticDoc, seq);
+    }
+  }
 
   function notify(msg: string) {
     setToast(msg);
@@ -842,43 +1017,43 @@ export default function SalesDocDetailPage() {
             )}
           </div>
 
-          <div className="space-y-1.5 text-sm">
-            <div className="flex justify-between text-slate-600">
-              <span>รวมเป็นเงิน</span>
-              <span className="font-sans tabular-nums">฿{formatMoney(doc.subtotal)}</span>
-            </div>
-            {doc.discountAmount > 0 && (
-              <div className="flex justify-between text-red-600">
-                <span>ส่วนลด</span>
-                <span className="font-sans tabular-nums">-฿{formatMoney(doc.discountAmount)}</span>
-              </div>
-            )}
-            <div className="flex justify-between text-slate-600">
-              <span>มูลค่าก่อนภาษีมูลค่าเพิ่ม</span>
-              <span className="font-sans tabular-nums">฿{formatMoney(doc.priceBeforeVat)}</span>
-            </div>
-            <div className="flex justify-between text-slate-600">
-              <span>ภาษีมูลค่าเพิ่ม ({doc.vatMode === "NO_VAT" ? 0 : doc.vatRate}%)</span>
-              <span className="font-sans tabular-nums">฿{formatMoney(doc.vatAmount)}</span>
-            </div>
-            <div className="flex justify-between font-bold text-base text-slate-900 pt-2 border-t border-slate-200">
-              <span>จำนวนเงินรวมทั้งสิ้น</span>
-              <span className="font-sans tabular-nums text-blue-700">฿{formatMoney(doc.grandTotal)}</span>
-            </div>
-            {doc.whtEnabled && (
-              <>
-                <div className="flex justify-between text-amber-700 text-xs font-semibold">
-                  <span>หัก ณ ที่จ่าย ({doc.whtRate}%)</span>
-                  <span className="font-sans tabular-nums">-฿{formatMoney(doc.whtAmount)}</span>
-                </div>
-                <div className="flex justify-between text-emerald-700 font-bold">
-                  <span>ยอดชำระสุทธิ</span>
-                  <span className="font-sans tabular-nums">฿{formatMoney(doc.netPayable)}</span>
-                </div>
-              </>
-            )}
-            <p className="text-xs text-slate-500 text-right pt-1">({doc.bahtText})</p>
-          </div>
+          <FlowTotalsCard
+            subtotal={doc.subtotal}
+            discountType={doc.discountType || "AMOUNT"}
+            discountValue={doc.discountValue ?? 0}
+            discountAmount={doc.discountAmount}
+            afterDiscount={
+              doc.afterDiscount ?? round2(Math.max(0, doc.subtotal - doc.discountAmount))
+            }
+            priceBeforeVat={doc.priceBeforeVat}
+            vatMode={doc.vatMode}
+            vatRate={doc.vatRate}
+            vatAmount={doc.vatAmount}
+            grandTotal={doc.grandTotal}
+            whtEnabled={doc.whtEnabled}
+            whtRate={doc.whtRate}
+            whtAmount={doc.whtAmount}
+            netPayable={doc.netPayable}
+            bahtText={doc.bahtText}
+            showStamp={doc.showStamp !== false}
+            readOnly={doc.status === "CANCELLED"}
+            saveStatus={totalsSaveStatus}
+            saveError={totalsSaveError}
+            onChangeDiscountType={(nextType) =>
+              applyTotalsChange({ discountType: nextType })
+            }
+            onChangeDiscountValue={(nextVal) =>
+              applyTotalsChange({ discountValue: nextVal }, 350)
+            }
+            onChangeVatMode={(nextMode) => applyTotalsChange({ vatMode: nextMode })}
+            onToggleWht={(enabled) => applyTotalsChange({ whtEnabled: enabled })}
+            onChangeWhtRate={(rate) => applyTotalsChange({ whtRate: rate })}
+            onChangeWht={(enabled, rate) =>
+              applyTotalsChange({ whtEnabled: enabled, whtRate: rate })
+            }
+            onToggleShowStamp={(show) => applyTotalsChange({ showStamp: show })}
+            className="bg-slate-50/40"
+          />
         </div>
       </div>
     </div>

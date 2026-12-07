@@ -7,6 +7,7 @@ import { ArrowLeft, Plus, Trash2, Save, UserPlus, X } from "lucide-react";
 import { calculateDocumentTotals, formatMoney, VatMode } from "@/lib/erp-calc";
 import { normalizeWebImageUrl } from "@/lib/pattern-image-map";
 import { DOC_TYPE_META } from "@/components/erp/erp-labels";
+import FlowTotalsCard from "@/components/erp/FlowTotalsCard";
 
 interface ContactOption {
   id: string;
@@ -52,10 +53,11 @@ export default function DocumentForm({ editDocId }: { editDocId?: string }) {
   const [projectName, setProjectName] = useState("");
   const [vatMode, setVatMode] = useState<VatMode>("EXCLUDE_VAT");
   const [vatRate, setVatRate] = useState(7);
-  const [discountType, setDiscountType] = useState<"AMOUNT" | "PERCENT">("AMOUNT");
+  const [discountType, setDiscountType] = useState<"AMOUNT" | "PERCENT">("PERCENT");
   const [discountValue, setDiscountValue] = useState(0);
   const [whtEnabled, setWhtEnabled] = useState(false);
   const [whtRate, setWhtRate] = useState(3);
+  const [showStamp, setShowStamp] = useState(true);
   const [notes, setNotes] = useState("ยืนราคา 30 วัน นับจากวันที่เสนอราคา");
   const [paymentTerms, setPaymentTerms] = useState("มัดจำ 50% ก่อนผลิต ส่วนที่เหลือชำระวันส่งมอบงาน");
   const [items, setItems] = useState<LineItem[]>([
@@ -85,6 +87,7 @@ export default function DocumentForm({ editDocId }: { editDocId?: string }) {
         if (d?.company) {
           setVatMode((d.company.defaultVatMode as VatMode) || "EXCLUDE_VAT");
           setVatRate(d.company.defaultVatRate ?? 7);
+          setWhtRate(d.company.defaultWhtRate ?? 3);
           setNotes(d.company.defaultDocNote ?? "");
           setPaymentTerms(d.company.defaultPayTerms ?? "");
         }
@@ -124,6 +127,7 @@ export default function DocumentForm({ editDocId }: { editDocId?: string }) {
         setDiscountValue(doc.discountValue ?? 0);
         setWhtEnabled(Boolean(doc.whtEnabled));
         setWhtRate(doc.whtRate ?? 3);
+        setShowStamp(doc.showStamp !== false);
         setNotes(doc.notes || "");
         setPaymentTerms(doc.paymentTerms || "");
         if (Array.isArray(doc.items) && doc.items.length > 0) {
@@ -297,6 +301,7 @@ export default function DocumentForm({ editDocId }: { editDocId?: string }) {
         discountValue,
         whtEnabled,
         whtRate,
+        showStamp,
         notes,
         paymentTerms,
         items: validItems,
@@ -657,104 +662,39 @@ export default function DocumentForm({ editDocId }: { editDocId?: string }) {
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3 text-sm">
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">ประเภทภาษี (VAT)</label>
-              <select
-                value={vatMode}
-                onChange={(e) => setVatMode(e.target.value as VatMode)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white font-semibold"
-              >
-                <option value="EXCLUDE_VAT">ไม่รวมภาษี (Exclude VAT 7%)</option>
-                <option value="INCLUDE_VAT">รวมภาษีแล้ว (Include VAT 7%)</option>
-                <option value="NO_VAT">ไม่มี VAT (0%)</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">ส่วนลดท้ายเอกสาร</label>
-              <div className="flex gap-1">
-                <input
-                  type="number"
-                  step="0.01"
-                  value={discountValue}
-                  onChange={(e) => setDiscountValue(Number(e.target.value) || 0)}
-                  className="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs text-right font-mono"
-                />
-                <select
-                  value={discountType}
-                  onChange={(e) => setDiscountType(e.target.value as "AMOUNT" | "PERCENT")}
-                  className="px-2 py-2 rounded-xl border border-slate-300 text-xs bg-white"
-                >
-                  <option value="AMOUNT">บาท</option>
-                  <option value="PERCENT">%</option>
-                </select>
-              </div>
-            </div>
-          </div>
-
-          <div className="flex items-center justify-between pt-1">
-            <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700">
-              <input
-                type="checkbox"
-                checked={whtEnabled}
-                onChange={(e) => setWhtEnabled(e.target.checked)}
-                className="rounded border-slate-300"
-              />
-              หักภาษี ณ ที่จ่าย (WHT)
-            </label>
-            {whtEnabled && (
-              <select
-                value={whtRate}
-                onChange={(e) => setWhtRate(Number(e.target.value))}
-                className="px-2.5 py-1 rounded-lg border border-slate-300 text-xs bg-white"
-              >
-                <option value={1}>1% (ขนส่ง)</option>
-                <option value={2}>2% (โฆษณา)</option>
-                <option value={3}>3% (ค่าบริการ/รับเหมา)</option>
-                <option value={5}>5% (ค่าเช่า)</option>
-              </select>
-            )}
-          </div>
-
-          <div className="border-t border-slate-100 pt-3 space-y-1.5 text-sm">
-            <div className="flex justify-between text-slate-600">
-              <span>รวมเป็นเงิน</span>
-              <span className="font-sans tabular-nums">฿{formatMoney(calc.subtotal)}</span>
-            </div>
-            {calc.discountAmount > 0 && (
-              <div className="flex justify-between text-red-600">
-                <span>ส่วนลดท้ายเอกสาร</span>
-                <span className="font-sans tabular-nums">-฿{formatMoney(calc.discountAmount)}</span>
-              </div>
-            )}
-            <div className="flex justify-between text-slate-600">
-              <span>มูลค่าก่อนภาษีมูลค่าเพิ่ม</span>
-              <span className="font-sans tabular-nums">฿{formatMoney(calc.priceBeforeVat)}</span>
-            </div>
-            <div className="flex justify-between text-slate-600">
-              <span>ภาษีมูลค่าเพิ่ม ({vatMode === "NO_VAT" ? 0 : vatRate}%)</span>
-              <span className="font-sans tabular-nums">฿{formatMoney(calc.vatAmount)}</span>
-            </div>
-            <div className="flex justify-between font-bold text-base text-slate-900 pt-2 border-t border-slate-200">
-              <span>จำนวนเงินรวมทั้งสิ้น</span>
-              <span className="font-sans tabular-nums text-blue-700">฿{formatMoney(calc.grandTotal)}</span>
-            </div>
-            {whtEnabled && (
-              <>
-                <div className="flex justify-between text-amber-700 text-xs font-semibold">
-                  <span>หัก ณ ที่จ่าย {whtRate}%</span>
-                  <span className="font-sans tabular-nums">-฿{formatMoney(calc.whtAmount)}</span>
-                </div>
-                <div className="flex justify-between text-emerald-700 font-bold">
-                  <span>ยอดชำระสุทธิหลังหัก ณ ที่จ่าย</span>
-                  <span className="font-sans tabular-nums">฿{formatMoney(calc.netPayable)}</span>
-                </div>
-              </>
-            )}
-            <p className="text-xs text-slate-500 text-right pt-1">({calc.bahtText})</p>
-          </div>
-        </div>
+        <FlowTotalsCard
+          subtotal={calc.subtotal}
+          discountType={discountType}
+          discountValue={discountValue}
+          discountAmount={calc.discountAmount}
+          afterDiscount={calc.afterDiscount}
+          priceBeforeVat={calc.priceBeforeVat}
+          vatMode={vatMode}
+          vatRate={vatRate}
+          vatAmount={calc.vatAmount}
+          grandTotal={calc.grandTotal}
+          whtEnabled={whtEnabled}
+          whtRate={whtRate}
+          whtAmount={calc.whtAmount}
+          netPayable={calc.netPayable}
+          bahtText={calc.bahtText}
+          showStamp={showStamp}
+          onChangeDiscountType={(nextType) => {
+            setDiscountType(nextType);
+            if (nextType === "PERCENT" && discountValue > 100) {
+              setDiscountValue(100);
+            }
+          }}
+          onChangeDiscountValue={setDiscountValue}
+          onChangeVatMode={setVatMode}
+          onToggleWht={setWhtEnabled}
+          onChangeWhtRate={setWhtRate}
+          onChangeWht={(enabled, rate) => {
+            setWhtEnabled(enabled);
+            setWhtRate(rate);
+          }}
+          onToggleShowStamp={setShowStamp}
+        />
       </div>
     </form>
   );

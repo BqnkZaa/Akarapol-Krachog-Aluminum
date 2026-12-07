@@ -76,6 +76,7 @@ export async function POST(request: Request) {
     const discountValue = Math.max(0, parseFiniteNumber(body.discountValue, 0));
     const whtEnabled = Boolean(body.whtEnabled);
     const whtRate = Math.max(0, parseFiniteNumber(body.whtRate, 3));
+    const showStamp = body.showStamp !== false;
 
     const calc = calculateDocumentTotals({
       items: rawItems.map((it: Record<string, unknown>) => ({
@@ -134,6 +135,7 @@ export async function POST(request: Request) {
         netPayable: calc.netPayable,
         paidAmount: 0,
         bahtText: calc.bahtText,
+        showStamp,
         notes: String(body.notes ?? ""),
         paymentTerms: String(body.paymentTerms ?? ""),
         internalRemark: String(body.internalRemark ?? ""),

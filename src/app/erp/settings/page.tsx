@@ -31,6 +31,7 @@ interface CompanyProfile {
   website: string;
   logoUrl: string;
   stampUrl: string;
+  signatureUrl: string;
   bankInfo: string;
   defaultVatMode: string;
   defaultVatRate: number;
@@ -82,6 +83,7 @@ export default function ErpSettingsPage() {
       setCompany({
         ...cData.company,
         stampUrl: cData.company.stampUrl ?? "",
+        signatureUrl: cData.company.signatureUrl ?? "",
       });
       setProfileDiscounts(parseProfileDiscountsJson(cData.company.profileDiscountsJson));
     }
@@ -102,13 +104,16 @@ export default function ErpSettingsPage() {
     setTimeout(() => setToast(""), 3500);
   }
 
-  function handleImageUpload(field: "logoUrl" | "stampUrl", file: File | null) {
+  function handleImageUpload(
+    field: "logoUrl" | "stampUrl" | "signatureUrl",
+    file: File | null
+  ) {
     if (!file || !company) return;
     const reader = new FileReader();
     reader.onload = () => {
       const img = new window.Image();
       img.onload = () => {
-        const maxDim = 360;
+        const maxDim = field === "signatureUrl" ? 480 : 360;
         const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
         const canvas = document.createElement("canvas");
         canvas.width = Math.max(1, Math.round(img.width * scale));
@@ -122,6 +127,8 @@ export default function ErpSettingsPage() {
         showToast(
           field === "logoUrl"
             ? "อัปโหลดโลโก้เรียบร้อย กดปุ่มบันทึกการตั้งค่าด้านล่างเพื่อยืนยัน"
+            : field === "signatureUrl"
+            ? "อัปโหลดลายเซ็นอิเล็กทรอนิกส์เรียบร้อย กดปุ่มบันทึกการตั้งค่าด้านล่างเพื่อยืนยัน"
             : "อัปโหลดตราประทับบริษัทเรียบร้อย กดปุ่มบันทึกการตั้งค่าด้านล่างเพื่อยืนยัน"
         );
       };
@@ -153,6 +160,7 @@ export default function ErpSettingsPage() {
       setCompany({
         ...d.company,
         stampUrl: d.company.stampUrl ?? "",
+        signatureUrl: d.company.signatureUrl ?? "",
       });
       setProfileDiscounts(parseProfileDiscountsJson(d.company.profileDiscountsJson));
     }
@@ -361,65 +369,110 @@ export default function ErpSettingsPage() {
               />
             </div>
 
-            {/* Logo & Official Company Stamp Upload */}
-            <div className="rounded-xl border border-slate-200 p-4 space-y-2.5 bg-slate-50/50">
-              <label className="block text-xs font-bold text-slate-700">โลโก้บริษัท (แสดงบนหัวเอกสาร A4)</label>
-              <div className="flex items-center gap-3">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={company.logoUrl || "/downloads/app-logo-3d.png"}
-                  alt="Logo preview"
-                  className="w-14 h-14 object-contain rounded-lg border border-slate-200 bg-white p-1"
-                />
-                <div className="space-y-1 flex-1">
-                  <input
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp"
-                    onChange={(e) => handleImageUpload("logoUrl", e.target.files?.[0] ?? null)}
-                    className="block w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setCompany({ ...company, logoUrl: "/downloads/app-logo-3d.png" })}
-                    className="text-[11px] text-slate-500 hover:underline"
-                  >
-                    ใช้โลโก้ AP มาตรฐาน
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-slate-200 p-4 space-y-2.5 bg-slate-50/50">
-              <label className="block text-xs font-bold text-slate-700">ตราประทับบริษัท PNG พื้นใส (แสดงบนใบเสนอราคา & 50 ทวิ)</label>
-              <div className="flex items-center gap-3">
-                {company.stampUrl ? (
-                  /* eslint-disable-next-line @next/next/no-img-element */
+            {/* Logo, Official Company Stamp & Electronic Signature Uploads */}
+            <div className="md:col-span-2 grid grid-cols-1 lg:grid-cols-3 gap-4">
+              <div className="rounded-xl border border-slate-200 p-4 space-y-2.5 bg-slate-50/50">
+                <label className="block text-xs font-bold text-slate-700">
+                  โลโก้บริษัท (แสดงบนหัวเอกสาร A4)
+                </label>
+                <div className="flex items-center gap-3">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
-                    src={company.stampUrl}
-                    alt="Stamp preview"
-                    className="w-14 h-14 object-contain rounded-lg border border-slate-200 bg-white p-1"
+                    src={company.logoUrl || "/downloads/app-logo-3d.png"}
+                    alt="Logo preview"
+                    className="w-14 h-14 object-contain rounded-lg border border-slate-200 bg-white p-1 shrink-0"
                   />
-                ) : (
-                  <div className="w-14 h-14 rounded-lg border border-dashed border-slate-300 flex items-center justify-center text-[10px] text-slate-400 text-center">
-                    ยังไม่มีตรา
-                  </div>
-                )}
-                <div className="space-y-1 flex-1">
-                  <input
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp"
-                    onChange={(e) => handleImageUpload("stampUrl", e.target.files?.[0] ?? null)}
-                    className="block w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-emerald-50 file:text-emerald-700 hover:file:bg-emerald-100"
-                  />
-                  {company.stampUrl && (
+                  <div className="space-y-1 flex-1 min-w-0">
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      onChange={(e) => handleImageUpload("logoUrl", e.target.files?.[0] ?? null)}
+                      className="block w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100"
+                    />
                     <button
                       type="button"
-                      onClick={() => setCompany({ ...company, stampUrl: "" })}
-                      className="text-[11px] text-red-600 hover:underline"
+                      onClick={() => setCompany({ ...company, logoUrl: "/downloads/app-logo-3d.png" })}
+                      className="text-[11px] text-slate-500 hover:underline"
                     >
-                      ลบตราประทับ
+                      ใช้โลโก้ AP มาตรฐาน
                     </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 p-4 space-y-2.5 bg-slate-50/50">
+                <label className="block text-xs font-bold text-slate-700">
+                  ตราประทับบริษัท PNG พื้นใส (แสดงบนใบเสนอราคา & 50 ทวิ)
+                </label>
+                <div className="flex items-center gap-3">
+                  {company.stampUrl ? (
+                    /* eslint-disable-next-line @next/next/no-img-element */
+                    <img
+                      src={company.stampUrl}
+                      alt="Stamp preview"
+                      className="w-14 h-14 object-contain rounded-lg border border-slate-200 bg-white p-1 shrink-0"
+                    />
+                  ) : (
+                    <div className="w-14 h-14 rounded-lg border border-dashed border-slate-300 flex items-center justify-center text-[10px] text-slate-400 text-center shrink-0">
+                      ยังไม่มีตรา
+                    </div>
                   )}
+                  <div className="space-y-1 flex-1 min-w-0">
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      onChange={(e) => handleImageUpload("stampUrl", e.target.files?.[0] ?? null)}
+                      className="block w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-emerald-50 file:text-emerald-700 hover:file:bg-emerald-100"
+                    />
+                    {company.stampUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setCompany({ ...company, stampUrl: "" })}
+                        className="text-[11px] text-red-600 hover:underline"
+                      >
+                        ลบตราประทับ
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 p-4 space-y-2.5 bg-slate-50/50">
+                <label className="block text-xs font-bold text-slate-700">
+                  ลายเซ็นอิเล็กทรอนิกส์ PNG พื้นใส (แสดงบนใบเสนอราคา & เอกสารขาย)
+                </label>
+                <div className="flex items-center gap-3">
+                  {company.signatureUrl ? (
+                    /* eslint-disable-next-line @next/next/no-img-element */
+                    <img
+                      src={company.signatureUrl}
+                      alt="Signature preview"
+                      className="w-20 h-14 object-contain rounded-lg border border-slate-200 bg-white p-1 shrink-0"
+                    />
+                  ) : (
+                    <div className="w-20 h-14 rounded-lg border border-dashed border-slate-300 flex items-center justify-center text-[10px] text-slate-400 text-center px-1 shrink-0">
+                      ยังไม่มีลายเซ็น
+                    </div>
+                  )}
+                  <div className="space-y-1 flex-1 min-w-0">
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      onChange={(e) =>
+                        handleImageUpload("signatureUrl", e.target.files?.[0] ?? null)
+                      }
+                      className="block w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-sky-50 file:text-sky-700 hover:file:bg-sky-100"
+                    />
+                    {company.signatureUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setCompany({ ...company, signatureUrl: "" })}
+                        className="text-[11px] text-red-600 hover:underline"
+                      >
+                        ลบลายเซ็น
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             </div>

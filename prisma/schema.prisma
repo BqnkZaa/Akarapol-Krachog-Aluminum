@@ -493,6 +493,7 @@ model ErpCompanyProfile {
   website         String  @default("")
   logoUrl         String  @default("/downloads/app-logo-3d.png")
   stampUrl        String?
+  signatureUrl    String?
   bankInfo        String  @default("")
   defaultVatMode  String  @default("EXCLUDE_VAT") // EXCLUDE_VAT | INCLUDE_VAT | NO_VAT
   defaultVatRate  Float   @default(7)
@@ -702,6 +703,7 @@ model ErpDocument {
   netPayable         Float     @default(0) // grandTotal - whtAmount
   paidAmount         Float     @default(0)
   bahtText           String    @default("")
+  showStamp          Boolean   @default(true)
   notes              String    @default("")
   paymentTerms       String    @default("")
   internalRemark     String    @default("")

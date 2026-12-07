@@ -364,7 +364,10 @@ export async function POST(request: Request) {
         const docType = String(d.docType ?? "QT");
         const issueDate = String(d.issueDate ?? new Date().toISOString().slice(0, 10));
         if (!id || !docNumber) continue;
-        const existing = await prisma.erpDocument.findUnique({ where: { id }, select: { updatedAt: true } });
+        const existing = await prisma.erpDocument.findUnique({
+          where: { id },
+          select: { updatedAt: true, showStamp: true },
+        });
         if (!isIncomingNewer(d.updatedAt, existing?.updatedAt ?? null)) continue;
 
         const conflict = await prisma.erpDocument.findUnique({
@@ -433,6 +436,10 @@ export async function POST(request: Request) {
           netPayable: calc.netPayable,
           paidAmount: Math.max(0, parseFiniteNumber(d.paidAmount, 0)),
           bahtText: calc.bahtText,
+          showStamp:
+            d.showStamp !== undefined
+              ? Boolean(d.showStamp)
+              : (existing?.showStamp ?? true),
           notes: String(d.notes ?? ""),
           paymentTerms: String(d.paymentTerms ?? ""),
           internalRemark: String(d.internalRemark ?? ""),

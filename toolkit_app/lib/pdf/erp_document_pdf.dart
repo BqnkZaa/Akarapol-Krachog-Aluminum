@@ -130,6 +130,9 @@ class ErpDocumentPdfGenerator {
     final bahtText = doc.bahtText.trim().isNotEmpty
         ? doc.bahtText.trim()
         : ThaiBahtText.convert(doc.grandTotal);
+    final afterDiscount = doc.subtotal > 0
+        ? ErpCalc.round2((doc.subtotal - doc.discountAmount).clamp(0.0, double.infinity))
+        : doc.priceBeforeVat;
 
     return [
         // Header row
@@ -410,13 +413,15 @@ class ErpDocumentPdfGenerator {
                 ),
                 child: pw.Column(
                   children: [
-                    _totalRow('รวมเป็นเงิน', _money.format(doc.subtotal)),
+                    _totalRow('รวมเป็นเงิน', '฿${_money.format(doc.subtotal)}'),
                     if (doc.discountAmount > 0)
-                      _totalRow('ส่วนลด', '-${_money.format(doc.discountAmount)}'),
-                    _totalRow('มูลค่าก่อนภาษีมูลค่าเพิ่ม', _money.format(doc.priceBeforeVat)),
+                      _totalRow('ส่วนลด', '-฿${_money.format(doc.discountAmount)}'),
+                    _totalRow('จำนวนเงินหลังหักส่วนลด', '฿${_money.format(afterDiscount)}'),
+                    if (doc.vatMode == 'INCLUDE_VAT')
+                      _totalRow('มูลค่าก่อนภาษีมูลค่าเพิ่ม', '฿${_money.format(doc.priceBeforeVat)}'),
                     _totalRow(
                       'ภาษีมูลค่าเพิ่ม ${doc.vatMode == 'NO_VAT' ? '0' : _fmtNum(doc.vatRate)}%',
-                      _money.format(doc.vatAmount),
+                      '฿${_money.format(doc.vatAmount)}',
                     ),
                     pw.Container(
                       color: meta.accent,
@@ -425,19 +430,19 @@ class ErpDocumentPdfGenerator {
                         mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                         children: [
                           pw.Text(
-                            'จำนวนเงินรวมทั้งสิ้น',
+                            'รวมทั้งสิ้น',
                             style: pw.TextStyle(color: PdfColors.white, fontSize: 10, fontWeight: pw.FontWeight.bold),
                           ),
                           pw.Text(
-                            _money.format(doc.grandTotal),
+                            '฿${_money.format(doc.grandTotal)}',
                             style: pw.TextStyle(color: PdfColors.white, fontSize: 10.5, fontWeight: pw.FontWeight.bold),
                           ),
                         ],
                       ),
                     ),
                     if (doc.whtEnabled) ...[
-                      _totalRow('หัก ณ ที่จ่าย ${_fmtNum(doc.whtRate)}%', '-${_money.format(doc.whtAmount)}'),
-                      _totalRow('ยอดชำระสุทธิ', _money.format(doc.netPayable), bold: true),
+                      _totalRow('ภาษีหัก ณ ที่จ่าย ${_fmtNum(doc.whtRate)}%', '-฿${_money.format(doc.whtAmount)}'),
+                      _totalRow('ยอดชำระ', '฿${_money.format(doc.netPayable)}', bold: true),
                     ],
                   ],
                 ),
@@ -445,15 +450,21 @@ class ErpDocumentPdfGenerator {
             ),
           ],
         ),
-        pw.SizedBox(height: 28),
+        pw.SizedBox(height: 24),
 
         // Signature Block
         pw.Row(
           mainAxisAlignment: pw.MainAxisAlignment.spaceAround,
+          crossAxisAlignment: pw.CrossAxisAlignment.end,
           children: [
             _sigBox('ผู้รับสินค้า / ลูกค้าอนุมัติ'),
             _sigBox('ผู้จัดทำเอกสาร'),
-            _sigBox('ผู้มีอำนาจลงนาม'),
+            _sigBox(
+              'ผู้มีอำนาจลงนาม',
+              showElectronicStamp: doc.showStamp,
+              stampCompanyName: shopName,
+              stampAccent: meta.accent,
+            ),
           ],
         ),
     ];
@@ -527,14 +538,62 @@ class ErpDocumentPdfGenerator {
         ),
       );
 
-  static pw.Widget _sigBox(String title) => pw.Column(
-        children: [
-          pw.Text(title, style: pw.TextStyle(fontSize: 9.5, fontWeight: pw.FontWeight.bold)),
-          pw.SizedBox(height: 26),
-          pw.Container(width: 130, height: 0.6, color: PdfColors.grey600),
-          pw.SizedBox(height: 3),
-          pw.Text('( .................................... )', style: const pw.TextStyle(fontSize: 9)),
-          pw.Text('วันที่ ....... / ....... / ............', style: const pw.TextStyle(fontSize: 8.5, color: PdfColors.grey600)),
-        ],
-      );
+  static pw.Widget _sigBox(
+    String title, {
+    bool showElectronicStamp = false,
+    String stampCompanyName = '',
+    PdfColor? stampAccent,
+  }) {
+    final accent = stampAccent ?? PdfColor.fromHex('#1D4ED8');
+    return pw.Column(
+      children: [
+        pw.Text(title, style: pw.TextStyle(fontSize: 9.5, fontWeight: pw.FontWeight.bold)),
+        pw.SizedBox(
+          height: 40,
+          child: pw.Center(
+            child: showElectronicStamp
+                ? pw.ConstrainedBox(
+                    constraints: const pw.BoxConstraints(maxWidth: 140),
+                    child: pw.Container(
+                      padding: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                      decoration: pw.BoxDecoration(
+                        color: PdfColor.fromHex('#F8FAFC'),
+                        border: pw.Border.all(color: accent, width: 0.9),
+                        borderRadius: pw.BorderRadius.circular(4),
+                      ),
+                      child: pw.Column(
+                        mainAxisSize: pw.MainAxisSize.min,
+                        children: [
+                          pw.Text(
+                            stampCompanyName,
+                            maxLines: 2,
+                            textAlign: pw.TextAlign.center,
+                            style: pw.TextStyle(
+                              fontSize: 7.2,
+                              fontWeight: pw.FontWeight.bold,
+                              color: accent,
+                            ),
+                          ),
+                          pw.Text(
+                            'ตราประทับและลายเซ็นอิเล็กทรอนิกส์',
+                            textAlign: pw.TextAlign.center,
+                            style: pw.TextStyle(
+                              fontSize: 6.4,
+                              color: accent,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                : pw.SizedBox.shrink(),
+          ),
+        ),
+        pw.Container(width: 130, height: 0.6, color: PdfColors.grey600),
+        pw.SizedBox(height: 3),
+        pw.Text('( .................................... )', style: const pw.TextStyle(fontSize: 9)),
+        pw.Text('วันที่ ....... / ....... / ............', style: const pw.TextStyle(fontSize: 8.5, color: PdfColors.grey600)),
+      ],
+    );
+  }
 }
