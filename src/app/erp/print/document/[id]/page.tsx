@@ -293,8 +293,8 @@ function DocumentA4Sheet({
               {doc.whtEnabled && (
                 <>
                   <div className="flex justify-between px-3 py-1.5 text-amber-800 font-semibold bg-amber-50/50">
-                    <span>หักภาษี ณ ที่จ่าย {doc.whtRate}%</span>
-                    <span className="font-sans tabular-nums">-{formatMoney(doc.whtAmount)}</span>
+                    <span>หัก ณ ที่จ่าย ({doc.whtRate}%)</span>
+                    <span className="font-sans tabular-nums">-฿{formatMoney(doc.whtAmount)}</span>
                   </div>
                   <div className="flex justify-between px-3 py-1.5 font-bold text-emerald-800 bg-emerald-50/60">
                     <span>ยอดชำระสุทธิ</span>

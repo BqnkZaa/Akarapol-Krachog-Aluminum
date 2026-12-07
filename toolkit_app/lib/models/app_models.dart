@@ -1665,9 +1665,8 @@ class ProjectPricingConfig {
 /// shortcut across input, pricing, and quotation screens (stored in `app_flags`
 /// with zero SQLite schema migration).
 class ShopSelectionDefaults {
-  static const Map<String, double> defaultBrandProfileDiscounts = {
-    'ALUMET': 28.0,
-  };
+  static const Map<String, double> defaultBrandProfileDiscounts =
+      <String, double>{};
 
   static Map<String, double> normalizeBrandProfileDiscounts(Object? raw) {
     Object? decoded = raw;

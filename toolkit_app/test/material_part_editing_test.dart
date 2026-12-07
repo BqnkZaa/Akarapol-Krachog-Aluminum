@@ -288,11 +288,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('กันชนเสริมพิเศษ'), findsWidgets);
 
-    // 3. Switch to Tab 4 -> verify SS-X110 priced at ฿1,641.60 / เส้น (฿2,280 with default ALUMET -28%)!
+    // 3. Switch to Tab 4 -> verify SS-X110 priced at full factory list ฿2,280.00 / เส้น (default 0% discount)!
     await tester.tap(find.text('ทำราคา'));
     await tester.pumpAndSettle();
     expect(find.textContaining('SS-X110'), findsWidgets);
-    expect(find.text('฿1,641.60 / เส้น'), findsOneWidget);
+    expect(find.text('฿2,280.00 / เส้น'), findsOneWidget);
 
     // 4. Tap Reset to original formula -> PS-0106 restored, SS-X110 gone!
     await tester.tap(find.byKey(const ValueKey('btn_reset_materials')));

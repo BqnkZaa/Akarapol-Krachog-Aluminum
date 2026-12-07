@@ -868,7 +868,7 @@ export default function SalesDocDetailPage() {
             {doc.whtEnabled && (
               <>
                 <div className="flex justify-between text-amber-700 text-xs font-semibold">
-                  <span>หักภาษี ณ ที่จ่าย {doc.whtRate}%</span>
+                  <span>หัก ณ ที่จ่าย ({doc.whtRate}%)</span>
                   <span className="font-sans tabular-nums">-฿{formatMoney(doc.whtAmount)}</span>
                 </div>
                 <div className="flex justify-between text-emerald-700 font-bold">

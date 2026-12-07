@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { logAudit, requireApiAuth } from "@/lib/auth";
-import { calculateDocumentTotals, round2 } from "@/lib/erp-calc";
+import { calculateDocumentTotals, parseFiniteNumber, round2 } from "@/lib/erp-calc";
 import { nextDocNumber } from "@/lib/erp-sequence";
 import { normalizeWebImageUrl, resolveWebPatternImage } from "@/lib/pattern-image-map";
 
@@ -240,6 +240,11 @@ export async function POST(
       }));
     }
 
+    const fallbackWhtRate = company?.defaultWhtRate ?? 3;
+    const whtRate = round2(
+      Math.min(15, Math.max(0, parseFiniteNumber(body.whtRate, fallbackWhtRate)))
+    );
+
     const calc = calculateDocumentTotals({
       items: docLines,
       vatMode,
@@ -247,7 +252,7 @@ export async function POST(
       discountType: "AMOUNT",
       discountValue: 0,
       whtEnabled,
-      whtRate: company?.defaultWhtRate ?? 3,
+      whtRate,
     });
 
     const docNumber = await nextDocNumber("QT", issueDate);
@@ -278,7 +283,7 @@ export async function POST(
         vatAmount: calc.vatAmount,
         grandTotal: calc.grandTotal,
         whtEnabled,
-        whtRate: company?.defaultWhtRate ?? 3,
+        whtRate,
         whtAmount: calc.whtAmount,
         netPayable: calc.netPayable,
         bahtText: calc.bahtText,
@@ -311,6 +316,8 @@ export async function POST(
     await logAudit(auth.user.id, "CONVERT_PROJECT_TO_QT", "DOCUMENT", created.id, {
       projectId: project.id,
       docNumber,
+      whtEnabled,
+      whtRate,
     });
 
     return NextResponse.json({ document: created }, { status: 201 });

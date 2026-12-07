@@ -467,9 +467,7 @@ export function computeProjectSellingSubtotal(params: {
     : round2(baseCost * (1 + profitPercent / 100) + laborCost);
 }
 
-export const DEFAULT_PROFILE_DISCOUNTS: Record<string, number> = {
-  ALUMET: 28,
-};
+export const DEFAULT_PROFILE_DISCOUNTS: Record<string, number> = {};
 
 export const KNOWN_PROFILE_DISCOUNT_BRANDS = [
   "ALUMET",

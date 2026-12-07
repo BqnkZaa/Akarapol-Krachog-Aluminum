@@ -502,7 +502,7 @@ model ErpCompanyProfile {
   defaultDocNote  String  @default("ยืนราคา 30 วัน นับจากวันที่เสนอราคา")
   defaultPayTerms      String   @default("มัดจำ 50% ก่อนผลิต ส่วนที่เหลือชำระวันส่งมอบงาน")
   endTrimMm            Int      @default(40)
-  profileDiscountsJson String   @default("{\"ALUMET\":28}")
+  profileDiscountsJson String   @default("{}")
   updatedAt            DateTime @updatedAt
 
   @@map("erp_company_profile")

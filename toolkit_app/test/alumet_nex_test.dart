@@ -334,6 +334,6 @@ void main() {
     expect(find.text('จับคู่ราคาเส้นได้ 8/8 รายการ'), findsOneWidget);
     expect(find.textContaining('฿0.00'), findsNothing);
     expect(find.textContaining('PS-0107'), findsWidgets);
-    expect(find.text('฿1,324.80 / เส้น'), findsOneWidget);
+    expect(find.text('฿1,840.00 / เส้น'), findsOneWidget);
   });
 }

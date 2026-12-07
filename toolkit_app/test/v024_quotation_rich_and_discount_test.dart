@@ -104,9 +104,9 @@ void main() {
     await memDb.close();
   });
 
-  group('v0.2.4 — Dealer Profile Discounts Engine & Persistence', () {
+  group('v0.2.5 — Dealer Profile Discounts Engine & Persistence (0% Default)', () {
     test(
-      'ALUMET 28% dealer discount reduces factory list price (2850 -> 2052), preserves glass/hardware, and NEVER double-discounts customPrice overrides',
+      'Default dealer discount is 0% (raw factory list untouched), explicit ALUMET 28% reduces factory price (2850 -> 2052), preserves glass/hardware, and NEVER double-discounts customPrice overrides',
       () {
         const alumetSku = OrmPriceSku(
           brand: 'ALUMET',
@@ -127,12 +127,45 @@ void main() {
           factoryPrice: 1200.0,
         );
 
-        // Default active discount has ALUMET: 28.0
-        expect(PricingEngine.discountPercentForBrand('ALUMET'), 28.0);
-        expect(PricingEngine.discountPercentForBrand('alumet'), 28.0);
+        // Default state: NO automatic discount (0% across all brands, raw factory list untouched!)
+        expect(const ShopSelectionDefaults().brandProfileDiscounts, isEmpty);
+        expect(ShopSelectionDefaults.defaultBrandProfileDiscounts, isEmpty);
+        expect(PricingEngine.activeBrandProfileDiscounts, isEmpty);
+        expect(PricingEngine.discountPercentForBrand('ALUMET'), 0.0);
+        expect(PricingEngine.discountPercentForBrand('alumet'), 0.0);
         expect(PricingEngine.discountPercentForBrand('ORM'), 0.0);
-        expect(PricingEngine.applyProfileDiscount(alumetSku), 2052.0);
+        expect(PricingEngine.applyProfileDiscount(alumetSku), 2850.0);
         expect(PricingEngine.applyProfileDiscount(ormSku), 1200.0);
+
+        // Explicit ALUMET 28% via parameter still computes cleanly
+        expect(
+          PricingEngine.discountPercentForBrand(
+            'ALUMET',
+            discounts: const {'ALUMET': 28.0},
+          ),
+          28.0,
+        );
+        expect(
+          PricingEngine.discountPercentForBrand(
+            'alumet',
+            discounts: const {'ALUMET': 28.0},
+          ),
+          28.0,
+        );
+        expect(
+          PricingEngine.applyProfileDiscount(
+            alumetSku,
+            discounts: const {'ALUMET': 28.0},
+          ),
+          2052.0,
+        );
+        expect(
+          PricingEngine.applyProfileDiscount(
+            ormSku,
+            discounts: const {'ALUMET': 28.0},
+          ),
+          1200.0,
+        );
 
         // Clamp upper bound (90%) and lower bound (0%)
         expect(
@@ -198,8 +231,8 @@ void main() {
           ),
         ];
 
-        // 1. Factory list SKU -> gets 28% dealer discount; glass & hardware untouched
-        final summaryFactory = PricingEngine.evaluate(
+        // 0. Default evaluation (0%) -> raw factory list price 2850 untouched
+        final summaryDefault = PricingEngine.evaluate(
           barGroups: barGroups,
           mode: PricingMode.fullBars,
           wastePercent: 0.0,
@@ -215,6 +248,32 @@ void main() {
           includeHardware: true,
           hardwareCatalog: hwCatalog,
         );
+        expect(summaryDefault.aluminumCost, 2850.0);
+        expect(summaryDefault.lines.single.unitPricePerBar, 2850.0);
+        expect(summaryDefault.lines.single.appliedDiscountPercent, 0.0);
+        expect(summaryDefault.lines.single.matchNote, isNot(contains('ลด 28%')));
+        expect(summaryDefault.glassCost, 300.0);
+        expect(summaryDefault.hardwareCost, 300.0);
+        expect(summaryDefault.totalCost, 3450.0);
+
+        // 1. Explicit ALUMET 28% dealer discount -> 2850 -> 2052; glass & hardware untouched
+        final summaryFactory = PricingEngine.evaluate(
+          barGroups: barGroups,
+          mode: PricingMode.fullBars,
+          wastePercent: 0.0,
+          selectedThickness: '1.2 มม.',
+          selectedColor: 'อบดำ (8816)',
+          ormCatalog: const [alumetSku, ormSku],
+          customOverrides: const {},
+          glasses: glasses,
+          includeGlass: true,
+          selectedGlassKey: 'GLASS|กระจกใส 6 มม.',
+          glassRatePerSqM: 300.0,
+          hardware: hardware,
+          includeHardware: true,
+          hardwareCatalog: hwCatalog,
+          brandProfileDiscounts: const {'ALUMET': 28.0},
+        );
 
         expect(summaryFactory.aluminumCost, 2052.0);
         expect(summaryFactory.lines.single.unitPricePerBar, 2052.0);
@@ -227,7 +286,7 @@ void main() {
         expect(summaryFactory.hardwareCost, 300.0);
         expect(summaryFactory.totalCost, 2652.0);
 
-        // 2. Manual customPrice override -> NEVER double-discounted!
+        // 2. Manual customPrice override with explicit ALUMET 28% -> NEVER double-discounted!
         final customOv = {
           alumetSku.skuKey: CustomPriceOverride(
             skuKey: alumetSku.skuKey,
@@ -255,6 +314,7 @@ void main() {
           hardware: hardware,
           includeHardware: true,
           hardwareCatalog: hwCatalog,
+          brandProfileDiscounts: const {'ALUMET': 28.0},
         );
 
         expect(summaryOverride.aluminumCost, 1990.0);
@@ -269,14 +329,21 @@ void main() {
     );
 
     test(
-      'ShopSelectionDefaults preserves legacy endTrimAllowanceMm, defaults ALUMET 28%, normalizes keys/clamps values, and persists explicit 0%',
+      'ShopSelectionDefaults preserves legacy endTrimAllowanceMm, defaults to empty 0% discounts, normalizes keys/clamps values, and persists explicit discounts & 0% reset',
       () async {
-        // Legacy v0.2.3 payload (no brandProfileDiscounts key)
+        // Legacy payload (no brandProfileDiscounts key) defaults to {} (0%, NOT 28%!)
         final legacy = ShopSelectionDefaults.fromJson(const {
           'endTrimAllowanceMm': 60,
         });
         expect(legacy.endTrimAllowanceMm, 60);
-        expect(legacy.brandProfileDiscounts, {'ALUMET': 28.0});
+        expect(legacy.brandProfileDiscounts, isEmpty);
+        expect(
+          PricingEngine.discountPercentForBrand(
+            'ALUMET',
+            discounts: legacy.brandProfileDiscounts,
+          ),
+          0.0,
+        );
 
         // Normalization & clamping
         final custom = const ShopSelectionDefaults().copyWith(
@@ -291,17 +358,30 @@ void main() {
         expect(custom.brandProfileDiscounts['ORM'], 0.0);
         expect(custom.brandProfileDiscounts['MARKET'], 12.5);
 
-        // Explicit 0% survives SQLite persistence without reverting to 28%
+        // Explicit 28% persists cleanly in SQLite
         await AppDatabase.instance.saveShopSelectionDefaults(
           const ShopSelectionDefaults(
             endTrimAllowanceMm: 50,
-            brandProfileDiscounts: {'ALUMET': 0.0},
+            brandProfileDiscounts: {'ALUMET': 28.0},
+          ),
+        );
+        AppDatabase.instance.clearMemoryCachesForTesting();
+        final withDiscount = await AppDatabase.instance.getShopSelectionDefaults();
+        expect(withDiscount.endTrimAllowanceMm, 50);
+        expect(withDiscount.brandProfileDiscounts['ALUMET'], 28.0);
+        expect(PricingEngine.discountPercentForBrand('ALUMET'), 28.0);
+
+        // Explicit empty {} (0%) survives SQLite persistence
+        await AppDatabase.instance.saveShopSelectionDefaults(
+          const ShopSelectionDefaults(
+            endTrimAllowanceMm: 50,
+            brandProfileDiscounts: {},
           ),
         );
         AppDatabase.instance.clearMemoryCachesForTesting();
         final reloaded = await AppDatabase.instance.getShopSelectionDefaults();
         expect(reloaded.endTrimAllowanceMm, 50);
-        expect(reloaded.brandProfileDiscounts['ALUMET'], 0.0);
+        expect(reloaded.brandProfileDiscounts, isEmpty);
         expect(PricingEngine.discountPercentForBrand('ALUMET'), 0.0);
       },
     );
@@ -632,9 +712,84 @@ void main() {
     );
   });
 
-  group('v0.2.4 — Dealer Discount UI Dialog & ShopInfoScreen', () {
+  group('v0.2.5 — Dealer Discount UI Dialog, Tab 4 Pill & ShopInfoScreen', () {
     testWidgets(
-      'ShopInfoScreen opens DealerProfileDiscountsDialog, updates ALUMET discount to 30%, persists and marks dirty',
+      'PricingWorkspaceWidget (Tab 4) hides dealer discount pill when 0% and shows it when non-zero discount is configured',
+      (tester) async {
+        await tester.binding.setSurfaceSize(const Size(430, 960));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        const barGroups = [
+          ProfileBarGroup(
+            brand: 'ALUMET',
+            code: 'SS-X109',
+            combinedNames: 'เฟรมล่าง',
+            stockLengthMm: 6400,
+            confirmedBars: [
+              BarAssignment(
+                barIndex: 1,
+                stockLengthMm: 6400,
+                cuts: [PlacedCut(lengthMm: 2000, partName: 'เฟรมล่าง')],
+              ),
+            ],
+            exactCutSumMm: 2000,
+          ),
+        ];
+
+        // 1. Default 0% -> Tab 4 hides dealer discount pill completely
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: Scaffold(
+              body: PricingWorkspaceWidget(
+                barGroups: barGroups,
+                glasses: [],
+                fallbackOpeningAreaSqM: 2.0,
+                hardware: [],
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('pricing_dealer_discount_chip')),
+          findsNothing,
+        );
+
+        // 2. Explicit ALUMET 28% saved to shop defaults -> Tab 4 shows active dealer discount pill
+        await tester.runAsync(
+          () => AppDatabase.instance.saveShopSelectionDefaults(
+            const ShopSelectionDefaults(
+              brandProfileDiscounts: {'ALUMET': 28.0},
+            ),
+          ),
+        );
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: Scaffold(
+              body: PricingWorkspaceWidget(
+                key: ValueKey('tab4_with_discount'),
+                barGroups: barGroups,
+                glasses: [],
+                fallbackOpeningAreaSqM: 2.0,
+                hardware: [],
+              ),
+            ),
+          ),
+        );
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 120)),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('pricing_dealer_discount_chip')),
+          findsOneWidget,
+        );
+        expect(find.textContaining('ALUMET -28%'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'ShopInfoScreen opens DealerProfileDiscountsDialog, updates ALUMET discount to 30%, and resets all to 0% cleanly',
       (tester) async {
         await tester.binding.setSurfaceSize(const Size(430, 960));
         addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -656,18 +811,33 @@ void main() {
         );
         await tester.pumpAndSettle();
 
+        // Clean subtitle and 0% reset button present (no 28% default button)
+        expect(
+          find.text('ค่าเริ่มต้น 0% (ใช้ราคาตั้งโรงงานเต็ม)'),
+          findsOneWidget,
+        );
+        expect(find.text('รีเซ็ต 0% ทั้งหมด'), findsOneWidget);
+        expect(find.textContaining('ค่าเริ่มต้น 28%'), findsNothing);
+
         // Tap 30% quick preset for ALUMET
         final preset30 = find.byKey(const ValueKey('dealer_alumet_preset_30'));
         await tester.ensureVisible(preset30);
         await tester.tap(preset30);
         await tester.pumpAndSettle();
 
+        Future<void> flushDbAndSettle() async {
+          for (int i = 0; i < 3; i++) {
+            await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 60)),
+            );
+            await tester.pumpAndSettle();
+          }
+        }
+
         // Save dialog
         await tester.tap(find.byKey(const ValueKey('dealer_discount_save_btn')));
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 120)),
-        );
-        await tester.pumpAndSettle();
+        await flushDbAndSettle();
+        expect(find.byType(AlertDialog), findsNothing);
 
         final defs = await tester.runAsync(
           () => AppDatabase.instance.getShopSelectionDefaults(),
@@ -678,6 +848,29 @@ void main() {
         expect(defs?.brandProfileDiscounts['ALUMET'], 30.0);
         expect(PricingEngine.activeBrandProfileDiscounts['ALUMET'], 30.0);
         expect(dirty, isTrue);
+
+        // Dismiss SnackBar before re-opening dialog and tapping "รีเซ็ต 0% ทั้งหมด" -> resets back to {} (0%)
+        ScaffoldMessenger.of(
+          tester.element(find.byType(ShopInfoScreen)),
+        ).clearSnackBars();
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(btn);
+        await tester.pumpAndSettle();
+        await tester.tap(btn);
+        await flushDbAndSettle();
+        expect(find.byType(AlertDialog), findsOneWidget);
+
+        await tester.tap(
+          find.byKey(const ValueKey('dealer_discount_reset_zero_btn')),
+        );
+        await flushDbAndSettle();
+        expect(find.byType(AlertDialog), findsNothing);
+
+        final resetDefs = await tester.runAsync(
+          () => AppDatabase.instance.getShopSelectionDefaults(),
+        );
+        expect(resetDefs?.brandProfileDiscounts, isEmpty);
+        expect(PricingEngine.activeBrandProfileDiscounts, isEmpty);
       },
     );
   });

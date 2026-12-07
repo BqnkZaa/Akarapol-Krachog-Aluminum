@@ -2905,7 +2905,8 @@ class _PricingWorkspaceWidgetState extends State<PricingWorkspaceWidget> {
     }
   }
 
-  Widget _buildDealerDiscountPill() {
+  Widget? _buildDealerDiscountPill() {
+    if (widget.barGroups.isEmpty) return null;
     final brandsInJob = <String>[];
     for (final g in widget.barGroups) {
       final b = g.brand.trim().toUpperCase();
@@ -2920,59 +2921,48 @@ class _PricingWorkspaceWidgetState extends State<PricingWorkspaceWidget> {
         activeLabels.add('$b -${PricingEngine.formatDiscountPercent(pct)}%');
       }
     }
-    final hasDiscount = activeLabels.isNotEmpty;
-    final text = hasDiscount
-        ? 'ส่วนลดเส้น ${activeLabels.join(', ')} · แตะปรับ'
-        : 'ตั้งส่วนลดดีลเลอร์เส้นอะลูมิเนียม (%) · แตะปรับ';
+    if (activeLabels.isEmpty) return null;
 
-    return InkWell(
-      key: const ValueKey('pricing_dealer_discount_chip'),
-      borderRadius: BorderRadius.circular(10),
-      onTap: _openDealerDiscountsDialog,
-      child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-        decoration: BoxDecoration(
-          color: hasDiscount
-              ? const Color(0xFFECFDF5)
-              : const Color(0xFFF8FAFC),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(
-            color: hasDiscount
-                ? const Color(0xFF6EE7B7)
-                : ToolkitColors.cardBorder,
+    final text = 'ส่วนลดเส้น ${activeLabels.join(', ')} · แตะปรับ';
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: InkWell(
+        key: const ValueKey('pricing_dealer_discount_chip'),
+        borderRadius: BorderRadius.circular(10),
+        onTap: _openDealerDiscountsDialog,
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+          decoration: BoxDecoration(
+            color: const Color(0xFFECFDF5),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: const Color(0xFF6EE7B7)),
           ),
-        ),
-        child: Row(
-          children: [
-            Icon(
-              Icons.local_offer_outlined,
-              size: 15,
-              color: hasDiscount
-                  ? const Color(0xFF047857)
-                  : ToolkitColors.royalBlue,
-            ),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Text(
-                text,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  color: hasDiscount
-                      ? const Color(0xFF065F46)
-                      : ToolkitColors.slateDark,
+          child: Row(
+            children: [
+              const Icon(
+                Icons.local_offer_outlined,
+                size: 15,
+                color: Color(0xFF047857),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  text,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF065F46),
+                  ),
                 ),
               ),
-            ),
-            Icon(
-              Icons.tune_rounded,
-              size: 15,
-              color: hasDiscount
-                  ? const Color(0xFF047857)
-                  : ToolkitColors.slateMuted,
-            ),
-          ],
+              const Icon(
+                Icons.tune_rounded,
+                size: 15,
+                color: Color(0xFF047857),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -3317,10 +3307,7 @@ class _PricingWorkspaceWidgetState extends State<PricingWorkspaceWidget> {
                     ),
                   ],
                 ),
-              if (widget.barGroups.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                _buildDealerDiscountPill(),
-              ],
+              ?_buildDealerDiscountPill(),
               Align(
                 alignment: Alignment.centerRight,
                 child: TextButton.icon(
@@ -6257,18 +6244,9 @@ class _DealerProfileDiscountsDialogState
     super.dispose();
   }
 
-  Future<void> _save() async {
+  Future<void> _persistAndClose(Map<String, double> nextMap) async {
     if (_saving) return;
     setState(() => _saving = true);
-    final nextMap = <String, double>{};
-    for (final b in _brands) {
-      final raw = _ctrls[b.key]?.text.trim() ?? '';
-      final parsed = double.tryParse(raw.replaceAll(',', '')) ?? 0.0;
-      final clamped = PricingEngine.round2(parsed.clamp(0.0, 90.0));
-      if (b.key == 'ALUMET' || clamped > 0) {
-        nextMap[b.key] = clamped;
-      }
-    }
     final normalized =
         ShopSelectionDefaults.normalizeBrandProfileDiscounts(nextMap);
     final curDefs = await AppDatabase.instance.getShopSelectionDefaults();
@@ -6281,6 +6259,26 @@ class _DealerProfileDiscountsDialogState
     Navigator.pop(context, normalized);
   }
 
+  Future<void> _save() async {
+    final nextMap = <String, double>{};
+    for (final b in _brands) {
+      final raw = _ctrls[b.key]?.text.trim() ?? '';
+      final parsed = double.tryParse(raw.replaceAll(',', '')) ?? 0.0;
+      final clamped = PricingEngine.round2(parsed.clamp(0.0, 90.0));
+      if (clamped > 0) {
+        nextMap[b.key] = clamped;
+      }
+    }
+    await _persistAndClose(nextMap);
+  }
+
+  Future<void> _resetAllToZero() async {
+    for (final ctrl in _ctrls.values) {
+      ctrl.text = '0';
+    }
+    await _persistAndClose(const <String, double>{});
+  }
+
   @override
   Widget build(BuildContext context) {
     final alumetVal =
@@ -6288,14 +6286,33 @@ class _DealerProfileDiscountsDialogState
 
     return AlertDialog(
       title: const Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(Icons.local_offer_outlined,
-              size: 20, color: ToolkitColors.royalBlue),
+          Padding(
+            padding: EdgeInsets.only(top: 2),
+            child: Icon(Icons.local_offer_outlined,
+                size: 20, color: ToolkitColors.royalBlue),
+          ),
           SizedBox(width: 8),
           Expanded(
-            child: Text(
-              'ส่วนลดดีลเลอร์เส้นอะลูมิเนียม (%)',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'ส่วนลดดีลเลอร์เส้นอะลูมิเนียม (%)',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                ),
+                SizedBox(height: 2),
+                Text(
+                  'ค่าเริ่มต้น 0% (ใช้ราคาตั้งโรงงานเต็ม)',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                    color: ToolkitColors.slateMuted,
+                  ),
+                ),
+              ],
             ),
           ),
         ],
@@ -6438,6 +6455,11 @@ class _DealerProfileDiscountsDialogState
         ),
       ),
       actions: [
+        TextButton(
+          key: const ValueKey('dealer_discount_reset_zero_btn'),
+          onPressed: _saving ? null : _resetAllToZero,
+          child: const Text('รีเซ็ต 0% ทั้งหมด'),
+        ),
         TextButton(
           onPressed: _saving ? null : () => Navigator.pop(context, null),
           child: const Text('ยกเลิก'),

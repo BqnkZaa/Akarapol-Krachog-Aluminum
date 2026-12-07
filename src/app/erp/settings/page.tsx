@@ -56,7 +56,7 @@ interface UserRow {
 export default function ErpSettingsPage() {
   const [tab, setTab] = useState<"company" | "users">("company");
   const [company, setCompany] = useState<CompanyProfile | null>(null);
-  const [profileDiscounts, setProfileDiscounts] = useState<Record<string, number>>({ ALUMET: 28 });
+  const [profileDiscounts, setProfileDiscounts] = useState<Record<string, number>>({});
   const [users, setUsers] = useState<UserRow[]>([]);
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState("");
@@ -496,67 +496,31 @@ export default function ErpSettingsPage() {
           <hr className="border-slate-200" />
 
           {/* Dealer Aluminum Profile Discounts Card */}
-          <div className="rounded-2xl border border-blue-200 bg-blue-50/35 p-5 space-y-4">
+          <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-5 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
                 <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                  <span className="w-7 h-7 rounded-lg bg-blue-600 text-white flex items-center justify-center shrink-0">
+                  <span className="w-7 h-7 rounded-lg bg-slate-700 text-white flex items-center justify-center shrink-0">
                     <Percent className="w-4 h-4" />
                   </span>
-                  ส่วนลดดีลเลอร์เส้นอะลูมิเนียม (%) — ซิงค์ลงแอป Android ทุกเครื่อง
+                  ส่วนลดดีลเลอร์เส้นอะลูมิเนียม (%) — ไม่บังคับ (ค่าเริ่มต้น 0%)
                 </h2>
                 <p className="text-xs text-slate-600 mt-1">
-                  หักเฉพาะราคาตั้งจากใบราคาโรงงานสำหรับเส้นอะลูมิเนียมเท่านั้น — ไม่หักกับกระจก / อุปกรณ์ฮาร์ดแวร์ และไม่หักซ้ำกับรหัสที่ตั้งราคาซื้อสุทธิเอง
+                  ค่าเริ่มต้น 0% (ใช้ราคาตั้งโรงงานเต็ม) · หากระบุส่วนลดจะหักเฉพาะราคาตั้งเส้นอะลูมิเนียมและซิงค์ลงแอป Android ทุกเครื่อง — ไม่หักกับกระจก / อุปกรณ์ฮาร์ดแวร์ และไม่หักซ้ำกับรหัสที่ตั้งราคาซื้อสุทธิเอง
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setProfileDiscounts({ ALUMET: 28 })}
+                onClick={() => setProfileDiscounts({})}
                 className="self-start sm:self-center text-xs font-semibold text-blue-700 hover:underline shrink-0"
               >
-                คืนค่าเริ่มต้น (ALUMET 28%)
+                คืนค่า 0% ทั้งหมด
               </button>
             </div>
 
-            {/* Highlighted primary ALUMET brand */}
-            <div className="rounded-xl border border-blue-300 bg-white p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="text-sm font-bold text-slate-900">
-                    {PROFILE_BRAND_LABELS.ALUMET.title}
-                  </span>
-                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-blue-100 text-blue-800">
-                    แบรนด์หลัก · ค่าเริ่มต้น 28%
-                  </span>
-                </div>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  {PROFILE_BRAND_LABELS.ALUMET.subtitle}
-                </p>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <div className="relative w-32">
-                  <input
-                    type="number"
-                    min={0}
-                    max={90}
-                    step={0.5}
-                    value={profileDiscounts.ALUMET ?? 0}
-                    onChange={(e) => {
-                      const v = round2(Math.min(90, Math.max(0, Number(e.target.value) || 0)));
-                      setProfileDiscounts((prev) => ({ ...prev, ALUMET: v }));
-                    }}
-                    className="w-full px-3 py-2 pr-8 rounded-xl border border-blue-300 bg-blue-50/40 text-right text-base font-bold text-blue-900 font-sans tabular-nums"
-                  />
-                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-blue-700">
-                    %
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            {/* Other aluminum brands */}
+            {/* All aluminum brands (uniform 0% default) */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-              {KNOWN_PROFILE_DISCOUNT_BRANDS.filter((b) => b !== "ALUMET").map((brand) => {
+              {KNOWN_PROFILE_DISCOUNT_BRANDS.map((brand) => {
                 const meta = PROFILE_BRAND_LABELS[brand] ?? { title: brand, subtitle: "" };
                 const val = profileDiscounts[brand] ?? 0;
                 return (
@@ -581,7 +545,15 @@ export default function ErpSettingsPage() {
                         value={val}
                         onChange={(e) => {
                           const v = round2(Math.min(90, Math.max(0, Number(e.target.value) || 0)));
-                          setProfileDiscounts((prev) => ({ ...prev, [brand]: v }));
+                          setProfileDiscounts((prev) => {
+                            const next = { ...prev };
+                            if (v <= 0) {
+                              delete next[brand];
+                            } else {
+                              next[brand] = v;
+                            }
+                            return next;
+                          });
                         }}
                         className="w-full px-3 py-1.5 pr-7 rounded-lg border border-slate-300 text-right text-sm font-semibold text-slate-900 font-sans tabular-nums"
                       />

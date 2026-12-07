@@ -414,7 +414,7 @@ class PricingEngine {
   /// Active dealer profile discount map (Brand UPPERCASE -> % off factory list price).
   /// Loaded from `ShopSelectionDefaults.brandProfileDiscounts` on startup & sync.
   static Map<String, double> activeBrandProfileDiscounts =
-      ShopSelectionDefaults.defaultBrandProfileDiscounts;
+      const <String, double>{};
 
   static double round2(double v) => (v * 100.0).round() / 100.0;
 

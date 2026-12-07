@@ -71,6 +71,8 @@ export default function ProjectPricingDetailPage() {
   const [saving, setSaving] = useState(false);
   const [converting, setConverting] = useState(false);
   const [qtMode, setQtMode] = useState<"ITEMIZED" | "LUMP_SUM">("ITEMIZED");
+  const [whtEnabled, setWhtEnabled] = useState(false);
+  const [whtRate, setWhtRate] = useState(3);
   const [toast, setToast] = useState("");
   const [error, setError] = useState("");
   const [loadError, setLoadError] = useState("");
@@ -180,6 +182,9 @@ export default function ProjectPricingDetailPage() {
     overrideSelling.trim() !== "" ? round2(Number(overrideSelling) || 0) : autoSellingSubtotal;
   const vatAmount = project.vatEnabled ? round2(effectiveSelling * 0.07) : 0;
   const computedGrandTotal = round2(effectiveSelling + vatAmount);
+  const clampedWhtRate = round2(Math.min(15, Math.max(0, Number.isFinite(whtRate) ? whtRate : 0)));
+  const whtAmount = whtEnabled ? round2(effectiveSelling * (clampedWhtRate / 100)) : 0;
+  const netTransferTotal = round2(Math.max(0, computedGrandTotal - whtAmount));
 
   async function handleSave(): Promise<boolean> {
     if (!project || !canOffice) return false;
@@ -231,6 +236,8 @@ export default function ProjectPricingDetailPage() {
       body: JSON.stringify({
         mode: qtMode,
         vatMode: project.vatEnabled ? "EXCLUDE_VAT" : "NO_VAT",
+        whtEnabled,
+        whtRate: clampedWhtRate,
       }),
     });
     setConverting(false);
@@ -618,7 +625,7 @@ export default function ProjectPricingDetailPage() {
               />
             </div>
 
-            <label className="flex items-center gap-2 text-sm font-medium text-slate-700">
+            <label className="flex items-center gap-2 text-sm font-medium text-slate-700 cursor-pointer">
               <input
                 type="checkbox"
                 checked={project.vatEnabled}
@@ -627,6 +634,44 @@ export default function ProjectPricingDetailPage() {
               />
               คิดภาษีมูลค่าเพิ่ม VAT 7% (Exclude VAT)
             </label>
+
+            <div
+              className={`rounded-xl border p-3 transition-colors space-y-2 ${
+                whtEnabled
+                  ? "border-amber-300 bg-amber-50/60"
+                  : "border-slate-200 bg-slate-50/60"
+              }`}
+            >
+              <label className="flex items-start gap-2.5 text-sm font-semibold text-slate-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={whtEnabled}
+                  onChange={(e) => setWhtEnabled(e.target.checked)}
+                  className="mt-0.5 rounded border-slate-300"
+                />
+                <span className="leading-snug">
+                  หัก ณ ที่จ่าย {clampedWhtRate}% (สำหรับลูกค้านิติบุคคล / บริษัท)
+                  <span className="block text-[11px] font-normal text-slate-500 mt-0.5 leading-relaxed">
+                    บุคคลธรรมดาไม่ต้องติ๊ก · บริษัท/หจก. ติ๊กเพื่อให้แสดงยอดหัก 3% และยอดโอนสุทธิในใบเสนอราคา
+                  </span>
+                </span>
+              </label>
+              {whtEnabled && (
+                <div className="pl-6 pt-1.5 border-t border-amber-200/70 flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-amber-900">อัตราหัก ณ ที่จ่าย</span>
+                  <select
+                    value={whtRate}
+                    onChange={(e) => setWhtRate(Number(e.target.value))}
+                    className="px-2.5 py-1 rounded-lg border border-amber-300 bg-white text-xs font-semibold text-amber-950 font-sans tabular-nums"
+                  >
+                    <option value={1}>1% (ขนส่ง)</option>
+                    <option value={2}>2% (โฆษณา)</option>
+                    <option value={3}>3% (ค่าบริการ/รับเหมา)</option>
+                    <option value={5}>5% (ค่าเช่า)</option>
+                  </select>
+                </div>
+              )}
+            </div>
           </div>
 
           <div className="rounded-xl bg-slate-900 text-white p-4 space-y-1.5 text-sm">
@@ -649,6 +694,18 @@ export default function ProjectPricingDetailPage() {
               <span>ยอดเสนอราคาสุทธิ</span>
               <span className="text-emerald-400 font-sans tabular-nums">฿{formatMoney(computedGrandTotal)}</span>
             </div>
+            {whtEnabled && (
+              <div className="pt-2 border-t border-slate-700/80 space-y-1">
+                <div className="flex justify-between text-amber-300 text-xs font-semibold">
+                  <span>หัก ณ ที่จ่าย ({clampedWhtRate}%)</span>
+                  <span className="font-sans tabular-nums">-฿{formatMoney(whtAmount)}</span>
+                </div>
+                <div className="flex justify-between font-bold text-sm text-sky-300">
+                  <span>ยอดรับโอนสุทธิ</span>
+                  <span className="font-sans tabular-nums">฿{formatMoney(netTransferTotal)}</span>
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="pt-2 space-y-2">
