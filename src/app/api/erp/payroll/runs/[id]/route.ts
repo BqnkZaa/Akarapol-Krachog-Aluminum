@@ -208,7 +208,7 @@ export async function PATCH(
           include: { items: { orderBy: { empCode: "asc" } } },
         });
         return { run, addedCount };
-      });
+      }, { maxWait: 10000, timeout: 20000 });
       return NextResponse.json({
         run: updated.run,
         addedCount: updated.addedCount,
@@ -327,7 +327,7 @@ export async function PATCH(
             ...totals,
           },
         });
-      });
+      }, { maxWait: 10000, timeout: 20000 });
     } else {
       await prisma.erpPayrollRun.update({
         where: { id },

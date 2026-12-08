@@ -18,7 +18,7 @@ import 'theme_tokens.dart';
 
 bool _isStaffLoggedIn([CloudSyncState? st]) {
   final s = st ?? CloudSyncService.instance.state.value;
-  return s.loggedIn && (s.userRole ?? '').toUpperCase() == 'STAFF';
+  return s.isRestrictedStaff;
 }
 
 class HomeScreen extends StatelessWidget {
@@ -1021,16 +1021,36 @@ class _HardwareCatalogScreenState extends State<HardwareCatalogScreen> {
   String _selectedSubCat = 'ทั้งหมด';
   Map<String, CustomMaterialRateOverride> _overrides = {};
   bool _loading = true;
+  late CloudSyncState _lastSyncState;
 
   @override
   void initState() {
     super.initState();
     _selectedBrand = widget.initialBrand;
+    _lastSyncState = CloudSyncService.instance.state.value;
+    CloudSyncService.instance.state.addListener(_onSyncStateChanged);
     _loadOverrides();
   }
 
+  void _onSyncStateChanged() {
+    if (!mounted) return;
+    final next = CloudSyncService.instance.state.value;
+    final prev = _lastSyncState;
+    _lastSyncState = next;
+    final authOrRoleChanged = prev.loggedIn != next.loggedIn ||
+        prev.userRole != next.userRole ||
+        prev.sessionExpired != next.sessionExpired ||
+        prev.sessionError != next.sessionError ||
+        (prev.syncing && !next.syncing);
+    if (authOrRoleChanged) {
+      _loadOverrides();
+    }
+  }
+
   Future<void> _loadOverrides() async {
-    final map = await AppDatabase.instance.getAllCustomMaterialRates();
+    final map = _isStaffLoggedIn()
+        ? <String, CustomMaterialRateOverride>{}
+        : await AppDatabase.instance.getAllCustomMaterialRates();
     if (!mounted) return;
     setState(() {
       _overrides = map;
@@ -1040,6 +1060,7 @@ class _HardwareCatalogScreenState extends State<HardwareCatalogScreen> {
 
   @override
   void dispose() {
+    CloudSyncService.instance.state.removeListener(_onSyncStateChanged);
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -1516,6 +1537,10 @@ class _HardwarePriceEditDialogState extends State<_HardwarePriceEditDialog> {
               onPressed: _saving
                   ? null
                   : () async {
+                      if (_isStaffLoggedIn()) {
+                        setState(() => _errorText = 'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น');
+                        return;
+                      }
                       setState(() {
                         _saving = true;
                         _errorText = null;
@@ -1553,6 +1578,10 @@ class _HardwarePriceEditDialogState extends State<_HardwarePriceEditDialog> {
             onPressed: _saving
                 ? null
                 : () async {
+                    if (_isStaffLoggedIn()) {
+                      setState(() => _errorText = 'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น');
+                      return;
+                    }
                     final val = double.tryParse(
                       _ctrl.text.replaceAll(',', '').trim(),
                     );

@@ -278,7 +278,7 @@ export async function POST(request: Request) {
       }
 
       return createdTxns;
-    });
+    }, { maxWait: 10000, timeout: 20000 });
 
     await logAudit(auth.user.id, "RECEIVE_PO_STOCK", "DOCUMENT", po.id, {
       poNumber: po.docNumber,

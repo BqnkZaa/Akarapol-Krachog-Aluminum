@@ -34,7 +34,8 @@ class ProjectPdfGenerator {
   ProjectPdfGenerator._();
 
   static final NumberFormat _moneyFmt = NumberFormat('#,##0.00');
-  static String _fmtBaht(double? v) => v == null ? '-' : _moneyFmt.format(v);
+  static String _fmtBaht(double? v) =>
+      (v == null || !v.isFinite) ? '-' : _moneyFmt.format(v);
 
   static String suggestedFileName([DateTime? now]) {
     final dt = now ?? DateTime.now();

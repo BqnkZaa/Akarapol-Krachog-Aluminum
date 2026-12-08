@@ -198,6 +198,16 @@ class CatalogDefinitions {
     );
   }
 
+  /// Normalizes unknown/legacy `'custom'`/empty category IDs to `'cat2_pattana'`
+  /// so synced custom profile systems always appear in the Calculator catalog.
+  static String normalizeCategoryId(String? rawId) {
+    final cleaned = (rawId ?? '').trim();
+    if (cleaned.isNotEmpty && categories.any((c) => c.id == cleaned)) {
+      return cleaned;
+    }
+    return 'cat2_pattana';
+  }
+
   /// Merges built-in categories with any user-created [CustomProfileSystem]s.
   static List<CategoryDef> mergedCategories([
     List<CustomProfileSystem>? customOverride,
@@ -206,7 +216,8 @@ class CatalogDefinitions {
     if (customs.isEmpty) return categories;
 
     return categories.map((cat) {
-      final forCat = customs.where((c) => c.categoryId == cat.id).toList();
+      final forCat =
+          customs.where((c) => normalizeCategoryId(c.categoryId) == cat.id).toList();
       if (forCat.isEmpty) return cat;
 
       // Category 1 uses directSystems (no brand layer)

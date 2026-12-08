@@ -416,7 +416,14 @@ class PricingEngine {
   static Map<String, double> activeBrandProfileDiscounts =
       const <String, double>{};
 
-  static double round2(double v) => (v * 100.0).round() / 100.0;
+  static double round2(double v) {
+    if (!v.isFinite) return 0.0;
+    if (v.abs() > 9e13) return v.isNegative ? -9e13 : 9e13;
+    final scaled = v * 100.0;
+    if (!scaled.isFinite) return 0.0;
+    final r = scaled.round() / 100.0;
+    return r == 0 ? 0.0 : r;
+  }
 
   static String formatDiscountPercent(double pct) {
     if ((pct - pct.roundToDouble()).abs() < 0.005) {
@@ -480,10 +487,11 @@ class PricingEngine {
     double profitPercent = 20.0,
     ProfitBaseMode profitBaseMode = ProfitBaseMode.materialOnly,
   }) {
-    final safeMat = materialCost < 0 ? 0.0 : materialCost;
-    final safeArea = openingAreaSqM < 0 ? 0.0 : openingAreaSqM;
-    final safeLaborRate = laborRate < 0 ? 0.0 : laborRate;
-    final safeProfitPct = profitPercent.clamp(0.0, 200.0);
+    final safeMat = (!materialCost.isFinite || materialCost < 0) ? 0.0 : materialCost;
+    final safeArea = (!openingAreaSqM.isFinite || openingAreaSqM < 0) ? 0.0 : openingAreaSqM;
+    final safeLaborRate = (!laborRate.isFinite || laborRate < 0) ? 0.0 : laborRate;
+    final safeProfitPct =
+        profitPercent.isFinite ? profitPercent.clamp(0.0, 200.0).toDouble() : 0.0;
 
     final double effectiveLaborRate;
     final double laborCost;
@@ -531,19 +539,23 @@ class PricingEngine {
     List<double>? itemWeights,
   }) {
     if (items.isEmpty) return const [];
-    if (targetTotal <= 0) return List<double>.filled(items.length, 0.0);
+    if (!targetTotal.isFinite || targetTotal <= 0) {
+      return List<double>.filled(items.length, 0.0);
+    }
 
     final useExplicitWeights = itemWeights != null &&
         itemWeights.length == items.length &&
-        itemWeights.every((w) => w > 0);
-    final allHaveArea = items.every((e) => e.areaSqM > 0);
+        itemWeights.every((w) => w.isFinite && w > 0);
+    final allHaveArea = items.every((e) => e.areaSqM.isFinite && e.areaSqM > 0);
     final weights = List<double>.generate(items.length, (i) {
       if (useExplicitWeights) return itemWeights[i];
       final e = items[i];
       return allHaveArea ? e.areaSqM : (e.qty > 0 ? e.qty.toDouble() : 1.0);
     });
     final totalWeight = weights.fold(0.0, (s, w) => s + w);
-    if (totalWeight <= 0) return List<double>.filled(items.length, 0.0);
+    if (!totalWeight.isFinite || totalWeight <= 0) {
+      return List<double>.filled(items.length, 0.0);
+    }
 
     final result = <double>[];
     double allocatedSum = 0.0;
@@ -578,9 +590,11 @@ class PricingEngine {
     required double targetTotal,
   }) {
     if (items.isEmpty) return const [];
-    if (targetTotal <= 0) return List<double>.filled(items.length, 0.0);
+    if (!targetTotal.isFinite || targetTotal <= 0) {
+      return List<double>.filled(items.length, 0.0);
+    }
 
-    final hasCostForAll = items.every((e) => e.materialCost > 0);
+    final hasCostForAll = items.every((e) => e.materialCost.isFinite && e.materialCost > 0);
     if (!hasCostForAll) {
       return allocateUnitSellingPrices(
         items: items.map((e) => (areaSqM: e.areaSqM, qty: e.qty)).toList(),
@@ -588,24 +602,29 @@ class PricingEngine {
       );
     }
 
-    final safeLaborRate = laborRate < 0 ? 0.0 : laborRate;
-    final safeProfitPct = profitPercent.clamp(0.0, 200.0);
-    final totalArea = items.fold<double>(0.0, (s, e) => s + (e.areaSqM > 0 ? e.areaSqM : 0.0));
+    final safeLaborRate = (!laborRate.isFinite || laborRate < 0) ? 0.0 : laborRate;
+    final safeProfitPct =
+        profitPercent.isFinite ? profitPercent.clamp(0.0, 200.0).toDouble() : 0.0;
+    final totalArea = items.fold<double>(
+      0.0,
+      (s, e) => s + (e.areaSqM.isFinite && e.areaSqM > 0 ? e.areaSqM : 0.0),
+    );
     final totalMat = items.fold<double>(0.0, (s, e) => s + e.materialCost);
 
     final sellingWeights = <double>[];
     for (final it in items) {
+      final safeItemArea = (it.areaSqM.isFinite && it.areaSqM > 0) ? it.areaSqM : 0.0;
       final double itemLabor;
       switch (laborMode) {
         case LaborCostMode.perSqM:
-          itemLabor = (it.areaSqM > 0 ? it.areaSqM : 0.0) * safeLaborRate;
+          itemLabor = safeItemArea * safeLaborRate;
           break;
         case LaborCostMode.percentOfMaterial:
           itemLabor = it.materialCost * (safeLaborRate.clamp(0.0, 200.0) / 100.0);
           break;
         case LaborCostMode.flatBaht:
           final ratio = totalArea > 0
-              ? ((it.areaSqM > 0 ? it.areaSqM : 0.0) / totalArea)
+              ? (safeItemArea / totalArea)
               : (totalMat > 0 ? (it.materialCost / totalMat) : (1.0 / items.length));
           itemLabor = safeLaborRate * ratio;
           break;
@@ -1335,10 +1354,11 @@ class PricingEngine {
     final targetFam = colorFamily(selectedColor);
 
     for (final candCode in candidateCodes) {
+      final candCodeUpper = candCode.trim().toUpperCase();
       final brandCodeSkus = merged.values
           .where((s) =>
-              s.brand.toUpperCase() == targetBrand &&
-              s.code == candCode &&
+              s.brand.trim().toUpperCase() == targetBrand &&
+              s.code.trim().toUpperCase() == candCodeUpper &&
               s.inStock)
           .toList();
       if (brandCodeSkus.isEmpty) continue;
@@ -1402,25 +1422,50 @@ class PricingEngine {
     return null;
   }
 
+  static String _normalizedSkuKey(
+    String brand,
+    String code,
+    String thickness,
+    String color,
+  ) =>
+      '${brand.trim().toUpperCase()}|${code.trim().toUpperCase()}|${thickness.trim()}|${color.trim()}';
+
   static Map<String, OrmPriceSku> mergeProfileCatalog(
     List<OrmPriceSku> catalog,
     Map<String, CustomPriceOverride> overrides,
   ) {
     final merged = <String, OrmPriceSku>{};
+    final ovByNormKey = <String, CustomPriceOverride>{};
+    for (final ov in overrides.values) {
+      ovByNormKey[_normalizedSkuKey(ov.brand, ov.code, ov.thickness, ov.color)] = ov;
+    }
+    final consumedNormKeys = <String>{};
+
     for (final s in catalog) {
-      final ov = overrides[s.skuKey];
-      merged[s.skuKey] =
-          ov != null ? s.withOverride(ov.pricePerBar, stock: ov.inStock) : s;
+      final normKey = _normalizedSkuKey(s.brand, s.code, s.thickness, s.color);
+      final ov = overrides[s.skuKey] ?? ovByNormKey[normKey];
+      if (ov != null) {
+        consumedNormKeys.add(normKey);
+      }
+      merged[s.skuKey] = ov != null
+          ? s.withOverride(
+              ov.pricePerBar,
+              stock: ov.inStock,
+              stockM: ov.stockM,
+            )
+          : s;
     }
     for (final ov in overrides.values) {
-      if (!merged.containsKey(ov.skuKey)) {
+      final normKey = _normalizedSkuKey(ov.brand, ov.code, ov.thickness, ov.color);
+      if (!merged.containsKey(ov.skuKey) && !consumedNormKeys.contains(normKey)) {
+        consumedNormKeys.add(normKey);
         merged[ov.skuKey] = OrmPriceSku(
           brand: ov.brand,
           code: ov.code,
           name: ov.name,
           thickness: ov.thickness,
           color: ov.color,
-          stockM: ov.stockM,
+          stockM: (ov.stockM.isFinite && ov.stockM > 0) ? ov.stockM : 6.4,
           factoryPrice: ov.pricePerBar,
           customPrice: ov.pricePerBar,
           inStock: ov.inStock,
@@ -1437,9 +1482,13 @@ class PricingEngine {
   }) {
     final map = <String, MaterialRateItem>{};
     final consumedOverrideKeys = <String>{};
+    final seedRateKeys = seedRates
+        .where((r) => r.category == category)
+        .map((r) => r.rateKey)
+        .toSet();
 
-    // Index legacy/Web alias keys (`HARDWARE|<code>`, `HW|<code>`, `GLASS|<code>`)
-    // so cloud overrides update matching seed rows in-place instead of appending
+    // Index legacy/Web alias keys (`HARDWARE|<code>`, `HW|<code>`, non-exact `HW|<code>|<name>`,
+    // `GLASS|<code>`) so cloud overrides update matching seed rows in-place instead of appending
     // duplicates that stay shadowed behind factory seed rows.
     final aliasByCode = <String, CustomMaterialRateOverride>{};
     final aliasByName = <String, CustomMaterialRateOverride>{};
@@ -1453,22 +1502,25 @@ class PricingEngine {
       if (category == 'HARDWARE') {
         final isLegacyHwAlias = rkUpper.startsWith('HARDWARE|') ||
             (rkUpper.startsWith('HW|') && rk.indexOf('|', 3) < 0);
-        if (isLegacyHwAlias) {
-          final pipeIdx = rk.indexOf('|');
-          final keyPayload = pipeIdx >= 0 ? rk.substring(pipeIdx + 1).trim() : '';
-          final payloadUpper = keyPayload.toUpperCase();
-          final payloadLower = keyPayload.toLowerCase();
-          if (ovCodeUpper.isNotEmpty) {
+        final isNonExactHwOverride = !seedRateKeys.contains(rk);
+        if (isLegacyHwAlias || isNonExactHwOverride) {
+          if (ovCodeUpper.isNotEmpty && ovCodeUpper != '09') {
             aliasByCode.putIfAbsent(ovCodeUpper, () => ov);
           }
-          if (payloadUpper.isNotEmpty) {
-            aliasByCode.putIfAbsent(payloadUpper, () => ov);
+          if (isLegacyHwAlias) {
+            final pipeIdx = rk.indexOf('|');
+            final keyPayload = pipeIdx >= 0 ? rk.substring(pipeIdx + 1).trim() : '';
+            final payloadUpper = keyPayload.toUpperCase();
+            final payloadLower = keyPayload.toLowerCase();
+            if (payloadUpper.isNotEmpty && payloadUpper != '09') {
+              aliasByCode.putIfAbsent(payloadUpper, () => ov);
+            }
+            if (ovCodeUpper.isEmpty && payloadLower.isNotEmpty) {
+              aliasByName.putIfAbsent(payloadLower, () => ov);
+            }
           }
           if (ovCodeUpper.isEmpty && ovNameLower.isNotEmpty) {
             aliasByName.putIfAbsent(ovNameLower, () => ov);
-          }
-          if (ovCodeUpper.isEmpty && payloadLower.isNotEmpty) {
-            aliasByName.putIfAbsent(payloadLower, () => ov);
           }
         }
       } else if (category == 'GLASS') {
@@ -1636,11 +1688,12 @@ class PricingEngine {
     final colorCoverage = <String, int>{};
 
     for (final grp in barGroups) {
-      final candCodes = expandCandidateCodes(grp.code).toSet();
+      final candCodes =
+          expandCandidateCodes(grp.code).map((c) => c.trim().toUpperCase()).toSet();
       final grpColors = <String>{};
       for (final s in merged.values) {
-        if (s.brand.toUpperCase() == grp.brand.toUpperCase() &&
-            candCodes.contains(s.code) &&
+        if (s.brand.trim().toUpperCase() == grp.brand.trim().toUpperCase() &&
+            candCodes.contains(s.code.trim().toUpperCase()) &&
             s.inStock) {
           grpColors.add(s.color);
           colorSet.add(s.color);
@@ -1681,10 +1734,11 @@ class PricingEngine {
 
     final candidateThicknesses = <String>{};
     for (final grp in barGroups) {
-      final candCodes = expandCandidateCodes(grp.code).toSet();
+      final candCodes =
+          expandCandidateCodes(grp.code).map((c) => c.trim().toUpperCase()).toSet();
       for (final s in merged.values) {
-        if (s.brand.toUpperCase() == grp.brand.toUpperCase() &&
-            candCodes.contains(s.code) &&
+        if (s.brand.trim().toUpperCase() == grp.brand.trim().toUpperCase() &&
+            candCodes.contains(s.code.trim().toUpperCase()) &&
             (s.color == activeColor ||
                 (activeFam != 'other' && colorFamily(s.color) == activeFam)) &&
             s.inStock) {
@@ -1802,23 +1856,27 @@ class PricingEngine {
               sku.brand,
               discounts: brandProfileDiscounts,
             );
+      final safeWastePct =
+          wastePercent.isFinite ? wastePercent.clamp(0.0, 200.0).toDouble() : 0.0;
       final barPrice = applyProfileDiscount(
         sku,
         discounts: brandProfileDiscounts,
       );
-      final stockM = sku.stockM > 0 ? sku.stockM : (grp.stockLengthMm / 1000.0);
+      final stockM = (sku.stockM.isFinite && sku.stockM > 0)
+          ? sku.stockM
+          : (grp.stockLengthMm > 0 ? grp.stockLengthMm / 1000.0 : 6.4);
       double cost;
       if (mode == PricingMode.actualLength) {
         if (grp.exactCutSumMm > 0) {
           final usedM = grp.exactCutSumMm / 1000.0;
           cost = round2(
-              (usedM / stockM) * barPrice * (1.0 + wastePercent / 100.0));
+              (usedM / stockM) * barPrice * (1.0 + safeWastePct / 100.0));
         } else {
           // Site-measured profile with estimated bars
           cost = round2(grp.totalBars * barPrice);
         }
       } else {
-        cost = round2(grp.totalBars * barPrice * (1.0 + wastePercent / 100.0));
+        cost = round2(grp.totalBars * barPrice * (1.0 + safeWastePct / 100.0));
       }
 
       matched++;

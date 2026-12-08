@@ -170,47 +170,91 @@ class _ErpHubScreenState extends State<ErpHubScreen> {
   int _invLowCount = 0;
   CloudSession? _session;
   bool _sessionLoaded = false;
+  bool _sessionExpired = false;
+  bool _sessionFailed = false;
+  late CloudSyncState _lastSyncState;
 
   @override
   void initState() {
     super.initState();
+    _lastSyncState = CloudSyncService.instance.state.value;
+    CloudSyncService.instance.state.addListener(_onSyncStateChanged);
     _loadCounts();
   }
 
+  @override
+  void dispose() {
+    CloudSyncService.instance.state.removeListener(_onSyncStateChanged);
+    super.dispose();
+  }
+
+  void _onSyncStateChanged() {
+    if (!mounted) return;
+    final next = CloudSyncService.instance.state.value;
+    final prev = _lastSyncState;
+    _lastSyncState = next;
+    if (CloudSyncService.didAuthOrSyncChange(prev, next)) {
+      _loadCounts();
+    }
+  }
+
   Future<void> _loadCounts() async {
+    final db = AppDatabase.instance;
+    CloudSession? session;
+    bool expired = false;
+    bool sessionFailed = false;
     try {
-      final db = AppDatabase.instance;
-      final initialSession = await db.getCloudSession();
-      if (!mounted) return;
-      if (!_sessionLoaded) {
-        setState(() {
-          _session = initialSession;
-          _sessionLoaded = true;
-        });
+      final access = await db.getCloudAccessState();
+      session = access.session;
+      expired = access.expired;
+    } catch (_) {
+      session = null;
+      expired = false;
+      sessionFailed = true;
+    }
+    if (!mounted) return;
+    final canOffice =
+        !sessionFailed && !expired && (session == null || session.canAccessOffice);
+    final canPayroll =
+        !sessionFailed && !expired && (session == null || session.canAccessPayroll);
+    setState(() {
+      _session = session;
+      _sessionExpired = expired;
+      _sessionFailed = sessionFailed;
+      _sessionLoaded = true;
+      if (!canOffice) {
+        _salesCount = 0;
+        _poCount = 0;
+        _expCount = 0;
+        _whtCount = 0;
       }
+      if (!canPayroll) {
+        _empCount = 0;
+      }
+    });
+
+    if (sessionFailed) return;
+
+    try {
       await db.ensureHardwareInventorySeeded(
         SeedRepository.instance.visibleHardwareRates,
       );
       final results = await Future.wait<Object?>([
-        db.getCloudSession(),
-        db.listErpDocuments(salesOnly: true),
-        db.listErpDocuments(poOnly: true),
-        db.listErpEmployees(),
-        db.listErpExpenses(),
-        db.listErpWhtCerts(),
+        canOffice ? db.listErpDocuments(salesOnly: true) : Future.value(const <ErpDocumentModel>[]),
+        canOffice ? db.listErpDocuments(poOnly: true) : Future.value(const <ErpDocumentModel>[]),
+        canPayroll ? db.listErpEmployees() : Future.value(const <ErpEmployeeModel>[]),
+        canOffice ? db.listErpExpenses() : Future.value(const <ErpExpenseModel>[]),
+        canOffice ? db.listErpWhtCerts() : Future.value(const <ErpWhtCertModel>[]),
         db.listErpInventoryItems(),
       ]);
-      final session = results[0] as CloudSession?;
-      final sales = results[1] as List<ErpDocumentModel>;
-      final pos = results[2] as List<ErpDocumentModel>;
-      final emps = results[3] as List<ErpEmployeeModel>;
-      final exps = results[4] as List<ErpExpenseModel>;
-      final whts = results[5] as List<ErpWhtCertModel>;
-      final invItems = results[6] as List<ErpInventoryItemModel>;
+      final sales = results[0] as List<ErpDocumentModel>;
+      final pos = results[1] as List<ErpDocumentModel>;
+      final emps = results[2] as List<ErpEmployeeModel>;
+      final exps = results[3] as List<ErpExpenseModel>;
+      final whts = results[4] as List<ErpWhtCertModel>;
+      final invItems = results[5] as List<ErpInventoryItemModel>;
       if (!mounted) return;
       setState(() {
-        _session = session;
-        _sessionLoaded = true;
         _salesCount = sales.length;
         _poCount = pos.length;
         _empCount = emps.length;
@@ -224,10 +268,14 @@ class _ErpHubScreenState extends State<ErpHubScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final canOffice =
-        _sessionLoaded && (_session == null || _session!.canAccessOffice);
-    final canPayroll =
-        _sessionLoaded && (_session == null || _session!.canAccessPayroll);
+    final canOffice = _sessionLoaded &&
+        !_sessionFailed &&
+        !_sessionExpired &&
+        (_session == null || _session!.canAccessOffice);
+    final canPayroll = _sessionLoaded &&
+        !_sessionFailed &&
+        !_sessionExpired &&
+        (_session == null || _session!.canAccessPayroll);
 
     return Scaffold(
       appBar: AppBar(
@@ -269,17 +317,33 @@ class _ErpHubScreenState extends State<ErpHubScreen> {
                 child: Container(
                   padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
-                    color: st.loggedIn ? const Color(0xFFECFDF5) : const Color(0xFFEFF6FF),
+                    color: st.loggedIn
+                        ? const Color(0xFFECFDF5)
+                        : (st.sessionExpired || st.sessionError)
+                            ? const Color(0xFFFEF2F2)
+                            : const Color(0xFFEFF6FF),
                     borderRadius: BorderRadius.circular(14),
                     border: Border.all(
-                      color: st.loggedIn ? const Color(0xFF6EE7B7) : const Color(0xFF93C5FD),
+                      color: st.loggedIn
+                          ? const Color(0xFF6EE7B7)
+                          : (st.sessionExpired || st.sessionError)
+                              ? const Color(0xFFFCA5A5)
+                              : const Color(0xFF93C5FD),
                     ),
                   ),
                   child: Row(
                     children: [
                       Icon(
-                        st.loggedIn ? Icons.cloud_done_rounded : Icons.cloud_queue_rounded,
-                        color: st.loggedIn ? const Color(0xFF059669) : ToolkitColors.royalBlue,
+                        st.loggedIn
+                            ? Icons.cloud_done_rounded
+                            : (st.sessionExpired || st.sessionError)
+                                ? Icons.lock_clock_rounded
+                                : Icons.cloud_queue_rounded,
+                        color: st.loggedIn
+                            ? const Color(0xFF059669)
+                            : (st.sessionExpired || st.sessionError)
+                                ? const Color(0xFFDC2626)
+                                : ToolkitColors.royalBlue,
                       ),
                       const SizedBox(width: 10),
                       Expanded(
@@ -289,7 +353,9 @@ class _ErpHubScreenState extends State<ErpHubScreen> {
                             Text(
                               st.loggedIn
                                   ? 'ออนไลน์: ${st.userDisplayName ?? ''} (${st.userRole})'
-                                  : 'กดเพื่อเข้าสู่ระบบซิงค์กับคอมพิวเตอร์',
+                                  : (st.sessionExpired || st.sessionError)
+                                      ? 'เซสชันหมดอายุ — กดเพื่อเข้าสู่ระบบใหม่'
+                                      : 'กดเพื่อเข้าสู่ระบบซิงค์กับคอมพิวเตอร์',
                               style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
                             ),
                             Text(
@@ -428,10 +494,14 @@ class _ErpHubScreenState extends State<ErpHubScreen> {
                           ),
                         ),
                         const SizedBox(width: 12),
-                        const Expanded(
+                        Expanded(
                           child: Text(
-                            'บัญชีสิทธิ์ช่างหน้างาน (STAFF)',
-                            style: TextStyle(
+                            _sessionFailed
+                                ? 'ตรวจสอบสิทธิ์การเข้าถึงไม่สำเร็จ'
+                                : _sessionExpired
+                                    ? 'เซสชันหมดอายุหรือถูกยกเลิกสิทธิ์'
+                                    : 'บัญชีสิทธิ์ช่างหน้างาน (STAFF)',
+                            style: const TextStyle(
                               fontWeight: FontWeight.w700,
                               fontSize: 15,
                               color: ToolkitColors.slateDark,
@@ -441,10 +511,12 @@ class _ErpHubScreenState extends State<ErpHubScreen> {
                       ],
                     ),
                     const SizedBox(height: 10),
-                    const Text(
-                      'บัญชีนี้สามารถใช้งานคำนวณสูตรตัด วัดขนาด ซิงค์โปรเจกต์หน้างาน และเบิก/คืนอุปกรณ์จากคลังสต็อกได้ตามปกติ '
-                      'ส่วนเมนูเอกสารบัญชี ใบเสนอราคา ค่าใช้จ่าย ต้นทุน และค่าแรงสงวนสิทธิ์เฉพาะบัญชีสำนักงาน (OFFICE) หรือเจ้าของกิจการ (OWNER)',
-                      style: TextStyle(
+                    Text(
+                      _sessionFailed || _sessionExpired
+                          ? 'เมนูเอกสารบัญชี ต้นทุน และค่าแรงถูกล็อกชั่วคราว กรุณากดแถบคลาวด์ด้านบนเพื่อเข้าสู่ระบบใหม่อีกครั้ง'
+                          : 'บัญชีนี้สามารถใช้งานคำนวณสูตรตัด วัดขนาด ซิงค์โปรเจกต์หน้างาน และเบิก/คืนอุปกรณ์จากคลังสต็อกได้ตามปกติ '
+                              'ส่วนเมนูเอกสารบัญชี ใบเสนอราคา ค่าใช้จ่าย ต้นทุน และค่าแรงสงวนสิทธิ์เฉพาะบัญชีสำนักงาน (OFFICE) หรือเจ้าของกิจการ (OWNER)',
+                      style: const TextStyle(
                         fontSize: 13,
                         height: 1.45,
                         color: ToolkitColors.slateMuted,
@@ -609,21 +681,42 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
   String _typeFilter = 'ALL';
   CloudSession? _session;
   bool _sessionLoaded = false;
+  bool _sessionExpired = false;
   bool _sessionFailed = false;
   bool _loading = true;
   String? _loadError;
   bool _busy = false;
   bool _exportingPdf = false;
+  late CloudSyncState _lastSyncState;
 
   bool get _canOffice =>
       _sessionLoaded &&
       !_sessionFailed &&
+      !_sessionExpired &&
       (_session == null || _session!.canAccessOffice);
 
   @override
   void initState() {
     super.initState();
+    _lastSyncState = CloudSyncService.instance.state.value;
+    CloudSyncService.instance.state.addListener(_onSyncStateChanged);
     _load();
+  }
+
+  @override
+  void dispose() {
+    CloudSyncService.instance.state.removeListener(_onSyncStateChanged);
+    super.dispose();
+  }
+
+  void _onSyncStateChanged() {
+    if (!mounted) return;
+    final next = CloudSyncService.instance.state.value;
+    final prev = _lastSyncState;
+    _lastSyncState = next;
+    if (CloudSyncService.didAuthOrSyncChange(prev, next)) {
+      _load();
+    }
   }
 
   Future<void> _load() async {
@@ -634,14 +727,15 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
       });
     }
     CloudSession? nextSession = _session;
+    bool nextSessionExpired = false;
     bool nextSessionFailed = false;
     List<ErpDocumentModel> nextDocs = _docs;
     String? nextError;
     try {
       final db = AppDatabase.instance;
-      final sessionFuture = db.getCloudSession().then<({CloudSession? value, Object? error})>(
-            (s) => (value: s, error: null),
-            onError: (Object e) => (value: null, error: e),
+      final sessionFuture = db.getCloudAccessState().then<({CloudSession? value, bool expired, Object? error})>(
+            (a) => (value: a.session, expired: a.expired, error: null),
+            onError: (Object e) => (value: null, expired: false, error: e),
           );
       final docsFuture = db
           .listErpDocuments(
@@ -657,12 +751,15 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
       final docsRes = await docsFuture;
       if (sessionRes.error != null) {
         nextSession = null;
+        nextSessionExpired = false;
         nextSessionFailed = true;
         nextDocs = const <ErpDocumentModel>[];
         nextError = 'ตรวจสอบสิทธิ์การเข้าถึงไม่สำเร็จ: ${sessionRes.error}';
       } else {
         nextSession = sessionRes.value;
-        final canOffice = nextSession == null || nextSession.canAccessOffice;
+        nextSessionExpired = sessionRes.expired;
+        final canOffice =
+            !nextSessionExpired && (nextSession == null || nextSession.canAccessOffice);
         if (!canOffice) {
           nextDocs = const <ErpDocumentModel>[];
         } else if (docsRes.error != null) {
@@ -677,11 +774,12 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
       if (mounted) {
         setState(() {
           _session = nextSession;
+          _sessionExpired = nextSessionExpired;
           _sessionFailed = nextSessionFailed;
           _sessionLoaded = true;
           _loading = false;
           _loadError = nextError;
-          if (nextError == null || nextSessionFailed) {
+          if (nextError == null || nextSessionFailed || nextSessionExpired) {
             _docs = nextDocs;
           }
         });
@@ -1260,19 +1358,40 @@ class _ErpContactsScreenState extends State<ErpContactsScreen> {
   List<ErpContactModel> _contacts = [];
   CloudSession? _session;
   bool _sessionLoaded = false;
+  bool _sessionExpired = false;
   bool _sessionFailed = false;
   bool _loading = true;
   String? _loadError;
+  late CloudSyncState _lastSyncState;
 
   bool get _canOffice =>
       _sessionLoaded &&
       !_sessionFailed &&
+      !_sessionExpired &&
       (_session == null || _session!.canAccessOffice);
 
   @override
   void initState() {
     super.initState();
+    _lastSyncState = CloudSyncService.instance.state.value;
+    CloudSyncService.instance.state.addListener(_onSyncStateChanged);
     _load();
+  }
+
+  @override
+  void dispose() {
+    CloudSyncService.instance.state.removeListener(_onSyncStateChanged);
+    super.dispose();
+  }
+
+  void _onSyncStateChanged() {
+    if (!mounted) return;
+    final next = CloudSyncService.instance.state.value;
+    final prev = _lastSyncState;
+    _lastSyncState = next;
+    if (CloudSyncService.didAuthOrSyncChange(prev, next)) {
+      _load();
+    }
   }
 
   Future<void> _load() async {
@@ -1283,14 +1402,15 @@ class _ErpContactsScreenState extends State<ErpContactsScreen> {
       });
     }
     CloudSession? nextSession = _session;
+    bool nextSessionExpired = false;
     bool nextSessionFailed = false;
     List<ErpContactModel> nextContacts = _contacts;
     String? nextError;
     try {
       final db = AppDatabase.instance;
-      final sessionFuture = db.getCloudSession().then<({CloudSession? value, Object? error})>(
-            (s) => (value: s, error: null),
-            onError: (Object e) => (value: null, error: e),
+      final sessionFuture = db.getCloudAccessState().then<({CloudSession? value, bool expired, Object? error})>(
+            (a) => (value: a.session, expired: a.expired, error: null),
+            onError: (Object e) => (value: null, expired: false, error: e),
           );
       final contactsFuture =
           db.listErpContacts().then<({List<ErpContactModel>? value, Object? error})>(
@@ -1301,12 +1421,15 @@ class _ErpContactsScreenState extends State<ErpContactsScreen> {
       final contactsRes = await contactsFuture;
       if (sessionRes.error != null) {
         nextSession = null;
+        nextSessionExpired = false;
         nextSessionFailed = true;
         nextContacts = const <ErpContactModel>[];
         nextError = 'ตรวจสอบสิทธิ์การเข้าถึงไม่สำเร็จ: ${sessionRes.error}';
       } else {
         nextSession = sessionRes.value;
-        final canOffice = nextSession == null || nextSession.canAccessOffice;
+        nextSessionExpired = sessionRes.expired;
+        final canOffice =
+            !nextSessionExpired && (nextSession == null || nextSession.canAccessOffice);
         if (!canOffice) {
           nextContacts = const <ErpContactModel>[];
         } else if (contactsRes.error != null) {
@@ -1321,11 +1444,12 @@ class _ErpContactsScreenState extends State<ErpContactsScreen> {
       if (mounted) {
         setState(() {
           _session = nextSession;
+          _sessionExpired = nextSessionExpired;
           _sessionFailed = nextSessionFailed;
           _sessionLoaded = true;
           _loading = false;
           _loadError = nextError;
-          if (nextError == null || nextSessionFailed) {
+          if (nextError == null || nextSessionFailed || nextSessionExpired) {
             _contacts = nextContacts;
           }
         });
@@ -1484,9 +1608,11 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
 
     final rawDocType = ex?.docType ??
         (widget.poOnly ? 'PO' : (widget.defaultTypeFilter == 'ALL' ? 'QT' : widget.defaultTypeFilter));
-    _docType = widget.poOnly
-        ? 'PO'
-        : (_salesDocTypes.contains(rawDocType) ? rawDocType : 'QT');
+    _docType = ex != null
+        ? ex.docType
+        : (widget.poOnly
+            ? 'PO'
+            : (_salesDocTypes.contains(rawDocType) ? rawDocType : 'QT'));
     final rawVat = ex?.vatMode ?? 'EXCLUDE_VAT';
     _vatMode = _vatModes.contains(rawVat) ? rawVat : 'EXCLUDE_VAT';
     _lastActiveVatMode = _vatMode == 'INCLUDE_VAT' ? 'INCLUDE_VAT' : 'EXCLUDE_VAT';
@@ -1742,6 +1868,18 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
     try {
       final ex = widget.existing;
       final db = AppDatabase.instance;
+      final access = await db.getCloudAccessState();
+      final canOfficeNow =
+          !access.expired && (access.session == null || access.session!.canAccessOffice);
+      if (!canOfficeNow) {
+        if (mounted) {
+          setState(() {
+            _saving = false;
+            _errorText = 'เฉพาะฝ่ายออฟฟิศ (OFFICE) หรือเจ้าของกิจการ (OWNER) เท่านั้น';
+          });
+        }
+        return;
+      }
       final calcInputs = lineSnapshots
           .map((l) => (
                 quantity: l.quantity,
@@ -1777,6 +1915,7 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
       }
 
       String? resolvedContactId = contactId;
+      ErpContactModel? newContactToSave;
       if (autoSaveContact && ex == null) {
         final dup = widget.contacts.any(
           (c) => c.name.trim().toLowerCase() == cleanCustomer.toLowerCase(),
@@ -1784,7 +1923,7 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
         if (!dup) {
           final newCid = db.generateLocalId('cnt');
           resolvedContactId ??= newCid;
-          await db.upsertErpContact(ErpContactModel(
+          newContactToSave = ErpContactModel(
             id: newCid,
             contactType: widget.poOnly ? 'VENDOR' : 'CUSTOMER',
             name: cleanCustomer,
@@ -1794,8 +1933,7 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
             phone: cleanPhone,
             updatedAt: now.toUtc().toIso8601String(),
             syncStatus: 'pending',
-          ));
-          if (!mounted) return;
+          );
         }
       }
 
@@ -1813,14 +1951,11 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
         resolvedStatus = 'COMPLETED';
       } else if (docType == 'BL' || docType == 'TIV' || docType == 'INV') {
         resolvedPaidAmount = ex.paidAmount;
-        if (resolvedPaidAmount >= totals.grandTotal - 0.01 &&
-            totals.grandTotal > 0) {
-          resolvedStatus = 'COMPLETED';
-        } else if (resolvedPaidAmount > 0.01) {
-          resolvedStatus = 'PARTIAL';
-        } else if (ex.status == 'COMPLETED' ||
-            ex.status == 'PAID' ||
-            ex.status == 'PARTIAL') {
+        if (resolvedPaidAmount > 0.001) {
+          resolvedStatus = resolvedPaidAmount >= totals.grandTotal - 0.01
+              ? 'COMPLETED'
+              : 'PARTIAL';
+        } else if (ex.status == 'PARTIAL') {
           resolvedStatus = 'PENDING';
         } else {
           resolvedStatus = ex.status;
@@ -1890,7 +2025,14 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
         updatedAt: now.toUtc().toIso8601String(),
         syncStatus: 'pending',
       );
-      await db.upsertErpDocument(doc);
+      if (newContactToSave != null) {
+        await Future.wait([
+          db.upsertErpContact(newContactToSave),
+          db.upsertErpDocument(doc),
+        ]);
+      } else {
+        await db.upsertErpDocument(doc);
+      }
       if (!mounted) return;
       CloudSyncService.instance.syncNow();
       if (ModalRoute.of(context)?.isCurrent == true) {
@@ -2889,6 +3031,18 @@ class _ErpRecordPaymentDialogState extends State<_ErpRecordPaymentDialog> {
                       _saving = true;
                     });
                     try {
+                      final access = await AppDatabase.instance.getCloudAccessState();
+                      final canOfficeNow = !access.expired &&
+                          (access.session == null || access.session!.canAccessOffice);
+                      if (!canOfficeNow) {
+                        if (mounted) {
+                          setState(() {
+                            _saving = false;
+                            _errorText = 'เฉพาะฝ่ายออฟฟิศ (OFFICE) หรือเจ้าของกิจการ (OWNER) เท่านั้น';
+                          });
+                        }
+                        return;
+                      }
                       final newPaid = ErpCalc.round2(rawNewPaid);
                       final newStatus = newPaid >= doc.grandTotal - 0.01 ? 'COMPLETED' : 'PARTIAL';
                       final json = doc.toCloudJson();
@@ -2999,6 +3153,18 @@ class _ErpAddContactDialogState extends State<_ErpAddContactDialog> {
                       _saving = true;
                     });
                     try {
+                      final access = await AppDatabase.instance.getCloudAccessState();
+                      final canOfficeNow = !access.expired &&
+                          (access.session == null || access.session!.canAccessOffice);
+                      if (!canOfficeNow) {
+                        if (mounted) {
+                          setState(() {
+                            _saving = false;
+                            _errorText = 'เฉพาะฝ่ายออฟฟิศ (OFFICE) หรือเจ้าของกิจการ (OWNER) เท่านั้น';
+                          });
+                        }
+                        return;
+                      }
                       await AppDatabase.instance.upsertErpContact(ErpContactModel(
                         id: AppDatabase.instance.generateLocalId('cnt'),
                         contactType: _type,

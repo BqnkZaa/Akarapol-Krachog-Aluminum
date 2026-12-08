@@ -894,13 +894,20 @@ class OrmPriceSku {
         isEstimated: j['isEstimated'] as bool? ?? false,
       );
 
-  OrmPriceSku withOverride(double? overridePrice, {bool? stock}) => OrmPriceSku(
+  OrmPriceSku withOverride(
+    double? overridePrice, {
+    bool? stock,
+    double? stockM,
+  }) =>
+      OrmPriceSku(
         brand: brand,
         code: code,
         name: name,
         thickness: thickness,
         color: color,
-        stockM: stockM,
+        stockM: (stockM != null && stockM.isFinite && stockM > 0)
+            ? stockM
+            : this.stockM,
         factoryPrice: factoryPrice,
         customPrice: overridePrice,
         inStock: stock ?? inStock,

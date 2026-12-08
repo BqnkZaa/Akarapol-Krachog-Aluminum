@@ -217,7 +217,15 @@ export async function POST(request: Request) {
         const incomingDeletedAt = parseIsoOrNull(p.deletedAt);
 
         if (!canOffice) {
-          // STAFF RBAC: cannot soft-delete projects and cannot mutate QUOTED/COMPLETED/deleted projects
+          // If a STAFF user deleted a local-only project that never existed on the server,
+          // acknowledge it as applied so the local soft-delete tombstone can be purged cleanly.
+          if (!existing && incomingDeletedAt !== null) {
+            if (!appliedProjectIds.includes(id)) {
+              appliedProjectIds.push(id);
+            }
+            continue;
+          }
+          // STAFF RBAC: cannot soft-delete existing server projects and cannot mutate QUOTED/COMPLETED/deleted projects
           if (
             incomingDeletedAt !== null ||
             (existing &&
@@ -364,7 +372,10 @@ export async function POST(request: Request) {
               : JSON.stringify(s.profileImagesJson ?? {})
             : undefined;
         const baseData = {
-          categoryId: String(s.categoryId ?? "custom"),
+          categoryId:
+            typeof s.categoryId === "string" && s.categoryId.trim() && s.categoryId.trim() !== "custom"
+              ? s.categoryId.trim()
+              : "cat2_pattana",
           brandId: String(s.brandId ?? "custom"),
           brandTitle: String(s.brandTitle ?? "Custom"),
           priceBrandKey: String(s.priceBrandKey ?? "CUSTOM"),
@@ -527,27 +538,11 @@ export async function POST(request: Request) {
         if (!isPlainObject(raw)) continue;
         const d = raw;
         const id = String(d.id ?? "").trim();
-        let docNumber = String(d.docNumber ?? "").trim();
+        const incomingDocNumber = String(d.docNumber ?? "").trim();
         const docType = String(d.docType ?? "QT").trim().toUpperCase() || "QT";
         const rawIssueDate = typeof d.issueDate === "string" ? d.issueDate.trim() : "";
         const issueDate = rawIssueDate || todayBangkokIso();
-        if (!id || !docNumber) continue;
-        const existing = await prisma.erpDocument.findUnique({
-          where: { id },
-          select: { updatedAt: true, showStamp: true, parentDocId: true, rootQtId: true },
-        });
-        if (!isIncomingNewer(d.updatedAt, existing?.updatedAt ?? null)) continue;
-
-        const conflict = await prisma.erpDocument.findUnique({
-          where: { docNumber },
-          select: { id: true },
-        });
-        if (conflict && conflict.id !== id) {
-          const oldNum = docNumber;
-          docNumber = await nextDocNumber(docType, issueDate);
-          rekeyedNumbers[oldNum] = docNumber;
-          rekeyedDocIds.push(id);
-        }
+        if (!id || !incomingDocNumber) continue;
 
         const [validProjectId, validContactId] = await Promise.all([
           resolveExistingProjectId(d.projectId),
@@ -585,55 +580,30 @@ export async function POST(request: Request) {
           : null;
         const rootQtId = d.rootQtId ? String(d.rootQtId) : null;
 
-        const baseDocData = {
-          docType,
-          docNumber,
-          issueDate,
-          dueDate: String(d.dueDate ?? ""),
-          referenceNo: String(d.referenceNo ?? ""),
-          parentDocId,
-          rootQtId,
-          projectId: validProjectId,
-          contactId: validContactId,
-          customerName: String(d.customerName ?? ""),
-          customerTaxId: String(d.customerTaxId ?? ""),
-          customerBranch: String(d.customerBranch ?? "สำนักงานใหญ่"),
-          customerAddress: String(d.customerAddress ?? ""),
-          customerPhone: String(d.customerPhone ?? ""),
-          projectName: String(d.projectName ?? ""),
-          installmentNo: parseOptionalPositiveInt(d.installmentNo),
-          installmentTotal: parseOptionalPositiveInt(d.installmentTotal),
-          installmentLabel: String(d.installmentLabel ?? ""),
-          installmentPercent: parseOptionalNonNegativeFloat(d.installmentPercent),
-          vatMode: String(d.vatMode ?? "EXCLUDE_VAT"),
-          vatRate: docVatRate,
-          discountType: String(d.discountType ?? "AMOUNT"),
-          discountValue: docDiscountValue,
-          discountAmount: calc.discountAmount,
-          subtotal: calc.subtotal,
-          afterDiscount: calc.afterDiscount,
-          priceBeforeVat: calc.priceBeforeVat,
-          vatAmount: calc.vatAmount,
-          grandTotal: calc.grandTotal,
-          whtEnabled: Boolean(d.whtEnabled),
-          whtRate: docWhtRate,
-          whtAmount: calc.whtAmount,
-          netPayable: calc.netPayable,
-          bahtText: calc.bahtText,
-          showStamp:
-            d.showStamp !== undefined
-              ? Boolean(d.showStamp)
-              : (existing?.showStamp ?? true),
-          notes: String(d.notes ?? ""),
-          paymentTerms: String(d.paymentTerms ?? ""),
-          internalRemark: String(d.internalRemark ?? ""),
-          deletedAt: incomingDeletedAt,
-        };
-
         const txOutcome = await prisma.$transaction(
           async (tx) => {
+            // Serialize concurrent sync pushes (including new-doc creates) per document ID
+            await tx.$executeRaw`
+              SELECT pg_advisory_xact_lock(hashtext(${`erp_doc:${id}`})::bigint)
+            `;
+
+            const existing = await tx.erpDocument.findUnique({
+              where: { id },
+              select: { updatedAt: true, showStamp: true, parentDocId: true, rootQtId: true },
+            });
+            if (!isIncomingNewer(d.updatedAt, existing?.updatedAt ?? null)) {
+              return {
+                skipped: true as const,
+                reconciled: false,
+                parentSyncRef: null,
+                rekeyedFrom: null as string | null,
+                finalDocNumber: incomingDocNumber,
+              };
+            }
+
             let existingPaySum = 0;
             if (existing) {
+              // Also lock the document row FOR UPDATE so concurrent Web payments/PATCH serialize cleanly
               await tx.$queryRaw`
                 SELECT id FROM "erp_documents" WHERE id = ${id} FOR UPDATE
               `;
@@ -646,11 +616,29 @@ export async function POST(request: Request) {
               );
             }
 
+            let finalDocNumber = incomingDocNumber;
+            let rekeyedFrom: string | null = null;
+            const conflict = await tx.erpDocument.findUnique({
+              where: { docNumber: finalDocNumber },
+              select: { id: true },
+            });
+            if (conflict && conflict.id !== id) {
+              rekeyedFrom = finalDocNumber;
+              finalDocNumber = await nextDocNumber(docType, issueDate, tx);
+            }
+
             let effectivePaid = incomingPaid;
             let effectiveStatus = rawStatus;
             let deltaPayAmount = 0;
 
-            if (isPayableNonRc) {
+            if (docType === "RC") {
+              if (incomingDeletedAt === null && rawStatus !== "CANCELLED") {
+                effectiveStatus = "COMPLETED";
+                effectivePaid = calc.grandTotal;
+              } else {
+                effectivePaid = 0;
+              }
+            } else if (isPayableNonRc) {
               if (incomingDeletedAt === null && rawStatus !== "CANCELLED") {
                 effectivePaid = Math.max(incomingPaid, existingPaySum);
                 if (incomingPaid > existingPaySum + 0.005) {
@@ -666,7 +654,48 @@ export async function POST(request: Request) {
             }
 
             const docData = {
-              ...baseDocData,
+              docType,
+              docNumber: finalDocNumber,
+              issueDate,
+              dueDate: String(d.dueDate ?? ""),
+              referenceNo: String(d.referenceNo ?? ""),
+              parentDocId,
+              rootQtId,
+              projectId: validProjectId,
+              contactId: validContactId,
+              customerName: String(d.customerName ?? ""),
+              customerTaxId: String(d.customerTaxId ?? ""),
+              customerBranch: String(d.customerBranch ?? "สำนักงานใหญ่"),
+              customerAddress: String(d.customerAddress ?? ""),
+              customerPhone: String(d.customerPhone ?? ""),
+              projectName: String(d.projectName ?? ""),
+              installmentNo: parseOptionalPositiveInt(d.installmentNo),
+              installmentTotal: parseOptionalPositiveInt(d.installmentTotal),
+              installmentLabel: String(d.installmentLabel ?? ""),
+              installmentPercent: parseOptionalNonNegativeFloat(d.installmentPercent),
+              vatMode: String(d.vatMode ?? "EXCLUDE_VAT"),
+              vatRate: docVatRate,
+              discountType: String(d.discountType ?? "AMOUNT"),
+              discountValue: docDiscountValue,
+              discountAmount: calc.discountAmount,
+              subtotal: calc.subtotal,
+              afterDiscount: calc.afterDiscount,
+              priceBeforeVat: calc.priceBeforeVat,
+              vatAmount: calc.vatAmount,
+              grandTotal: calc.grandTotal,
+              whtEnabled: Boolean(d.whtEnabled),
+              whtRate: docWhtRate,
+              whtAmount: calc.whtAmount,
+              netPayable: calc.netPayable,
+              bahtText: calc.bahtText,
+              showStamp:
+                d.showStamp !== undefined
+                  ? Boolean(d.showStamp)
+                  : (existing?.showStamp ?? true),
+              notes: String(d.notes ?? ""),
+              paymentTerms: String(d.paymentTerms ?? ""),
+              internalRemark: String(d.internalRemark ?? ""),
+              deletedAt: incomingDeletedAt,
               status: effectiveStatus,
               paidAmount: effectivePaid,
             };
@@ -714,7 +743,7 @@ export async function POST(request: Request) {
               });
             }
 
-            await syncDocSequenceForward(docType, docNumber, tx);
+            await syncDocSequenceForward(docType, finalDocNumber, tx);
 
             const parentSyncRef =
               docType !== "QT"
@@ -728,16 +757,24 @@ export async function POST(request: Request) {
             }
 
             return {
+              skipped: false as const,
               reconciled:
                 Math.abs(effectivePaid - incomingPaid) > 0.005 ||
                 effectiveStatus !== rawStatus ||
                 deltaPayAmount > 0.005,
               parentSyncRef,
+              rekeyedFrom,
+              finalDocNumber,
             };
           },
           { maxWait: 10000, timeout: 15000 }
         );
 
+        if (txOutcome.skipped) continue;
+        if (txOutcome.rekeyedFrom) {
+          rekeyedNumbers[txOutcome.rekeyedFrom] = txOutcome.finalDocNumber;
+          rekeyedDocIds.push(id);
+        }
         if (txOutcome.reconciled && !reconciledDocIds.includes(id)) {
           reconciledDocIds.push(id);
         }
@@ -1364,6 +1401,7 @@ export async function POST(request: Request) {
         ok: true,
         pushOnly: true,
         serverTime: new Date().toISOString(),
+        user,
         appliedCounts,
         appliedProjectIds,
         rejectedProjectIds,

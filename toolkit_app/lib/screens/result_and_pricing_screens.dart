@@ -28,7 +28,7 @@ import 'theme_tokens.dart';
 
 bool _isStaffLoggedIn([CloudSyncState? st]) {
   final s = st ?? CloudSyncService.instance.state.value;
-  return s.loggedIn && (s.userRole ?? '').toUpperCase() == 'STAFF';
+  return s.isRestrictedStaff;
 }
 
 Widget _buildStaffRestrictedBody() {

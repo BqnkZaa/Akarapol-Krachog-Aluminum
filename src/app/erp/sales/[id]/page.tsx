@@ -335,7 +335,14 @@ export default function SalesDocDetailPage() {
     if (seq !== saveSeqRef.current || targetDoc.id !== currentIdRef.current) {
       return Promise.resolve(true);
     }
+    const prevInFlight = inFlightTotalsSaveRef.current;
     const task = (async (): Promise<boolean> => {
+      if (prevInFlight) {
+        await prevInFlight.catch(() => false);
+      }
+      if (seq !== saveSeqRef.current || targetDoc.id !== currentIdRef.current) {
+        return true;
+      }
       try {
         const res = await fetch(`/api/erp/documents/${targetDoc.id}`, {
           method: "PATCH",
@@ -411,17 +418,17 @@ export default function SalesDocDetailPage() {
       clearTimeout(discountTimerRef.current);
       discountTimerRef.current = null;
     }
+    if (inFlightTotalsSaveRef.current) {
+      const ok = await inFlightTotalsSaveRef.current;
+      if (!ok) return false;
+    }
     const pending = pendingTotalsSaveRef.current;
     if (pending) {
       pendingTotalsSaveRef.current = null;
       const ok = await persistTotalsToServer(pending.doc, pending.seq);
       if (!ok) return false;
     }
-    if (inFlightTotalsSaveRef.current) {
-      const ok = await inFlightTotalsSaveRef.current;
-      if (!ok) return false;
-    }
-    if (pendingTotalsSaveRef.current) {
+    if (pendingTotalsSaveRef.current || inFlightTotalsSaveRef.current) {
       return flushPendingTotalsSave();
     }
     return true;
@@ -727,6 +734,7 @@ export default function SalesDocDetailPage() {
     setBusy(true);
     setError("");
     try {
+      if (!(await flushPendingTotalsSave())) return;
       const res = await fetch(
         `/api/erp/documents/${id}/payments?paymentId=${encodeURIComponent(paymentId)}`,
         { method: "DELETE" }
@@ -787,6 +795,12 @@ export default function SalesDocDetailPage() {
         <div className="flex items-center gap-3">
           <Link
             href={doc.docType === "PO" ? "/erp/po" : "/erp/sales"}
+            onClick={(e) =>
+              void handleFlushBeforeNavigate(
+                e,
+                doc.docType === "PO" ? "/erp/po" : "/erp/sales"
+              )
+            }
             className="p-2 rounded-xl bg-white border border-slate-200 text-slate-600 hover:bg-slate-50"
           >
             <ArrowLeft className="w-4 h-4" />

@@ -1815,9 +1815,18 @@ class AppDatabase {
     );
     if (rows.isEmpty) return;
     final cloudId = (rows.first['cloud_id'] as String?) ?? '';
-    final session = await getCloudSession();
+    CloudSession? session;
+    bool sessionCorruptOrExpired = false;
+    try {
+      session = await getCloudSession();
+      if (session == null) {
+        sessionCorruptOrExpired = await isCloudSessionExpired();
+      }
+    } catch (_) {
+      sessionCorruptOrExpired = true;
+    }
     // P0-3: Keep a soft-delete tombstone if synced/logged-in so cloud deletion propagates across devices
-    if (cloudId.isNotEmpty && session != null) {
+    if (cloudId.isNotEmpty && (session != null || sessionCorruptOrExpired)) {
       final now = DateTime.now().toUtc().toIso8601String();
       await db.update(
         'projects',
@@ -2065,14 +2074,31 @@ class AppDatabase {
     }
   }
 
+  CloudSession? _parseCloudSessionRaw(String? raw) {
+    if (raw == null || raw.isEmpty) return null;
+    final dynamic decoded;
+    try {
+      decoded = jsonDecode(raw);
+    } catch (e) {
+      throw FormatException('Corrupted cloud_session_v1 JSON: $e');
+    }
+    if (decoded is! Map) {
+      throw const FormatException('Corrupted cloud_session_v1: expected JSON object');
+    }
+    final map = Map<String, dynamic>.from(decoded);
+    if ((map['role'] != null && map['role'] is! String) ||
+        (map['token'] != null && map['token'] is! String) ||
+        (map['userId'] != null && map['userId'] is! String) ||
+        (map['serverUrl'] != null && map['serverUrl'] is! String) ||
+        (map['canViewPayroll'] != null && map['canViewPayroll'] is! bool)) {
+      throw const FormatException('Corrupted cloud_session_v1: invalid field types');
+    }
+    return CloudSession.fromJson(map);
+  }
+
   Future<CloudSession?> getCloudSession() async {
     final raw = await _getFlag('cloud_session_v1');
-    if (raw == null || raw.isEmpty) return null;
-    try {
-      return CloudSession.fromJson(jsonDecode(raw) as Map<String, dynamic>);
-    } catch (_) {
-      return null;
-    }
+    return _parseCloudSessionRaw(raw);
   }
 
   Future<void> saveCloudSession(CloudSession? session) async {
@@ -2080,6 +2106,41 @@ class AppDatabase {
       'cloud_session_v1',
       session == null ? null : jsonEncode(session.toJson()),
     );
+  }
+
+  Future<bool> isCloudSessionExpired() async {
+    final raw = await _getFlag('cloud_session_expired_v1');
+    return raw == '1' || raw == 'true';
+  }
+
+  Future<void> setCloudSessionExpired(bool expired) async {
+    await _setFlag('cloud_session_expired_v1', expired ? '1' : null);
+  }
+
+  /// Loads current cloud session and whether a prior session was revoked/expired (HTTP 401)
+  /// in a single atomic query.
+  /// Throws FormatException if stored `cloud_session_v1` JSON is corrupted.
+  Future<({CloudSession? session, bool expired})> getCloudAccessState() async {
+    final db = await database;
+    final rows = await db.query(
+      'app_flags',
+      where: "flag_key IN ('cloud_session_v1', 'cloud_session_expired_v1')",
+    );
+    String? sessionRaw;
+    String? expiredRaw;
+    for (final r in rows) {
+      final key = r['flag_key'] as String?;
+      final val = r['flag_value'] as String?;
+      if (key == 'cloud_session_v1') {
+        sessionRaw = val;
+      } else if (key == 'cloud_session_expired_v1') {
+        expiredRaw = val;
+      }
+    }
+    final session = _parseCloudSessionRaw(sessionRaw);
+    final expired =
+        session == null && (expiredRaw == '1' || expiredRaw == 'true');
+    return (session: session, expired: expired);
   }
 
   Future<String> getCloudServerUrl() async {
@@ -2252,6 +2313,7 @@ class AppDatabase {
     Map<String, dynamic> proj, {
     bool canAccessOffice = true,
     DateTime? syncStartedAt,
+    bool forceOverwrite = false,
   }) async {
     final db = await database;
     final cloudId = proj['id'] as String? ?? '';
@@ -2261,7 +2323,20 @@ class AppDatabase {
     final deletedAt = proj['deletedAt'] as String?;
 
     if (existing.isNotEmpty) {
-      if (shouldPreserveLocalPendingRow(
+      if (forceOverwrite) {
+        // Authoritative server rollback (e.g. rejected STAFF edit/delete):
+        // overwrite pre-sync rejected mutations, preserving only edits typed AFTER syncStartedAt.
+        final localSyncStatus = existing.first['sync_status'] as String?;
+        final localDt =
+            DateTime.tryParse((existing.first['updated_at'] as String?) ?? '')?.toUtc();
+        if (localSyncStatus != null &&
+            localSyncStatus != 'synced' &&
+            syncStartedAt != null &&
+            localDt != null &&
+            !localDt.isBefore(syncStartedAt.toUtc())) {
+          return;
+        }
+      } else if (shouldPreserveLocalPendingRow(
         localSyncStatus: existing.first['sync_status'] as String?,
         localUpdatedAt: existing.first['updated_at'] as String?,
         incomingUpdatedAt: deletedAt ?? updatedAt,
@@ -2350,6 +2425,7 @@ class AppDatabase {
           'status': status,
           'vat_enabled': vatEnabledInt,
           'cost_summary_json': costSummaryJson,
+          'deleted_at': null,
           'sync_status': 'synced',
           'updated_at': updatedAt,
         },
@@ -3029,9 +3105,22 @@ class AppDatabase {
 
   Future<int> countPendingSyncItems({CloudSession? session}) async {
     final db = await database;
-    final effectiveSession = session ?? await getCloudSession();
-    final canOffice = effectiveSession == null || effectiveSession.canAccessOffice;
-    final canPayroll = effectiveSession == null || effectiveSession.canAccessPayroll;
+    CloudSession? effectiveSession = session;
+    bool failClosed = false;
+    if (effectiveSession == null) {
+      try {
+        effectiveSession = await getCloudSession();
+        if (effectiveSession == null && await isCloudSessionExpired()) {
+          failClosed = true;
+        }
+      } catch (_) {
+        failClosed = true;
+      }
+    }
+    final canOffice =
+        !failClosed && (effectiveSession == null || effectiveSession.canAccessOffice);
+    final canPayroll =
+        !failClosed && (effectiveSession == null || effectiveSession.canAccessPayroll);
 
     int total = 0;
 

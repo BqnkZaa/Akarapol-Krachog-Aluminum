@@ -14,7 +14,10 @@ class FormulaEvaluator {
   FormulaEvaluator._();
 
   static String formatMm(double val) {
-    final rounded = (val * 10.0).round() / 10.0;
+    if (!val.isFinite) return '0';
+    final scaled = val * 10.0;
+    if (!scaled.isFinite) return '0';
+    final rounded = scaled.round() / 10.0;
     if ((rounded - rounded.roundToDouble()).abs() < 1e-6) {
       return rounded.round().toString();
     }

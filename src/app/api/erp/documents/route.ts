@@ -149,13 +149,26 @@ export async function POST(request: Request) {
     const manualDocNumber =
       body.docNumber && String(body.docNumber).trim() ? String(body.docNumber).trim() : null;
 
+    const rawStatus =
+      body.status !== undefined && String(body.status).trim()
+        ? String(body.status).trim().toUpperCase()
+        : "";
+    const initialStatus =
+      docType === "RC"
+        ? rawStatus === "CANCELLED"
+          ? "CANCELLED"
+          : "COMPLETED"
+        : rawStatus || "PENDING";
+    const initialPaidAmount =
+      docType === "RC" && initialStatus !== "CANCELLED" ? calc.grandTotal : 0;
+
     const document = await prisma.$transaction(async (tx) => {
       const docNumber = manualDocNumber ?? (await nextDocNumber(docType, issueDate, tx));
       const created = await tx.erpDocument.create({
         data: {
           docType,
           docNumber,
-          status: String(body.status ?? "PENDING"),
+          status: initialStatus,
           issueDate,
           dueDate: String(body.dueDate ?? ""),
           referenceNo: String(body.referenceNo ?? ""),
@@ -187,7 +200,7 @@ export async function POST(request: Request) {
           whtRate,
           whtAmount: calc.whtAmount,
           netPayable: calc.netPayable,
-          paidAmount: 0,
+          paidAmount: initialPaidAmount,
           bahtText: calc.bahtText,
           showStamp,
           notes: String(body.notes ?? ""),

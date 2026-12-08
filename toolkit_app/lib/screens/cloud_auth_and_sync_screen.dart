@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../data/app_database.dart';
+import '../models/erp_models.dart';
 import '../services/cloud_sync_service.dart';
 import 'theme_tokens.dart';
 
@@ -27,7 +28,12 @@ class _CloudAuthAndSyncScreenState extends State<CloudAuthAndSyncScreen> {
   Future<void> _init() async {
     try {
       final url = await AppDatabase.instance.getCloudServerUrl();
-      final session = await AppDatabase.instance.getCloudSession();
+      CloudSession? session;
+      try {
+        session = await AppDatabase.instance.getCloudSession();
+      } catch (_) {
+        session = null;
+      }
       if (!mounted) return;
       if (_serverCtrl.text.isEmpty) {
         _serverCtrl.text = url;
@@ -75,7 +81,9 @@ class _CloudAuthAndSyncScreenState extends State<CloudAuthAndSyncScreen> {
         _busy = false;
         _statusMsg = res.message;
         _isError = !res.ok;
-        if (res.ok) _passwordCtrl.clear();
+        if (res.ok || CloudSyncService.instance.state.value.loggedIn) {
+          _passwordCtrl.clear();
+        }
       });
     } catch (e) {
       if (!mounted) return;
@@ -113,10 +121,12 @@ class _CloudAuthAndSyncScreenState extends State<CloudAuthAndSyncScreen> {
 
   Future<void> _doLogout() async {
     if (_busy || CloudSyncService.instance.state.value.syncing) return;
+    _passwordCtrl.clear();
     setState(() => _busy = true);
     try {
       await CloudSyncService.instance.logout();
       if (!mounted) return;
+      _passwordCtrl.clear();
       setState(() {
         _busy = false;
         _statusMsg = 'ออกจากระบบคลาวด์แล้ว (ข้อมูลออฟไลน์ในเครื่องยังคงอยู่ครบ)';
@@ -146,12 +156,18 @@ class _CloudAuthAndSyncScreenState extends State<CloudAuthAndSyncScreen> {
               Container(
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
-                  color: syncState.loggedIn ? const Color(0xFFECFDF5) : Colors.white,
+                  color: syncState.loggedIn
+                      ? const Color(0xFFECFDF5)
+                      : (syncState.sessionExpired || syncState.sessionError)
+                          ? const Color(0xFFFEF2F2)
+                          : Colors.white,
                   borderRadius: BorderRadius.circular(14),
                   border: Border.all(
                     color: syncState.loggedIn
                         ? const Color(0xFF6EE7B7)
-                        : ToolkitColors.cardBorder,
+                        : (syncState.sessionExpired || syncState.sessionError)
+                            ? const Color(0xFFFCA5A5)
+                            : ToolkitColors.cardBorder,
                   ),
                 ),
                 child: Column(
@@ -160,10 +176,16 @@ class _CloudAuthAndSyncScreenState extends State<CloudAuthAndSyncScreen> {
                     Row(
                       children: [
                         Icon(
-                          syncState.loggedIn ? Icons.cloud_done_rounded : Icons.cloud_off_rounded,
+                          syncState.loggedIn
+                              ? Icons.cloud_done_rounded
+                              : (syncState.sessionExpired || syncState.sessionError)
+                                  ? Icons.lock_clock_rounded
+                                  : Icons.cloud_off_rounded,
                           color: syncState.loggedIn
                               ? const Color(0xFF059669)
-                              : ToolkitColors.slateMuted,
+                              : (syncState.sessionExpired || syncState.sessionError)
+                                  ? const Color(0xFFDC2626)
+                                  : ToolkitColors.slateMuted,
                           size: 26,
                         ),
                         const SizedBox(width: 10),
@@ -174,7 +196,11 @@ class _CloudAuthAndSyncScreenState extends State<CloudAuthAndSyncScreen> {
                               Text(
                                 syncState.loggedIn
                                     ? 'เชื่อมต่อคลาวด์แล้ว (${syncState.userDisplayName ?? ''})'
-                                    : 'โหมดออฟไลน์ (ยังไม่เชื่อมต่อคลาวด์)',
+                                    : syncState.sessionError
+                                        ? 'ข้อมูลเซสชันเสียหาย กรุณาเข้าสู่ระบบใหม่'
+                                        : syncState.sessionExpired
+                                            ? 'เซสชันหมดอายุหรือถูกยกเลิกสิทธิ์'
+                                            : 'โหมดออฟไลน์ (ยังไม่เชื่อมต่อคลาวด์)',
                                 style: const TextStyle(
                                   fontWeight: FontWeight.w700,
                                   fontSize: 15,
@@ -184,7 +210,9 @@ class _CloudAuthAndSyncScreenState extends State<CloudAuthAndSyncScreen> {
                               Text(
                                 syncState.loggedIn
                                     ? 'สิทธิ์: ${syncState.userRole} • รอซิงค์ ${syncState.pendingCount} รายการ'
-                                    : 'ล็อกอินเพื่อซิงค์โปรเจกต์ สูตรตัด เอกสารขาย และค่าแรงกับคอมพิวเตอร์',
+                                    : (syncState.sessionExpired || syncState.sessionError)
+                                        ? 'ฟีเจอร์ต้นทุนและสำนักงานถูกล็อกชั่วคราว กรุณาเข้าสู่ระบบใหม่อีกครั้ง'
+                                        : 'ล็อกอินเพื่อซิงค์โปรเจกต์ สูตรตัด เอกสารขาย และค่าแรงกับคอมพิวเตอร์',
                                 style: const TextStyle(
                                   fontSize: 12.5,
                                   color: ToolkitColors.slateMuted,
@@ -207,22 +235,30 @@ class _CloudAuthAndSyncScreenState extends State<CloudAuthAndSyncScreen> {
               ),
               const SizedBox(height: 14),
 
-              if (_statusMsg != null) ...[
+              if (_statusMsg != null ||
+                  (syncState.lastError != null &&
+                      syncState.lastError!.trim().isNotEmpty)) ...[
                 Container(
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: _isError ? const Color(0xFFFEF2F2) : const Color(0xFFEFF6FF),
+                    color: (_statusMsg != null ? _isError : true)
+                        ? const Color(0xFFFEF2F2)
+                        : const Color(0xFFEFF6FF),
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(
-                      color: _isError ? const Color(0xFFFCA5A5) : const Color(0xFF93C5FD),
+                      color: (_statusMsg != null ? _isError : true)
+                          ? const Color(0xFFFCA5A5)
+                          : const Color(0xFF93C5FD),
                     ),
                   ),
                   child: Text(
-                    _statusMsg!,
+                    _statusMsg ?? syncState.lastError!,
                     style: TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w600,
-                      color: _isError ? const Color(0xFFB91C1C) : ToolkitColors.royalBlue,
+                      color: (_statusMsg != null ? _isError : true)
+                          ? const Color(0xFFB91C1C)
+                          : ToolkitColors.royalBlue,
                     ),
                   ),
                 ),

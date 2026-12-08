@@ -25,7 +25,7 @@ import 'theme_tokens.dart';
 
 bool _isStaffLoggedIn([CloudSyncState? st]) {
   final s = st ?? CloudSyncService.instance.state.value;
-  return s.loggedIn && (s.userRole ?? '').toUpperCase() == 'STAFF';
+  return s.isRestrictedStaff;
 }
 
 Widget _buildStaffRestrictedScaffold(BuildContext context, String title) {
@@ -191,13 +191,10 @@ Future<_ProjectQuotationCostContext> _computeProjectQuotationCostContext(
     avail.availableThicknesses,
     preferredThickness: prefThick,
   );
-  final selColor = (prefColor != null && prefColor.isNotEmpty)
-      ? prefColor
-      : (avail.availableColors.contains('อบดำ (8816)')
-          ? 'อบดำ (8816)'
-          : (avail.availableColors.isNotEmpty
-              ? avail.availableColors.first
-              : 'อบดำ (8816)'));
+  final selColor = PricingEngine.pickBestAvailableColor(
+    avail.availableColors,
+    preferredColor: prefColor,
+  );
 
   final mergedGlass = PricingEngine.mergeMaterialRates(
     SeedRepository.instance.glassRates,
@@ -233,8 +230,12 @@ Future<_ProjectQuotationCostContext> _computeProjectQuotationCostContext(
   final allGlasses =
       proj.items.expand((it) => it.evaluatedSets.expand((s) => s.glasses)).toList();
   final hasAnyHw = proj.items.any((it) => it.hardware.isNotEmpty);
-  final includeGlass = (projCfg?.includeGlass ?? true) && allGlasses.isNotEmpty;
-  final includeHardware = (projCfg?.includeHardware ?? true) && hasAnyHw;
+  final includeGlass =
+      (projCfg?.includeGlass ?? shopDef.pricingIncludeGlass ?? true) &&
+          allGlasses.isNotEmpty;
+  final includeHardware =
+      (projCfg?.includeHardware ?? shopDef.pricingIncludeHw ?? true) &&
+          hasAnyHw;
   final profitPct = projCfg?.profitPercent ?? markupDef?.profitPercent ?? 20.0;
   final profitBaseMode = projCfg?.profitBaseMode ??
       markupDef?.profitBaseMode ??
@@ -2494,6 +2495,7 @@ class _EditableQtLine {
   final TextEditingController qtyCtrl;
   final TextEditingController unitPriceCtrl;
   final double baseMaterialCost;
+  final double baseAreaSqM;
   final int initialQty;
   bool confirmed;
   bool editingSpec;
@@ -2510,10 +2512,12 @@ class _EditableQtLine {
     required int qty,
     required double suggestedUnitPrice,
     this.baseMaterialCost = 0.0,
+    double? baseAreaSqM,
     bool initialConfirmed = true,
     bool initialCustomizedSubtitle = false,
     bool initialEditedPrice = false,
-  })  : initialQty = qty.clamp(1, 9999),
+  })  : baseAreaSqM = baseAreaSqM ?? (sourceItem?.totalOpeningAreaSqM ?? 0.0),
+        initialQty = qty.clamp(1, 9999),
         labelCtrl = TextEditingController(text: label),
         subtitleCtrl = TextEditingController(text: subtitle),
         qtyCtrl = TextEditingController(text: qty.clamp(1, 9999).toString()),
@@ -2540,10 +2544,9 @@ class _EditableQtLine {
   }
 
   double get effectiveAreaSqM {
-    final srcArea = sourceItem?.totalOpeningAreaSqM ?? 0.0;
-    if (srcArea <= 0) return 0.0;
+    if (baseAreaSqM <= 0) return 0.0;
     final orig = initialQty > 0 ? initialQty : 1;
-    return (srcArea / orig) * qty;
+    return (baseAreaSqM / orig) * qty;
   }
 
   void setQty(int next) {
@@ -2679,7 +2682,7 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
     if (!qtyChanged) return _openingAreaSqM;
     final sumBaseArea = _lines.fold<double>(
       0.0,
-      (s, l) => s + (l.sourceItem?.totalOpeningAreaSqM ?? 0.0),
+      (s, l) => s + l.baseAreaSqM,
     );
     if (sumBaseArea > 0) {
       final sumScaledArea =
@@ -2822,30 +2825,87 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
         _workingProject,
         isInit: true,
       );
-      bool anyQtyDiffers = false;
-      double sumOrigMat = 0.0;
-      double sumScaledMat = 0.0;
+      final usedProjIndices = <int>{};
+      bool anyMatched = false;
+      double sumMatchedScaledMat = 0.0;
+      double sumMatchedScaledArea = 0.0;
+
       for (int i = 0; i < edit.lines.length; i++) {
         final e = edit.lines[i];
-        final matchedSrc =
-            i < _workingProject.items.length ? _workingProject.items[i] : null;
+        int matchedIdx = -1;
+        final savedPatId = (e.patternId ?? '').trim();
+
+        if (savedPatId.isNotEmpty) {
+          for (int j = 0; j < _workingProject.items.length; j++) {
+            if (usedProjIndices.contains(j)) continue;
+            final candidate = _workingProject.items[j];
+            if (candidate.patternId == savedPatId &&
+                QuotationSpecFormatter.formatQuotationSize(candidate) ==
+                    e.sizeText) {
+              matchedIdx = j;
+              break;
+            }
+          }
+          if (matchedIdx < 0) {
+            for (int j = 0; j < _workingProject.items.length; j++) {
+              if (usedProjIndices.contains(j)) continue;
+              if (_workingProject.items[j].patternId == savedPatId) {
+                matchedIdx = j;
+                break;
+              }
+            }
+          }
+        } else {
+          for (int j = 0; j < _workingProject.items.length; j++) {
+            if (usedProjIndices.contains(j)) continue;
+            if (QuotationSpecFormatter.formatQuotationSize(
+                    _workingProject.items[j]) ==
+                e.sizeText) {
+              matchedIdx = j;
+              break;
+            }
+          }
+          if (matchedIdx < 0 &&
+              i < _workingProject.items.length &&
+              !usedProjIndices.contains(i)) {
+            matchedIdx = i;
+          }
+        }
+
+        SavedProjectItem? matchedSrc;
+        if (matchedIdx >= 0) {
+          usedProjIndices.add(matchedIdx);
+          matchedSrc = _workingProject.items[matchedIdx];
+          anyMatched = true;
+        }
+
         final patId = e.patternId ?? matchedSrc?.patternId;
         final imgPath = e.imageAssetPath ??
             (patId != null
                 ? AluproImageRegistry.instance.resolvePatternAsset(patId)
                 : null);
-        final rawMat = i < editItemMatCosts.length ? editItemMatCosts[i] : 0.0;
-        double lineMat = rawMat;
-        if (rawMat > 0 && matchedSrc != null && matchedSrc.totalUnits > 0) {
-          sumOrigMat += rawMat;
-          if (e.qty != matchedSrc.totalUnits) {
-            anyQtyDiffers = true;
-            lineMat = PricingEngine.round2(
-              (rawMat / matchedSrc.totalUnits) * e.qty,
-            );
+
+        final rawMat = (matchedIdx >= 0 && matchedIdx < editItemMatCosts.length)
+            ? editItemMatCosts[matchedIdx]
+            : 0.0;
+        double lineMat = 0.0;
+        double lineArea = 0.0;
+        if (matchedSrc != null) {
+          final srcUnits = matchedSrc.totalUnits > 0 ? matchedSrc.totalUnits : 1;
+          if (rawMat > 0) {
+            lineMat = e.qty == srcUnits
+                ? rawMat
+                : PricingEngine.round2((rawMat / srcUnits) * e.qty);
           }
-          sumScaledMat += lineMat;
+          if (matchedSrc.totalOpeningAreaSqM > 0) {
+            lineArea = e.qty == srcUnits
+                ? matchedSrc.totalOpeningAreaSqM
+                : (matchedSrc.totalOpeningAreaSqM / srcUnits) * e.qty;
+          }
+          sumMatchedScaledMat += lineMat;
+          sumMatchedScaledArea += lineArea;
         }
+
         _lines.add(
           _EditableQtLine(
             sourceItem: matchedSrc,
@@ -2857,16 +2917,20 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
             qty: e.qty,
             suggestedUnitPrice: e.unitPrice,
             baseMaterialCost: lineMat,
+            baseAreaSqM: lineArea,
             initialConfirmed: true,
             initialCustomizedSubtitle: true,
             initialEditedPrice: true,
           ),
         );
       }
-      if (anyQtyDiffers && sumOrigMat > 0 && _effectiveMaterialCost > 0) {
-        _effectiveMaterialCost = PricingEngine.round2(
-          _effectiveMaterialCost * (sumScaledMat / sumOrigMat),
-        );
+
+      if (anyMatched) {
+        _effectiveMaterialCost = PricingEngine.round2(sumMatchedScaledMat);
+        _openingAreaSqM = sumMatchedScaledArea;
+      } else {
+        _effectiveMaterialCost = 0.0;
+        _openingAreaSqM = 0.0;
       }
       _lumpSumCtrl =
           TextEditingController(text: edit.lumpSumPrice.toStringAsFixed(2));
@@ -2931,14 +2995,16 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
     if (proj.items.isEmpty) return const [];
     if (precomputedItemCosts != null &&
         precomputedItemCosts.length == proj.items.length &&
-        precomputedItemCosts.every((c) => c > 0)) {
+        precomputedItemCosts.every((c) => c >= 0) &&
+        precomputedItemCosts.any((c) => c > 0)) {
       return precomputedItemCosts;
     }
     final passed = widget.itemMaterialCosts;
     if (isInit &&
         passed != null &&
         passed.length == proj.items.length &&
-        passed.every((c) => c > 0)) {
+        passed.every((c) => c >= 0) &&
+        passed.any((c) => c > 0)) {
       return passed;
     }
     if (_effectiveMaterialCost <= 0) {
@@ -3106,85 +3172,13 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
     if (latest == null || !mounted) return;
     final customOv = await AppDatabase.instance.getAllCustomPrices();
     final matOv = await AppDatabase.instance.getAllCustomMaterialRates();
-    final projCfg = await AppDatabase.instance.getProjectPricingConfig(pid);
+    final ctx = latest.items.isNotEmpty
+        ? await _computeProjectQuotationCostContext(latest)
+        : null;
     if (!mounted) return;
 
-    List<double>? resyncedItemCosts;
-    double nextEffectiveMatCost = _effectiveMaterialCost;
-    final catalog = SeedRepository.instance.allCatalogPrices;
-    if (latest.items.isNotEmpty && catalog.isNotEmpty) {
-      final mergedGlass = PricingEngine.mergeMaterialRates(
-        SeedRepository.instance.glassRates,
-        matOv,
-        category: 'GLASS',
-      );
-      final cfgGlassKey = (projCfg?.selectedGlassKey ?? '').trim();
-      final initGlassKey = (widget.initialGlassKey ?? '').trim();
-      final glassKey = cfgGlassKey.isNotEmpty
-          ? cfgGlassKey
-          : (initGlassKey.isNotEmpty
-              ? initGlassKey
-              : (mergedGlass.isNotEmpty
-                  ? mergedGlass.first.rateKey
-                  : 'GLASS|กระจกใส 6 มม.'));
-      double glassRate = 250.0;
-      for (final r in mergedGlass) {
-        if (r.rateKey == glassKey) {
-          glassRate = r.effectivePrice;
-          break;
-        }
-      }
-      final cfgThick = (projCfg?.selectedThickness ?? '').trim();
-      final cfgColor = (projCfg?.selectedColor ?? '').trim();
-      final useOwnSpecs =
-          projCfg?.useItemOwnMaterialSpecs ?? widget.useItemOwnMaterialSpecs;
-      final resyncSummary = PricingEngine.evaluateProject(
-        items: latest.items,
-        mode: projCfg?.modeName == 'fullBars'
-            ? PricingMode.fullBars
-            : PricingMode.actualLength,
-        wastePercent: projCfg?.wastePercent ?? 20.0,
-        fallbackThickness: cfgThick.isNotEmpty
-            ? cfgThick
-            : ((widget.initialAluminumThickness ?? '').isNotEmpty
-                ? widget.initialAluminumThickness!
-                : '1.2 มม.'),
-        fallbackColor: cfgColor.isNotEmpty
-            ? cfgColor
-            : ((widget.initialAluminumColor ?? '').isNotEmpty
-                ? widget.initialAluminumColor!
-                : 'อบดำ (8816)'),
-        ormCatalog: catalog,
-        customOverrides: customOv,
-        includeGlass: projCfg?.includeGlass ?? true,
-        fallbackGlassKey: glassKey,
-        fallbackGlassRatePerSqM: glassRate,
-        includeHardware: projCfg?.includeHardware ?? true,
-        glassCatalog: SeedRepository.instance.glassRates,
-        hardwareCatalog: SeedRepository.instance.hardwareRates,
-        materialOverrides: matOv,
-        useItemOwnMaterialSpecs: useOwnSpecs,
-        laborMode: _laborMode,
-        laborRate: _laborRate,
-        profitPercent: _profitPct,
-        profitBaseMode: _profitBaseMode,
-      );
-      if (resyncSummary.totalCost > 0) {
-        nextEffectiveMatCost = resyncSummary.totalCost;
-        final evaluated = PricingEngine.evaluateProjectItems(
-          items: latest.items,
-          projectSummary: resyncSummary,
-          ormCatalog: catalog,
-          customOverrides: customOv,
-          glassCatalog: SeedRepository.instance.glassRates,
-          hardwareCatalog: SeedRepository.instance.hardwareRates,
-          materialOverrides: matOv,
-          useItemOwnMaterialSpecs: useOwnSpecs,
-        );
-        resyncedItemCosts =
-            evaluated.map((b) => b.allocatedMaterialCost).toList();
-      }
-    }
+    final nextEffectiveMatCost = ctx?.estimatedMaterialCost ?? 0.0;
+    final resyncedItemCosts = ctx?.itemMaterialCosts;
 
     setState(() {
       _customOverrides = customOv;
@@ -4403,53 +4397,57 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
                           color: ToolkitColors.slateMuted,
                         ),
                       ),
-                      _CompactQtyStepper(
-                        minusKey: ValueKey('qt_line_qty_minus_$lineIdx'),
-                        valueKey: ValueKey('qt_line_qty_val_$lineIdx'),
-                        plusKey: ValueKey('qt_line_qty_plus_$lineIdx'),
-                        qty: ln.qty,
-                        onMinus: ln.qty > 1
-                            ? () => setState(() {
-                                  ln.setQty(ln.qty - 1);
-                                  if (!_lumpSumManuallyEdited &&
-                                      _effectiveMaterialCost > 0) {
-                                    _lumpSumCtrl.text = _breakdown
-                                        .suggestedSellingPrice
-                                        .toStringAsFixed(2);
-                                  }
-                                })
-                            : null,
-                        onPlus: () => setState(() {
-                          ln.setQty(ln.qty + 1);
-                          if (!_lumpSumManuallyEdited &&
-                              _effectiveMaterialCost > 0) {
-                            _lumpSumCtrl.text = _breakdown
-                                .suggestedSellingPrice
-                                .toStringAsFixed(2);
-                          }
-                        }),
-                        onTapNumber: () async {
-                          final picked = await showDialog<int>(
-                            context: context,
-                            builder: (_) => _SingleIntQtyDialog(
-                              title: ln.label.isEmpty
-                                  ? 'กำหนดจำนวนชุด'
-                                  : ln.label,
-                              initialQty: ln.qty,
-                            ),
-                          );
-                          if (picked != null && mounted) {
-                            setState(() {
-                              ln.setQty(picked);
-                              if (!_lumpSumManuallyEdited &&
-                                  _effectiveMaterialCost > 0) {
-                                _lumpSumCtrl.text = _breakdown
-                                    .suggestedSellingPrice
-                                    .toStringAsFixed(2);
-                              }
-                            });
-                          }
-                        },
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: _CompactQtyStepper(
+                          minusKey: ValueKey('qt_line_qty_minus_$lineIdx'),
+                          valueKey: ValueKey('qt_line_qty_val_$lineIdx'),
+                          plusKey: ValueKey('qt_line_qty_plus_$lineIdx'),
+                          qty: ln.qty,
+                          onMinus: ln.qty > 1
+                              ? () => setState(() {
+                                    ln.setQty(ln.qty - 1);
+                                    if (!_lumpSumManuallyEdited &&
+                                        _effectiveMaterialCost > 0) {
+                                      _lumpSumCtrl.text = _breakdown
+                                          .suggestedSellingPrice
+                                          .toStringAsFixed(2);
+                                    }
+                                  })
+                              : null,
+                          onPlus: () => setState(() {
+                            ln.setQty(ln.qty + 1);
+                            if (!_lumpSumManuallyEdited &&
+                                _effectiveMaterialCost > 0) {
+                              _lumpSumCtrl.text = _breakdown
+                                  .suggestedSellingPrice
+                                  .toStringAsFixed(2);
+                            }
+                          }),
+                          onTapNumber: () async {
+                            final picked = await showDialog<int>(
+                              context: context,
+                              builder: (_) => _SingleIntQtyDialog(
+                                title: ln.label.isEmpty
+                                    ? 'กำหนดจำนวนชุด'
+                                    : ln.label,
+                                initialQty: ln.qty,
+                              ),
+                            );
+                            if (picked != null && mounted) {
+                              setState(() {
+                                ln.setQty(picked);
+                                if (!_lumpSumManuallyEdited &&
+                                    _effectiveMaterialCost > 0) {
+                                  _lumpSumCtrl.text = _breakdown
+                                      .suggestedSellingPrice
+                                      .toStringAsFixed(2);
+                                }
+                              });
+                            }
+                          },
+                        ),
                       ),
                     ],
                   ),

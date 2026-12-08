@@ -12,6 +12,7 @@ class ErpDocumentPdfGenerator {
   ErpDocumentPdfGenerator._();
 
   static final _money = NumberFormat('#,##0.00');
+  static String _fmtMoney(double v) => v.isFinite ? _money.format(v) : '0.00';
   static const _defaultCompanyTh = 'บริษัท อัครพลกระจกอลูมิเนียม จำกัด';
 
   static Future<pw.MemoryImage?> _loadPatternImage(String rawPath) {
@@ -19,6 +20,7 @@ class ErpDocumentPdfGenerator {
   }
 
   static String _fmtNum(double v) {
+    if (!v.isFinite) return '0';
     if ((v - v.roundToDouble()).abs() < 1e-6) {
       return v.round().toString();
     }
@@ -334,8 +336,9 @@ class ErpDocumentPdfGenerator {
                   crossAxisAlignment: pw.CrossAxisAlignment.stretch,
                   children: [
                     _kv('เลขที่ / No.:', cleanText(doc.docNumber), boldVal: true),
-                    _kv('วันที่ / Date:', ErpCalc.formatThaiDate(doc.issueDate)),
-                    if (doc.dueDate.isNotEmpty) _kv('ครบกำหนด:', ErpCalc.formatThaiDate(doc.dueDate)),
+                    _kv('วันที่ / Date:', cleanText(ErpCalc.formatThaiDate(doc.issueDate))),
+                    if (doc.dueDate.isNotEmpty)
+                      _kv('ครบกำหนด:', cleanText(ErpCalc.formatThaiDate(doc.dueDate))),
                     if (doc.referenceNo.isNotEmpty) _kv('อ้างอิง:', cleanText(doc.referenceNo)),
                     if (doc.projectName.isNotEmpty) _kv('โครงการ:', cleanText(doc.projectName), maxLines: 4),
                     if (doc.installmentLabel.isNotEmpty)
@@ -452,14 +455,14 @@ class ErpDocumentPdfGenerator {
                     ),
                   ),
                   _td('${_fmtNum(it.quantity)} ${cleanText(it.unit)}', align: pw.TextAlign.right),
-                  _td(_money.format(it.unitPrice), align: pw.TextAlign.right),
+                  _td(_fmtMoney(it.unitPrice), align: pw.TextAlign.right),
                   if (hasLineDiscount)
                     _td(
-                      it.discount > 0 ? '-${_money.format(it.discount)}' : '-',
+                      it.discount > 0 ? '-${_fmtMoney(it.discount)}' : '-',
                       align: pw.TextAlign.right,
                       color: it.discount > 0 ? PdfColors.red800 : PdfColors.grey600,
                     ),
-                  _td(_money.format(it.lineTotal), align: pw.TextAlign.right, bold: true),
+                  _td(_fmtMoney(it.lineTotal), align: pw.TextAlign.right, bold: true),
                 ],
               );
             }),
@@ -497,15 +500,15 @@ class ErpDocumentPdfGenerator {
                 ),
                 child: pw.Column(
                   children: [
-                    _totalRow('รวมเป็นเงิน', '฿${_money.format(doc.subtotal)}'),
+                    _totalRow('รวมเป็นเงิน', '฿${_fmtMoney(doc.subtotal)}'),
                     if (doc.discountAmount > 0)
-                      _totalRow('ส่วนลด', '-฿${_money.format(doc.discountAmount)}'),
-                    _totalRow('จำนวนเงินหลังหักส่วนลด', '฿${_money.format(afterDiscount)}'),
+                      _totalRow('ส่วนลด', '-฿${_fmtMoney(doc.discountAmount)}'),
+                    _totalRow('จำนวนเงินหลังหักส่วนลด', '฿${_fmtMoney(afterDiscount)}'),
                     if (doc.vatMode == 'INCLUDE_VAT')
-                      _totalRow('มูลค่าก่อนภาษีมูลค่าเพิ่ม', '฿${_money.format(doc.priceBeforeVat)}'),
+                      _totalRow('มูลค่าก่อนภาษีมูลค่าเพิ่ม', '฿${_fmtMoney(doc.priceBeforeVat)}'),
                     _totalRow(
                       'ภาษีมูลค่าเพิ่ม ${doc.vatMode == 'NO_VAT' ? '0' : _fmtNum(doc.vatRate)}%',
-                      '฿${_money.format(doc.vatAmount)}',
+                      '฿${_fmtMoney(doc.vatAmount)}',
                     ),
                     pw.Container(
                       color: meta.accent,
@@ -518,15 +521,15 @@ class ErpDocumentPdfGenerator {
                             style: pw.TextStyle(color: PdfColors.white, fontSize: 10, fontWeight: pw.FontWeight.bold),
                           ),
                           pw.Text(
-                            '฿${_money.format(doc.grandTotal)}',
+                            '฿${_fmtMoney(doc.grandTotal)}',
                             style: pw.TextStyle(color: PdfColors.white, fontSize: 10.5, fontWeight: pw.FontWeight.bold),
                           ),
                         ],
                       ),
                     ),
                     if (doc.whtEnabled) ...[
-                      _totalRow('ภาษีหัก ณ ที่จ่าย ${_fmtNum(doc.whtRate)}%', '-฿${_money.format(doc.whtAmount)}'),
-                      _totalRow('ยอดชำระ', '฿${_money.format(doc.netPayable)}', bold: true),
+                      _totalRow('ภาษีหัก ณ ที่จ่าย ${_fmtNum(doc.whtRate)}%', '-฿${_fmtMoney(doc.whtAmount)}'),
+                      _totalRow('ยอดชำระ', '฿${_fmtMoney(doc.netPayable)}', bold: true),
                     ],
                   ],
                 ),

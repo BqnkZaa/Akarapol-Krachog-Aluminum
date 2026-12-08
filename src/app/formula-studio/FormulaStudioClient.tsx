@@ -1176,16 +1176,24 @@ export default function FormulaStudioClient({
     if (!hydrated || cloudBootPulledRef.current) return;
     cloudBootPulledRef.current = true;
     let active = true;
+    let settled = false;
     fetch("/api/auth/me")
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
-        if (!active || !d?.authenticated || !d.user) return;
+        if (!active) return;
+        settled = true;
+        if (!d?.authenticated || !d.user) return;
         setCloudUser({ displayName: d.user.displayName, role: d.user.role });
         void handlePullFromCloud(true);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (active) settled = true;
+      });
     return () => {
       active = false;
+      if (!settled) {
+        cloudBootPulledRef.current = false;
+      }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hydrated]);
@@ -1530,11 +1538,13 @@ export default function FormulaStudioClient({
       }
     }
 
-    const remaining = systems.filter((x) => x.id !== targetSysId);
-    setSystems(remaining);
-    if (activeId === targetSysId) {
-      setActiveId(remaining[0]?.id ?? "");
-    }
+    let nextFallbackId = "";
+    setSystems((prev) => {
+      const remaining = prev.filter((x) => x.id !== targetSysId);
+      nextFallbackId = remaining[0]?.id ?? "";
+      return remaining;
+    });
+    setActiveId((curr) => (curr === targetSysId ? nextFallbackId : curr));
     showToast(`ลบชุดสูตร "${sys.patternTitle || targetSysId}" แล้ว`);
   };
 
@@ -1878,7 +1888,7 @@ export default function FormulaStudioClient({
               <>
                 <button
                   type="button"
-                  disabled={cloudSyncing}
+                  disabled={cloudSyncing || Boolean(deletingKey)}
                   onClick={() => handlePullFromCloud(false)}
                   title={cloudLastSynced ? `ซิงค์ล่าสุด ${cloudLastSynced}` : "ดึงสูตรล่าสุดจากคลาวด์"}
                   className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-800 text-xs font-semibold hover:bg-emerald-100 transition-colors cursor-pointer disabled:opacity-60"
@@ -1889,7 +1899,7 @@ export default function FormulaStudioClient({
                 {(cloudUser.role === "OWNER" || cloudUser.role === "OFFICE") && (
                   <button
                     type="button"
-                    disabled={cloudSyncing}
+                    disabled={cloudSyncing || Boolean(deletingKey)}
                     onClick={handleSaveToCloud}
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 text-white text-xs sm:text-sm font-semibold hover:bg-emerald-700 transition-colors shadow-xs cursor-pointer disabled:opacity-60"
                   >

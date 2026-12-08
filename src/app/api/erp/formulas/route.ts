@@ -109,7 +109,10 @@ export async function POST(request: Request) {
           where: { id: String(s.id) },
           create: {
             id: String(s.id),
-            categoryId: String(s.categoryId ?? "custom"),
+            categoryId:
+              typeof s.categoryId === "string" && s.categoryId.trim() && s.categoryId.trim() !== "custom"
+                ? s.categoryId.trim()
+                : "cat2_pattana",
             brandId: String(s.brandId ?? "custom"),
             brandTitle: String(s.brandTitle ?? "Custom"),
             priceBrandKey: String(s.priceBrandKey ?? "CUSTOM"),
@@ -128,7 +131,10 @@ export async function POST(request: Request) {
             deletedAt,
           },
           update: {
-            categoryId: String(s.categoryId ?? "custom"),
+            categoryId:
+              typeof s.categoryId === "string" && s.categoryId.trim() && s.categoryId.trim() !== "custom"
+                ? s.categoryId.trim()
+                : "cat2_pattana",
             brandId: String(s.brandId ?? "custom"),
             brandTitle: String(s.brandTitle ?? "Custom"),
             priceBrandKey: String(s.priceBrandKey ?? "CUSTOM"),

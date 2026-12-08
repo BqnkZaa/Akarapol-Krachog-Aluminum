@@ -253,6 +253,20 @@ export async function POST(
         throw new ApiHttpError(400, "ไม่สามารถแปลงเอกสารที่ถูกยกเลิกแล้วได้");
       }
 
+      const ALLOWED_CONVERT_TARGETS: Record<string, ReadonlySet<string>> = {
+        QT: new Set(["BL", "TIV", "RC"]),
+        BL: new Set(["TIV", "RC"]),
+        INV: new Set(["TIV", "RC"]),
+        TIV: new Set(["RC", "CN", "DN"]),
+      };
+      const allowedTargets = ALLOWED_CONVERT_TARGETS[source.docType];
+      if (!allowedTargets || !allowedTargets.has(targetType)) {
+        throw new ApiHttpError(
+          400,
+          `ไม่สามารถแปลงเอกสารประเภท ${source.docType} เป็น ${targetType} ได้`
+        );
+      }
+
       const rootQtId =
         source.rootQtId || (source.docType === "QT" ? source.id : source.parentDocId || source.id);
 

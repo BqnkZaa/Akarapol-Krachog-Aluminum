@@ -68,6 +68,7 @@ export default function ErpWhtPage() {
     whtAmount: number;
   } | null>(null);
   const [whtAmountOverride, setWhtAmountOverride] = useState<number | null>(null);
+  const [preserveOriginalWht, setPreserveOriginalWht] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
   const reqSeqRef = useRef(0);
@@ -155,7 +156,7 @@ export default function ErpWhtPage() {
   const computedWht =
     whtAmountOverride !== null
       ? round2(Math.max(0, whtAmountOverride))
-      : baseFieldsUnchanged && originalEdit
+      : preserveOriginalWht && baseFieldsUnchanged && originalEdit
       ? originalEdit.whtAmount
       : autoWht;
 
@@ -163,6 +164,7 @@ export default function ErpWhtPage() {
     setEditingId(null);
     setOriginalEdit(null);
     setWhtAmountOverride(null);
+    setPreserveOriginalWht(false);
     setFormType("PND3");
     setPaymentDate(todayBangkokIso());
     setPayeeContactId("");
@@ -195,8 +197,10 @@ export default function ErpWhtPage() {
       setWhtAmountOverride(
         Math.abs(c.whtAmount - expectedAuto) > 0.005 ? c.whtAmount : null
       );
+      setPreserveOriginalWht(false);
     } else {
       setWhtAmountOverride(null);
+      setPreserveOriginalWht(true);
     }
     setFormType(c.formType);
     setPaymentDate(asEdit ? c.paymentDate : todayBangkokIso());
@@ -221,7 +225,7 @@ export default function ErpWhtPage() {
       const url = editingId ? `/api/erp/wht/${editingId}` : "/api/erp/wht";
       const method = editingId ? "PATCH" : "POST";
       const isMetadataOnlyEdit = Boolean(
-        editingId && baseFieldsUnchanged && whtAmountOverride === null
+        editingId && preserveOriginalWht && baseFieldsUnchanged && whtAmountOverride === null
       );
       const payload: Record<string, unknown> = {
         formType,
@@ -249,6 +253,7 @@ export default function ErpWhtPage() {
         setEditingId(null);
         setOriginalEdit(null);
         setWhtAmountOverride(null);
+        setPreserveOriginalWht(false);
         setToast(editingId ? "แก้ไขหนังสือรับรอง 50 ทวิ เรียบร้อยแล้ว" : "ออกหนังสือรับรอง 50 ทวิ เรียบร้อยแล้ว");
         setTimeout(() => setToast(""), 3500);
         await loadCerts();
@@ -483,16 +488,20 @@ export default function ErpWhtPage() {
                   {payerCondition === "PAY_ALWAYS"
                     ? "คำนวณแบบออกให้ตลอดไป: ยอดจ่าย × อัตรา ÷ (100 - อัตรา)"
                     : "คำนวณอัตโนมัติ: ยอดจ่าย × อัตรา %"}
-                  {editingId && baseFieldsUnchanged && whtAmountOverride === null
+                  {editingId && preserveOriginalWht && baseFieldsUnchanged && whtAmountOverride === null
                     ? " · คงยอดภาษีเดิมจากใบรับรอง"
                     : ""}
                 </p>
               </div>
               <div className="flex items-center gap-2">
-                {whtAmountOverride !== null && (
+                {(whtAmountOverride !== null ||
+                  (editingId && preserveOriginalWht && Math.abs(computedWht - autoWht) > 0.005)) && (
                   <button
                     type="button"
-                    onClick={() => setWhtAmountOverride(null)}
+                    onClick={() => {
+                      setWhtAmountOverride(null);
+                      setPreserveOriginalWht(false);
+                    }}
                     className="text-xs font-semibold text-blue-700 hover:underline px-2 py-1"
                   >
                     ใช้ยอดคำนวณอัตโนมัติ (฿{formatMoney(autoWht)})

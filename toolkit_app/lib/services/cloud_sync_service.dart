@@ -79,21 +79,54 @@ class CloudSyncState {
   final bool syncing;
   final String? userDisplayName;
   final String? userRole;
+  final bool canViewPayroll;
+  final bool sessionExpired;
+  final bool sessionError;
   final String? lastSyncedAt;
   final int pendingCount;
   final String? lastError;
   final String? progressMessage;
+  final int syncRevision;
 
   const CloudSyncState({
     this.loggedIn = false,
     this.syncing = false,
     this.userDisplayName,
     this.userRole,
+    this.canViewPayroll = false,
+    this.sessionExpired = false,
+    this.sessionError = false,
     this.lastSyncedAt,
     this.pendingCount = 0,
     this.lastError,
     this.progressMessage,
+    this.syncRevision = 0,
   });
+
+  /// True when the device must behave as restricted STAFF (fail-CLOSED on expired/corrupted sessions).
+  /// Never-logged-in Offline VIP devices (`!loggedIn && !sessionExpired && !sessionError`) return false.
+  bool get isRestrictedStaff {
+    if (sessionExpired || sessionError) return true;
+    if (!loggedIn) return false;
+    final r = (userRole ?? '').trim().toUpperCase();
+    return r != 'OWNER' && r != 'OFFICE';
+  }
+
+  bool get canAccessOffice {
+    if (sessionExpired || sessionError) return false;
+    if (!loggedIn) return true;
+    final r = (userRole ?? '').trim().toUpperCase();
+    return r == 'OWNER' || r == 'OFFICE';
+  }
+
+  bool get canAccessPayroll {
+    if (sessionExpired || sessionError) return false;
+    if (!loggedIn) return true;
+    final r = (userRole ?? '').trim().toUpperCase();
+    if (r == 'OWNER') return true;
+    if (r == 'OFFICE') return canViewPayroll;
+    return false;
+  }
 }
 
 class CloudSyncResult {
@@ -198,12 +231,23 @@ class CloudSyncService {
   final ValueNotifier<CloudSyncState> state = ValueNotifier(const CloudSyncState());
   Future<CloudSyncResult>? _inFlightSync;
   bool _syncInFlight = false;
+  bool _authTransitioning = false;
   int _sessionGeneration = 0;
+  int _syncRevision = 0;
 
   static const CloudSyncResult _abortedSyncResult = CloudSyncResult(
     ok: false,
     message: 'ยกเลิกการซิงค์เนื่องจากมีการออกจากระบบหรือเปลี่ยนบัญชี',
   );
+
+  static bool didAuthOrSyncChange(CloudSyncState prev, CloudSyncState next) {
+    return prev.loggedIn != next.loggedIn ||
+        prev.userRole != next.userRole ||
+        prev.canViewPayroll != next.canViewPayroll ||
+        prev.sessionExpired != next.sessionExpired ||
+        prev.sessionError != next.sessionError ||
+        (prev.syncing && !next.syncing);
+  }
 
   static Set<String>? _parseConfirmedIdSet(
     Map<String, dynamic> decoded,
@@ -325,6 +369,9 @@ class CloudSyncService {
     if (sessionChanged) {
       await db.saveCloudSession(updatedSession);
     }
+    if (permissionsChanged || downgraded) {
+      await db.saveLastSyncedAt(null);
+    }
     if (downgraded) {
       await db.purgeSyncedErpCache(
         preserveUnsyncedLocalPricing:
@@ -354,20 +401,66 @@ class CloudSyncService {
         'stockTransactions': const <Map<String, dynamic>>[],
       };
 
-  Future<void> refreshStateFromLocal() async {
-    final session = await AppDatabase.instance.getCloudSession();
-    final lastSynced = await AppDatabase.instance.getLastSyncedAt();
-    final pending = await AppDatabase.instance.countPendingSyncItems(session: session);
+  Future<void> refreshStateFromLocal({bool clearError = false}) async {
     final prev = state.value;
     final isSyncing = _syncInFlight;
+    CloudSession? session;
+    try {
+      session = await AppDatabase.instance.getCloudSession();
+    } on FormatException {
+      int pending = 0;
+      try {
+        pending = await AppDatabase.instance.countPendingSyncItems();
+      } catch (_) {}
+      state.value = CloudSyncState(
+        loggedIn: false,
+        syncing: false,
+        userRole: 'STAFF',
+        canViewPayroll: false,
+        sessionExpired: false,
+        sessionError: true,
+        pendingCount: pending,
+        lastError: 'ข้อมูลเซสชันเสียหาย กรุณาเข้าสู่ระบบใหม่อีกครั้ง',
+        syncRevision: ++_syncRevision,
+      );
+      return;
+    } catch (_) {
+      // Database may be closed during teardown/shutdown; fail safe without
+      // throwing an uncaught async exception.
+      return;
+    }
+
+    bool expired;
+    String? lastSynced;
+    int pending;
+    try {
+      expired =
+          session == null && await AppDatabase.instance.isCloudSessionExpired();
+      lastSynced = await AppDatabase.instance.getLastSyncedAt();
+      pending =
+          await AppDatabase.instance.countPendingSyncItems(session: session);
+    } catch (_) {
+      return;
+    }
+    final bool isLoggedIn = session != null && session.token.isNotEmpty;
     state.value = CloudSyncState(
-      loggedIn: session != null && session.token.isNotEmpty,
+      loggedIn: isLoggedIn,
       syncing: isSyncing,
       userDisplayName: session?.displayName,
-      userRole: session?.role,
+      userRole: expired ? 'STAFF' : session?.role,
+      canViewPayroll: isLoggedIn ? session.canViewPayroll : false,
+      sessionExpired: expired,
+      sessionError: false,
       lastSyncedAt: lastSynced,
       pendingCount: pending,
+      lastError: clearError
+          ? null
+          : (expired
+              ? (prev.lastError ??
+                  'เซสชันหมดอายุหรือถูกยกเลิกสิทธิ์ กรุณาเข้าสู่ระบบใหม่อีกครั้ง')
+              : prev.lastError),
       progressMessage: isSyncing ? prev.progressMessage : null,
+      syncRevision: ++_syncRevision,
     );
   }
 
@@ -406,23 +499,43 @@ class CloudSyncService {
         canViewPayroll: u['canViewPayroll'] as bool? ?? false,
         expiresAt: decoded['expiresAt'] as String? ?? '',
       );
-      final prevSession = await AppDatabase.instance.getCloudSession();
-      final accountChanged = prevSession == null ||
-          prevSession.userId != session.userId ||
-          prevSession.role != session.role ||
-          prevSession.canViewPayroll != session.canViewPayroll;
-      if (accountChanged) {
+
+      _authTransitioning = true;
+      _sessionGeneration++;
+      _inFlightSync = null;
+      _syncInFlight = false;
+      try {
+        CloudSession? prevSession;
+        bool prevCorrupted = false;
+        try {
+          prevSession = await AppDatabase.instance.getCloudSession();
+        } catch (_) {
+          prevCorrupted = true;
+        }
+        final prevExpired = await AppDatabase.instance.isCloudSessionExpired();
+        final accountChanged = prevCorrupted ||
+            prevExpired ||
+            prevSession == null ||
+            prevSession.serverUrl != session.serverUrl ||
+            prevSession.userId != session.userId ||
+            prevSession.role != session.role ||
+            prevSession.canViewPayroll != session.canViewPayroll;
+        if (accountChanged) {
+          await AppDatabase.instance.purgeSyncedErpCache(
+            preserveUnsyncedLocalPricing: !prevCorrupted &&
+                !prevExpired &&
+                prevSession == null &&
+                session.canAccessOffice,
+          );
+        }
+        await AppDatabase.instance.saveCloudSession(session);
+        await AppDatabase.instance.setCloudSessionExpired(false);
+        await AppDatabase.instance.saveLastSyncedAt(null); // Force full initial pull
         _sessionGeneration++;
-        _inFlightSync = null;
-        _syncInFlight = false;
-        await AppDatabase.instance.purgeSyncedErpCache(
-          preserveUnsyncedLocalPricing:
-              prevSession == null && session.canAccessOffice,
-        );
+      } finally {
+        _authTransitioning = false;
       }
-      await AppDatabase.instance.saveCloudSession(session);
-      await AppDatabase.instance.saveLastSyncedAt(null); // Force full initial pull
-      await refreshStateFromLocal();
+      await refreshStateFromLocal(clearError: true);
       return syncNow();
     } catch (e) {
       return CloudSyncResult(
@@ -435,16 +548,28 @@ class CloudSyncService {
   Future<void> logout({
     Duration remoteTimeout = logoutRemoteTimeout,
   }) async {
+    _authTransitioning = true;
     _sessionGeneration++;
     _inFlightSync = null;
     _syncInFlight = false;
-    final session = await AppDatabase.instance.getCloudSession();
-    // Clear local session & sensitive ERP cache IMMEDIATELY so offline /
-    // blackholed networks or app termination never leave OWNER cache on disk.
-    await AppDatabase.instance.saveCloudSession(null);
-    await AppDatabase.instance.saveLastSyncedAt(null);
-    await AppDatabase.instance.purgeSyncedErpCache();
-    await refreshStateFromLocal();
+    CloudSession? session;
+    try {
+      try {
+        session = await AppDatabase.instance.getCloudSession();
+      } catch (_) {
+        session = null;
+      }
+      // Clear local session & sensitive ERP cache IMMEDIATELY so offline /
+      // blackholed networks or app termination never leave OWNER cache on disk.
+      await AppDatabase.instance.saveCloudSession(null);
+      await AppDatabase.instance.setCloudSessionExpired(false);
+      await AppDatabase.instance.saveLastSyncedAt(null);
+      await AppDatabase.instance.purgeSyncedErpCache();
+      _sessionGeneration++;
+    } finally {
+      _authTransitioning = false;
+    }
+    await refreshStateFromLocal(clearError: true);
     // Best-effort remote token revocation with bounded short timeout.
     if (session != null && session.token.isNotEmpty) {
       try {
@@ -463,6 +588,9 @@ class CloudSyncService {
   }
 
   Future<CloudSyncResult> syncNow() {
+    if (_authTransitioning) {
+      return Future.value(_abortedSyncResult);
+    }
     final active = _inFlightSync;
     if (active != null) return active;
     late final Future<CloudSyncResult> future;
@@ -777,19 +905,34 @@ class CloudSyncService {
   }
 
   Future<CloudSyncResult> _handleUnauthorized(AppDatabase db, int syncGen) async {
-    if (_sessionGeneration != syncGen) return _abortedSyncResult;
-    _sessionGeneration++;
+    if (_sessionGeneration != syncGen || _authTransitioning) {
+      return _abortedSyncResult;
+    }
+    final nextGen = ++_sessionGeneration;
+    _inFlightSync = null;
     _syncInFlight = false;
+    // Mark session expired BEFORE clearing token so even a crash mid-cleanup fails CLOSED
+    await db.setCloudSessionExpired(true);
+    if (_sessionGeneration != nextGen) return _abortedSyncResult;
     await db.saveCloudSession(null);
+    if (_sessionGeneration != nextGen) return _abortedSyncResult;
     await db.saveLastSyncedAt(null);
+    if (_sessionGeneration != nextGen) return _abortedSyncResult;
     await db.purgeSyncedErpCache();
-    final pending = await db.countPendingSyncItems(session: null);
-    const msg = 'เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่อีกครั้ง';
+    if (_sessionGeneration != nextGen) return _abortedSyncResult;
+    final pending = await db.countPendingSyncItems();
+    if (_sessionGeneration != nextGen) return _abortedSyncResult;
+    const msg = 'เซสชันหมดอายุหรือถูกยกเลิกสิทธิ์ กรุณาเข้าสู่ระบบใหม่อีกครั้ง';
     state.value = CloudSyncState(
       loggedIn: false,
       syncing: false,
+      userRole: 'STAFF',
+      canViewPayroll: false,
+      sessionExpired: true,
+      sessionError: false,
       pendingCount: pending,
       lastError: msg,
+      syncRevision: ++_syncRevision,
     );
     return const CloudSyncResult(ok: false, message: msg);
   }
@@ -813,9 +956,11 @@ class CloudSyncService {
       syncing: false,
       userDisplayName: session.displayName,
       userRole: session.role,
+      canViewPayroll: session.canViewPayroll,
       lastSyncedAt: lastSynced,
       pendingCount: pending,
       lastError: msg,
+      syncRevision: ++_syncRevision,
     );
     return CloudSyncResult(ok: false, message: msg);
   }
@@ -871,6 +1016,7 @@ class CloudSyncService {
     String serverTime, {
     required bool canAccessOffice,
     DateTime? syncStartedAt,
+    Set<String> forceOverwriteProjectIds = const {},
     required int syncGen,
   }) async {
     int pulled = 0;
@@ -878,10 +1024,14 @@ class CloudSyncService {
     // Apply Cloud Projects
     for (final raw in (delta['projects'] as List<dynamic>? ?? const [])) {
       if (_sessionGeneration != syncGen) return pulled;
+      final projMap = raw as Map<String, dynamic>;
+      final cloudId = (projMap['id'] as String? ?? '').trim();
       await db.applyCloudProjectDelta(
-        raw as Map<String, dynamic>,
+        projMap,
         canAccessOffice: canAccessOffice,
         syncStartedAt: syncStartedAt,
+        forceOverwrite:
+            cloudId.isNotEmpty && forceOverwriteProjectIds.contains(cloudId),
       );
       pulled++;
     }
@@ -967,9 +1117,11 @@ class CloudSyncService {
               }
             } catch (_) {}
           }
+          final rawCatId = (m['categoryId'] as String?)?.trim() ?? '';
           final sys = CustomProfileSystem.fromJson({
             'id': sysId,
-            'categoryId': m['categoryId'] ?? 'custom',
+            'categoryId':
+                rawCatId.isNotEmpty && rawCatId != 'custom' ? rawCatId : 'cat2_pattana',
             'brandId': m['brandId'] ?? 'custom',
             'brandTitle': m['brandTitle'] ?? 'Custom',
             'priceBrandKey': m['priceBrandKey'] ?? 'CUSTOM',
@@ -1154,14 +1306,36 @@ class CloudSyncService {
   Future<CloudSyncResult> _performSyncNow() async {
     final int syncGen = _sessionGeneration;
     final DateTime syncStartedAt = DateTime.now().toUtc();
-    final session = await AppDatabase.instance.getCloudSession();
-    if (_sessionGeneration != syncGen) return _abortedSyncResult;
-    if (session == null || session.token.isEmpty) {
+    CloudSession? session;
+    try {
+      session = await AppDatabase.instance.getCloudSession();
+    } on FormatException {
       _syncInFlight = false;
       await refreshStateFromLocal();
       return const CloudSyncResult(
         ok: false,
-        message: 'ยังไม่ได้เข้าสู่ระบบคลาวด์ (ทำงานโหมดออฟไลน์)',
+        message: 'ข้อมูลเซสชันเสียหาย กรุณาเข้าสู่ระบบใหม่อีกครั้ง',
+      );
+    } catch (_) {
+      _syncInFlight = false;
+      return const CloudSyncResult(
+        ok: false,
+        message: 'ไม่สามารถอ่านข้อมูลเซสชันจากฐานข้อมูลได้',
+      );
+    }
+    if (_sessionGeneration != syncGen) return _abortedSyncResult;
+    if (session == null || session.token.isEmpty) {
+      _syncInFlight = false;
+      bool expired = false;
+      try {
+        await refreshStateFromLocal();
+        expired = await AppDatabase.instance.isCloudSessionExpired();
+      } catch (_) {}
+      return CloudSyncResult(
+        ok: false,
+        message: expired
+            ? 'เซสชันหมดอายุหรือถูกยกเลิกสิทธิ์ กรุณาเข้าสู่ระบบใหม่อีกครั้ง'
+            : 'ยังไม่ได้เข้าสู่ระบบคลาวด์ (ทำงานโหมดออฟไลน์)',
       );
     }
 
@@ -1174,8 +1348,10 @@ class CloudSyncService {
       syncing: true,
       userDisplayName: activeSession.displayName,
       userRole: activeSession.role,
+      canViewPayroll: activeSession.canViewPayroll,
       lastSyncedAt: prev.lastSyncedAt,
       pendingCount: prev.pendingCount,
+      syncRevision: ++_syncRevision,
     );
 
     try {
@@ -1431,10 +1607,12 @@ class CloudSyncService {
       final bundleUri = Uri.parse('${session.serverUrl}/api/sync/bundle');
       final authHeaders = {'Authorization': 'Bearer ${session.token}'};
       final appliedProjectIds = <String>{};
+      final rejectedProjectIds = <String>{};
       final rekeyedNumbers = <String, dynamic>{};
+      String? effectiveSince = since;
 
       // Fast single-roundtrip path when <= 1 small chunk (keeps 1 HTTP call for everyday syncs)
-      final useFastSingleRoundtrip = pushChunks.length == 1 &&
+      bool useFastSingleRoundtrip = pushChunks.length == 1 &&
           pushChunks.first.estimatedBytes <= maxPushChunkBytes;
 
       // ─── PHASE 1: CHUNKED PUSH (`pushOnly: true` + immediate SQLite checkpoint) ───
@@ -1450,13 +1628,15 @@ class CloudSyncService {
             syncing: true,
             userDisplayName: activeSession.displayName,
             userRole: activeSession.role,
+            canViewPayroll: activeSession.canViewPayroll,
             lastSyncedAt: prev.lastSyncedAt,
             pendingCount: curPending,
             progressMessage: 'กำลังส่งข้อมูลชุดที่ ${i + 1} / $totalBatches...',
+            syncRevision: ++_syncRevision,
           );
 
           final chunkPayload = <String, dynamic>{
-            'since': since,
+            'since': effectiveSince,
             'pushOnly': true,
             'mutations': chunk.toMutationsMap(),
           };
@@ -1484,15 +1664,17 @@ class CloudSyncService {
           );
           if (_sessionGeneration != syncGen) return _abortedSyncResult;
           activeSession = chunkUserUpdate.session;
-          if (chunkUserUpdate.permissionsChanged &&
-              since != null &&
-              since.isNotEmpty) {
-            resetLastSyncedAt = true;
+          if (chunkUserUpdate.permissionsChanged || chunkUserUpdate.downgraded) {
+            effectiveSince = null;
           }
 
           final confirmedProjectIds = _parseConfirmedProjectIds(chunkDecoded);
           if (confirmedProjectIds != null) {
             appliedProjectIds.addAll(confirmedProjectIds);
+          }
+          final chunkRejected = _parseConfirmedIdSet(chunkDecoded, 'rejectedProjectIds');
+          if (chunkRejected != null) {
+            rejectedProjectIds.addAll(chunkRejected);
           }
           final chunkRekeyed = chunkDecoded['rekeyedNumbers'] as Map<String, dynamic>?;
           if (chunkRekeyed != null && chunkRekeyed.isNotEmpty) {
@@ -1518,11 +1700,13 @@ class CloudSyncService {
             syncing: true,
             userDisplayName: activeSession.displayName,
             userRole: activeSession.role,
+            canViewPayroll: activeSession.canViewPayroll,
             lastSyncedAt: prev.lastSyncedAt,
             pendingCount: remainingPending,
             progressMessage: i + 1 < totalBatches
                 ? 'กำลังส่งข้อมูลชุดที่ ${i + 2} / $totalBatches...'
                 : 'กำลังดึงข้อมูลอัปเดตจากคลาวด์...',
+            syncRevision: ++_syncRevision,
           );
         }
       }
@@ -1534,6 +1718,7 @@ class CloudSyncService {
       int pulled = 0;
       int page = 0;
       bool hasMore = true;
+      bool restartedPullAfterPermChange = false;
 
       while (hasMore && page < maxPullPages) {
         if (_sessionGeneration != syncGen) return _abortedSyncResult;
@@ -1547,9 +1732,11 @@ class CloudSyncService {
             syncing: true,
             userDisplayName: activeSession.displayName,
             userRole: activeSession.role,
+            canViewPayroll: activeSession.canViewPayroll,
             lastSyncedAt: prev.lastSyncedAt,
             pendingCount: curPending,
             progressMessage: 'กำลังดึงข้อมูลโปรเจกต์หน้า $page...',
+            syncRevision: ++_syncRevision,
           );
         } else if (!useFastSingleRoundtrip && pushChunks.isNotEmpty) {
           final curPending =
@@ -1560,18 +1747,22 @@ class CloudSyncService {
             syncing: true,
             userDisplayName: activeSession.displayName,
             userRole: activeSession.role,
+            canViewPayroll: activeSession.canViewPayroll,
             lastSyncedAt: prev.lastSyncedAt,
             pendingCount: curPending,
             progressMessage: 'กำลังดึงข้อมูลอัปเดตจากคลาวด์...',
+            syncRevision: ++_syncRevision,
           );
         }
 
         final pullPayload = <String, dynamic>{
-          'since': since,
+          'since': effectiveSince,
           if (pullCursor != null && pullCursor.isNotEmpty) 'pullCursor': pullCursor,
           if (snapshotAt != null && snapshotAt.isNotEmpty) 'snapshotAt': snapshotAt,
           if (appliedProjectIds.isNotEmpty)
             'excludeProjectIds': appliedProjectIds.toList(),
+          if (page == 1 && rejectedProjectIds.isNotEmpty)
+            'rejectedProjectIds': rejectedProjectIds.toList(),
           'mutations': page == 1
               ? (useFastSingleRoundtrip
                   ? pushChunks.first.toMutationsMap()
@@ -1606,10 +1797,15 @@ class CloudSyncService {
         );
         if (_sessionGeneration != syncGen) return _abortedSyncResult;
         activeSession = userUpdate.session;
-        if (userUpdate.permissionsChanged &&
-            since != null &&
-            since.isNotEmpty) {
-          resetLastSyncedAt = true;
+
+        final pageConfirmedProjIds = _parseConfirmedProjectIds(decoded);
+        if (pageConfirmedProjIds != null) {
+          appliedProjectIds.addAll(pageConfirmedProjIds);
+        }
+        final pageRejectedProjIds =
+            _parseConfirmedIdSet(decoded, 'rejectedProjectIds');
+        if (pageRejectedProjIds != null) {
+          rejectedProjectIds.addAll(pageRejectedProjIds);
         }
 
         if (page == 1) {
@@ -1624,7 +1820,7 @@ class CloudSyncService {
               db,
               activeSession,
               pushChunks.first,
-              confirmedProjectIds: _parseConfirmedProjectIds(decoded),
+              confirmedProjectIds: pageConfirmedProjIds,
               confirmedStockTxnIds: _parseConfirmedStockTxnIds(decoded),
             );
           }
@@ -1633,6 +1829,28 @@ class CloudSyncService {
         final pageRekeyed = decoded['rekeyedNumbers'] as Map<String, dynamic>?;
         if (pageRekeyed != null && pageRekeyed.isNotEmpty) {
           rekeyedNumbers.addAll(pageRekeyed);
+        }
+
+        // If permissions changed mid-pull while using a delta `since` or on Page 2+
+        // (where Page 1's non-project ERP/inventory cache was just purged), restart
+        // Phase 2 once from since=null so permitted tables repopulate cleanly right now.
+        if (userUpdate.permissionsChanged || userUpdate.downgraded) {
+          final needsFullPullRestart =
+              (effectiveSince != null && effectiveSince.isNotEmpty) || page > 1;
+          if (needsFullPullRestart && !restartedPullAfterPermChange) {
+            restartedPullAfterPermChange = true;
+            appliedProjectIds.clear();
+            effectiveSince = null;
+            pullCursor = null;
+            snapshotAt = null;
+            firstServerTime = null;
+            page = 0;
+            hasMore = true;
+            useFastSingleRoundtrip = false;
+            continue;
+          } else if (needsFullPullRestart) {
+            resetLastSyncedAt = true;
+          }
         }
 
         // Apply Company Profile only when non-null (Page 2+ omits company)
@@ -1654,6 +1872,7 @@ class CloudSyncService {
           respServerTime,
           canAccessOffice: activeSession.canAccessOffice,
           syncStartedAt: syncStartedAt,
+          forceOverwriteProjectIds: rejectedProjectIds,
           syncGen: syncGen,
         );
         if (_sessionGeneration != syncGen) return _abortedSyncResult;
@@ -1681,7 +1900,7 @@ class CloudSyncService {
       }
       if (_sessionGeneration != syncGen) return _abortedSyncResult;
       _syncInFlight = false;
-      await refreshStateFromLocal();
+      await refreshStateFromLocal(clearError: true);
 
       final pushedTotal = projMutations.length +
           formulaMutations.length +
@@ -1719,9 +1938,11 @@ class CloudSyncService {
         syncing: false,
         userDisplayName: activeSession.displayName,
         userRole: activeSession.role,
+        canViewPayroll: activeSession.canViewPayroll,
         lastSyncedAt: lastSynced,
         pendingCount: pending,
         lastError: 'ออฟไลน์ ($e)',
+        syncRevision: ++_syncRevision,
       );
       return const CloudSyncResult(
         ok: false,

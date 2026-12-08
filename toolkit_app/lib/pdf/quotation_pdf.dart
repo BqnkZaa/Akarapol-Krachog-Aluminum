@@ -11,7 +11,8 @@ class QuotationPdfGenerator {
 
   static final NumberFormat _moneyFmt = NumberFormat('#,##0.00', 'en_US');
 
-  static String formatMoney(double v) => _moneyFmt.format(v);
+  static String formatMoney(double v) =>
+      v.isFinite ? _moneyFmt.format(v) : '0.00';
 
   static Future<pw.MemoryImage?> _loadPatternImage(String rawPath) {
     return PdfFonts.loadSafeImage(rawPath);

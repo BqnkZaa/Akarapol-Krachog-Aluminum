@@ -13,7 +13,7 @@ import 'theme_tokens.dart';
 
 bool _isStaffLoggedIn() {
   final s = CloudSyncService.instance.state.value;
-  return s.loggedIn && (s.userRole ?? '').toUpperCase() == 'STAFF';
+  return s.isRestrictedStaff;
 }
 
 final NumberFormat _pickerBahtFmt = NumberFormat('#,##0', 'en_US');

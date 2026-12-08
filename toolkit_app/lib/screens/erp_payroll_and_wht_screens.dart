@@ -201,20 +201,41 @@ class _ErpPayrollScreenState extends State<ErpPayrollScreen> {
   List<ErpEmployeeModel> _employees = [];
   CloudSession? _session;
   bool _sessionLoaded = false;
+  bool _sessionExpired = false;
   bool _sessionFailed = false;
   bool _loading = true;
   String? _loadError;
   bool _exportingPdf = false;
+  late CloudSyncState _lastSyncState;
 
   bool get _canPayroll =>
       _sessionLoaded &&
       !_sessionFailed &&
+      !_sessionExpired &&
       (_session == null || _session!.canAccessPayroll);
 
   @override
   void initState() {
     super.initState();
+    _lastSyncState = CloudSyncService.instance.state.value;
+    CloudSyncService.instance.state.addListener(_onSyncStateChanged);
     _load();
+  }
+
+  @override
+  void dispose() {
+    CloudSyncService.instance.state.removeListener(_onSyncStateChanged);
+    super.dispose();
+  }
+
+  void _onSyncStateChanged() {
+    if (!mounted) return;
+    final next = CloudSyncService.instance.state.value;
+    final prev = _lastSyncState;
+    _lastSyncState = next;
+    if (CloudSyncService.didAuthOrSyncChange(prev, next)) {
+      _load();
+    }
   }
 
   Future<void> _load() async {
@@ -225,15 +246,16 @@ class _ErpPayrollScreenState extends State<ErpPayrollScreen> {
       });
     }
     CloudSession? nextSession = _session;
+    bool nextSessionExpired = false;
     bool nextSessionFailed = false;
     List<ErpPayrollRunModel> nextRuns = _runs;
     List<ErpEmployeeModel> nextEmployees = _employees;
     String? nextError;
     try {
       final db = AppDatabase.instance;
-      final sessionFuture = db.getCloudSession().then<({CloudSession? value, Object? error})>(
-            (s) => (value: s, error: null),
-            onError: (Object e) => (value: null, error: e),
+      final sessionFuture = db.getCloudAccessState().then<({CloudSession? value, bool expired, Object? error})>(
+            (a) => (value: a.session, expired: a.expired, error: null),
+            onError: (Object e) => (value: null, expired: false, error: e),
           );
       final runsFuture =
           db.listErpPayrollRuns().then<({List<ErpPayrollRunModel>? value, Object? error})>(
@@ -250,13 +272,16 @@ class _ErpPayrollScreenState extends State<ErpPayrollScreen> {
       final empsRes = await empsFuture;
       if (sessionRes.error != null) {
         nextSession = null;
+        nextSessionExpired = false;
         nextSessionFailed = true;
         nextRuns = const <ErpPayrollRunModel>[];
         nextEmployees = const <ErpEmployeeModel>[];
         nextError = 'ตรวจสอบสิทธิ์การเข้าถึงไม่สำเร็จ: ${sessionRes.error}';
       } else {
         nextSession = sessionRes.value;
-        final canPayroll = nextSession == null || nextSession.canAccessPayroll;
+        nextSessionExpired = sessionRes.expired;
+        final canPayroll =
+            !nextSessionExpired && (nextSession == null || nextSession.canAccessPayroll);
         if (!canPayroll) {
           nextRuns = const <ErpPayrollRunModel>[];
           nextEmployees = const <ErpEmployeeModel>[];
@@ -273,11 +298,12 @@ class _ErpPayrollScreenState extends State<ErpPayrollScreen> {
       if (mounted) {
         setState(() {
           _session = nextSession;
+          _sessionExpired = nextSessionExpired;
           _sessionFailed = nextSessionFailed;
           _sessionLoaded = true;
           _loading = false;
           _loadError = nextError;
-          if (nextError == null || nextSessionFailed) {
+          if (nextError == null || nextSessionFailed || nextSessionExpired) {
             _runs = nextRuns;
             _employees = nextEmployees;
           }
@@ -565,15 +591,18 @@ class _ErpPayrollRunEditorScreenState extends State<ErpPayrollRunEditorScreen> {
   Map<String, double> _priorMonthlySso = const {};
   CloudSession? _session;
   bool _sessionLoaded = false;
+  bool _sessionExpired = false;
   bool _sessionFailed = false;
   bool _loading = true;
   String? _loadError;
   bool _saving = false;
   bool _exportingPdf = false;
+  late CloudSyncState _lastSyncState;
 
   bool get _canPayroll =>
       _sessionLoaded &&
       !_sessionFailed &&
+      !_sessionExpired &&
       (_session == null || _session!.canAccessPayroll);
 
   @override
@@ -582,7 +611,25 @@ class _ErpPayrollRunEditorScreenState extends State<ErpPayrollRunEditorScreen> {
     _run = widget.run;
     _status = _run.status;
     _items = List<ErpPayrollItemModel>.from(_run.items);
+    _lastSyncState = CloudSyncService.instance.state.value;
+    CloudSyncService.instance.state.addListener(_onSyncStateChanged);
     _initEditor();
+  }
+
+  @override
+  void dispose() {
+    CloudSyncService.instance.state.removeListener(_onSyncStateChanged);
+    super.dispose();
+  }
+
+  void _onSyncStateChanged() {
+    if (!mounted) return;
+    final next = CloudSyncService.instance.state.value;
+    final prev = _lastSyncState;
+    _lastSyncState = next;
+    if (CloudSyncService.didAuthOrSyncChange(prev, next)) {
+      _initEditor();
+    }
   }
 
   Future<void> _initEditor() async {
@@ -593,14 +640,16 @@ class _ErpPayrollRunEditorScreenState extends State<ErpPayrollRunEditorScreen> {
       });
     }
     CloudSession? nextSession = _session;
+    bool nextSessionExpired = false;
     bool nextSessionFailed = false;
     Map<String, double> nextPriorMap = _priorMonthlySso;
+    bool clearSensitiveItems = false;
     String? nextError;
     try {
       final db = AppDatabase.instance;
-      final sessionFuture = db.getCloudSession().then<({CloudSession? value, Object? error})>(
-            (s) => (value: s, error: null),
-            onError: (Object e) => (value: null, error: e),
+      final sessionFuture = db.getCloudAccessState().then<({CloudSession? value, bool expired, Object? error})>(
+            (a) => (value: a.session, expired: a.expired, error: null),
+            onError: (Object e) => (value: null, expired: false, error: e),
           );
       final runsFuture =
           db.listErpPayrollRuns().then<({List<ErpPayrollRunModel>? value, Object? error})>(
@@ -611,13 +660,18 @@ class _ErpPayrollRunEditorScreenState extends State<ErpPayrollRunEditorScreen> {
       final runsRes = await runsFuture;
       if (sessionRes.error != null) {
         nextSession = null;
+        nextSessionExpired = false;
         nextSessionFailed = true;
+        clearSensitiveItems = true;
         nextPriorMap = const <String, double>{};
         nextError = 'ตรวจสอบสิทธิ์การเข้าถึงไม่สำเร็จ: ${sessionRes.error}';
       } else {
         nextSession = sessionRes.value;
-        final canPayroll = nextSession == null || nextSession.canAccessPayroll;
+        nextSessionExpired = sessionRes.expired;
+        final canPayroll =
+            !nextSessionExpired && (nextSession == null || nextSession.canAccessPayroll);
         if (!canPayroll) {
+          clearSensitiveItems = true;
           nextPriorMap = const <String, double>{};
         } else if (runsRes.error != null) {
           nextError = 'โหลดข้อมูลรอบค่าแรงไม่สำเร็จ: ${runsRes.error}';
@@ -635,11 +689,15 @@ class _ErpPayrollRunEditorScreenState extends State<ErpPayrollRunEditorScreen> {
       if (mounted) {
         setState(() {
           _session = nextSession;
+          _sessionExpired = nextSessionExpired;
           _sessionFailed = nextSessionFailed;
           _sessionLoaded = true;
           _loading = false;
           _loadError = nextError;
-          if (nextError == null || nextSessionFailed) {
+          if (clearSensitiveItems) {
+            _items = <ErpPayrollItemModel>[];
+          }
+          if (nextError == null || nextSessionFailed || nextSessionExpired) {
             _priorMonthlySso = nextPriorMap;
           }
         });
@@ -851,9 +909,48 @@ class _ErpPayrollRunEditorScreenState extends State<ErpPayrollRunEditorScreen> {
     setState(() => _saving = true);
     try {
       final db = AppDatabase.instance;
+      final preAccess = await db.getCloudAccessState();
+      final preAllowed = !preAccess.expired &&
+          (preAccess.session == null || preAccess.session!.canAccessPayroll);
+      if (!preAllowed) {
+        if (!mounted) return;
+        setState(() {
+          _session = preAccess.session;
+          _sessionExpired = preAccess.expired;
+          _items = <ErpPayrollItemModel>[];
+          _priorMonthlySso = const <String, double>{};
+          _saving = false;
+        });
+        return;
+      }
       final updated = _buildUpdatedRun();
       await db.upsertErpPayrollRun(updated);
       final res = await CloudSyncService.instance.syncNow();
+      CloudSession? postSession;
+      bool postExpired = false;
+      bool postFailed = false;
+      try {
+        final postAccess = await db.getCloudAccessState();
+        postSession = postAccess.session;
+        postExpired = postAccess.expired;
+      } catch (_) {
+        postFailed = true;
+      }
+      final postAllowed = !postFailed &&
+          !postExpired &&
+          (postSession == null || postSession.canAccessPayroll);
+      if (!postAllowed) {
+        if (!mounted) return;
+        setState(() {
+          _session = postSession;
+          _sessionExpired = postExpired;
+          _sessionFailed = postFailed;
+          _items = <ErpPayrollItemModel>[];
+          _priorMonthlySso = const <String, double>{};
+          _saving = false;
+        });
+        return;
+      }
       final allRuns = await db.listErpPayrollRuns();
       ErpPayrollRunModel? reloaded;
       for (final r in allRuns) {
@@ -869,6 +966,9 @@ class _ErpPayrollRunEditorScreenState extends State<ErpPayrollRunEditorScreen> {
       );
       if (!mounted) return;
       setState(() {
+        _session = postSession;
+        _sessionExpired = postExpired;
+        _sessionFailed = postFailed;
         _priorMonthlySso = nextPrior;
         if (reloaded != null) {
           _run = reloaded;
@@ -1157,20 +1257,41 @@ class _ErpExpensesAndWhtScreenState extends State<ErpExpensesAndWhtScreen> {
   List<ErpWhtCertModel> _certs = [];
   CloudSession? _session;
   bool _sessionLoaded = false;
+  bool _sessionExpired = false;
   bool _sessionFailed = false;
   bool _loading = true;
   String? _loadError;
   bool _exportingPdf = false;
+  late CloudSyncState _lastSyncState;
 
   bool get _canOffice =>
       _sessionLoaded &&
       !_sessionFailed &&
+      !_sessionExpired &&
       (_session == null || _session!.canAccessOffice);
 
   @override
   void initState() {
     super.initState();
+    _lastSyncState = CloudSyncService.instance.state.value;
+    CloudSyncService.instance.state.addListener(_onSyncStateChanged);
     _load();
+  }
+
+  @override
+  void dispose() {
+    CloudSyncService.instance.state.removeListener(_onSyncStateChanged);
+    super.dispose();
+  }
+
+  void _onSyncStateChanged() {
+    if (!mounted) return;
+    final next = CloudSyncService.instance.state.value;
+    final prev = _lastSyncState;
+    _lastSyncState = next;
+    if (CloudSyncService.didAuthOrSyncChange(prev, next)) {
+      _load();
+    }
   }
 
   Future<void> _load() async {
@@ -1181,15 +1302,16 @@ class _ErpExpensesAndWhtScreenState extends State<ErpExpensesAndWhtScreen> {
       });
     }
     CloudSession? nextSession = _session;
+    bool nextSessionExpired = false;
     bool nextSessionFailed = false;
     List<ErpExpenseModel> nextExpenses = _expenses;
     List<ErpWhtCertModel> nextCerts = _certs;
     String? nextError;
     try {
       final db = AppDatabase.instance;
-      final sessionFuture = db.getCloudSession().then<({CloudSession? value, Object? error})>(
-            (s) => (value: s, error: null),
-            onError: (Object e) => (value: null, error: e),
+      final sessionFuture = db.getCloudAccessState().then<({CloudSession? value, bool expired, Object? error})>(
+            (a) => (value: a.session, expired: a.expired, error: null),
+            onError: (Object e) => (value: null, expired: false, error: e),
           );
       final expensesFuture =
           db.listErpExpenses().then<({List<ErpExpenseModel>? value, Object? error})>(
@@ -1206,13 +1328,16 @@ class _ErpExpensesAndWhtScreenState extends State<ErpExpensesAndWhtScreen> {
       final certsRes = await certsFuture;
       if (sessionRes.error != null) {
         nextSession = null;
+        nextSessionExpired = false;
         nextSessionFailed = true;
         nextExpenses = const <ErpExpenseModel>[];
         nextCerts = const <ErpWhtCertModel>[];
         nextError = 'ตรวจสอบสิทธิ์การเข้าถึงไม่สำเร็จ: ${sessionRes.error}';
       } else {
         nextSession = sessionRes.value;
-        final canOffice = nextSession == null || nextSession.canAccessOffice;
+        nextSessionExpired = sessionRes.expired;
+        final canOffice =
+            !nextSessionExpired && (nextSession == null || nextSession.canAccessOffice);
         if (!canOffice) {
           nextExpenses = const <ErpExpenseModel>[];
           nextCerts = const <ErpWhtCertModel>[];
@@ -1230,11 +1355,12 @@ class _ErpExpensesAndWhtScreenState extends State<ErpExpensesAndWhtScreen> {
       if (mounted) {
         setState(() {
           _session = nextSession;
+          _sessionExpired = nextSessionExpired;
           _sessionFailed = nextSessionFailed;
           _sessionLoaded = true;
           _loading = false;
           _loadError = nextError;
-          if (nextError == null || nextSessionFailed) {
+          if (nextError == null || nextSessionFailed || nextSessionExpired) {
             _expenses = nextExpenses;
             _certs = nextCerts;
           }
@@ -1598,6 +1724,18 @@ class _ErpEmployeeDialogState extends State<_ErpEmployeeDialog> {
                       _saving = true;
                     });
                     try {
+                      final access = await AppDatabase.instance.getCloudAccessState();
+                      final canPayrollNow = !access.expired &&
+                          (access.session == null || access.session!.canAccessPayroll);
+                      if (!canPayrollNow) {
+                        if (mounted) {
+                          setState(() {
+                            _saving = false;
+                            _errorText = 'เฉพาะเจ้าของกิจการหรือบัญชีที่ได้รับสิทธิ์ค่าแรงเท่านั้น';
+                          });
+                        }
+                        return;
+                      }
                       await AppDatabase.instance.upsertErpEmployee(ErpEmployeeModel(
                         id: ex?.id ?? AppDatabase.instance.generateLocalId('emp'),
                         empCode: _codeCtrl.text.trim().isNotEmpty
@@ -1764,6 +1902,18 @@ class _ErpCreatePayrollRunDialogState extends State<_ErpCreatePayrollRunDialog> 
                     });
                     try {
                       final db = AppDatabase.instance;
+                      final access = await db.getCloudAccessState();
+                      final canPayrollNow = !access.expired &&
+                          (access.session == null || access.session!.canAccessPayroll);
+                      if (!canPayrollNow) {
+                        if (mounted) {
+                          setState(() {
+                            _saving = false;
+                            _errorText = 'เฉพาะเจ้าของกิจการหรือบัญชีที่ได้รับสิทธิ์ค่าแรงเท่านั้น';
+                          });
+                        }
+                        return;
+                      }
                       final sIso = DateFormat('yyyy-MM-dd').format(_calcStart(_cycleType));
                       final eIso = DateFormat('yyyy-MM-dd').format(_calcEnd(_cycleType));
                       final payIso = DateFormat('yyyy-MM-dd').format(_now);
@@ -2107,6 +2257,18 @@ class _ErpExpenseDialogState extends State<_ErpExpenseDialog> {
                     });
                     try {
                       final db = AppDatabase.instance;
+                      final access = await db.getCloudAccessState();
+                      final canOfficeNow = !access.expired &&
+                          (access.session == null || access.session!.canAccessOffice);
+                      if (!canOfficeNow) {
+                        if (mounted) {
+                          setState(() {
+                            _saving = false;
+                            _errorText = 'เฉพาะฝ่ายออฟฟิศ (OFFICE) หรือเจ้าของกิจการ (OWNER) เท่านั้น';
+                          });
+                        }
+                        return;
+                      }
                       final now = DateTime.now();
                       final amt = ErpCalc.round2(parsedAmt);
                       final vatRate = ex?.vatRate ?? 7.0;
@@ -2314,6 +2476,18 @@ class _ErpWhtCertDialogState extends State<_ErpWhtCertDialog> {
                     });
                     try {
                       final db = AppDatabase.instance;
+                      final access = await db.getCloudAccessState();
+                      final canOfficeNow = !access.expired &&
+                          (access.session == null || access.session!.canAccessOffice);
+                      if (!canOfficeNow) {
+                        if (mounted) {
+                          setState(() {
+                            _saving = false;
+                            _errorText = 'เฉพาะฝ่ายออฟฟิศ (OFFICE) หรือเจ้าของกิจการ (OWNER) เท่านั้น';
+                          });
+                        }
+                        return;
+                      }
                       final now = DateTime.now();
                       final paid = ErpCalc.round2(parsedPaid);
                       final rate = ErpCalc.round2(rawRate.clamp(0.0, 100.0));

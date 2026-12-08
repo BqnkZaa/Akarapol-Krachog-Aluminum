@@ -13,7 +13,8 @@ class SingleCutPdfGenerator {
   SingleCutPdfGenerator._();
 
   static final NumberFormat _moneyFmt = NumberFormat('#,##0.00');
-  static String _fmtBaht(double? v) => v == null ? '-' : _moneyFmt.format(v);
+  static String _fmtBaht(double? v) =>
+      (v == null || !v.isFinite) ? '-' : _moneyFmt.format(v);
 
   static String suggestedFileName([DateTime? now]) {
     final dt = now ?? DateTime.now();
@@ -844,16 +845,20 @@ class SingleCutPdfGenerator {
     required PdfColor remnantColor,
     required PdfColor borderColor,
   }) {
-    final safeTotalWidth = totalWidthPt > 0 ? totalWidthPt : 1.0;
+    final safeTotalWidth =
+        (totalWidthPt.isFinite && totalWidthPt > 0) ? totalWidthPt : 1.0;
     final innerWidthPt = math.max(1.0, safeTotalWidth - 1.0);
+    final safeUsedMm =
+        (bar.usedLengthMm.isFinite && bar.usedLengthMm > 0) ? bar.usedLengthMm : 1.0;
     final usable = bar.usableLengthMm > 0
         ? bar.usableLengthMm.toDouble()
-        : math.max(bar.usedLengthMm, 1.0);
-    final rem = bar.remnantMm;
+        : math.max(safeUsedMm, 1.0);
+    final rem = bar.remnantMm.isFinite ? bar.remnantMm : 0.0;
     final positiveRem = rem > 1.0 ? rem : 0.0;
     final rawCutSum = bar.cuts.fold<double>(
       0.0,
-      (sum, c) => sum + math.max(0.0, c.lengthMm),
+      (sum, c) =>
+          sum + (c.lengthMm.isFinite ? math.max(0.0, c.lengthMm) : 0.0),
     );
     final weightBase = math.max(
       rawCutSum + positiveRem,
@@ -862,12 +867,14 @@ class SingleCutPdfGenerator {
 
     final cutFlexes = <int>[];
     for (final c in bar.cuts) {
-      final cutMm = math.max(0.0, c.lengthMm);
-      final flex = ((cutMm / weightBase) * 10000).round().clamp(1, 10000);
+      final cutMm = c.lengthMm.isFinite ? math.max(0.0, c.lengthMm) : 0.0;
+      final ratio = (cutMm / weightBase) * 10000;
+      final flex = ratio.isFinite ? ratio.round().clamp(1, 10000) : 1;
       cutFlexes.add(flex);
     }
-    final remFlex = positiveRem > 0
-        ? ((positiveRem / weightBase) * 10000).round().clamp(1, 10000)
+    final remRatio = (positiveRem / weightBase) * 10000;
+    final remFlex = (positiveRem > 0 && remRatio.isFinite)
+        ? remRatio.round().clamp(1, 10000)
         : 0;
     final totalFlex = math.max(
       1,

@@ -10,8 +10,10 @@ class ErpPayrollPdfGenerator {
   ErpPayrollPdfGenerator._();
 
   static final _money = NumberFormat('#,##0.00');
+  static String _fmtMoney(double v) => v.isFinite ? _money.format(v) : '0.00';
 
   static String _fmtQty(double v) {
+    if (!v.isFinite) return '0';
     if ((v - v.roundToDouble()).abs() < 1e-6) return v.round().toString();
     final s = v.toStringAsFixed(2);
     if (s.endsWith('00')) return s.substring(0, s.length - 3);
@@ -122,7 +124,7 @@ class ErpPayrollPdfGenerator {
                       style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold),
                     ),
                     pw.Text(
-                      'ใบแจ้งยอดจ่ายค่าจ้าง / PAYSLIP • ${ErpCalc.formatThaiDate(run.periodStart)} – ${ErpCalc.formatThaiDate(run.periodEnd)}',
+                      'ใบแจ้งยอดจ่ายค่าจ้าง / PAYSLIP • ${cleanText(ErpCalc.formatThaiDate(run.periodStart))} – ${cleanText(ErpCalc.formatThaiDate(run.periodEnd))}',
                       style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey700),
                     ),
                   ],
@@ -136,7 +138,10 @@ class ErpPayrollPdfGenerator {
                     cleanText(run.runCode),
                     style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold, color: accent),
                   ),
-                  pw.Text('วันจ่าย: ${ErpCalc.formatThaiDate(run.payDate)}', style: const pw.TextStyle(fontSize: 9)),
+                  pw.Text(
+                    'วันจ่าย: ${cleanText(ErpCalc.formatThaiDate(run.payDate))}',
+                    style: const pw.TextStyle(fontSize: 9),
+                  ),
                 ],
               ),
             ],
@@ -182,14 +187,14 @@ class ErpPayrollPdfGenerator {
                   children: [
                     pw.Text('รายการรับ (Earnings)', style: pw.TextStyle(fontSize: 9.5, fontWeight: pw.FontWeight.bold, color: PdfColors.green800)),
                     _line(
-                      'ค่าจ้าง (${_fmtQty(it.workDays)} $workUnit × ${_money.format(it.wageRate)})',
-                      _money.format(it.basePay),
+                      'ค่าจ้าง (${_fmtQty(it.workDays)} $workUnit × ${_fmtMoney(it.wageRate)})',
+                      _fmtMoney(it.basePay),
                     ),
-                    if (it.otAmount > 0) _line('ค่าล่วงเวลา (OT)', _money.format(it.otAmount)),
-                    if (it.allowanceAmount > 0) _line('เบี้ยเลี้ยง', _money.format(it.allowanceAmount)),
-                    if (it.otherAddAmount > 0) _line('เงินเพิ่มอื่นๆ', _money.format(it.otherAddAmount)),
+                    if (it.otAmount > 0) _line('ค่าล่วงเวลา (OT)', _fmtMoney(it.otAmount)),
+                    if (it.allowanceAmount > 0) _line('เบี้ยเลี้ยง', _fmtMoney(it.allowanceAmount)),
+                    if (it.otherAddAmount > 0) _line('เงินเพิ่มอื่นๆ', _fmtMoney(it.otherAddAmount)),
                     pw.Divider(height: 8, color: PdfColors.grey300),
-                    _line('รวมรายได้', _money.format(it.grossPay), bold: true),
+                    _line('รวมรายได้', _fmtMoney(it.grossPay), bold: true),
                   ],
                 ),
               ),
@@ -199,12 +204,12 @@ class ErpPayrollPdfGenerator {
                   crossAxisAlignment: pw.CrossAxisAlignment.stretch,
                   children: [
                     pw.Text('รายการหัก (Deductions)', style: pw.TextStyle(fontSize: 9.5, fontWeight: pw.FontWeight.bold, color: PdfColors.red800)),
-                    if (it.advanceDeduct > 0) _line('เบิกล่วงหน้า', _money.format(it.advanceDeduct)),
-                    if (it.absenceDeduct > 0) _line('หักขาด/สาย', _money.format(it.absenceDeduct)),
-                    if (it.otherDeduct > 0) _line('หักอื่นๆ', _money.format(it.otherDeduct)),
-                    _line(_ssoLabel(it), _money.format(it.ssoEmployee)),
+                    if (it.advanceDeduct > 0) _line('เบิกล่วงหน้า', _fmtMoney(it.advanceDeduct)),
+                    if (it.absenceDeduct > 0) _line('หักขาด/สาย', _fmtMoney(it.absenceDeduct)),
+                    if (it.otherDeduct > 0) _line('หักอื่นๆ', _fmtMoney(it.otherDeduct)),
+                    _line(_ssoLabel(it), _fmtMoney(it.ssoEmployee)),
                     pw.Divider(height: 8, color: PdfColors.grey300),
-                    _line('รวมรายการหัก', _money.format(totalDeduct), bold: true),
+                    _line('รวมรายการหัก', _fmtMoney(totalDeduct), bold: true),
                   ],
                 ),
               ),
@@ -224,7 +229,7 @@ class ErpPayrollPdfGenerator {
                   ),
                 ),
                 pw.SizedBox(width: 8),
-                pw.Text('฿${_money.format(it.netPay)}', style: pw.TextStyle(color: PdfColors.white, fontSize: 12, fontWeight: pw.FontWeight.bold)),
+                pw.Text('฿${_fmtMoney(it.netPay)}', style: pw.TextStyle(color: PdfColors.white, fontSize: 12, fontWeight: pw.FontWeight.bold)),
               ],
             ),
           ),

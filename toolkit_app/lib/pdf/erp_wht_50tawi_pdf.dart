@@ -13,8 +13,10 @@ class ErpWht50TawiPdfGenerator {
   ErpWht50TawiPdfGenerator._();
 
   static final _money = NumberFormat('#,##0.00');
+  static String _fmtMoney(double v) => v.isFinite ? _money.format(v) : '0.00';
 
   static String _fmtRate(double v) {
+    if (!v.isFinite) return '0';
     if ((v - v.roundToDouble()).abs() < 1e-6) return v.round().toString();
     final s = v.toStringAsFixed(2);
     if (s.endsWith('00')) return s.substring(0, s.length - 3);
@@ -106,6 +108,13 @@ class ErpWht50TawiPdfGenerator {
       supportedRunes: fonts.supportedRunes,
       maxCharsPerChunk: 220,
     );
+    const maxInlineAddrLines = 5;
+    final inlineCompanyAddrLines =
+        companyAddrLines.take(maxInlineAddrLines).toList();
+    final overflowCompanyAddrLines =
+        companyAddrLines.length > maxInlineAddrLines
+            ? companyAddrLines.sublist(maxInlineAddrLines)
+            : const <String>[];
 
     final payeeName = cleanText(cert.payeeName.trim());
     final payeeTax = cleanText(cert.payeeTaxId.trim());
@@ -114,6 +123,11 @@ class ErpWht50TawiPdfGenerator {
       supportedRunes: fonts.supportedRunes,
       maxCharsPerChunk: 220,
     );
+    final inlinePayeeAddrLines =
+        payeeAddrLines.take(maxInlineAddrLines).toList();
+    final overflowPayeeAddrLines = payeeAddrLines.length > maxInlineAddrLines
+        ? payeeAddrLines.sublist(maxInlineAddrLines)
+        : const <String>[];
 
     final bookNo = cleanText(cert.bookNo.trim());
     final seqNo = cleanText(cert.seqNo.trim());
@@ -197,7 +211,7 @@ class ErpWht50TawiPdfGenerator {
       ),
       pw.SizedBox(height: 8),
 
-      // Payer Box (per-line children so spanning MultiPage never overflows)
+      // Payer Box (capped inline lines so pw.Container never exceeds single A4 page)
       pw.Container(
         padding: const pw.EdgeInsets.all(8),
         decoration: pw.BoxDecoration(
@@ -217,28 +231,51 @@ class ErpWht50TawiPdfGenerator {
                   ),
                 ),
                 pw.SizedBox(width: 8),
-                pw.Text(
-                  'เลขประจำตัวผู้เสียภาษีอากร: $companyTax',
-                  style: pw.TextStyle(fontSize: 9.5, fontWeight: pw.FontWeight.bold),
+                pw.Flexible(
+                  child: pw.Text(
+                    'เลขประจำตัวผู้เสียภาษีอากร: $companyTax',
+                    maxLines: 2,
+                    overflow: pw.TextOverflow.clip,
+                    textAlign: pw.TextAlign.right,
+                    style: pw.TextStyle(fontSize: 9.5, fontWeight: pw.FontWeight.bold),
+                  ),
                 ),
               ],
             ),
             pw.SizedBox(height: 2.5),
-            pw.Text('ชื่อ: $companyName', style: const pw.TextStyle(fontSize: 9.5)),
-            if (companyAddrLines.isEmpty)
+            pw.Text(
+              'ชื่อ: $companyName',
+              maxLines: 3,
+              overflow: pw.TextOverflow.clip,
+              style: const pw.TextStyle(fontSize: 9.5),
+            ),
+            if (inlineCompanyAddrLines.isEmpty)
               pw.Text('ที่อยู่: -', style: const pw.TextStyle(fontSize: 9))
             else
-              for (int i = 0; i < companyAddrLines.length; i++)
+              for (int i = 0; i < inlineCompanyAddrLines.length; i++)
                 pw.Text(
-                  i == 0 ? 'ที่อยู่: ${companyAddrLines[i]}' : companyAddrLines[i],
+                  i == 0
+                      ? 'ที่อยู่: ${inlineCompanyAddrLines[i]}'
+                      : inlineCompanyAddrLines[i],
                   style: const pw.TextStyle(fontSize: 9),
                 ),
+            if (overflowCompanyAddrLines.isNotEmpty)
+              pw.Text(
+                '(ที่อยู่เพิ่มเติมดูด้านล่าง)',
+                style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey600),
+              ),
           ],
         ),
       ),
+      if (overflowCompanyAddrLines.isNotEmpty)
+        for (final line in overflowCompanyAddrLines)
+          pw.Padding(
+            padding: const pw.EdgeInsets.only(top: 1, left: 10),
+            child: pw.Text(line, style: const pw.TextStyle(fontSize: 8.5)),
+          ),
       pw.SizedBox(height: 7),
 
-      // Payee Box
+      // Payee Box (capped inline lines so pw.Container never exceeds single A4 page)
       pw.Container(
         padding: const pw.EdgeInsets.all(8),
         decoration: pw.BoxDecoration(
@@ -258,22 +295,39 @@ class ErpWht50TawiPdfGenerator {
                   ),
                 ),
                 pw.SizedBox(width: 8),
-                pw.Text(
-                  'เลขผู้เสียภาษี / บัตร ปชช.: ${payeeTax.isEmpty ? '-' : payeeTax}',
-                  style: pw.TextStyle(fontSize: 9.5, fontWeight: pw.FontWeight.bold),
+                pw.Flexible(
+                  child: pw.Text(
+                    'เลขผู้เสียภาษี / บัตร ปชช.: ${payeeTax.isEmpty ? '-' : payeeTax}',
+                    maxLines: 2,
+                    overflow: pw.TextOverflow.clip,
+                    textAlign: pw.TextAlign.right,
+                    style: pw.TextStyle(fontSize: 9.5, fontWeight: pw.FontWeight.bold),
+                  ),
                 ),
               ],
             ),
             pw.SizedBox(height: 2.5),
-            pw.Text('ชื่อ: $payeeName', style: const pw.TextStyle(fontSize: 9.5)),
-            if (payeeAddrLines.isEmpty)
+            pw.Text(
+              'ชื่อ: $payeeName',
+              maxLines: 3,
+              overflow: pw.TextOverflow.clip,
+              style: const pw.TextStyle(fontSize: 9.5),
+            ),
+            if (inlinePayeeAddrLines.isEmpty)
               pw.Text('ที่อยู่: -', style: const pw.TextStyle(fontSize: 9))
             else
-              for (int i = 0; i < payeeAddrLines.length; i++)
+              for (int i = 0; i < inlinePayeeAddrLines.length; i++)
                 pw.Text(
-                  i == 0 ? 'ที่อยู่: ${payeeAddrLines[i]}' : payeeAddrLines[i],
+                  i == 0
+                      ? 'ที่อยู่: ${inlinePayeeAddrLines[i]}'
+                      : inlinePayeeAddrLines[i],
                   style: const pw.TextStyle(fontSize: 9),
                 ),
+            if (overflowPayeeAddrLines.isNotEmpty)
+              pw.Text(
+                '(ที่อยู่เพิ่มเติมดูด้านล่าง)',
+                style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey600),
+              ),
             pw.Divider(color: PdfColors.grey400, height: 9),
             pw.Wrap(
               spacing: 10,
@@ -295,6 +349,12 @@ class ErpWht50TawiPdfGenerator {
           ],
         ),
       ),
+      if (overflowPayeeAddrLines.isNotEmpty)
+        for (final line in overflowPayeeAddrLines)
+          pw.Padding(
+            padding: const pw.EdgeInsets.only(top: 1, left: 10),
+            child: pw.Text(line, style: const pw.TextStyle(fontSize: 8.5)),
+          ),
       pw.SizedBox(height: 8),
 
       // Statutory Section 40 Income Table
@@ -380,15 +440,15 @@ class ErpWht50TawiPdfGenerator {
                   ),
                 ),
                 _cell(
-                  ri == matchedIdx ? ErpCalc.formatThaiDate(cert.paymentDate) : '',
+                  ri == matchedIdx ? cleanText(ErpCalc.formatThaiDate(cert.paymentDate)) : '',
                   align: pw.TextAlign.center,
                 ),
                 _cell(
-                  ri == matchedIdx ? _money.format(cert.amountPaid) : '',
+                  ri == matchedIdx ? _fmtMoney(cert.amountPaid) : '',
                   align: pw.TextAlign.right,
                 ),
                 _cell(
-                  ri == matchedIdx ? _money.format(cert.whtAmount) : '',
+                  ri == matchedIdx ? _fmtMoney(cert.whtAmount) : '',
                   align: pw.TextAlign.right,
                   bold: ri == matchedIdx,
                 ),
@@ -399,8 +459,8 @@ class ErpWht50TawiPdfGenerator {
             children: [
               _cell('รวมเงินที่จ่ายและภาษีที่หักนำส่ง', bold: true, align: pw.TextAlign.right),
               _cell(''),
-              _cell(_money.format(cert.amountPaid), bold: true, align: pw.TextAlign.right),
-              _cell(_money.format(cert.whtAmount), bold: true, align: pw.TextAlign.right),
+              _cell(_fmtMoney(cert.amountPaid), bold: true, align: pw.TextAlign.right),
+              _cell(_fmtMoney(cert.whtAmount), bold: true, align: pw.TextAlign.right),
             ],
           ),
         ],
@@ -479,7 +539,7 @@ class ErpWht50TawiPdfGenerator {
                   ),
                   pw.Text('( $companyName )', style: const pw.TextStyle(fontSize: 9)),
                   pw.Text(
-                    'วันที่ออกหนังสือรับรอง: ${ErpCalc.formatThaiDate(cert.paymentDate)}',
+                    'วันที่ออกหนังสือรับรอง: ${cleanText(ErpCalc.formatThaiDate(cert.paymentDate))}',
                     style: const pw.TextStyle(fontSize: 8.5),
                   ),
                 ],

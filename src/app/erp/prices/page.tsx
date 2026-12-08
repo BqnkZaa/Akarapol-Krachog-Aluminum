@@ -310,7 +310,7 @@ export default function ErpCloudPricesPage() {
             </h2>
             {editingRow && (
               <span className="text-[11px] font-mono text-slate-500 bg-slate-100 px-2 py-0.5 rounded">
-                Key: {editingRow.rateKey}
+                Key: {editingRow.rateKey} (ล็อกฟิลด์รหัสหลักขณะแก้ไขราคา)
               </span>
             )}
           </div>
@@ -336,10 +336,11 @@ export default function ErpCloudPricesPage() {
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">ยี่ห้อ / ซีรีส์</label>
                 <input
+                  disabled={Boolean(editingRow)}
                   value={brand}
                   onChange={(e) => setBrand(e.target.value)}
                   placeholder="ICONIQ / ALUMET / ALUFRAME / ORM"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm disabled:bg-slate-100 disabled:text-slate-500"
                 />
               </div>
             )}
@@ -349,20 +350,22 @@ export default function ErpCloudPricesPage() {
               </label>
               <input
                 required={kind === "PROFILE"}
+                disabled={Boolean(editingRow) && (kind === "PROFILE" || kind === "HARDWARE")}
                 value={code}
                 onChange={(e) => setCode(e.target.value)}
                 placeholder={kind === "PROFILE" ? "เช่น iS-0101" : "รหัส (ถ้ามี)"}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono disabled:bg-slate-100 disabled:text-slate-500"
               />
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">ชื่อรายการ *</label>
               <input
                 required
+                disabled={Boolean(editingRow) && (kind === "GLASS" || kind === "HARDWARE")}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder={kind === "GLASS" ? "เช่น กระจกเขียวใส 6 มม." : "ชื่อวัสดุ"}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm disabled:bg-slate-100 disabled:text-slate-500"
               />
             </div>
 
@@ -371,17 +374,19 @@ export default function ErpCloudPricesPage() {
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">ความหนา</label>
                   <input
+                    disabled={Boolean(editingRow)}
                     value={thickness}
                     onChange={(e) => setThickness(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm disabled:bg-slate-100 disabled:text-slate-500"
                   />
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">สีอลูมิเนียม</label>
                   <input
+                    disabled={Boolean(editingRow)}
                     value={color}
                     onChange={(e) => setColor(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm disabled:bg-slate-100 disabled:text-slate-500"
                   />
                 </div>
                 <div>
