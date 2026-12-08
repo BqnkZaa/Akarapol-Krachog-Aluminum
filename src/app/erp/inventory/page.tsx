@@ -109,7 +109,7 @@ export default function ErpInventoryPage() {
   });
   const [brands, setBrands] = useState<string[]>([]);
   const [subCategories, setSubCategories] = useState<string[]>([]);
-  const [canSeeCost, setCanSeeCost] = useState(true);
+  const [canSeeCost, setCanSeeCost] = useState(false);
   const [loading, setLoading] = useState(true);
 
   // Stock list filters
@@ -997,6 +997,7 @@ export default function ErpInventoryPage() {
             {canSeeCost && (
               <a
                 href={`/api/erp/inventory/export?type=ledger&from=${ledgerFrom}&to=${ledgerTo}`}
+                download
                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-xs font-bold"
               >
                 <Download className="w-3.5 h-3.5" />
@@ -1295,9 +1296,10 @@ export default function ErpInventoryPage() {
                   <input
                     value={skuCode}
                     required={skuModal.mode === "EDIT"}
+                    disabled={skuModal.mode === "EDIT" && !skuModal.item?.isCustom}
                     onChange={(e) => setSkuCode(e.target.value)}
                     placeholder="เช่น HW-001"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono text-sm"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono text-sm disabled:bg-slate-100 disabled:text-slate-500"
                   />
                 </div>
                 <div>
@@ -1540,6 +1542,7 @@ export default function ErpInventoryPage() {
                     href={`/api/erp/inventory/export?type=ledger&itemId=${encodeURIComponent(
                       cardDrawer.item.id
                     )}`}
+                    download
                     className="p-1.5 rounded-lg bg-white border border-slate-300 text-slate-700"
                     title="ส่งออก Stock Card รายการนี้ (CSV)"
                   >

@@ -194,7 +194,7 @@ Future<String> _nextLocalPoNumber() async {
   return '$prefix${(maxSeq + 1).toString().padLeft(4, '0')}';
 }
 
-Future<Uint8List> _buildStockSheetPdf({
+Future<Uint8List> buildInventoryStockSheetPdf({
   required List<ErpInventoryItemModel> items,
   required ShopInfo shop,
   required bool canSeeCost,
@@ -208,6 +208,7 @@ Future<Uint8List> _buildStockSheetPdf({
   pdf.addPage(
     pw.MultiPage(
       pageFormat: PdfPageFormat.a4,
+      maxPages: 200,
       margin: const pw.EdgeInsets.all(24),
       build: (ctx) => [
         pw.Row(
@@ -714,7 +715,7 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
     if (action == 'pdf_stock') {
       try {
         final shop = await AppDatabase.instance.getShopInfo();
-        final bytes = await _buildStockSheetPdf(
+        final bytes = await buildInventoryStockSheetPdf(
           items: _filteredItems.isEmpty ? _items : _filteredItems,
           shop: shop,
           canSeeCost: _canOffice,
@@ -2022,9 +2023,36 @@ class _InventoryItemDetailSheetState extends State<_InventoryItemDetailSheet> {
 
   Future<void> _deleteCustomItem() async {
     if (!widget.canOffice || !_item.isCustom) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('ยืนยันลบอุปกรณ์กำหนดเอง'),
+        content: Text(
+          'ต้องการลบ "${_item.skuCode} · ${_item.name}" ออกจากคลังใช่หรือไม่?\n(ประวัติ Stock Card เดิมยังคงเก็บไว้)',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('ยกเลิก'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFFDC2626),
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('ยืนยันลบ'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
     final nowIso = DateTime.now().toUtc().toIso8601String();
+    final freedSku = _item.skuCode.contains('__DEL_')
+        ? _item.skuCode
+        : '${_item.skuCode}__DEL_${DateTime.now().millisecondsSinceEpoch.toRadixString(36).toUpperCase()}';
     await AppDatabase.instance.upsertErpInventoryItem(
       _item.copyWith(
+        skuCode: freedSku,
         isActive: false,
         deletedAt: nowIso,
         updatedAt: nowIso,
@@ -3211,7 +3239,7 @@ class _PoStockReceiveSheetState extends State<_PoStockReceiveSheet> {
       final prior = matched != null ? (priorByItem[matched.id] ?? 0.0) : 0.0;
       final rem = math.max(0.0, ErpCalc.round2(line.quantity - prior));
       return _EditablePoReceiveLine(
-        selected: rem > 0,
+        selected: matched != null && rem > 0,
         poLine: line,
         priorReceived: prior,
         matchedItem: matched,
@@ -3357,6 +3385,24 @@ class _PoStockReceiveSheetState extends State<_PoStockReceiveSheet> {
                 ),
               ],
             ),
+            if (widget.priorTxns.isNotEmpty)
+              Container(
+                margin: const EdgeInsets.only(top: 6, bottom: 4),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFFBEB),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: const Color(0xFFFDE68A)),
+                ),
+                child: Text(
+                  'ใบ PO นี้เคยรับของเข้าสต็อกแล้ว ${widget.priorTxns.length} รายการ (หักยอดที่รับแล้วให้อัตโนมัติ)',
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    color: Color(0xFF92400E),
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
             CheckboxListTile(
               contentPadding: EdgeInsets.zero,
               dense: true,
@@ -3446,6 +3492,7 @@ class _PoStockReceiveSheetState extends State<_PoStockReceiveSheet> {
                                             setState(() {
                                               l.matchedItem = picked;
                                               l.createNewIfUnmatched = false;
+                                              l.selected = true;
                                             });
                                           }
                                         },

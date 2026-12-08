@@ -49,7 +49,17 @@ export default function ErpReportsPage() {
   }
 
   useEffect(() => {
-    void load();
+    let active = true;
+    fetch(`/api/erp/reports/summary?from=${from}&to=${to}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((d) => {
+        if (!active || !d) return;
+        setSummary(d.summary);
+        setCanViewPayroll(Boolean(d.canViewPayroll));
+      });
+    return () => {
+      active = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -125,6 +135,7 @@ export default function ErpReportsPage() {
           )}
           <a
             href="/api/erp/reports/export?type=inventory"
+            download
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 text-xs font-semibold"
           >
             <Download className="w-4 h-4" />
@@ -132,6 +143,7 @@ export default function ErpReportsPage() {
           </a>
           <a
             href={`/api/erp/reports/export?type=stock_ledger&from=${from}&to=${to}`}
+            download
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 text-xs font-semibold"
           >
             <Download className="w-4 h-4" />

@@ -553,7 +553,7 @@ export function ProjectIssueStockModal({
   const [priorTxns, setPriorTxns] = useState<
     Array<{ id: string; txnNumber: string; txnType: string; transactedAt: string }>
   >([]);
-  const [canOffice, setCanOffice] = useState(true);
+  const [canOffice, setCanOffice] = useState(false);
   const [mode, setMode] = useState<"OUT" | "RETURN">("OUT");
   const [lines, setLines] = useState<ProjectIssueLineState[]>([]);
   const [transactedAt, setTransactedAt] = useState(todayLocalIso);

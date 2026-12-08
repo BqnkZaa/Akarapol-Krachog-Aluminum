@@ -847,5 +847,112 @@ void main() {
         expect(find.byKey(const ValueKey('po_receive_stock_po_cancelled_1')), findsNothing);
       },
     );
+
+    testWidgets(
+      'Test 8: Full 258-row Stock Sheet PDF succeeds without TooManyPagesException & PO receive leaves unmatched non-hardware unchecked with prior-receipt warning',
+      (tester) async {
+        late Database db;
+        late List<ErpInventoryItemModel> allItems;
+        await tester.runAsync(() async {
+          db = await databaseFactoryFfi.openDatabase(inMemoryDatabasePath);
+          await AppDatabase.instance.initForTesting(db);
+          CloudSyncService.instance.transport =
+              _InventorySyncMockTransport()..offline = true;
+
+          await AppDatabase.instance.ensureHardwareInventorySeeded(
+            SeedRepository.instance.visibleHardwareRates,
+          );
+          allItems = await AppDatabase.instance.listErpInventoryItems();
+          expect(allItems.length, 258);
+
+          // 1. Generate 258+ row PDF for both OWNER (with cost) & STAFF (without cost)
+          final ownerPdf = await buildInventoryStockSheetPdf(
+            items: allItems,
+            shop: const ShopInfo(shopName: 'บริษัท อัครพลกระจกอลูมิเนียม จำกัด'),
+            canSeeCost: true,
+          );
+          expect(ownerPdf.length, greaterThan(5000));
+
+          final staffPdf = await buildInventoryStockSheetPdf(
+            items: allItems,
+            shop: const ShopInfo(shopName: 'บริษัท อัครพลกระจกอลูมิเนียม จำกัด'),
+            canSeeCost: false,
+          );
+          expect(staffPdf.length, greaterThan(5000));
+
+          // 2. Seed a PO with 1 matched hardware line + 1 unmatched aluminum bar line + 1 prior partial receive (4 of 10)
+          await AppDatabase.instance.upsertErpDocument(
+            ErpDocumentModel(
+              id: 'po_mixed_1',
+              docType: 'PO',
+              docNumber: 'PO2026120088',
+              issueDate: '2026-12-08',
+              customerName: 'ร้านค้าผสม',
+              grandTotal: 15000,
+              items: const [
+                ErpDocLineModel(
+                  itemCode: 'AKL-SMBF001',
+                  description: 'บานพับล้อบนบานเฟี้ยม',
+                  quantity: 10,
+                  unit: 'ชิ้น',
+                  unitPrice: 485,
+                  lineTotal: 4850,
+                ),
+                ErpDocLineModel(
+                  itemCode: 'ALU',
+                  description: 'เส้นอลูมิเนียมกล่อง 2x4 (ไม่ใช่ฮาร์ดแวร์)',
+                  quantity: 20,
+                  unit: 'เส้น',
+                  unitPrice: 500,
+                  lineTotal: 10000,
+                ),
+              ],
+              updatedAt: '2026-12-08T10:00:00.000Z',
+            ),
+          );
+          await AppDatabase.instance.recordLocalStockMovement(
+            itemId: 'hw_akl_smbf001',
+            txnType: 'IN',
+            qtyDelta: 4,
+            refType: 'PO',
+            refId: 'po_mixed_1',
+            refNumber: 'PO2026120088',
+          );
+        });
+
+        await tester.binding.setSurfaceSize(const Size(360, 740));
+        addTearDown(() async {
+          await tester.binding.setSurfaceSize(null);
+          await tester.runAsync(() => db.close());
+        });
+
+        await tester.pumpWidget(
+          wrapApp(const ErpSalesDocsScreen(poOnly: true), textScale: 1.15),
+        );
+        await flushRealAsync(tester);
+        expectNoException(tester);
+
+        await tester.tap(find.byKey(const ValueKey('po_receive_stock_po_mixed_1')));
+        await flushRealAsync(tester);
+        expectNoException(tester);
+        // Prior receipt warning banner MUST be visible
+        expect(find.textContaining('ใบ PO นี้เคยรับของเข้าสต็อกแล้ว 1 รายการ'), findsOneWidget);
+
+        // Confirm receive -> should receive remaining 6 pcs of AKL-SMBF001 (4 -> 10) and NOT auto-create ALU custom SKU!
+        await tester.ensureVisible(find.text('ยืนยันรับสินค้าเข้าคลัง'));
+        await tester.tap(find.text('ยืนยันรับสินค้าเข้าคลัง'));
+        await flushRealAsync(tester, rounds: 14);
+        expectNoException(tester);
+
+        late ErpInventoryItemModel aklAfter;
+        late int totalAfter;
+        await tester.runAsync(() async {
+          aklAfter = (await AppDatabase.instance.getErpInventoryItem('hw_akl_smbf001'))!;
+          totalAfter = (await AppDatabase.instance.listErpInventoryItems()).length;
+        });
+        expect(aklAfter.qtyOnHand, 10.0);
+        expect(totalAfter, 258);
+      },
+    );
   });
 }
