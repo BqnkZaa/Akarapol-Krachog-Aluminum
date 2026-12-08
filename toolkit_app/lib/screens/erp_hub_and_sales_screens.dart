@@ -840,7 +840,7 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
                                   icon: const Icon(Icons.edit_outlined, size: 15),
                                   label: const Text('แก้ไข', style: TextStyle(fontSize: 11.5)),
                                 ),
-                                if (d.docType == 'PO')
+                                if (d.docType == 'PO' && d.status != 'CANCELLED')
                                   OutlinedButton.icon(
                                     key: ValueKey('po_receive_stock_${d.id}'),
                                     style: OutlinedButton.styleFrom(

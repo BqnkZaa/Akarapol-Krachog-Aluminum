@@ -197,15 +197,23 @@ export async function DELETE(
   try {
     const existing = await prisma.erpInventoryItem.findFirst({
       where: { id, deletedAt: null },
-      select: { id: true, skuCode: true, name: true },
+      select: { id: true, skuCode: true, name: true, isCustom: true },
     });
     if (!existing) {
       return NextResponse.json({ error: "ไม่พบรายการอุปกรณ์นี้ในคลัง" }, { status: 404 });
     }
+    if (!existing.isCustom) {
+      return NextResponse.json(
+        { error: "ไม่สามารถลบอุปกรณ์มาตรฐานในแคตตาล็อก 258 รายการได้ (ลบได้เฉพาะรายการที่เพิ่มเอง)" },
+        { status: 400 }
+      );
+    }
 
+    const freedSkuCode = `${existing.skuCode}__DEL_${Date.now().toString(36).toUpperCase()}`;
     await prisma.erpInventoryItem.update({
       where: { id },
       data: {
+        skuCode: freedSkuCode,
         deletedAt: new Date(),
         isActive: false,
       },

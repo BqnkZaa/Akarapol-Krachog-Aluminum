@@ -553,6 +553,7 @@ export function ProjectIssueStockModal({
   const [priorTxns, setPriorTxns] = useState<
     Array<{ id: string; txnNumber: string; txnType: string; transactedAt: string }>
   >([]);
+  const [canOffice, setCanOffice] = useState(true);
   const [mode, setMode] = useState<"OUT" | "RETURN">("OUT");
   const [lines, setLines] = useState<ProjectIssueLineState[]>([]);
   const [transactedAt, setTransactedAt] = useState(todayLocalIso);
@@ -607,6 +608,8 @@ export function ProjectIssueStockModal({
         setError("");
         setProjectInfo(data.project);
         setPriorTxns(data.priorTransactions || []);
+        const allowCreateNew = Boolean(data.canSeeCost);
+        setCanOffice(allowCreateNew);
         const mapped: ProjectIssueLineState[] = (data.lines || []).map(
           (l: Record<string, unknown>) => {
             const matchedId = String(l.matchedItemId || "");
@@ -626,7 +629,7 @@ export function ProjectIssueStockModal({
               alreadyIssuedQty: prevIssued,
               selected: Boolean(matchedId) && (remain > 0 || (prevIssued === 0 && reqQty > 0)),
               itemId: matchedId,
-              createNew: !matchedId,
+              createNew: allowCreateNew && !matchedId,
               newSkuCode: rawCode,
               issueQty: remain > 0 ? remain : reqQty,
             };
@@ -783,7 +786,7 @@ export function ProjectIssueStockModal({
                   >
                     เลือกเฉพาะที่ตรงคลัง ({matchedCount})
                   </button>
-                  {unmatchedCount > 0 && (
+                  {canOffice && unmatchedCount > 0 && (
                     <button
                       type="button"
                       onClick={selectAllWithAutoCreate}
@@ -910,8 +913,9 @@ export function ProjectIssueStockModal({
                             <input
                               type="checkbox"
                               checked={line.selected}
+                              disabled={!canOffice && !line.itemId}
                               onChange={(e) => updateLine(idx, { selected: e.target.checked })}
-                              className="mt-1 rounded border-slate-300"
+                              className="mt-1 rounded border-slate-300 disabled:opacity-40"
                             />
                           </td>
                           <td className="p-2.5 align-top">
@@ -957,11 +961,13 @@ export function ProjectIssueStockModal({
                           </td>
                           <td className="p-2.5 align-top space-y-1">
                             <select
-                              value={line.itemId || "__CREATE_NEW__"}
+                              value={line.itemId || (canOffice ? "__CREATE_NEW__" : "")}
                               onChange={(e) => {
                                 const val = e.target.value;
-                                if (val === "__CREATE_NEW__") {
+                                if (val === "__CREATE_NEW__" && canOffice) {
                                   updateLine(idx, { itemId: "", createNew: true });
+                                } else if (!val) {
+                                  updateLine(idx, { itemId: "", createNew: false, selected: false });
                                 } else {
                                   updateLine(idx, {
                                     itemId: val,
@@ -972,9 +978,15 @@ export function ProjectIssueStockModal({
                               }}
                               className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
                             >
-                              <option value="__CREATE_NEW__">
-                                + สร้างเป็นรหัสอุปกรณ์ใหม่ในคลังอัตโนมัติ
-                              </option>
+                              {canOffice ? (
+                                <option value="__CREATE_NEW__">
+                                  + สร้างเป็นรหัสอุปกรณ์ใหม่ในคลังอัตโนมัติ
+                                </option>
+                              ) : (
+                                <option value="">
+                                  — ยังไม่พบในคลัง (เลือกจับคู่รหัสก่อนเบิก) —
+                                </option>
+                              )}
                               {inventory.map((inv) => (
                                 <option key={inv.id} value={inv.id}>
                                   {inv.skuCode} · {inv.name} (เหลือ {inv.qtyOnHand})
@@ -987,7 +999,9 @@ export function ProjectIssueStockModal({
                               </span>
                             ) : (
                               <span className="inline-block text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
-                                ยังไม่มีในคลัง 258 รายการ (ติ๊กเลือกเพื่อสร้างใหม่ หรือข้ามได้)
+                                {canOffice
+                                  ? "ยังไม่มีในคลัง 258 รายการ (ติ๊กเลือกเพื่อสร้างใหม่ หรือข้ามได้)"
+                                  : "ยังไม่พบในคลัง — เลือกจับคู่รหัสจากรายการด้านบนก่อนเบิก"}
                               </span>
                             )}
                           </td>

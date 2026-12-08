@@ -401,11 +401,15 @@ export default function ErpInventoryPage() {
 
   async function handleDeleteSku(item: InventoryItemDto) {
     if (!confirm(`ยืนยันลบอุปกรณ์ ${item.skuCode} — ${item.name} ออกจากคลัง?`)) return;
+    setError("");
     const res = await fetch(`/api/erp/inventory/${item.id}`, { method: "DELETE" });
+    const d = await res.json().catch(() => ({}));
     if (res.ok) {
       setSkuModal(null);
       notify(`ลบอุปกรณ์ ${item.skuCode} แล้ว`);
       await loadInventory();
+    } else {
+      setError(d.error || "ลบรายการอุปกรณ์ไม่สำเร็จ");
     }
   }
 
@@ -1122,6 +1126,11 @@ export default function ErpInventoryPage() {
               </button>
             </div>
             <div className="p-5 space-y-4">
+              {error && (
+                <div className="rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-xs font-semibold text-red-700">
+                  {error}
+                </div>
+              )}
               <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 flex items-center justify-between text-xs">
                 <span className="text-slate-600">ยอดคงเหลือปัจจุบัน</span>
                 <span className="text-base font-bold text-slate-900 font-sans tabular-nums">
@@ -1267,6 +1276,11 @@ export default function ErpInventoryPage() {
               </button>
             </div>
             <div className="p-5 space-y-3 text-sm">
+              {error && (
+                <div className="rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-xs font-semibold text-red-700">
+                  {error}
+                </div>
+              )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">
@@ -1397,7 +1411,7 @@ export default function ErpInventoryPage() {
               </div>
             </div>
             <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-2">
-              {skuModal.mode === "EDIT" && skuModal.item ? (
+              {skuModal.mode === "EDIT" && skuModal.item?.isCustom ? (
                 <button
                   type="button"
                   onClick={() => void handleDeleteSku(skuModal.item!)}

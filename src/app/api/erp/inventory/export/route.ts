@@ -4,6 +4,8 @@ import { requireApiAuth } from "@/lib/auth";
 import { buildUtf8BomCsv, round2 } from "@/lib/erp-calc";
 import {
   ensureHardwareInventorySeeded,
+  formatStockRefTypeThai,
+  formatStockTxnTypeThai,
   isLowStockItem,
   todayIsoDate,
 } from "@/lib/erp-inventory";
@@ -70,14 +72,14 @@ export async function GET(request: Request) {
         txns.map((t) => [
           t.transactedAt,
           t.txnNumber,
-          t.txnType,
+          formatStockTxnTypeThai(t.txnType),
           t.item.skuCode,
           t.item.name,
           round2(t.qtyDelta),
           round2(t.qtyBefore),
           round2(t.qtyAfter),
           round2(t.unitCost),
-          t.refType,
+          formatStockRefTypeThai(t.refType),
           t.refNumber,
           t.actorName,
           t.note,

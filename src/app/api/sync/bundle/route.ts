@@ -858,9 +858,17 @@ export async function POST(request: Request) {
 
         const existing = await prisma.erpInventoryItem.findUnique({
           where: { id },
-          select: { updatedAt: true },
+          select: { updatedAt: true, isCustom: true },
         });
         if (!isIncomingNewer(it.updatedAt, existing?.updatedAt ?? null)) continue;
+
+        const incomingDeletedAt = parseIsoOrNull(it.deletedAt);
+        const allowDelete = existing ? existing.isCustom : Boolean(it.isCustom);
+        const effectiveDeletedAt = allowDelete ? incomingDeletedAt : null;
+
+        if (effectiveDeletedAt && !skuCode.includes("__DEL_")) {
+          skuCode = `${skuCode}__DEL_${Date.now().toString(36).toUpperCase()}`;
+        }
 
         const skuConflict = await prisma.erpInventoryItem.findUnique({
           where: { skuCode },
@@ -892,10 +900,10 @@ export async function POST(request: Request) {
           imageUrl: normalizeWebImageUrl(
             typeof it.imageUrl === "string" ? it.imageUrl : ""
           ),
-          isCustom: Boolean(it.isCustom),
-          isActive: it.isActive !== false,
+          isCustom: existing ? existing.isCustom : Boolean(it.isCustom),
+          isActive: effectiveDeletedAt ? false : it.isActive !== false,
           note: String(it.note ?? ""),
-          deletedAt: parseIsoOrNull(it.deletedAt),
+          deletedAt: effectiveDeletedAt,
         };
 
         await prisma.erpInventoryItem.upsert({

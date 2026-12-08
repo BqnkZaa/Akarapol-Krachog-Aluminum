@@ -554,10 +554,11 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
   }
 
   Future<void> _pickPoAndReceive() async {
-    final pos = await AppDatabase.instance.listErpDocuments(poOnly: true);
+    final allPos = await AppDatabase.instance.listErpDocuments(poOnly: true);
+    final pos = allPos.where((d) => d.status != 'CANCELLED').toList();
     if (!mounted) return;
     if (pos.isEmpty) {
-      showToolkitSnackBar(context, 'ยังไม่มีใบสั่งซื้อ (PO) — กดสร้าง PO ก่อนรับเข้าสต็อก');
+      showToolkitSnackBar(context, 'ยังไม่มีใบสั่งซื้อ (PO) ที่ใช้งานได้ — กดสร้าง PO ก่อนรับเข้าสต็อก');
       return;
     }
     final picked = await showModalBottomSheet<ErpDocumentModel>(
@@ -2692,6 +2693,9 @@ class _ProjectStockIssueSheetState extends State<_ProjectStockIssueSheet> {
   late List<_EditableBomIssueLine> _lines;
   bool _saving = false;
 
+  bool get _canOffice =>
+      widget.session == null || widget.session!.canAccessOffice;
+
   @override
   void initState() {
     super.initState();
@@ -2743,14 +2747,14 @@ class _ProjectStockIssueSheetState extends State<_ProjectStockIssueSheet> {
           matched != null ? math.max(0.0, priorByItem[matched.id] ?? 0.0) : 0.0;
       final remaining = math.max(0.0, ErpCalc.round2(entry.qty - priorIssued));
       return _EditableBomIssueLine(
-        selected: remaining > 0,
+        selected: matched != null && remaining > 0,
         code: entry.code,
         name: entry.name,
         unit: matched?.unit ?? entry.unit,
         bomQty: entry.qty,
         priorNetIssued: priorIssued,
         matchedItem: matched,
-        createNewIfUnmatched: matched == null,
+        createNewIfUnmatched: _canOffice && matched == null,
         initialQty: remaining > 0 ? remaining : entry.qty,
       );
     }).toList();
@@ -2805,7 +2809,7 @@ class _ProjectStockIssueSheetState extends State<_ProjectStockIssueSheet> {
 
         ErpInventoryItemModel? target = line.matchedItem;
         if (target == null) {
-          if (!line.createNewIfUnmatched) continue;
+          if (!line.createNewIfUnmatched || !_canOffice) continue;
           final sku = line.code.isNotEmpty
               ? line.code.toUpperCase()
               : _generateNextLocalCustomSku(existingItems);
@@ -2982,8 +2986,10 @@ class _ProjectStockIssueSheetState extends State<_ProjectStockIssueSheet> {
                               Checkbox(
                                 value: l.selected,
                                 visualDensity: VisualDensity.compact,
-                                onChanged: (v) =>
-                                    setState(() => l.selected = v ?? false),
+                                onChanged: (!_canOffice && l.matchedItem == null)
+                                    ? null
+                                    : (v) =>
+                                        setState(() => l.selected = v ?? false),
                               ),
                               Expanded(
                                 child: Column(
@@ -3017,9 +3023,11 @@ class _ProjectStockIssueSheetState extends State<_ProjectStockIssueSheet> {
                                         crossAxisAlignment:
                                             WrapCrossAlignment.center,
                                         children: [
-                                          const Text(
-                                            'ยังไม่พบในคลัง (จะสร้าง SKU อัตโนมัติ)',
-                                            style: TextStyle(
+                                          Text(
+                                            _canOffice
+                                                ? 'ยังไม่พบในคลัง (ติ๊กเพื่อสร้าง SKU อัตโนมัติ)'
+                                                : 'ยังไม่พบในคลัง — กดเลือกจากคลังก่อนเบิก',
+                                            style: const TextStyle(
                                               fontSize: 11,
                                               color: Color(0xFFB45309),
                                             ),
@@ -3041,6 +3049,7 @@ class _ProjectStockIssueSheetState extends State<_ProjectStockIssueSheet> {
                                                 setState(() {
                                                   l.matchedItem = picked;
                                                   l.createNewIfUnmatched = false;
+                                                  l.selected = true;
                                                 });
                                               }
                                             },

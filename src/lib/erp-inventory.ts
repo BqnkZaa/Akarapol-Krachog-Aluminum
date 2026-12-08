@@ -110,6 +110,34 @@ export function normalizeStockRefType(raw: unknown): StockRefType {
   return "MANUAL";
 }
 
+export function formatStockTxnTypeThai(txnType: string): string {
+  switch (txnType.trim().toUpperCase()) {
+    case "IN":
+      return "รับเข้า";
+    case "OUT":
+      return "เบิกออก";
+    case "RETURN":
+      return "คืนคลัง";
+    case "ADJUST":
+      return "ปรับยอดนับ";
+    default:
+      return txnType;
+  }
+}
+
+export function formatStockRefTypeThai(refType: string): string {
+  switch (refType.trim().toUpperCase()) {
+    case "PO":
+      return "ใบสั่งซื้อ (PO)";
+    case "PROJECT":
+      return "โปรเจกต์";
+    case "COUNT":
+      return "ตรวจนับสต็อก";
+    default:
+      return "ทำรายการเอง";
+  }
+}
+
 export function todayIsoDate(): string {
   const now = new Date();
   const tzOffsetMs = 7 * 60 * 60 * 1000; // Asia/Bangkok UTC+7
@@ -316,21 +344,59 @@ export async function nextStockTxnNumberTx(
   }
 
   const seqId = `STK-${yearMonth}`;
-  const row = await tx.erpDocSequence.upsert({
-    where: { id: seqId },
-    create: {
-      id: seqId,
-      docType: "STK",
-      yearMonth,
-      lastSeq: 1,
-    },
-    update: {
-      lastSeq: { increment: 1 },
-    },
-  });
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const row = await tx.erpDocSequence.upsert({
+      where: { id: seqId },
+      create: {
+        id: seqId,
+        docType: "STK",
+        yearMonth,
+        lastSeq: 1,
+      },
+      update: {
+        lastSeq: { increment: 1 },
+      },
+    });
 
-  const padded = String(row.lastSeq).padStart(4, "0");
-  return `STK${yearMonth}${padded}`;
+    const padded = String(row.lastSeq).padStart(4, "0");
+    const candidate = `STK${yearMonth}${padded}`;
+    const exists = await tx.erpStockTransaction.findUnique({
+      where: { txnNumber: candidate },
+      select: { id: true },
+    });
+    if (!exists) {
+      return candidate;
+    }
+  }
+
+  return `STK${yearMonth}${Date.now().toString(36).toUpperCase().slice(-5)}`;
+}
+
+async function syncStockSequenceForwardTx(
+  tx: PrismaTxClient,
+  txnNumber: string
+): Promise<void> {
+  const m = /^STK(\d{6})(\d{4,})$/.exec(txnNumber.trim());
+  if (!m) return;
+  const yearMonth = m[1];
+  const seqNum = Number.parseInt(m[2], 10);
+  if (!Number.isFinite(seqNum) || seqNum <= 0) return;
+
+  const seqId = `STK-${yearMonth}`;
+  const existing = await tx.erpDocSequence.findUnique({
+    where: { id: seqId },
+    select: { lastSeq: true },
+  });
+  if (!existing) {
+    await tx.erpDocSequence.create({
+      data: { id: seqId, docType: "STK", yearMonth, lastSeq: seqNum },
+    });
+  } else if (seqNum > existing.lastSeq) {
+    await tx.erpDocSequence.update({
+      where: { id: seqId },
+      data: { lastSeq: seqNum },
+    });
+  }
 }
 
 export async function generateCustomSkuCodeTx(
@@ -423,6 +489,8 @@ export async function applyStockMovementTx(
     if (conflict) {
       rekeyedFrom = txnNumber;
       txnNumber = await nextStockTxnNumberTx(tx, transactedAt);
+    } else {
+      await syncStockSequenceForwardTx(tx, txnNumber);
     }
   }
 

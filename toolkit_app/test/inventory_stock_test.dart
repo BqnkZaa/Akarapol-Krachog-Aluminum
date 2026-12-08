@@ -717,5 +717,135 @@ void main() {
         expect(afterRecv.qtyOnHand, 26.0);
       },
     );
+
+    testWidgets(
+      'Test 7: STAFF project issue never auto-creates unmatched SKU & CANCELLED PO hides receive CTA',
+      (tester) async {
+        late Database db;
+        late int projectId;
+        await tester.runAsync(() async {
+          db = await databaseFactoryFfi.openDatabase(inMemoryDatabasePath);
+          await AppDatabase.instance.initForTesting(db);
+          CloudSyncService.instance.transport =
+              _InventorySyncMockTransport()..offline = true;
+
+          await AppDatabase.instance.ensureHardwareInventorySeeded(
+            SeedRepository.instance.visibleHardwareRates,
+          );
+          await AppDatabase.instance.recordLocalStockMovement(
+            itemId: 'hw_akl_smbf001',
+            txnType: 'IN',
+            qtyDelta: 10,
+          );
+          // Mark existing seeded txn as synced so we can measure pending cleanly
+          await db.rawUpdate(
+            "UPDATE erp_stock_transactions SET sync_status = 'synced'",
+          );
+
+          await AppDatabase.instance.saveCloudSession(const CloudSession(
+            serverUrl: 'https://akarapol-krachog-aluminum.vercel.app',
+            token: 'tok_staff_guard',
+            userId: 'u_staff_guard',
+            email: 'staff@akkaraphon.local',
+            displayName: 'ช่างหน้างาน',
+            role: 'STAFF',
+            canViewPayroll: false,
+            expiresAt: '2027-01-01T00:00:00.000Z',
+          ));
+
+          projectId = await AppDatabase.instance.createProject(
+            name: 'โปรเจกต์ทดสอบสิทธิ์ช่าง',
+            note: '',
+          );
+          await AppDatabase.instance.addProjectItem(
+            SavedProjectItem(
+              projectId: projectId,
+              sortIndex: 0,
+              refCode: 'W1',
+              brandTitle: 'ALUMET',
+              priceBrandKey: 'ALUMET',
+              systemTitle: 'บานเลื่อน',
+              patternId: 'al_slide_2',
+              patternTitle: 'บานเลื่อน 2 บาน',
+              selectedOptions: const {},
+              sizeRows: const [SizeRowInput(widthMm: 1800, heightMm: 1200, qty: 1)],
+              evaluatedSets: const [],
+              hardware: const [
+                AggregatedHardwareItem(
+                  code: 'AKL-SMBF001',
+                  name: 'บานพับล้อบนบานเฟี้ยม',
+                  numericQty: 3,
+                  unitOrNote: 'ชิ้น',
+                ),
+                AggregatedHardwareItem(
+                  code: '',
+                  name: 'ซิลิโคนยาแนวพิเศษ (ไม่อยู่ในคลัง)',
+                  numericQty: 2,
+                  unitOrNote: 'หลอด',
+                ),
+              ],
+            ),
+          );
+
+          await AppDatabase.instance.upsertErpDocument(
+            ErpDocumentModel(
+              id: 'po_cancelled_1',
+              docType: 'PO',
+              docNumber: 'PO2026120099',
+              issueDate: '2026-12-08',
+              customerName: 'ร้านค้าทดสอบ',
+              status: 'CANCELLED',
+              grandTotal: 1000,
+              items: const [],
+              updatedAt: '2026-12-08T10:00:00.000Z',
+            ),
+          );
+        });
+
+        await tester.binding.setSurfaceSize(const Size(360, 740));
+        addTearDown(() async {
+          await tester.binding.setSurfaceSize(null);
+          await tester.runAsync(() => db.close());
+        });
+
+        await tester.pumpWidget(
+          wrapApp(ProjectDetailScreen(projectId: projectId), textScale: 1.15),
+        );
+        await flushRealAsync(tester);
+        expectNoException(tester);
+
+        await tester.tap(find.byKey(const ValueKey('proj_btn_issue_stock')));
+        await flushRealAsync(tester);
+        expectNoException(tester);
+        expect(find.text('ยังไม่พบในคลัง — กดเลือกจากคลังก่อนเบิก'), findsOneWidget);
+
+        await tester.ensureVisible(find.text('ยืนยันเบิกตัดสต็อกอุปกรณ์'));
+        await tester.tap(find.text('ยืนยันเบิกตัดสต็อกอุปกรณ์'));
+        await flushRealAsync(tester, rounds: 14);
+        expectNoException(tester);
+
+        late ErpInventoryItemModel matchedAfter;
+        late int pendingInvItems;
+        late int totalItems;
+        await tester.runAsync(() async {
+          matchedAfter =
+              (await AppDatabase.instance.getErpInventoryItem('hw_akl_smbf001'))!;
+          final allAfter = await AppDatabase.instance.listErpInventoryItems();
+          pendingInvItems = allAfter.where((e) => e.syncStatus == 'pending').length;
+          totalItems = allAfter.length;
+        });
+        expect(matchedAfter.qtyOnHand, 7.0);
+        expect(pendingInvItems, 0);
+        expect(totalItems, 258);
+
+        // CANCELLED PO hides receive stock CTA
+        await tester.pumpWidget(
+          wrapApp(const ErpSalesDocsScreen(poOnly: true), textScale: 1.15),
+        );
+        await flushRealAsync(tester);
+        expectNoException(tester);
+        expect(find.byKey(const ValueKey('po_receive_stock_po_cancelled_1')), findsNothing);
+      },
+    );
   });
 }

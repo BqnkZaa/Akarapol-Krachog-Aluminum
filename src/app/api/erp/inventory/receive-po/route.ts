@@ -42,6 +42,12 @@ export async function GET(request: Request) {
     if (!po) {
       return NextResponse.json({ error: "ไม่พบใบสั่งซื้อ (PO) นี้" }, { status: 404 });
     }
+    if (po.status === "CANCELLED") {
+      return NextResponse.json(
+        { error: "ไม่สามารถรับสินค้าเข้าคลังจากใบสั่งซื้อ (PO) ที่ถูกยกเลิกแล้วได้" },
+        { status: 400 }
+      );
+    }
 
     await ensureHardwareInventorySeeded();
 
@@ -139,10 +145,16 @@ export async function POST(request: Request) {
 
     const po = await prisma.erpDocument.findFirst({
       where: { id: poId, docType: "PO", deletedAt: null },
-      select: { id: true, docNumber: true, customerName: true },
+      select: { id: true, docNumber: true, customerName: true, status: true },
     });
     if (!po) {
       return NextResponse.json({ error: "ไม่พบใบสั่งซื้อ (PO) นี้" }, { status: 404 });
+    }
+    if (po.status === "CANCELLED") {
+      return NextResponse.json(
+        { error: "ไม่สามารถรับสินค้าเข้าคลังจากใบสั่งซื้อ (PO) ที่ถูกยกเลิกแล้วได้" },
+        { status: 400 }
+      );
     }
 
     const rawLines: Record<string, unknown>[] = Array.isArray(body?.lines)

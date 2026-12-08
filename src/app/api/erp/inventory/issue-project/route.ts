@@ -209,6 +209,12 @@ export async function POST(request: Request) {
         let targetItemId = String(line.itemId ?? "").trim();
 
         if (Boolean(line.createNew)) {
+          if (isStaff) {
+            throw new ApiHttpError(
+              403,
+              "บัญชีช่างหน้างานไม่สามารถสร้างรหัสอุปกรณ์ใหม่ได้ กรุณาจับคู่กับรหัสที่มีในคลัง"
+            );
+          }
           const name = String(line.name ?? "").trim();
           if (!name) {
             throw new ApiHttpError(400, "กรุณาระบุชื่อรายการอุปกรณ์สำหรับรายการใหม่");
