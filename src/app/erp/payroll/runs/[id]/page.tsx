@@ -59,31 +59,50 @@ export default function PayrollRunSheetPage() {
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState("");
   const [error, setError] = useState("");
-  const [loadError, setLoadError] = useState("");
-
-  async function load() {
-    setLoadError("");
-    const res = await fetch(`/api/erp/payroll/runs/${id}`);
-    if (res.ok) {
-      const d = await res.json();
-      setRun(d.run);
-      setSsoRate(d.company?.ssoRatePercent ?? 5);
-      setMonthlySsoCap(d.company?.ssoMonthlyCap ?? 750);
-      setPriorMonthlySso(d.priorMonthlySso || {});
-    } else {
-      const d = await res.json().catch(() => ({}));
-      setLoadError(
-        d.error ||
-          (res.status === 403
-            ? "บัญชีนี้ไม่มีสิทธิ์เข้าถึงระบบค่าแรง"
-            : "ไม่พบรอบจ่ายค่าแรงนี้")
-      );
-    }
-  }
+  const [loadErrorState, setLoadErrorState] = useState<{ runId: string; message: string }>({
+    runId: "",
+    message: "",
+  });
+  const loadError = loadErrorState.runId === id ? loadErrorState.message : "";
 
   useEffect(() => {
-    void load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    let active = true;
+    const ac = new AbortController();
+    fetch(`/api/erp/payroll/runs/${id}`, { signal: ac.signal })
+      .then(async (res) => {
+        if (!active) return;
+        if (res.ok) {
+          const d = await res.json();
+          if (!active) return;
+          setLoadErrorState({ runId: id, message: "" });
+          setRun(d.run);
+          setSsoRate(d.company?.ssoRatePercent ?? 5);
+          setMonthlySsoCap(d.company?.ssoMonthlyCap ?? 750);
+          setPriorMonthlySso(d.priorMonthlySso || {});
+        } else {
+          const d = await res.json().catch(() => ({}));
+          if (!active) return;
+          setLoadErrorState({
+            runId: id,
+            message:
+              d.error ||
+              (res.status === 403
+                ? "บัญชีนี้ไม่มีสิทธิ์เข้าถึงระบบค่าแรง"
+                : "ไม่พบรอบจ่ายค่าแรงนี้"),
+          });
+        }
+      })
+      .catch((err) => {
+        if (!active || err?.name === "AbortError") return;
+        setLoadErrorState({
+          runId: id,
+          message: "ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่",
+        });
+      });
+    return () => {
+      active = false;
+      ac.abort();
+    };
   }, [id]);
 
   function recalcRow(row: PayrollItemRow): PayrollItemRow {
@@ -143,25 +162,32 @@ export default function PayrollRunSheetPage() {
     if (!run || saving) return;
     setSaving(true);
     setError("");
-    const res = await fetch(`/api/erp/payroll/runs/${run.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ syncNewEmployees: true }),
-    });
-    setSaving(false);
-    if (res.ok) {
-      const d = await res.json();
-      setRun(d.run);
-      setPriorMonthlySso(d.priorMonthlySso || {});
-      setToast(
-        d.addedCount > 0
-          ? `ดึงช่างที่เพิ่มใหม่เข้าตาราง ${d.addedCount} คนแล้ว`
-          : "รายชื่อช่างในงวดนี้ครบทุกคนแล้ว"
-      );
-      setTimeout(() => setToast(""), 3500);
-    } else {
+    try {
+      const res = await fetch(`/api/erp/payroll/runs/${run.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          syncNewEmployees: true,
+          items: run.items,
+        }),
+      });
       const d = await res.json().catch(() => ({}));
-      setError(d.error || "ดึงรายชื่อช่างเพิ่มใหม่ไม่สำเร็จ");
+      if (res.ok) {
+        setRun(d.run);
+        setPriorMonthlySso(d.priorMonthlySso || {});
+        setToast(
+          d.addedCount > 0
+            ? `บันทึกข้อมูลปัจจุบันและดึงช่างที่เพิ่มใหม่เข้าตาราง ${d.addedCount} คนแล้ว`
+            : "บันทึกข้อมูลปัจจุบันแล้ว — รายชื่อช่างในงวดนี้ครบทุกคนแล้ว"
+        );
+        setTimeout(() => setToast(""), 3500);
+      } else {
+        setError(d.error || "ดึงรายชื่อช่างเพิ่มใหม่ไม่สำเร็จ");
+      }
+    } catch {
+      setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -169,23 +195,27 @@ export default function PayrollRunSheetPage() {
     if (!run || saving) return;
     setSaving(true);
     setError("");
-    const res = await fetch(`/api/erp/payroll/runs/${run.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        status: nextStatus ?? run.status,
-        items: run.items,
-      }),
-    });
-    setSaving(false);
-    if (res.ok) {
-      const d = await res.json();
-      setRun(d.run);
-      setToast(nextStatus === "PAID" ? "ปิดรอบและบันทึกสถานะจ่ายแล้วเรียบร้อย" : "บันทึกตารางค่าแรงเรียบร้อยแล้ว");
-      setTimeout(() => setToast(""), 3500);
-    } else {
+    try {
+      const res = await fetch(`/api/erp/payroll/runs/${run.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          status: nextStatus ?? run.status,
+          items: run.items,
+        }),
+      });
       const d = await res.json().catch(() => ({}));
-      setError(d.error || "บันทึกตารางค่าแรงไม่สำเร็จ");
+      if (res.ok) {
+        setRun(d.run);
+        setToast(nextStatus === "PAID" ? "ปิดรอบและบันทึกสถานะจ่ายแล้วเรียบร้อย" : "บันทึกตารางค่าแรงเรียบร้อยแล้ว");
+        setTimeout(() => setToast(""), 3500);
+      } else {
+        setError(d.error || "บันทึกตารางค่าแรงไม่สำเร็จ");
+      }
+    } catch {
+      setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -250,6 +280,7 @@ export default function PayrollRunSheetPage() {
           </button>
           <a
             href={`/api/erp/payroll/export?runId=${run.id}`}
+            download
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold"
           >
             <Download className="w-4 h-4 text-emerald-700" />
@@ -411,16 +442,21 @@ export default function PayrollRunSheetPage() {
                       step="0.5"
                       min="0"
                       value={it.workDays}
-                      onChange={(e) => updateRow(it.id, { workDays: Number(e.target.value) || 0 })}
+                      onChange={(e) =>
+                        updateRow(it.id, { workDays: Math.max(0, Number(e.target.value) || 0) })
+                      }
                       className="w-full px-1.5 py-1.5 rounded-lg border border-blue-300 bg-blue-50/30 text-right font-mono font-bold"
                     />
                   </td>
                   <td className="px-1 py-2">
                     <input
                       type="number"
+                      min="0"
                       step="10"
                       value={it.wageRate}
-                      onChange={(e) => updateRow(it.id, { wageRate: Number(e.target.value) || 0 })}
+                      onChange={(e) =>
+                        updateRow(it.id, { wageRate: Math.max(0, Number(e.target.value) || 0) })
+                      }
                       className="w-full px-1.5 py-1.5 rounded-lg border border-slate-200 text-right font-mono"
                     />
                   </td>
@@ -430,54 +466,82 @@ export default function PayrollRunSheetPage() {
                   <td className="px-1 py-2">
                     <input
                       type="number"
+                      min="0"
                       step="10"
                       value={it.otAmount}
-                      onChange={(e) => updateRow(it.id, { otAmount: Number(e.target.value) || 0 })}
+                      onChange={(e) =>
+                        updateRow(it.id, { otAmount: Math.max(0, Number(e.target.value) || 0) })
+                      }
                       className="w-full px-1.5 py-1.5 rounded-lg border border-emerald-200 text-right font-mono"
                     />
                   </td>
                   <td className="px-1 py-2">
                     <input
                       type="number"
+                      min="0"
                       step="10"
                       value={it.allowanceAmount}
-                      onChange={(e) => updateRow(it.id, { allowanceAmount: Number(e.target.value) || 0 })}
+                      onChange={(e) =>
+                        updateRow(it.id, {
+                          allowanceAmount: Math.max(0, Number(e.target.value) || 0),
+                        })
+                      }
                       className="w-full px-1.5 py-1.5 rounded-lg border border-emerald-200 text-right font-mono"
                     />
                   </td>
                   <td className="px-1 py-2">
                     <input
                       type="number"
+                      min="0"
                       step="10"
                       value={it.otherAddAmount}
-                      onChange={(e) => updateRow(it.id, { otherAddAmount: Number(e.target.value) || 0 })}
+                      onChange={(e) =>
+                        updateRow(it.id, {
+                          otherAddAmount: Math.max(0, Number(e.target.value) || 0),
+                        })
+                      }
                       className="w-full px-1.5 py-1.5 rounded-lg border border-emerald-200 text-right font-mono"
                     />
                   </td>
                   <td className="px-1 py-2">
                     <input
                       type="number"
+                      min="0"
                       step="10"
                       value={it.advanceDeduct}
-                      onChange={(e) => updateRow(it.id, { advanceDeduct: Number(e.target.value) || 0 })}
+                      onChange={(e) =>
+                        updateRow(it.id, {
+                          advanceDeduct: Math.max(0, Number(e.target.value) || 0),
+                        })
+                      }
                       className="w-full px-1.5 py-1.5 rounded-lg border border-red-200 text-right font-mono"
                     />
                   </td>
                   <td className="px-1 py-2">
                     <input
                       type="number"
+                      min="0"
                       step="10"
                       value={it.absenceDeduct}
-                      onChange={(e) => updateRow(it.id, { absenceDeduct: Number(e.target.value) || 0 })}
+                      onChange={(e) =>
+                        updateRow(it.id, {
+                          absenceDeduct: Math.max(0, Number(e.target.value) || 0),
+                        })
+                      }
                       className="w-full px-1.5 py-1.5 rounded-lg border border-red-200 text-right font-mono"
                     />
                   </td>
                   <td className="px-1 py-2">
                     <input
                       type="number"
+                      min="0"
                       step="10"
                       value={it.otherDeduct}
-                      onChange={(e) => updateRow(it.id, { otherDeduct: Number(e.target.value) || 0 })}
+                      onChange={(e) =>
+                        updateRow(it.id, {
+                          otherDeduct: Math.max(0, Number(e.target.value) || 0),
+                        })
+                      }
                       className="w-full px-1.5 py-1.5 rounded-lg border border-red-200 text-right font-mono"
                     />
                   </td>

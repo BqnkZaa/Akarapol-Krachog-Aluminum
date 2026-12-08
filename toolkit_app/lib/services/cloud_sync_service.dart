@@ -5,6 +5,7 @@ import '../data/alupro_image_registry.dart';
 import '../data/app_database.dart';
 import '../data/seed_repository.dart';
 import '../engine/bin_packer.dart';
+import '../engine/erp_calc.dart';
 import '../engine/pricing_engine.dart';
 import '../engine/quotation_spec_formatter.dart';
 import '../models/app_models.dart';
@@ -116,6 +117,7 @@ class _PushChunk {
   final List<Map<String, dynamic>> customSystems;
   final List<Map<String, dynamic>> priceOverrides;
   final Map<String, double>? companyProfileDiscounts;
+  final String? companyProfileDiscountsUpdatedAt;
   final List<ErpContactModel> contacts;
   final List<ErpDocumentModel> documents;
   final List<ErpEmployeeModel> employees;
@@ -133,6 +135,7 @@ class _PushChunk {
     this.customSystems = const [],
     this.priceOverrides = const [],
     this.companyProfileDiscounts,
+    this.companyProfileDiscountsUpdatedAt,
     this.contacts = const [],
     this.documents = const [],
     this.employees = const [],
@@ -166,6 +169,10 @@ class _PushChunk {
         'priceOverrides': priceOverrides,
         if (companyProfileDiscounts != null)
           'companyProfileDiscounts': companyProfileDiscounts,
+        if (companyProfileDiscounts != null &&
+            companyProfileDiscountsUpdatedAt != null &&
+            companyProfileDiscountsUpdatedAt!.isNotEmpty)
+          'companyProfileDiscountsUpdatedAt': companyProfileDiscountsUpdatedAt,
         'contacts': contacts.map((c) => c.toCloudJson()).toList(),
         'documents': documents.map((d) => d.toCloudJson()).toList(),
         'employees': employees.map((e) => e.toCloudJson()).toList(),
@@ -189,6 +196,22 @@ class CloudSyncService {
   CloudHttpTransport transport = DartIoCloudTransport();
   final ValueNotifier<CloudSyncState> state = ValueNotifier(const CloudSyncState());
   Future<CloudSyncResult>? _inFlightSync;
+  int _sessionGeneration = 0;
+
+  static const CloudSyncResult _abortedSyncResult = CloudSyncResult(
+    ok: false,
+    message: 'ยกเลิกการซิงค์เนื่องจากมีการออกจากระบบหรือเปลี่ยนบัญชี',
+  );
+
+  static Set<String>? _parseConfirmedStockTxnIds(Map<String, dynamic> decoded) {
+    if (!decoded.containsKey('appliedStockTxnIds')) return null;
+    final raw = decoded['appliedStockTxnIds'];
+    if (raw is! List) return null;
+    return raw
+        .map((e) => e.toString().trim())
+        .where((s) => s.isNotEmpty)
+        .toSet();
+  }
 
   static Map<String, dynamic> _emptyMutationsMap() => {
         'projects': const <Map<String, dynamic>>[],
@@ -208,7 +231,7 @@ class CloudSyncService {
   Future<void> refreshStateFromLocal() async {
     final session = await AppDatabase.instance.getCloudSession();
     final lastSynced = await AppDatabase.instance.getLastSyncedAt();
-    final pending = await AppDatabase.instance.countPendingSyncItems();
+    final pending = await AppDatabase.instance.countPendingSyncItems(session: session);
     state.value = CloudSyncState(
       loggedIn: session != null && session.token.isNotEmpty,
       syncing: false,
@@ -255,11 +278,17 @@ class CloudSyncService {
         expiresAt: decoded['expiresAt'] as String? ?? '',
       );
       final prevSession = await AppDatabase.instance.getCloudSession();
-      if (prevSession == null ||
+      final accountChanged = prevSession == null ||
           prevSession.userId != session.userId ||
           prevSession.role != session.role ||
-          prevSession.canViewPayroll != session.canViewPayroll) {
-        await AppDatabase.instance.purgeSyncedErpCache();
+          prevSession.canViewPayroll != session.canViewPayroll;
+      if (accountChanged) {
+        _sessionGeneration++;
+        _inFlightSync = null;
+        await AppDatabase.instance.purgeSyncedErpCache(
+          preserveUnsyncedLocalPricing:
+              prevSession == null && session.canAccessOffice,
+        );
       }
       await AppDatabase.instance.saveCloudSession(session);
       await AppDatabase.instance.saveLastSyncedAt(null); // Force full initial pull
@@ -274,6 +303,8 @@ class CloudSyncService {
   }
 
   Future<void> logout() async {
+    _sessionGeneration++;
+    _inFlightSync = null;
     final session = await AppDatabase.instance.getCloudSession();
     if (session != null && session.token.isNotEmpty) {
       try {
@@ -293,16 +324,21 @@ class CloudSyncService {
   Future<CloudSyncResult> syncNow() {
     final active = _inFlightSync;
     if (active != null) return active;
-    final future = _runSyncWithCleanup();
+    late final Future<CloudSyncResult> future;
+    future = _runSyncWithCleanup(() => future);
     _inFlightSync = future;
     return future;
   }
 
-  Future<CloudSyncResult> _runSyncWithCleanup() async {
+  Future<CloudSyncResult> _runSyncWithCleanup(
+    Future<CloudSyncResult> Function() selfRef,
+  ) async {
     try {
       return await _performSyncNow();
     } finally {
-      _inFlightSync = null;
+      if (identical(_inFlightSync, selfRef())) {
+        _inFlightSync = null;
+      }
     }
   }
 
@@ -314,6 +350,7 @@ class CloudSyncService {
     required List<Map<String, dynamic>> customSystems,
     required List<Map<String, dynamic>> priceOverrides,
     Map<String, double>? companyProfileDiscounts,
+    String? companyProfileDiscountsUpdatedAt,
     required List<ErpContactModel> pendingContacts,
     required List<ErpDocumentModel> pendingDocs,
     required List<ErpEmployeeModel> pendingEmps,
@@ -348,6 +385,7 @@ class CloudSyncService {
         customSystems: customSystems,
         priceOverrides: priceOverrides,
         companyProfileDiscounts: companyProfileDiscounts,
+        companyProfileDiscountsUpdatedAt: companyProfileDiscountsUpdatedAt,
         contacts: pendingContacts,
         documents: pendingDocs,
         employees: pendingEmps,
@@ -370,6 +408,7 @@ class CloudSyncService {
             customSystems: customSystems,
             priceOverrides: priceOverrides,
             companyProfileDiscounts: companyProfileDiscounts,
+            companyProfileDiscountsUpdatedAt: companyProfileDiscountsUpdatedAt,
             contacts: pendingContacts,
             documents: pendingDocs,
             employees: pendingEmps,
@@ -427,6 +466,7 @@ class CloudSyncService {
     var curCustomSys = <Map<String, dynamic>>[];
     var curPrices = <Map<String, dynamic>>[];
     Map<String, double>? curDiscounts = companyProfileDiscounts;
+    String? curDiscountsUpdatedAt = companyProfileDiscountsUpdatedAt;
     var curContacts = <ErpContactModel>[];
     var curDocs = <ErpDocumentModel>[];
     var curEmps = <ErpEmployeeModel>[];
@@ -461,6 +501,7 @@ class CloudSyncService {
         customSystems: curCustomSys,
         priceOverrides: curPrices,
         companyProfileDiscounts: curDiscounts,
+        companyProfileDiscountsUpdatedAt: curDiscountsUpdatedAt,
         contacts: curContacts,
         documents: curDocs,
         employees: curEmps,
@@ -475,6 +516,7 @@ class CloudSyncService {
       curCustomSys = <Map<String, dynamic>>[];
       curPrices = <Map<String, dynamic>>[];
       curDiscounts = null;
+      curDiscountsUpdatedAt = null;
       curContacts = <ErpContactModel>[];
       curDocs = <ErpDocumentModel>[];
       curEmps = <ErpEmployeeModel>[];
@@ -520,65 +562,74 @@ class CloudSyncService {
   Future<void> _markChunkSynced(
     AppDatabase db,
     CloudSession session,
-    _PushChunk chunk,
-  ) async {
+    _PushChunk chunk, {
+    Set<String>? confirmedStockTxnIds,
+  }) async {
     if (chunk.pendingProjects.isNotEmpty) {
       for (final p in chunk.pendingProjects) {
-        await db.markProjectSynced(p['localId'] as int, p['cloudId'] as String);
+        await db.markProjectSynced(
+          p['localId'] as int,
+          p['cloudId'] as String,
+          expectedUpdatedAt: p['updatedAt'] as String?,
+        );
       }
       await db.purgeSyncedDeletedProjects();
     }
+    if (session.canAccessOffice && chunk.formulaOverrides.isNotEmpty) {
+      await db.removeDirtyFormulaIdsIfUnchanged(chunk.formulaOverrides);
+    }
+    if (session.canAccessOffice && chunk.customSystems.isNotEmpty) {
+      await db.removeDirtyCustomSystemIdsIfUnchanged(chunk.customSystems);
+    }
     if (session.canAccessOffice && chunk.priceOverrides.isNotEmpty) {
-      final pushedKeys = chunk.priceOverrides
-          .map((e) => e['key'] as String? ?? '')
-          .where((k) => k.isNotEmpty)
-          .toList();
-      if (pushedKeys.isNotEmpty) {
-        await db.removeDirtyPriceKeys(pushedKeys);
-      }
+      await db.removeDirtyPriceKeysIfUnchanged(chunk.priceOverrides);
     }
     if (session.canAccessOffice && chunk.companyProfileDiscounts != null) {
-      await db.markCompanyDiscountsDirty(false);
+      final curDefs = await db.getShopSelectionDefaults();
+      if (mapEquals(curDefs.brandProfileDiscounts, chunk.companyProfileDiscounts)) {
+        await db.markCompanyDiscountsDirty(false);
+      }
     }
     if (session.canAccessOffice) {
       for (final c in chunk.contacts) {
-        await db.upsertErpContact(ErpContactModel.fromCloudJson(c.toCloudJson()));
+        await db.markErpRowSyncedIfUnchanged('erp_contacts', c.id, c.updatedAt);
       }
       for (final d in chunk.documents) {
-        await db.upsertErpDocument(ErpDocumentModel.fromCloudJson(d.toCloudJson()));
+        await db.markErpRowSyncedIfUnchanged('erp_documents', d.id, d.updatedAt);
       }
       for (final e in chunk.expenses) {
-        await db.upsertErpExpense(ErpExpenseModel.fromCloudJson(e.toCloudJson()));
+        await db.markErpRowSyncedIfUnchanged('erp_expenses', e.id, e.updatedAt);
       }
       for (final w in chunk.whtCerts) {
-        await db.upsertErpWhtCert(ErpWhtCertModel.fromCloudJson(w.toCloudJson()));
+        await db.markErpRowSyncedIfUnchanged('erp_wht_certs', w.id, w.updatedAt);
       }
       for (final inv in chunk.inventoryItems) {
-        await db.upsertErpInventoryItem(
-          ErpInventoryItemModel.fromCloudJson(inv.toCloudJson(), syncStatus: 'synced'),
-        );
+        await db.markErpRowSyncedIfUnchanged('erp_inventory_items', inv.id, inv.updatedAt);
       }
     }
     for (final stk in chunk.stockTransactions) {
-      await db.upsertErpStockTransaction(
-        ErpStockTxnModel.fromCloudJson(stk.toCloudJson(), syncStatus: 'synced'),
-      );
+      if (confirmedStockTxnIds != null && !confirmedStockTxnIds.contains(stk.id)) {
+        continue;
+      }
+      await db.markStockTransactionSynced(stk.id);
     }
     if (session.canAccessPayroll) {
       for (final e in chunk.employees) {
-        await db.upsertErpEmployee(ErpEmployeeModel.fromCloudJson(e.toCloudJson()));
+        await db.markErpRowSyncedIfUnchanged('erp_employees', e.id, e.updatedAt);
       }
       for (final r in chunk.payrollRuns) {
-        await db.upsertErpPayrollRun(ErpPayrollRunModel.fromCloudJson(r.toJson()));
+        await db.markErpRowSyncedIfUnchanged('erp_payroll_runs', r.id, r.updatedAt);
       }
     }
   }
 
-  Future<CloudSyncResult> _handleUnauthorized(AppDatabase db) async {
+  Future<CloudSyncResult> _handleUnauthorized(AppDatabase db, int syncGen) async {
+    if (_sessionGeneration != syncGen) return _abortedSyncResult;
+    _sessionGeneration++;
     await db.saveCloudSession(null);
     await db.saveLastSyncedAt(null);
     await db.purgeSyncedErpCache();
-    final pending = await db.countPendingSyncItems();
+    final pending = await db.countPendingSyncItems(session: null);
     const msg = 'เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่อีกครั้ง';
     state.value = CloudSyncState(
       loggedIn: false,
@@ -593,12 +644,15 @@ class CloudSyncService {
     AppDatabase db,
     CloudSession session,
     int statusCode,
+    int syncGen,
   ) async {
+    if (_sessionGeneration != syncGen) return _abortedSyncResult;
     final msg = statusCode == 413
         ? 'ข้อมูลมีขนาดใหญ่เกินขีดจำกัดเซิร์ฟเวอร์ (HTTP 413) กรุณาอัปเดตแอปเวอร์ชันล่าสุดแล้วลองซิงค์ใหม่'
         : 'เซิร์ฟเวอร์ตอบกลับผิดพลาด (HTTP $statusCode)';
     final lastSynced = await db.getLastSyncedAt();
-    final pending = await db.countPendingSyncItems();
+    final pending = await db.countPendingSyncItems(session: session);
+    if (_sessionGeneration != syncGen) return _abortedSyncResult;
     state.value = CloudSyncState(
       loggedIn: true,
       syncing: false,
@@ -613,8 +667,9 @@ class CloudSyncService {
 
   Future<void> _applyCompanyProfile(
     AppDatabase db,
-    Map<String, dynamic> company,
-  ) async {
+    Map<String, dynamic> company, {
+    bool canAccessOffice = true,
+  }) async {
     final curShop = await db.getShopInfo();
     await db.saveShopInfo(ShopInfo(
       shopName: (company['nameTh'] as String?)?.isNotEmpty == true
@@ -631,9 +686,11 @@ class CloudSyncService {
     final endTrim = (company['endTrimMm'] as num?)?.toInt();
     final hasValidTrim = endTrim != null && endTrim >= 0 && endTrim <= 150;
     final rawDiscounts = company['profileDiscountsJson'];
-    final hasValidDiscounts = rawDiscounts is Map ||
-        (rawDiscounts is String && rawDiscounts.trim().startsWith('{'));
-    final parsedDiscounts = hasValidDiscounts
+    final hasValidDiscounts = canAccessOffice &&
+        (rawDiscounts is Map ||
+            (rawDiscounts is String && rawDiscounts.trim().startsWith('{')));
+    final discountsDirty = hasValidDiscounts ? await db.isCompanyDiscountsDirty() : false;
+    final parsedDiscounts = (hasValidDiscounts && !discountsDirty)
         ? ShopSelectionDefaults.normalizeBrandProfileDiscounts(rawDiscounts)
         : null;
 
@@ -656,23 +713,44 @@ class CloudSyncService {
   Future<int> _applyDelta(
     AppDatabase db,
     Map<String, dynamic> delta,
-    String serverTime,
-  ) async {
+    String serverTime, {
+    required bool canAccessOffice,
+    DateTime? syncStartedAt,
+    required int syncGen,
+  }) async {
     int pulled = 0;
 
     // Apply Cloud Projects
     for (final raw in (delta['projects'] as List<dynamic>? ?? const [])) {
-      await db.applyCloudProjectDelta(raw as Map<String, dynamic>);
+      if (_sessionGeneration != syncGen) return pulled;
+      await db.applyCloudProjectDelta(
+        raw as Map<String, dynamic>,
+        canAccessOffice: canAccessOffice,
+        syncStartedAt: syncStartedAt,
+      );
       pulled++;
     }
 
     // Apply Cloud Formula Overrides (from PC Formula Studio!)
     for (final raw in (delta['formulaOverrides'] as List<dynamic>? ?? const [])) {
+      if (_sessionGeneration != syncGen) return pulled;
       final m = raw as Map<String, dynamic>;
       final patternId = m['patternId'] as String? ?? '';
       if (patternId.isEmpty) continue;
+      if (await db.isFormulaOverrideDirty(patternId)) {
+        final localOv = await db.getFormulaOverride(patternId);
+        if (localOv == null ||
+            AppDatabase.shouldPreserveLocalPendingRow(
+              localSyncStatus: 'pending',
+              localUpdatedAt: localOv.updatedAt.toUtc().toIso8601String(),
+              incomingUpdatedAt: (m['deletedAt'] ?? m['updatedAt'] ?? serverTime).toString(),
+              syncStartedAt: syncStartedAt,
+            )) {
+          continue;
+        }
+      }
       if (m['deletedAt'] != null) {
-        await db.deleteFormulaOverride(patternId);
+        await db.deleteFormulaOverride(patternId, markDirty: false);
       } else {
         try {
           final rawFormula = m['formulaJson'];
@@ -688,7 +766,7 @@ class CloudSyncService {
                     'updatedAt': m['updatedAt'] ?? serverTime,
                   },
           );
-          await db.saveFormulaOverride(ov);
+          await db.saveFormulaOverride(ov, markDirty: false);
           pulled++;
         } catch (_) {}
       }
@@ -696,35 +774,65 @@ class CloudSyncService {
 
     // Apply Cloud Custom Systems (from PC Formula Studio!)
     for (final raw in (delta['customSystems'] as List<dynamic>? ?? const [])) {
+      if (_sessionGeneration != syncGen) return pulled;
       final m = raw as Map<String, dynamic>;
       final sysId = m['id'] as String? ?? '';
       if (sysId.isEmpty) continue;
+      if (await db.isCustomSystemDirty(sysId)) {
+        final localUpd = await db.getCustomSystemUpdatedAt(sysId);
+        if (localUpd == null ||
+            AppDatabase.shouldPreserveLocalPendingRow(
+              localSyncStatus: 'pending',
+              localUpdatedAt: localUpd,
+              incomingUpdatedAt: (m['deletedAt'] ?? m['updatedAt'] ?? serverTime).toString(),
+              syncStartedAt: syncStartedAt,
+            )) {
+          continue;
+        }
+      }
       if (m['deletedAt'] != null) {
-        await db.deleteCustomProfileSystem(sysId);
+        await db.deleteCustomProfileSystem(sysId, markDirty: false);
       } else {
         try {
           final rawFt = m['formulaJson'];
           final ftMap = rawFt is Map
               ? Map<String, dynamic>.from(rawFt)
               : jsonDecode(rawFt as String) as Map<String, dynamic>;
+          Map<String, String> parsedProfileImages = const {};
+          final rawProfImgs = m['profileImagesJson'] ?? m['profileImagePaths'];
+          if (rawProfImgs is Map) {
+            parsedProfileImages =
+                rawProfImgs.map((k, v) => MapEntry(k.toString(), v.toString()));
+          } else if (rawProfImgs is String && rawProfImgs.trim().startsWith('{')) {
+            try {
+              final dec = jsonDecode(rawProfImgs);
+              if (dec is Map) {
+                parsedProfileImages =
+                    dec.map((k, v) => MapEntry(k.toString(), v.toString()));
+              }
+            } catch (_) {}
+          }
           final sys = CustomProfileSystem.fromJson({
             'id': sysId,
             'categoryId': m['categoryId'] ?? 'custom',
             'brandId': m['brandId'] ?? 'custom',
             'brandTitle': m['brandTitle'] ?? 'Custom',
             'priceBrandKey': m['priceBrandKey'] ?? 'CUSTOM',
+            'brandLogoPath': m['brandLogoPath'],
             'systemTitle': m['systemTitle'] ?? 'ระบบกำหนดเอง',
             'patternTitle': m['patternTitle'] ?? 'รูปแบบกำหนดเอง',
             'patternSubtitle': m['patternSubtitle'] ?? '',
+            'patternImagePath': m['patternImagePath'],
             'tableMode': m['tableMode'] ?? 'standardMultiRow',
             'auxType': m['auxType'] ?? 'none',
             'auxLabel': m['auxLabel'],
             'formulaTable': ftMap.containsKey('formulaTable') ? ftMap['formulaTable'] : ftMap,
+            'profileImagePaths': parsedProfileImages,
             'enabled': m['enabled'] ?? true,
             'createdAt': m['createdAt'] ?? serverTime,
             'updatedAt': m['updatedAt'] ?? serverTime,
           });
-          await db.upsertCustomProfileSystem(sys);
+          await db.upsertCustomProfileSystem(sys, markDirty: false);
           pulled++;
         } catch (_) {}
       }
@@ -732,11 +840,24 @@ class CloudSyncService {
 
     // Apply Cloud Price Overrides (from PC Web /erp/prices or other devices!)
     for (final raw in (delta['priceOverrides'] as List<dynamic>? ?? const [])) {
+      if (_sessionGeneration != syncGen) return pulled;
       final m = raw as Map<String, dynamic>;
       final key = m['key'] as String? ?? '';
       final kind = (m['kind'] as String? ?? 'PROFILE').toUpperCase();
       final rowUpd = m['updatedAt'] as String? ?? serverTime;
       if (key.isEmpty) continue;
+      if (await db.isPriceOverrideDirty(key)) {
+        final localUpd = await db.getPriceOverrideUpdatedAt(key);
+        if (localUpd == null ||
+            AppDatabase.shouldPreserveLocalPendingRow(
+              localSyncStatus: 'pending',
+              localUpdatedAt: localUpd,
+              incomingUpdatedAt: (m['deletedAt'] ?? rowUpd).toString(),
+              syncStartedAt: syncStartedAt,
+            )) {
+          continue;
+        }
+      }
       try {
         if (m['deletedAt'] != null) {
           final idx = key.indexOf('::');
@@ -746,6 +867,7 @@ class CloudSyncService {
           } else {
             await db.deleteCustomMaterialRate(innerKey, markDirty: false);
           }
+          await db.removeDirtyPriceKeys([key]);
           pulled++;
         } else {
           final rawPayload = m['payloadJson'];
@@ -765,47 +887,103 @@ class CloudSyncService {
               markDirty: false,
             );
           }
+          await db.removeDirtyPriceKeys([key]);
           pulled++;
         }
       } catch (_) {}
     }
 
-    // Apply ERP Entities
+    // Apply ERP Entities (guarded against overwriting newer local pending edits)
     for (final raw in (delta['contacts'] as List<dynamic>? ?? const [])) {
-      await db.upsertErpContact(ErpContactModel.fromCloudJson(raw as Map<String, dynamic>));
+      if (_sessionGeneration != syncGen) return pulled;
+      final model = ErpContactModel.fromCloudJson(raw as Map<String, dynamic>);
+      await db.applyCloudErpRowIfNotNewerPending(
+        table: 'erp_contacts',
+        id: model.id,
+        incomingUpdatedAt: model.updatedAt,
+        dbMap: model.toMap(),
+        syncStartedAt: syncStartedAt,
+      );
       pulled++;
     }
     for (final raw in (delta['documents'] as List<dynamic>? ?? const [])) {
-      await db.upsertErpDocument(ErpDocumentModel.fromCloudJson(raw as Map<String, dynamic>));
+      if (_sessionGeneration != syncGen) return pulled;
+      final model = ErpDocumentModel.fromCloudJson(raw as Map<String, dynamic>);
+      await db.applyCloudErpRowIfNotNewerPending(
+        table: 'erp_documents',
+        id: model.id,
+        incomingUpdatedAt: model.updatedAt,
+        dbMap: model.toDbMap(),
+        syncStartedAt: syncStartedAt,
+      );
       pulled++;
     }
     for (final raw in (delta['employees'] as List<dynamic>? ?? const [])) {
-      await db.upsertErpEmployee(ErpEmployeeModel.fromCloudJson(raw as Map<String, dynamic>));
+      if (_sessionGeneration != syncGen) return pulled;
+      final model = ErpEmployeeModel.fromCloudJson(raw as Map<String, dynamic>);
+      await db.applyCloudErpRowIfNotNewerPending(
+        table: 'erp_employees',
+        id: model.id,
+        incomingUpdatedAt: model.updatedAt,
+        dbMap: model.toDbMap(),
+        syncStartedAt: syncStartedAt,
+      );
       pulled++;
     }
     for (final raw in (delta['payrollRuns'] as List<dynamic>? ?? const [])) {
-      await db.upsertErpPayrollRun(ErpPayrollRunModel.fromCloudJson(raw as Map<String, dynamic>));
+      if (_sessionGeneration != syncGen) return pulled;
+      final model = ErpPayrollRunModel.fromCloudJson(raw as Map<String, dynamic>);
+      await db.applyCloudErpRowIfNotNewerPending(
+        table: 'erp_payroll_runs',
+        id: model.id,
+        incomingUpdatedAt: model.updatedAt,
+        dbMap: model.toDbMap(),
+        syncStartedAt: syncStartedAt,
+      );
       pulled++;
     }
     for (final raw in (delta['expenses'] as List<dynamic>? ?? const [])) {
-      await db.upsertErpExpense(ErpExpenseModel.fromCloudJson(raw as Map<String, dynamic>));
+      if (_sessionGeneration != syncGen) return pulled;
+      final model = ErpExpenseModel.fromCloudJson(raw as Map<String, dynamic>);
+      await db.applyCloudErpRowIfNotNewerPending(
+        table: 'erp_expenses',
+        id: model.id,
+        incomingUpdatedAt: model.updatedAt,
+        dbMap: model.toDbMap(),
+        syncStartedAt: syncStartedAt,
+      );
       pulled++;
     }
     for (final raw in (delta['whtCerts'] as List<dynamic>? ?? const [])) {
-      await db.upsertErpWhtCert(ErpWhtCertModel.fromCloudJson(raw as Map<String, dynamic>));
+      if (_sessionGeneration != syncGen) return pulled;
+      final model = ErpWhtCertModel.fromCloudJson(raw as Map<String, dynamic>);
+      await db.applyCloudErpRowIfNotNewerPending(
+        table: 'erp_wht_certs',
+        id: model.id,
+        incomingUpdatedAt: model.updatedAt,
+        dbMap: model.toDbMap(),
+        syncStartedAt: syncStartedAt,
+      );
       pulled++;
     }
     // Phase 3 v0.3.0 Hardware Inventory & Stock Ledger (authoritative server balances)
     for (final raw in (delta['inventoryItems'] as List<dynamic>? ?? const [])) {
-      await db.upsertErpInventoryItem(
-        ErpInventoryItemModel.fromCloudJson(
-          raw as Map<String, dynamic>,
-          syncStatus: 'synced',
-        ),
+      if (_sessionGeneration != syncGen) return pulled;
+      final model = ErpInventoryItemModel.fromCloudJson(
+        raw as Map<String, dynamic>,
+        syncStatus: 'synced',
+      );
+      await db.applyCloudErpRowIfNotNewerPending(
+        table: 'erp_inventory_items',
+        id: model.id,
+        incomingUpdatedAt: model.updatedAt,
+        dbMap: model.toDbMap(),
+        syncStartedAt: syncStartedAt,
       );
       pulled++;
     }
     for (final raw in (delta['stockTransactions'] as List<dynamic>? ?? const [])) {
+      if (_sessionGeneration != syncGen) return pulled;
       await db.upsertErpStockTransaction(
         ErpStockTxnModel.fromCloudJson(
           raw as Map<String, dynamic>,
@@ -819,7 +997,10 @@ class CloudSyncService {
   }
 
   Future<CloudSyncResult> _performSyncNow() async {
+    final int syncGen = _sessionGeneration;
+    final DateTime syncStartedAt = DateTime.now().toUtc();
     final session = await AppDatabase.instance.getCloudSession();
+    if (_sessionGeneration != syncGen) return _abortedSyncResult;
     if (session == null || session.token.isEmpty) {
       await refreshStateFromLocal();
       return const CloudSyncResult(
@@ -962,7 +1143,15 @@ class CloudSyncService {
           }
         } catch (_) {}
 
-        final grandTotal = sellingSub * 1.07;
+        final vatEnabled = p['vatEnabled'] as bool? ?? true;
+        final roundedMatCost = ErpCalc.round2(matCost);
+        final roundedGlassCost = ErpCalc.round2(glassCost);
+        final roundedHwCost = ErpCalc.round2(hwCost);
+        final roundedLaborCost = ErpCalc.round2(laborCost);
+        final roundedSellingSub = ErpCalc.round2(sellingSub);
+        final grandTotal = vatEnabled
+            ? ErpCalc.round2(roundedSellingSub * 1.07)
+            : roundedSellingSub;
 
         // Send itemsJson as a structured JSON List with full specs, pattern imageUrl & per-item breakdown
         final structuredItems = List.generate(items.length, (i) {
@@ -1006,6 +1195,10 @@ class CloudSyncService {
 
         final pricingCfgMap = <String, dynamic>{
           if (savedCfg != null) ...savedCfg.toJson(),
+          'profitPercent': profitPct,
+          'laborMode': laborMode.name,
+          'laborRate': laborRate,
+          'computedLaborCost': roundedLaborCost,
           'profitBaseMode': profitBaseMode == ProfitBaseMode.materialAndLabor
               ? 'materialPlusLabor'
               : 'materialOnly',
@@ -1016,61 +1209,46 @@ class CloudSyncService {
           'id': p['cloudId'],
           'name': p['name'],
           'note': p['note'],
+          'customerName': p['customerName'] ?? '',
+          'customerPhone': p['customerPhone'] ?? '',
+          'customerAddress': p['customerAddress'] ?? '',
+          'customerContactId': p['customerContactId'],
+          'status': p['status'] ?? 'DRAFT',
           'itemsJson': structuredItems,
           'pricingConfigJson': jsonEncode(pricingCfgMap),
-          'materialCost': matCost,
-          'glassCost': glassCost,
-          'hardwareCost': hwCost,
-          'laborCost': laborCost,
+          'costSummaryJson': p['costSummaryJson'] ?? '{}',
+          'materialCost': roundedMatCost,
+          'glassCost': roundedGlassCost,
+          'hardwareCost': roundedHwCost,
+          'laborCost': roundedLaborCost,
           'profitPercent': profitPct,
-          'sellingSubtotal': sellingSub,
-          'vatEnabled': true,
+          'sellingSubtotal': roundedSellingSub,
+          'vatEnabled': vatEnabled,
           'grandTotal': grandTotal,
           'updatedAt': p['updatedAt'],
           'deletedAt': p['deletedAt'],
         });
       }
 
-      // Include local formula overrides, custom systems, price overrides & dealer discounts on push if office/owner
-      final formulaOverridesMap = session.canAccessOffice
-          ? await db.getAllFormulaOverrides()
-          : <String, PatternFormulaOverride>{};
-      final customSystems = session.canAccessOffice
-          ? await db.listCustomProfileSystems()
-          : <CustomProfileSystem>[];
+      // Include ONLY dirty/tombstoned formula overrides, custom systems, price overrides & dealer discounts on push if office/owner
+      final formulaMutations = session.canAccessOffice
+          ? await db.listFormulaOverridesForSync(sinceIso: since)
+          : <Map<String, dynamic>>[];
+      final customSystemMutations = session.canAccessOffice
+          ? await db.listCustomSystemsForSync(sinceIso: since)
+          : <Map<String, dynamic>>[];
       final priceOverridesPush = session.canAccessOffice
           ? await db.listPriceOverridesForSync(sinceIso: since)
           : <Map<String, dynamic>>[];
       final companyDiscountsPush =
           (session.canAccessOffice && await db.isCompanyDiscountsDirty())
-              ? shopDefs.brandProfileDiscounts
+              ? Map<String, double>.from(shopDefs.brandProfileDiscounts)
               : null;
+      final companyDiscountsUpdatedAt = companyDiscountsPush != null
+          ? await db.getCompanyDiscountsUpdatedAt()
+          : null;
 
-      final formulaMutations = formulaOverridesMap.values
-          .map((ov) => {
-                'patternId': ov.patternId,
-                'formulaJson': jsonEncode(ov.toJson()),
-                'updatedAt': ov.updatedAt.toUtc().toIso8601String(),
-              })
-          .toList();
-      final customSystemMutations = customSystems
-          .map((s) => {
-                'id': s.id,
-                'categoryId': s.categoryId,
-                'brandId': s.brandId,
-                'brandTitle': s.brandTitle,
-                'priceBrandKey': s.priceBrandKey,
-                'systemTitle': s.systemTitle,
-                'patternTitle': s.patternTitle,
-                'patternSubtitle': s.patternSubtitle,
-                'tableMode': s.tableMode.name,
-                'auxType': s.auxType.name,
-                'auxLabel': s.auxLabel,
-                'formulaJson': jsonEncode(s.formulaTable.toJson()),
-                'enabled': s.enabled,
-                'updatedAt': s.updatedAt.toUtc().toIso8601String(),
-              })
-          .toList();
+      if (_sessionGeneration != syncGen) return _abortedSyncResult;
 
       final pushChunks = _buildPushChunks(
         since: since,
@@ -1080,6 +1258,7 @@ class CloudSyncService {
         customSystems: customSystemMutations,
         priceOverrides: priceOverridesPush,
         companyProfileDiscounts: companyDiscountsPush,
+        companyProfileDiscountsUpdatedAt: companyDiscountsUpdatedAt,
         pendingContacts: pendingContacts,
         pendingDocs: pendingDocs,
         pendingEmps: pendingEmps,
@@ -1103,8 +1282,10 @@ class CloudSyncService {
       if (!useFastSingleRoundtrip && pushChunks.isNotEmpty) {
         final totalBatches = pushChunks.length;
         for (int i = 0; i < totalBatches; i++) {
+          if (_sessionGeneration != syncGen) return _abortedSyncResult;
           final chunk = pushChunks[i];
-          final curPending = await db.countPendingSyncItems();
+          final curPending = await db.countPendingSyncItems(session: session);
+          if (_sessionGeneration != syncGen) return _abortedSyncResult;
           state.value = CloudSyncState(
             loggedIn: true,
             syncing: true,
@@ -1126,12 +1307,13 @@ class CloudSyncService {
             chunkPayload,
             headers: authHeaders,
           );
+          if (_sessionGeneration != syncGen) return _abortedSyncResult;
 
           if (resp.statusCode == 401) {
-            return _handleUnauthorized(db);
+            return _handleUnauthorized(db, syncGen);
           }
           if (resp.statusCode != 200) {
-            return _handleHttpError(db, session, resp.statusCode);
+            return _handleHttpError(db, session, resp.statusCode, syncGen);
           }
 
           final chunkDecoded = jsonDecode(resp.body) as Map<String, dynamic>;
@@ -1147,10 +1329,18 @@ class CloudSyncService {
             rekeyedNumbers.addAll(chunkRekeyed);
           }
 
+          if (_sessionGeneration != syncGen) return _abortedSyncResult;
           // Checkpoint THIS chunk immediately in SQLite so retries skip already-uploaded data
-          await _markChunkSynced(db, session, chunk);
+          await _markChunkSynced(
+            db,
+            session,
+            chunk,
+            confirmedStockTxnIds: _parseConfirmedStockTxnIds(chunkDecoded),
+          );
+          if (_sessionGeneration != syncGen) return _abortedSyncResult;
 
-          final remainingPending = await db.countPendingSyncItems();
+          final remainingPending = await db.countPendingSyncItems(session: session);
+          if (_sessionGeneration != syncGen) return _abortedSyncResult;
           state.value = CloudSyncState(
             loggedIn: true,
             syncing: true,
@@ -1174,9 +1364,11 @@ class CloudSyncService {
       bool hasMore = true;
 
       while (hasMore && page < maxPullPages) {
+        if (_sessionGeneration != syncGen) return _abortedSyncResult;
         page++;
         if (page > 1) {
-          final curPending = await db.countPendingSyncItems();
+          final curPending = await db.countPendingSyncItems(session: session);
+          if (_sessionGeneration != syncGen) return _abortedSyncResult;
           state.value = CloudSyncState(
             loggedIn: true,
             syncing: true,
@@ -1187,7 +1379,8 @@ class CloudSyncService {
             progressMessage: 'กำลังดึงข้อมูลโปรเจกต์หน้า $page...',
           );
         } else if (!useFastSingleRoundtrip && pushChunks.isNotEmpty) {
-          final curPending = await db.countPendingSyncItems();
+          final curPending = await db.countPendingSyncItems(session: session);
+          if (_sessionGeneration != syncGen) return _abortedSyncResult;
           state.value = CloudSyncState(
             loggedIn: true,
             syncing: true,
@@ -1217,12 +1410,13 @@ class CloudSyncService {
           pullPayload,
           headers: authHeaders,
         );
+        if (_sessionGeneration != syncGen) return _abortedSyncResult;
 
         if (resp.statusCode == 401) {
-          return _handleUnauthorized(db);
+          return _handleUnauthorized(db, syncGen);
         }
         if (resp.statusCode != 200) {
-          return _handleHttpError(db, session, resp.statusCode);
+          return _handleHttpError(db, session, resp.statusCode, syncGen);
         }
 
         final decoded = jsonDecode(resp.body) as Map<String, dynamic>;
@@ -1236,7 +1430,13 @@ class CloudSyncService {
 
           // Fast path: mark the single combined chunk as synced now that HTTP 200 returned
           if (useFastSingleRoundtrip) {
-            await _markChunkSynced(db, session, pushChunks.first);
+            if (_sessionGeneration != syncGen) return _abortedSyncResult;
+            await _markChunkSynced(
+              db,
+              session,
+              pushChunks.first,
+              confirmedStockTxnIds: _parseConfirmedStockTxnIds(decoded),
+            );
           }
         }
 
@@ -1248,11 +1448,25 @@ class CloudSyncService {
         // Apply Company Profile only when non-null (Page 2+ omits company)
         final company = decoded['company'] as Map<String, dynamic>?;
         if (company != null) {
-          await _applyCompanyProfile(db, company);
+          if (_sessionGeneration != syncGen) return _abortedSyncResult;
+          await _applyCompanyProfile(
+            db,
+            company,
+            canAccessOffice: session.canAccessOffice,
+          );
         }
 
+        if (_sessionGeneration != syncGen) return _abortedSyncResult;
         final delta = decoded['delta'] as Map<String, dynamic>? ?? const {};
-        pulled += await _applyDelta(db, delta, respServerTime);
+        pulled += await _applyDelta(
+          db,
+          delta,
+          respServerTime,
+          canAccessOffice: session.canAccessOffice,
+          syncStartedAt: syncStartedAt,
+          syncGen: syncGen,
+        );
+        if (_sessionGeneration != syncGen) return _abortedSyncResult;
 
         final nextCursor = decoded['nextCursor'] as String?;
         final more = decoded['hasMore'] == true &&
@@ -1263,16 +1477,22 @@ class CloudSyncService {
         pullCursor = nextCursor;
       }
 
+      if (_sessionGeneration != syncGen) return _abortedSyncResult;
+
       // Refresh in-memory SeedRepository caches ONCE after all pull pages finish
       await SeedRepository.instance.reloadFormulaOverrides();
       await SeedRepository.instance.reloadCustomSystems();
 
+      if (_sessionGeneration != syncGen) return _abortedSyncResult;
       if (firstServerTime != null) {
         await db.saveLastSyncedAt(firstServerTime);
       }
+      if (_sessionGeneration != syncGen) return _abortedSyncResult;
       await refreshStateFromLocal();
 
       final pushedTotal = projMutations.length +
+          formulaMutations.length +
+          customSystemMutations.length +
           priceOverridesPush.length +
           (companyDiscountsPush != null ? 1 : 0) +
           pendingContacts.length +
@@ -1295,9 +1515,11 @@ class CloudSyncService {
         pulledCount: pulled,
       );
     } catch (e) {
+      if (_sessionGeneration != syncGen) return _abortedSyncResult;
       final db = AppDatabase.instance;
-      final pending = await db.countPendingSyncItems();
+      final pending = await db.countPendingSyncItems(session: session);
       final lastSynced = await db.getLastSyncedAt();
+      if (_sessionGeneration != syncGen) return _abortedSyncResult;
       state.value = CloudSyncState(
         loggedIn: true,
         syncing: false,

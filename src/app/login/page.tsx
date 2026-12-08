@@ -18,6 +18,7 @@ function LoginForm() {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (loading) return;
     setError("");
     setLoading(true);
     try {
@@ -31,14 +32,18 @@ function LoginForm() {
           deviceName: typeof navigator !== "undefined" ? navigator.userAgent.slice(0, 80) : "PC Web",
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setError(data.error || "เข้าสู่ระบบไม่สำเร็จ");
         setLoading(false);
         return;
       }
       const safeNext =
-        nextPath.startsWith("/") && !nextPath.startsWith("//") ? nextPath : "/erp";
+        nextPath.startsWith("/") &&
+        !nextPath.startsWith("//") &&
+        !nextPath.startsWith("/\\")
+          ? nextPath
+          : "/erp";
       router.push(safeNext);
       router.refresh();
     } catch {

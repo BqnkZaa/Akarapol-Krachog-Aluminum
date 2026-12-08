@@ -11,6 +11,7 @@ import {
   matchHardwareToInventory,
   StockTxnType,
 } from "@/lib/erp-inventory";
+import { parseJsonBody } from "@/lib/erp-api-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -154,9 +155,11 @@ export async function POST(request: Request) {
   if (auth.error) return auth.error;
 
   const isStaff = auth.user.role === "STAFF";
+  const parsed = await parseJsonBody(request);
+  if (parsed.error) return parsed.error;
+  const body = parsed.body;
 
   try {
-    const body = await request.json();
     const projectId = String(body?.projectId ?? "").trim();
     if (!projectId) {
       return NextResponse.json({ error: "กรุณาระบุรหัสโปรเจกต์ (projectId)" }, { status: 400 });
@@ -174,7 +177,10 @@ export async function POST(request: Request) {
     const txnType: StockTxnType = modeRaw === "RETURN" ? "RETURN" : "OUT";
 
     const rawLines: Record<string, unknown>[] = Array.isArray(body?.lines)
-      ? (body.lines as Record<string, unknown>[])
+      ? body.lines.filter(
+          (l): l is Record<string, unknown> =>
+            Boolean(l) && typeof l === "object" && !Array.isArray(l)
+        )
       : [];
     const validLines = rawLines.filter((line) => parseFiniteNumber(line?.qty, 0) > 0);
     if (validLines.length === 0) {

@@ -8,7 +8,9 @@
  */
 
 import prisma from "@/lib/prisma";
+import { todayBangkokIso } from "@/lib/bangkok-date";
 import { parseFiniteNumber, round2 } from "@/lib/erp-calc";
+import { syncDocSequenceForward } from "@/lib/erp-sequence";
 import hardwareCatalogSeedRaw from "@/data/hardware-catalog-seed.json";
 
 export interface HardwareCatalogSeedEntry {
@@ -139,10 +141,7 @@ export function formatStockRefTypeThai(refType: string): string {
 }
 
 export function todayIsoDate(): string {
-  const now = new Date();
-  const tzOffsetMs = 7 * 60 * 60 * 1000; // Asia/Bangkok UTC+7
-  const th = new Date(now.getTime() + tzOffsetMs);
-  return th.toISOString().slice(0, 10);
+  return todayBangkokIso();
 }
 
 /**
@@ -376,27 +375,7 @@ async function syncStockSequenceForwardTx(
   tx: PrismaTxClient,
   txnNumber: string
 ): Promise<void> {
-  const m = /^STK(\d{6})(\d{4,})$/.exec(txnNumber.trim());
-  if (!m) return;
-  const yearMonth = m[1];
-  const seqNum = Number.parseInt(m[2], 10);
-  if (!Number.isFinite(seqNum) || seqNum <= 0) return;
-
-  const seqId = `STK-${yearMonth}`;
-  const existing = await tx.erpDocSequence.findUnique({
-    where: { id: seqId },
-    select: { lastSeq: true },
-  });
-  if (!existing) {
-    await tx.erpDocSequence.create({
-      data: { id: seqId, docType: "STK", yearMonth, lastSeq: seqNum },
-    });
-  } else if (seqNum > existing.lastSeq) {
-    await tx.erpDocSequence.update({
-      where: { id: seqId },
-      data: { lastSeq: seqNum },
-    });
-  }
+  await syncDocSequenceForward("STK", txnNumber, tx);
 }
 
 export async function generateCustomSkuCodeTx(
@@ -462,15 +441,21 @@ export async function applyStockMovementTx(
     }
   }
 
-  const item = await tx.erpInventoryItem.findFirst({
-    where: { id: input.itemId, deletedAt: null },
-  });
+  const lockedItems = await tx.$queryRaw<
+    Array<{ id: string; qtyOnHand: number; unitCost: number }>
+  >`
+    SELECT id, "qtyOnHand", "unitCost"
+    FROM "erp_inventory_items"
+    WHERE id = ${input.itemId} AND "deletedAt" IS NULL
+    FOR UPDATE
+  `;
+  const item = lockedItems[0];
   if (!item) {
     throw new Error(`ไม่พบรายการอุปกรณ์ในคลัง (${input.itemId})`);
   }
 
   const delta = round2(parseFiniteNumber(input.qtyDelta, 0));
-  const qtyBefore = round2(item.qtyOnHand);
+  const qtyBefore = round2(parseFiniteNumber(item.qtyOnHand, 0));
   const qtyAfter = round2(qtyBefore + delta);
   const transactedAt =
     input.transactedAt && /^\d{4}-\d{2}-\d{2}$/.test(input.transactedAt)
@@ -497,7 +482,7 @@ export async function applyStockMovementTx(
   const effectiveUnitCost =
     input.unitCost !== undefined && Number.isFinite(input.unitCost) && input.unitCost >= 0
       ? round2(input.unitCost)
-      : item.unitCost;
+      : round2(parseFiniteNumber(item.unitCost, 0));
 
   const transaction = await tx.erpStockTransaction.create({
     data: {

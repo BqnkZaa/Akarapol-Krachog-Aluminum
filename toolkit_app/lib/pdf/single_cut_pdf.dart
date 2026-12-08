@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
@@ -28,6 +29,7 @@ class SingleCutPdfGenerator {
     final fonts = await PdfFonts.load(testFontsDir: testFontsDir);
     final now = printedAt ?? DateTime.now();
     final doc = pw.Document(theme: fonts.theme);
+    String cleanText(String s) => fonts.sanitize(s);
 
     const navy = PdfColor.fromInt(0xFF1E3A8A);
     const blue = PdfColor.fromInt(0xFF2563EB);
@@ -38,6 +40,7 @@ class SingleCutPdfGenerator {
 
     doc.addPage(
       pw.MultiPage(
+        maxPages: 200,
         pageFormat: PdfPageFormat.a4,
         margin: const pw.EdgeInsets.fromLTRB(28, 28, 28, 32),
         footer: (ctx) => pw.Container(
@@ -48,10 +51,15 @@ class SingleCutPdfGenerator {
           child: pw.Row(
             mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
             children: [
-              pw.Text(
-                'Toolkit - ใบสั่งตัด · ${out.brandTitle} (${out.patternTitle})',
-                style: const pw.TextStyle(fontSize: 8.5, color: mutedText),
+              pw.Expanded(
+                child: pw.Text(
+                  cleanText('Toolkit - ใบสั่งตัด · ${out.brandTitle} (${out.patternTitle})'),
+                  maxLines: 1,
+                  overflow: pw.TextOverflow.clip,
+                  style: const pw.TextStyle(fontSize: 8.5, color: mutedText),
+                ),
               ),
+              pw.SizedBox(width: 8),
               pw.Text(
                 'หน้า ${ctx.pageNumber} / ${ctx.pagesCount}',
                 style: const pw.TextStyle(fontSize: 8.5, color: mutedText),
@@ -111,10 +119,11 @@ class SingleCutPdfGenerator {
                     children: [
                       pw.Expanded(
                         child: pw.Text(
-                          'แบรนด์ / ระบบ: ${out.brandTitle} · ${out.systemTitle}',
+                          cleanText('แบรนด์ / ระบบ: ${out.brandTitle} · ${out.systemTitle}'),
                           style: const pw.TextStyle(fontSize: 9.5),
                         ),
                       ),
+                      pw.SizedBox(width: 8),
                       pw.Text(
                         'จำนวนรวม: ${out.totalSetsCount} ชุด',
                         style: pw.TextStyle(
@@ -128,10 +137,11 @@ class SingleCutPdfGenerator {
                     children: [
                       pw.Expanded(
                         child: pw.Text(
-                          'รูปแบบบาน: ${out.patternTitle}',
+                          cleanText('รูปแบบบาน: ${out.patternTitle}'),
                           style: const pw.TextStyle(fontSize: 9.5),
                         ),
                       ),
+                      pw.SizedBox(width: 8),
                       pw.Text(
                         'รวมเส้นสั่งซื้อ: ${out.totalStockBars} เส้น',
                         style: pw.TextStyle(
@@ -188,50 +198,62 @@ class SingleCutPdfGenerator {
               pw.Padding(
                 padding: const pw.EdgeInsets.only(top: 6, bottom: 4),
                 child: pw.Text(
-                  headerLabel,
+                  cleanText(headerLabel),
                   style: pw.TextStyle(
                       fontSize: 10, fontWeight: pw.FontWeight.bold),
                 ),
               ),
             );
-            widgets.add(
-              pw.TableHelper.fromTextArray(
-                border: pw.TableBorder.all(color: borderGray, width: 0.6),
-                headerDecoration: const pw.BoxDecoration(color: lightBg),
-                headerStyle: pw.TextStyle(
-                    fontSize: 8.5, fontWeight: pw.FontWeight.bold),
-                cellStyle: const pw.TextStyle(fontSize: 8.5),
-                columnWidths: {
-                  0: const pw.FlexColumnWidth(1.2),
-                  1: const pw.FlexColumnWidth(1.1),
-                  2: const pw.FlexColumnWidth(2.4),
-                  3: const pw.FlexColumnWidth(1.1),
-                  4: const pw.FlexColumnWidth(0.8),
-                  5: const pw.FlexColumnWidth(0.9),
-                },
-                headers: const [
-                  'หมวด',
-                  'รหัส',
-                  'ชื่อชิ้นส่วน',
-                  'ระยะตัด (มม.)',
-                  'จำนวน',
-                  'มุมตัด',
-                ],
-                data: s.cuts.map((c) {
-                  final lenTxt = c.isSiteMeasured
-                      ? 'วัดตามจริง'
-                      : FormulaEvaluator.formatMm(c.lengthMm ?? 0);
-                  return [
-                    c.section,
-                    c.code,
-                    c.name,
-                    lenTxt,
-                    '${c.totalQty} ชิ้น',
-                    c.angle,
-                  ];
-                }).toList(),
-              ),
-            );
+            if (s.cuts.isEmpty) {
+              widgets.add(
+                pw.Padding(
+                  padding: const pw.EdgeInsets.only(bottom: 4),
+                  child: pw.Text(
+                    '• ไม่มีรายการเส้นอลูมิเนียม',
+                    style: const pw.TextStyle(fontSize: 8.5, color: mutedText),
+                  ),
+                ),
+              );
+            } else {
+              widgets.add(
+                pw.TableHelper.fromTextArray(
+                  border: pw.TableBorder.all(color: borderGray, width: 0.6),
+                  headerDecoration: const pw.BoxDecoration(color: lightBg),
+                  headerStyle: pw.TextStyle(
+                      fontSize: 8.5, fontWeight: pw.FontWeight.bold),
+                  cellStyle: const pw.TextStyle(fontSize: 8.5),
+                  columnWidths: {
+                    0: const pw.FlexColumnWidth(1.2),
+                    1: const pw.FlexColumnWidth(1.1),
+                    2: const pw.FlexColumnWidth(2.4),
+                    3: const pw.FlexColumnWidth(1.1),
+                    4: const pw.FlexColumnWidth(0.8),
+                    5: const pw.FlexColumnWidth(0.9),
+                  },
+                  headers: const [
+                    'หมวด',
+                    'รหัส',
+                    'ชื่อชิ้นส่วน',
+                    'ระยะตัด (มม.)',
+                    'จำนวน',
+                    'มุมตัด',
+                  ],
+                  data: s.cuts.map((c) {
+                    final lenTxt = c.isSiteMeasured
+                        ? 'วัดตามจริง'
+                        : FormulaEvaluator.formatMm(c.lengthMm ?? 0);
+                    return [
+                      cleanText(c.section),
+                      cleanText(c.code),
+                      cleanText(c.name),
+                      lenTxt,
+                      '${c.totalQty} ชิ้น',
+                      cleanText(c.angle),
+                    ];
+                  }).toList(),
+                ),
+              );
+            }
           }
           widgets.add(pw.SizedBox(height: 14));
 
@@ -371,10 +393,19 @@ class SingleCutPdfGenerator {
                 ),
               );
             }
+            final allConfirmedBars =
+                out.barGroups.expand((g) => g.confirmedBars).toList();
+            final trimMm = allConfirmedBars.isNotEmpty
+                ? allConfirmedBars.first.endTrimAllowanceMm
+                : BinPacker.endTrimAllowanceMm;
+            final displayTotalRemnantMm = allConfirmedBars.fold<double>(
+              0.0,
+              (sum, b) => sum + (b.remnantMm > 0 ? b.remnantMm : 0.0),
+            );
             widgets.add(pw.SizedBox(height: 4));
             widgets.add(
               pw.Text(
-                'กันระยะปลายเส้น 100 mm ตามระบบจัดท่อน · เศษคงเหลือแสดงจากช่วงใช้งาน',
+                'กันระยะปลายเส้น $trimMm mm ตามระบบจัดท่อน · เศษคงเหลือแสดงจากช่วงใช้งาน',
                 style: const pw.TextStyle(fontSize: 8, color: mutedText),
               ),
             );
@@ -387,7 +418,7 @@ class SingleCutPdfGenerator {
                 pw.Padding(
                   padding: const pw.EdgeInsets.only(top: 4, bottom: 2),
                   child: pw.Text(
-                    '${grp.code} — ${grp.combinedNames} (เส้น ${grp.stockLengthMm} mm)',
+                    cleanText('${grp.code} — ${grp.combinedNames} (เส้น ${grp.stockLengthMm} mm)'),
                     style: pw.TextStyle(
                         fontSize: 9, fontWeight: pw.FontWeight.bold),
                   ),
@@ -419,13 +450,16 @@ class SingleCutPdfGenerator {
                 child: pw.Row(
                   mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                   children: [
-                    pw.Text(
-                      'เศษคงเหลือหลังตัด (รวมจากช่วงใช้งานหลังหักหัวท้าย ${out.barGroups.expand((g) => g.confirmedBars).isNotEmpty ? out.barGroups.expand((g) => g.confirmedBars).first.endTrimAllowanceMm : BinPacker.endTrimAllowanceMm} mm)',
-                      style: pw.TextStyle(
-                          fontSize: 9, fontWeight: pw.FontWeight.bold),
+                    pw.Expanded(
+                      child: pw.Text(
+                        'เศษคงเหลือหลังตัด (รวมจากช่วงใช้งานหลังหักหัวท้าย $trimMm mm)',
+                        style: pw.TextStyle(
+                            fontSize: 9, fontWeight: pw.FontWeight.bold),
+                      ),
                     ),
+                    pw.SizedBox(width: 8),
                     pw.Text(
-                      '${FormulaEvaluator.formatMm(out.totalRemnantMm)} mm',
+                      '${FormulaEvaluator.formatMm(displayTotalRemnantMm)} mm',
                       style: pw.TextStyle(
                         fontSize: 9.5,
                         fontWeight: pw.FontWeight.bold,
@@ -807,52 +841,97 @@ class SingleCutPdfGenerator {
     required PdfColor remnantColor,
     required PdfColor borderColor,
   }) {
-    final usable = bar.usableLengthMm.toDouble();
+    final safeTotalWidth = totalWidthPt > 0 ? totalWidthPt : 1.0;
+    final innerWidthPt = math.max(1.0, safeTotalWidth - 1.0);
+    final usable = bar.usableLengthMm > 0
+        ? bar.usableLengthMm.toDouble()
+        : math.max(bar.usedLengthMm, 1.0);
+    final rem = bar.remnantMm;
+    final positiveRem = rem > 1.0 ? rem : 0.0;
+    final rawCutSum = bar.cuts.fold<double>(
+      0.0,
+      (sum, c) => sum + math.max(0.0, c.lengthMm),
+    );
+    final weightBase = math.max(
+      rawCutSum + positiveRem,
+      math.max(usable, 1.0),
+    );
+
+    final cutFlexes = <int>[];
+    for (final c in bar.cuts) {
+      final cutMm = math.max(0.0, c.lengthMm);
+      final flex = ((cutMm / weightBase) * 10000).round().clamp(1, 10000);
+      cutFlexes.add(flex);
+    }
+    final remFlex = positiveRem > 0
+        ? ((positiveRem / weightBase) * 10000).round().clamp(1, 10000)
+        : 0;
+    final totalFlex = math.max(
+      1,
+      cutFlexes.fold<int>(0, (a, b) => a + b) + remFlex,
+    );
+
     final segs = <pw.Widget>[];
 
     for (int i = 0; i < bar.cuts.length; i++) {
       final c = bar.cuts[i];
-      final ratio = (c.lengthMm / usable).clamp(0.02, 1.0);
-      final wPt = (ratio * totalWidthPt).clamp(18.0, totalWidthPt);
+      final flex = cutFlexes[i];
+      final wPt = (flex / totalFlex) * innerWidthPt;
       final tagPrefix = c.itemTag != null ? '${c.itemTag} ' : '';
-      final label = '$tagPrefix${FormulaEvaluator.formatMm(c.lengthMm)}';
+      final label = PdfFonts.sanitizeText(
+        '$tagPrefix${FormulaEvaluator.formatMm(c.lengthMm)}',
+      );
+      final minLabelWidth = math.max(22.0, label.length * 4.6 + 4.0);
 
       segs.add(
-        pw.Container(
-          width: wPt,
-          height: 16,
-          alignment: pw.Alignment.center,
-          decoration: pw.BoxDecoration(
-            color: cutColor,
-            border: pw.Border.all(color: PdfColors.white, width: 0.6),
-          ),
-          child: pw.Text(
-            wPt >= 28 ? label : '',
-            style: pw.TextStyle(
-              fontSize: 6.8,
-              fontWeight: pw.FontWeight.bold,
-              color: PdfColors.white,
+        pw.Expanded(
+          flex: flex,
+          child: pw.Container(
+            alignment: pw.Alignment.center,
+            decoration: pw.BoxDecoration(
+              color: cutColor,
+              border: pw.Border.all(color: PdfColors.white, width: 0.6),
             ),
+            child: wPt >= minLabelWidth
+                ? pw.Text(
+                    label,
+                    maxLines: 1,
+                    softWrap: false,
+                    overflow: pw.TextOverflow.clip,
+                    style: pw.TextStyle(
+                      fontSize: 6.8,
+                      fontWeight: pw.FontWeight.bold,
+                      color: PdfColors.white,
+                    ),
+                  )
+                : pw.SizedBox.shrink(),
           ),
         ),
       );
     }
 
-    final rem = bar.remnantMm;
-    if (rem > 1) {
+    if (remFlex > 0) {
+      final remWPt = (remFlex / totalFlex) * innerWidthPt;
+      final remLabel = 'เหลือ ${FormulaEvaluator.formatMm(rem)}';
+      final minRemWidth = remLabel.length * 4.4 + 4.0;
       segs.add(
         pw.Expanded(
+          flex: remFlex,
           child: pw.Container(
-            height: 16,
             alignment: pw.Alignment.center,
             color: remnantColor,
-            child: pw.Text(
-              rem >= 350 ? 'เหลือ ${FormulaEvaluator.formatMm(rem)}' : '',
-              style: const pw.TextStyle(
-                fontSize: 6.5,
-                color: PdfColor.fromInt(0xFF334155),
-              ),
-            ),
+            child: (rem >= 350 && remWPt >= minRemWidth)
+                ? pw.Text(
+                    remLabel,
+                    maxLines: 1,
+                    softWrap: false,
+                    overflow: pw.TextOverflow.clip,
+                    style: const pw.TextStyle(
+                      fontSize: 6.5,
+                      color: PdfColor.fromInt(0xFF334155),
+                    ),
+                  )
+                : pw.SizedBox.shrink(),
           ),
         ),
       );
@@ -860,10 +939,12 @@ class SingleCutPdfGenerator {
 
     final usedStr = FormulaEvaluator.formatMm(bar.usedLengthMm);
     final remStr = FormulaEvaluator.formatMm(rem < 0 ? 0 : rem);
-    final cutListStr = bar.cuts
-        .map((c) =>
-            '${c.itemTag != null ? "${c.itemTag} " : ""}${FormulaEvaluator.formatMm(c.lengthMm)}')
-        .join(' + ');
+    final cutListStr = PdfFonts.sanitizeText(
+      bar.cuts
+          .map((c) =>
+              '${c.itemTag != null ? "${c.itemTag} " : ""}${FormulaEvaluator.formatMm(c.lengthMm)}')
+          .join(' + '),
+    );
 
     return pw.Padding(
       padding: const pw.EdgeInsets.only(bottom: 5),
@@ -871,13 +952,16 @@ class SingleCutPdfGenerator {
         crossAxisAlignment: pw.CrossAxisAlignment.start,
         children: [
           pw.Container(
-            width: totalWidthPt,
+            width: safeTotalWidth,
             height: 16,
             decoration: pw.BoxDecoration(
               color: remnantColor,
               border: pw.Border.all(color: borderColor, width: 0.5),
             ),
-            child: pw.Row(children: segs),
+            child: pw.Row(
+              crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+              children: segs,
+            ),
           ),
           pw.SizedBox(height: 1.5),
           pw.Text(

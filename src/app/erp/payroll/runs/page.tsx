@@ -4,7 +4,8 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Plus, Wallet, Download, Printer, Calendar, Trash2 } from "lucide-react";
-import { formatMoney, formatThaiDate } from "@/lib/erp-calc";
+import { formatMoney, formatThaiDate, getLastDayOfMonth } from "@/lib/erp-calc";
+import { currentBangkokYearMonth } from "@/lib/bangkok-date";
 
 interface RunRow {
   id: string;
@@ -22,57 +23,96 @@ interface RunRow {
   items: { id: string; paymentMethod: string; netPay: number }[];
 }
 
+function computePresetValues(preset: "FIRST_HALF" | "SECOND_HALF") {
+  const { year: y, month: m } = currentBangkokYearMonth();
+  const pad = (n: number) => String(n).padStart(2, "0");
+
+  if (preset === "FIRST_HALF") {
+    const py = m === 1 ? y - 1 : y;
+    const pm = m === 1 ? 12 : m - 1;
+    return {
+      cycleType: "FIRST_HALF" as const,
+      periodStart: `${py}-${pad(pm)}-26`,
+      periodEnd: `${y}-${pad(m)}-10`,
+      payDate: `${y}-${pad(m)}-15`,
+      title: `รอบครึ่งเดือนแรก (26/${pm} – 10/${m}/${y + 543})`,
+    };
+  }
+  const lastDay = getLastDayOfMonth(y, m);
+  return {
+    cycleType: "SECOND_HALF" as const,
+    periodStart: `${y}-${pad(m)}-11`,
+    periodEnd: `${y}-${pad(m)}-25`,
+    payDate: `${y}-${pad(m)}-${pad(lastDay)}`,
+    title: `รอบครึ่งเดือนหลัง (11 – 25/${m}/${y + 543})`,
+  };
+}
+
 export default function PayrollRunsPage() {
   const router = useRouter();
+  const initialPreset = computePresetValues("SECOND_HALF");
+  const { year: currentYear } = currentBangkokYearMonth();
+
   const [runs, setRuns] = useState<RunRow[]>([]);
   const [showNew, setShowNew] = useState(false);
-  const [title, setTitle] = useState("");
-  const [cycleType, setCycleType] = useState<"FIRST_HALF" | "SECOND_HALF" | "CUSTOM">("SECOND_HALF");
-  const [periodStart, setPeriodStart] = useState("");
-  const [periodEnd, setPeriodEnd] = useState("");
-  const [payDate, setPayDate] = useState("");
+  const [title, setTitle] = useState(initialPreset.title);
+  const [cycleType, setCycleType] = useState<"FIRST_HALF" | "SECOND_HALF" | "CUSTOM">(
+    initialPreset.cycleType
+  );
+  const [periodStart, setPeriodStart] = useState(initialPreset.periodStart);
+  const [periodEnd, setPeriodEnd] = useState(initialPreset.periodEnd);
+  const [payDate, setPayDate] = useState(initialPreset.payDate);
   const [paymentChannel, setPaymentChannel] = useState<"ALL" | "TRANSFER" | "CASH">("ALL");
   const [creating, setCreating] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [error, setError] = useState("");
 
-  const currentYear = new Date().getFullYear();
-
   function applyPreset(preset: "FIRST_HALF" | "SECOND_HALF") {
-    const now = new Date();
-    const y = now.getFullYear();
-    const m = now.getMonth() + 1;
-    const pad = (n: number) => String(n).padStart(2, "0");
-
-    if (preset === "FIRST_HALF") {
-      const prevDate = new Date(y, m - 2, 26);
-      const py = prevDate.getFullYear();
-      const pm = prevDate.getMonth() + 1;
-      setCycleType("FIRST_HALF");
-      setPeriodStart(`${py}-${pad(pm)}-26`);
-      setPeriodEnd(`${y}-${pad(m)}-10`);
-      setPayDate(`${y}-${pad(m)}-15`);
-      setTitle(`รอบครึ่งเดือนแรก (26/${pm} – 10/${m}/${y + 543})`);
-    } else {
-      const lastDay = new Date(y, m, 0).getDate();
-      setCycleType("SECOND_HALF");
-      setPeriodStart(`${y}-${pad(m)}-11`);
-      setPeriodEnd(`${y}-${pad(m)}-25`);
-      setPayDate(`${y}-${pad(m)}-${pad(lastDay)}`);
-      setTitle(`รอบครึ่งเดือนหลัง (11 – 25/${m}/${y + 543})`);
-    }
+    const next = computePresetValues(preset);
+    setCycleType(next.cycleType);
+    setPeriodStart(next.periodStart);
+    setPeriodEnd(next.periodEnd);
+    setPayDate(next.payDate);
+    setTitle(next.title);
   }
 
   async function load() {
-    const res = await fetch("/api/erp/payroll/runs");
-    if (res.ok) {
-      const d = await res.json();
-      setRuns(d.runs || []);
+    try {
+      const res = await fetch("/api/erp/payroll/runs");
+      if (res.ok) {
+        const d = await res.json();
+        setRuns(d.runs || []);
+      } else {
+        const d = await res.json().catch(() => ({}));
+        setError(d.error || "ไม่สามารถโหลดรายการรอบจ่ายค่าแรงได้");
+      }
+    } catch {
+      setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
     }
   }
 
   useEffect(() => {
-    void load();
-    applyPreset("SECOND_HALF");
+    let active = true;
+    const ac = new AbortController();
+    fetch("/api/erp/payroll/runs", { signal: ac.signal })
+      .then(async (res) => {
+        if (!active) return;
+        if (res.ok) {
+          const d = await res.json();
+          if (active) setRuns(d.runs || []);
+        } else {
+          const d = await res.json().catch(() => ({}));
+          if (active) setError(d.error || "ไม่สามารถโหลดรายการรอบจ่ายค่าแรงได้");
+        }
+      })
+      .catch((err) => {
+        if (!active || err?.name === "AbortError") return;
+        setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+      });
+    return () => {
+      active = false;
+      ac.abort();
+    };
   }, []);
 
   async function handleCreate(e: React.FormEvent) {
@@ -80,32 +120,50 @@ export default function PayrollRunsPage() {
     if (creating) return;
     setCreating(true);
     setError("");
-    const res = await fetch("/api/erp/payroll/runs", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        title,
-        cycleType,
-        periodStart,
-        periodEnd,
-        payDate,
-        paymentChannel,
-      }),
-    });
-    setCreating(false);
-    if (res.ok) {
-      const d = await res.json();
-      router.push(`/erp/payroll/runs/${d.run.id}`);
-    } else {
+    try {
+      const res = await fetch("/api/erp/payroll/runs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title,
+          cycleType,
+          periodStart,
+          periodEnd,
+          payDate,
+          paymentChannel,
+        }),
+      });
       const d = await res.json().catch(() => ({}));
-      setError(d.error || "สร้างรอบจ่ายค่าแรงไม่สำเร็จ");
+      if (res.ok && d.run?.id) {
+        router.push(`/erp/payroll/runs/${d.run.id}`);
+      } else {
+        setError(d.error || "สร้างรอบจ่ายค่าแรงไม่สำเร็จ");
+      }
+    } catch {
+      setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+    } finally {
+      setCreating(false);
     }
   }
 
   async function handleDelete(r: RunRow) {
+    if (deletingId) return;
     if (!confirm(`ลบรอบจ่าย "${r.title}" ?`)) return;
-    await fetch(`/api/erp/payroll/runs/${r.id}`, { method: "DELETE" });
-    await load();
+    setDeletingId(r.id);
+    setError("");
+    try {
+      const res = await fetch(`/api/erp/payroll/runs/${r.id}`, { method: "DELETE" });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        setError(d.error || "ลบรอบจ่ายค่าแรงไม่สำเร็จ");
+        return;
+      }
+      await load();
+    } catch {
+      setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+    } finally {
+      setDeletingId(null);
+    }
   }
 
   return (
@@ -120,6 +178,7 @@ export default function PayrollRunsPage() {
         <div className="flex flex-wrap gap-2">
           <a
             href={`/api/erp/payroll/export?year=${currentYear}`}
+            download
             className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-sm font-semibold"
           >
             <Download className="w-4 h-4 text-emerald-700" />
@@ -320,8 +379,9 @@ export default function PayrollRunsPage() {
                     </Link>
                     <button
                       type="button"
+                      disabled={deletingId === r.id}
                       onClick={() => handleDelete(r)}
-                      className="p-1.5 rounded-lg text-slate-400 hover:text-red-600"
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 disabled:opacity-40"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>

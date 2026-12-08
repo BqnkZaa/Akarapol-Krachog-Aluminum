@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Download, BarChart3, Calendar } from "lucide-react";
 import { formatMoney, getLastDayOfMonth } from "@/lib/erp-calc";
+import { currentBangkokYearMonth } from "@/lib/bangkok-date";
 
 interface ReportSummary {
   salesCount: number;
@@ -29,36 +30,77 @@ interface ReportSummary {
 }
 
 export default function ErpReportsPage() {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = now.getMonth() + 1;
-  const ym = `${y}-${String(m).padStart(2, "0")}`;
+  const { year: y, month: m, ym } = currentBangkokYearMonth();
   const lastDay = String(getLastDayOfMonth(y, m)).padStart(2, "0");
   const [from, setFrom] = useState(`${ym}-01`);
   const [to, setTo] = useState(`${ym}-${lastDay}`);
   const [summary, setSummary] = useState<ReportSummary | null>(null);
   const [canViewPayroll, setCanViewPayroll] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const abortRef = useRef<AbortController | null>(null);
+  const reqSeqRef = useRef(0);
 
   async function load(f = from, t = to) {
-    const res = await fetch(`/api/erp/reports/summary?from=${f}&to=${t}`);
-    if (res.ok) {
-      const d = await res.json();
-      setSummary(d.summary);
-      setCanViewPayroll(Boolean(d.canViewPayroll));
+    if (abortRef.current) abortRef.current.abort();
+    const ac = new AbortController();
+    abortRef.current = ac;
+    const seq = ++reqSeqRef.current;
+
+    setLoading(true);
+    setError("");
+    try {
+      const res = await fetch(`/api/erp/reports/summary?from=${f}&to=${t}`, {
+        signal: ac.signal,
+      });
+      if (seq !== reqSeqRef.current) return;
+      if (res.ok) {
+        const d = await res.json();
+        if (seq !== reqSeqRef.current) return;
+        setSummary(d.summary);
+        setCanViewPayroll(Boolean(d.canViewPayroll));
+      } else {
+        const d = await res.json().catch(() => ({}));
+        if (seq !== reqSeqRef.current) return;
+        setError(d.error || "ไม่สามารถโหลดข้อมูลรายงานได้");
+      }
+    } catch (err) {
+      if ((err as { name?: string })?.name === "AbortError") return;
+      if (seq !== reqSeqRef.current) return;
+      setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+    } finally {
+      if (seq === reqSeqRef.current) setLoading(false);
     }
   }
 
   useEffect(() => {
-    let active = true;
-    fetch(`/api/erp/reports/summary?from=${from}&to=${to}`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((d) => {
-        if (!active || !d) return;
+    const ac = new AbortController();
+    abortRef.current = ac;
+    const seq = ++reqSeqRef.current;
+    fetch(`/api/erp/reports/summary?from=${from}&to=${to}`, { signal: ac.signal })
+      .then(async (res) => {
+        if (seq !== reqSeqRef.current) return;
+        if (!res.ok) {
+          const d = await res.json().catch(() => ({}));
+          if (seq !== reqSeqRef.current) return;
+          setError(d.error || "ไม่สามารถโหลดข้อมูลรายงานได้");
+          setLoading(false);
+          return;
+        }
+        const d = await res.json();
+        if (seq !== reqSeqRef.current) return;
+        setError("");
         setSummary(d.summary);
         setCanViewPayroll(Boolean(d.canViewPayroll));
+        setLoading(false);
+      })
+      .catch((err) => {
+        if (err?.name === "AbortError" || seq !== reqSeqRef.current) return;
+        setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+        setLoading(false);
       });
     return () => {
-      active = false;
+      ac.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -105,6 +147,7 @@ export default function ErpReportsPage() {
         <div className="flex flex-wrap gap-2.5">
           <a
             href={`/api/erp/reports/export?type=sales&from=${from}&to=${to}`}
+            download
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 text-xs font-semibold"
           >
             <Download className="w-4 h-4" />
@@ -112,6 +155,7 @@ export default function ErpReportsPage() {
           </a>
           <a
             href={`/api/erp/reports/export?type=expenses&from=${from}&to=${to}`}
+            download
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-semibold"
           >
             <Download className="w-4 h-4" />
@@ -119,6 +163,7 @@ export default function ErpReportsPage() {
           </a>
           <a
             href={`/api/erp/reports/export?type=wht&from=${from}&to=${to}`}
+            download
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-xs font-semibold"
           >
             <Download className="w-4 h-4" />
@@ -127,6 +172,7 @@ export default function ErpReportsPage() {
           {canViewPayroll && (
             <a
               href={`/api/erp/payroll/export?year=${from.slice(0, 4)}`}
+              download
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-semibold"
             >
               <Download className="w-4 h-4" />
@@ -151,6 +197,16 @@ export default function ErpReportsPage() {
           </a>
         </div>
       </div>
+
+      {error && (
+        <div className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-sm font-semibold text-red-700">
+          {error}
+        </div>
+      )}
+
+      {loading && !summary && (
+        <div className="p-10 text-center text-sm text-slate-400">กำลังโหลดข้อมูลรายงาน...</div>
+      )}
 
       {summary && (
         <>

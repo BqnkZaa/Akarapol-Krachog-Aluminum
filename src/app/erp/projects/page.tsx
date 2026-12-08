@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { FolderKanban, Plus, Search, Calculator, FileText, Trash2 } from "lucide-react";
 import { formatMoney } from "@/lib/erp-calc";
+import { useErpUser } from "@/components/erp/ErpShell";
 
 interface ProjectRow {
   id: string;
@@ -26,49 +27,135 @@ interface ProjectRow {
 }
 
 export default function ErpProjectsPage() {
+  const erpUser = useErpUser();
+  const canOffice = erpUser?.role === "OWNER" || erpUser?.role === "OFFICE";
+
   const [projects, setProjects] = useState<ProjectRow[]>([]);
   const [q, setQ] = useState("");
   const [loading, setLoading] = useState(true);
+  const [creating, setCreating] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [error, setError] = useState("");
   const [showNew, setShowNew] = useState(false);
   const [newName, setNewName] = useState("");
   const [newCustomer, setNewCustomer] = useState("");
   const [newNote, setNewNote] = useState("");
 
+  const abortRef = useRef<AbortController | null>(null);
+  const reqSeqRef = useRef(0);
+  const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   async function load(search = q) {
+    if (abortRef.current) abortRef.current.abort();
+    const ac = new AbortController();
+    abortRef.current = ac;
+    const seq = ++reqSeqRef.current;
+
     setLoading(true);
-    const res = await fetch(`/api/erp/projects?q=${encodeURIComponent(search)}`);
-    if (res.ok) {
-      const data = await res.json();
-      setProjects(data.projects || []);
+    setError("");
+    try {
+      const res = await fetch(`/api/erp/projects?q=${encodeURIComponent(search)}`, {
+        signal: ac.signal,
+      });
+      if (seq !== reqSeqRef.current) return;
+      if (res.ok) {
+        const data = await res.json();
+        if (seq !== reqSeqRef.current) return;
+        setProjects(data.projects || []);
+      } else {
+        const d = await res.json().catch(() => ({}));
+        if (seq !== reqSeqRef.current) return;
+        setError(d.error || "ไม่สามารถโหลดรายการโปรเจกต์ได้");
+      }
+    } catch (err) {
+      if ((err as { name?: string })?.name === "AbortError") return;
+      if (seq !== reqSeqRef.current) return;
+      setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+    } finally {
+      if (seq === reqSeqRef.current) setLoading(false);
     }
-    setLoading(false);
   }
 
   useEffect(() => {
-    void load("");
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const ac = new AbortController();
+    abortRef.current = ac;
+    const seq = ++reqSeqRef.current;
+
+    void (async () => {
+      try {
+        const res = await fetch("/api/erp/projects?q=", { signal: ac.signal });
+        if (seq !== reqSeqRef.current) return;
+        if (res.ok) {
+          const data = await res.json();
+          if (seq !== reqSeqRef.current) return;
+          setProjects(data.projects || []);
+          setError("");
+        } else {
+          const d = await res.json().catch(() => ({}));
+          if (seq !== reqSeqRef.current) return;
+          setError(d.error || "ไม่สามารถโหลดรายการโปรเจกต์ได้");
+        }
+      } catch (err) {
+        if ((err as { name?: string })?.name === "AbortError") return;
+        if (seq !== reqSeqRef.current) return;
+        setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+      } finally {
+        if (seq === reqSeqRef.current) setLoading(false);
+      }
+    })();
+
+    return () => {
+      ac.abort();
+      if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+    };
   }, []);
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
-    const res = await fetch("/api/erp/projects", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: newName, customerName: newCustomer, note: newNote }),
-    });
-    if (res.ok) {
+    if (creating) return;
+    setCreating(true);
+    setError("");
+    try {
+      const res = await fetch("/api/erp/projects", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: newName, customerName: newCustomer, note: newNote }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(d.error || "สร้างโปรเจกต์ไม่สำเร็จ");
+        return;
+      }
       setShowNew(false);
       setNewName("");
       setNewCustomer("");
       setNewNote("");
       await load();
+    } catch {
+      setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+    } finally {
+      setCreating(false);
     }
   }
 
   async function handleDelete(p: ProjectRow) {
+    if (!canOffice || deletingId) return;
     if (!confirm(`ลบโปรเจกต์ "${p.name}" ?`)) return;
-    const res = await fetch(`/api/erp/projects/${p.id}`, { method: "DELETE" });
-    if (res.ok) await load();
+    setDeletingId(p.id);
+    setError("");
+    try {
+      const res = await fetch(`/api/erp/projects/${p.id}`, { method: "DELETE" });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(d.error || "ลบโปรเจกต์ไม่สำเร็จ");
+        return;
+      }
+      await load();
+    } catch {
+      setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+    } finally {
+      setDeletingId(null);
+    }
   }
 
   function countItems(itemsJson: string): number {
@@ -84,9 +171,13 @@ export default function ErpProjectsPage() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">โปรเจกต์ถอดแบบ & ทำราคา (APK ↔ PC)</h1>
+          <h1 className="text-2xl font-bold text-slate-900">
+            {canOffice ? "โปรเจกต์ถอดแบบ & ทำราคา (APK ↔ PC)" : "โปรเจกต์ถอดแบบหน้างาน (APK ↔ PC)"}
+          </h1>
           <p className="text-sm text-slate-500">
-            ดูต้นทุนวัสดุจากแอปหน้างาน ปรับกำไร/ค่าแรง และกดแปลงเป็นใบเสนอราคา (QT) ได้ทันที
+            {canOffice
+              ? "ดูต้นทุนวัสดุจากแอปหน้างาน ปรับกำไร/ค่าแรง และกดแปลงเป็นใบเสนอราคา (QT) ได้ทันที"
+              : "ดูรายการช่องเปิดที่ซิงค์จากแอปหน้างาน และเบิก/ตัดสต็อกอุปกรณ์เข้าโปรเจกต์"}
           </p>
         </div>
         <button
@@ -98,6 +189,12 @@ export default function ErpProjectsPage() {
           สร้างโปรเจกต์ใหม่บนคอม
         </button>
       </div>
+
+      {error && (
+        <div className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-sm font-semibold text-red-700">
+          {error}
+        </div>
+      )}
 
       {showNew && (
         <form onSubmit={handleCreate} className="bg-white rounded-2xl border border-blue-200 p-5 space-y-3 shadow-xs">
@@ -133,9 +230,10 @@ export default function ErpProjectsPage() {
             </button>
             <button
               type="submit"
-              className="px-4 py-2 rounded-xl bg-blue-700 text-white text-sm font-semibold hover:bg-blue-800"
+              disabled={creating}
+              className="px-4 py-2 rounded-xl bg-blue-700 text-white text-sm font-semibold hover:bg-blue-800 disabled:opacity-50"
             >
-              บันทึกโปรเจกต์
+              {creating ? "กำลังบันทึก..." : "บันทึกโปรเจกต์"}
             </button>
           </div>
         </form>
@@ -147,8 +245,12 @@ export default function ErpProjectsPage() {
           <input
             value={q}
             onChange={(e) => {
-              setQ(e.target.value);
-              void load(e.target.value);
+              const nextQ = e.target.value;
+              setQ(nextQ);
+              if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+              searchTimerRef.current = setTimeout(() => {
+                void load(nextQ);
+              }, 200);
             }}
             placeholder="ค้นหาชื่อโปรเจกต์, ชื่อลูกค้า..."
             className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-white border border-slate-300 text-sm"
@@ -189,18 +291,20 @@ export default function ErpProjectsPage() {
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2 pt-2 text-xs">
-                    <div className="rounded-xl bg-slate-50 p-2.5">
-                      <p className="text-slate-500">ต้นทุนวัสดุรวม</p>
-                      <p className="font-bold text-slate-800 mt-0.5">฿{formatMoney(totalCost)}</p>
+                  {canOffice && (
+                    <div className="grid grid-cols-2 gap-2 pt-2 text-xs">
+                      <div className="rounded-xl bg-slate-50 p-2.5">
+                        <p className="text-slate-500">ต้นทุนวัสดุรวม</p>
+                        <p className="font-bold text-slate-800 mt-0.5">฿{formatMoney(totalCost)}</p>
+                      </div>
+                      <div className="rounded-xl bg-blue-50/70 p-2.5">
+                        <p className="text-blue-700">ราคาขายสุทธิ (กำไร {p.profitPercent}%)</p>
+                        <p className="font-bold text-blue-900 mt-0.5">฿{formatMoney(p.grandTotal)}</p>
+                      </div>
                     </div>
-                    <div className="rounded-xl bg-blue-50/70 p-2.5">
-                      <p className="text-blue-700">ราคาขายสุทธิ (กำไร {p.profitPercent}%)</p>
-                      <p className="font-bold text-blue-900 mt-0.5">฿{formatMoney(p.grandTotal)}</p>
-                    </div>
-                  </div>
+                  )}
 
-                  {p.documents.length > 0 && (
+                  {canOffice && p.documents.length > 0 && (
                     <div className="flex flex-wrap gap-1.5 pt-1">
                       {p.documents.slice(0, 3).map((d) => (
                         <Link
@@ -222,16 +326,19 @@ export default function ErpProjectsPage() {
                     className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold"
                   >
                     <Calculator className="w-3.5 h-3.5" />
-                    ทำราคา / ออกใบเสนอราคา
+                    {canOffice ? "ทำราคา / ออกใบเสนอราคา" : "ดูแบบถอด / เบิกสต็อก"}
                   </Link>
-                  <button
-                    type="button"
-                    onClick={() => handleDelete(p)}
-                    className="p-2 rounded-xl text-slate-400 hover:text-red-600 hover:bg-red-50"
-                    title="ลบโปรเจกต์"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                  {canOffice && (
+                    <button
+                      type="button"
+                      disabled={deletingId === p.id}
+                      onClick={() => handleDelete(p)}
+                      className="p-2 rounded-xl text-slate-400 hover:text-red-600 hover:bg-red-50 disabled:opacity-40"
+                      title="ลบโปรเจกต์"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
                 </div>
               </div>
             );

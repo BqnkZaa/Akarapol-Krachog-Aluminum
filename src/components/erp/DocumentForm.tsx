@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { ArrowLeft, Plus, Trash2, Save, UserPlus, X, Boxes } from "lucide-react";
 import { calculateDocumentTotals, formatMoney, VatMode } from "@/lib/erp-calc";
+import { todayBangkokIso } from "@/lib/bangkok-date";
 import { normalizeWebImageUrl } from "@/lib/pattern-image-map";
 import { DOC_TYPE_META } from "@/components/erp/erp-labels";
 import FlowTotalsCard from "@/components/erp/FlowTotalsCard";
@@ -44,7 +45,7 @@ export default function DocumentForm({ editDocId }: { editDocId?: string }) {
 
   const [docType, setDocType] = useState(initialType);
   const [docNumberLabel, setDocNumberLabel] = useState("");
-  const [issueDate, setIssueDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [issueDate, setIssueDate] = useState(() => todayBangkokIso());
   const [dueDate, setDueDate] = useState("");
   const [referenceNo, setReferenceNo] = useState("");
   const [contactId, setContactId] = useState("");
@@ -70,24 +71,39 @@ export default function DocumentForm({ editDocId }: { editDocId?: string }) {
 
   const [contacts, setContacts] = useState<ContactOption[]>([]);
   const [loadingInit, setLoadingInit] = useState(isEdit || Boolean(duplicateFrom));
+  const [loadError, setLoadError] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const prefilledProjectRef = useRef<string | null>(null);
 
   useEffect(() => {
+    let active = true;
+    const ac = new AbortController();
     const contactFilter = docType === "PO" ? "VENDOR" : "CUSTOMER";
-    fetch(`/api/erp/contacts?type=${contactFilter}`)
+    fetch(`/api/erp/contacts?type=${contactFilter}`, { signal: ac.signal })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
+        if (!active) return;
         if (d?.contacts) setContacts(d.contacts);
+      })
+      .catch(() => {
+        // ignore abort / transient error
       });
+    return () => {
+      active = false;
+      ac.abort();
+    };
   }, [docType]);
 
   // Load company default tax/note settings once on mount (never overwrite user edits when switching docType)
   useEffect(() => {
     if (isEdit || duplicateFrom) return;
-    fetch("/api/erp/company")
+    let active = true;
+    const ac = new AbortController();
+    fetch("/api/erp/company", { signal: ac.signal })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
+        if (!active) return;
         if (d?.company) {
           setVatMode((d.company.defaultVatMode as VatMode) || "EXCLUDE_VAT");
           setVatRate(d.company.defaultVatRate ?? 7);
@@ -95,7 +111,14 @@ export default function DocumentForm({ editDocId }: { editDocId?: string }) {
           setNotes(d.company.defaultDocNote ?? "");
           setPaymentTerms(d.company.defaultPayTerms ?? "");
         }
+      })
+      .catch(() => {
+        // non-blocking defaults
       });
+    return () => {
+      active = false;
+      ac.abort();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -103,14 +126,32 @@ export default function DocumentForm({ editDocId }: { editDocId?: string }) {
   useEffect(() => {
     const sourceId = editDocId || duplicateFrom;
     if (!sourceId) return;
-    fetch(`/api/erp/documents/${sourceId}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        const doc = d?.document;
-        if (!doc) {
+    let active = true;
+    const ac = new AbortController();
+    fetch(`/api/erp/documents/${sourceId}`, { signal: ac.signal })
+      .then(async (r) => {
+        if (!active) return;
+        if (!r.ok) {
+          const d = await r.json().catch(() => ({}));
+          if (!active) return;
+          setLoadError(
+            d.error ||
+              (r.status === 403
+                ? "บัญชีนี้ไม่มีสิทธิ์เข้าถึงเอกสารนี้"
+                : "ไม่พบเอกสารที่ต้องการโหลด")
+          );
           setLoadingInit(false);
           return;
         }
+        const d = await r.json();
+        if (!active) return;
+        const doc = d?.document;
+        if (!doc) {
+          setLoadError("ไม่พบข้อมูลเอกสาร");
+          setLoadingInit(false);
+          return;
+        }
+        setLoadError("");
         setDocType(doc.docType);
         if (editDocId) {
           setDocNumberLabel(doc.docNumber);
@@ -149,18 +190,31 @@ export default function DocumentForm({ editDocId }: { editDocId?: string }) {
           );
         }
         setLoadingInit(false);
+      })
+      .catch((err) => {
+        if (!active || err?.name === "AbortError") return;
+        setLoadError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์เพื่อโหลดเอกสารได้ กรุณาลองใหม่");
+        setLoadingInit(false);
       });
+    return () => {
+      active = false;
+      ac.abort();
+    };
   }, [editDocId, duplicateFrom]);
 
-  // Pre-fill from project if projectId passed (e.g. PO from project)
+  // Pre-fill from project ONCE if projectId passed (never wipe user-edited items on later docType toggle)
   useEffect(() => {
     if (!projectIdParam || isEdit) return;
-    fetch(`/api/erp/projects/${projectIdParam}`)
+    if (prefilledProjectRef.current === projectIdParam) return;
+    let active = true;
+    const ac = new AbortController();
+    fetch(`/api/erp/projects/${projectIdParam}`, { signal: ac.signal })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
-        if (!d?.project) return;
+        if (!active || !d?.project) return;
+        prefilledProjectRef.current = projectIdParam;
         setProjectName(d.project.name);
-        if (docType === "PO") {
+        if (initialType === "PO") {
           const preLines: LineItem[] = [];
           if (d.project.materialCost > 0) {
             preLines.push({
@@ -197,25 +251,35 @@ export default function DocumentForm({ editDocId }: { editDocId?: string }) {
           }
           if (preLines.length > 0) setItems(preLines);
         }
+      })
+      .catch(() => {
+        // non-blocking
       });
-  }, [projectIdParam, docType, isEdit]);
+    return () => {
+      active = false;
+      ac.abort();
+    };
+  }, [projectIdParam, initialType, isEdit]);
 
   // Pre-fill PO lines from Low Stock Alert or selected Hardware Inventory SKUs
   useEffect(() => {
     if (isEdit || duplicateFrom) return;
     if (!fromLowStock && !stockIdsParam) return;
+    let active = true;
+    const ac = new AbortController();
     const qs = stockIdsParam
       ? `ids=${encodeURIComponent(stockIdsParam)}`
       : "lowStock=1";
-    fetch(`/api/erp/inventory?${qs}`)
+    fetch(`/api/erp/inventory?${qs}`, { signal: ac.signal })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
+        if (!active) return;
         const list = (d?.items || []) as InventoryItemDto[];
         if (list.length === 0) return;
         setDocType("PO");
-        if (!projectName) {
-          setProjectName(fromLowStock ? "สั่งซื้อเติมสต็อกอุปกรณ์ใกล้หมด" : "สั่งซื้ออุปกรณ์เติมคลังสต็อก");
-        }
+        setProjectName((curr) =>
+          curr || (fromLowStock ? "สั่งซื้อเติมสต็อกอุปกรณ์ใกล้หมด" : "สั่งซื้ออุปกรณ์เติมคลังสต็อก")
+        );
         setItems(
           list.map((it) => ({
             itemCode: it.skuCode,
@@ -228,8 +292,14 @@ export default function DocumentForm({ editDocId }: { editDocId?: string }) {
             discount: 0,
           }))
         );
+      })
+      .catch(() => {
+        // non-blocking
       });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    return () => {
+      active = false;
+      ac.abort();
+    };
   }, [fromLowStock, stockIdsParam, isEdit, duplicateFrom]);
 
   const calc = calculateDocumentTotals({
@@ -268,6 +338,7 @@ export default function DocumentForm({ editDocId }: { editDocId?: string }) {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (saving) return;
     setError("");
     if (!customerName.trim()) {
       setError("กรุณาระบุชื่อลูกค้า / คู่ค้า");
@@ -280,80 +351,100 @@ export default function DocumentForm({ editDocId }: { editDocId?: string }) {
     }
 
     setSaving(true);
-    let resolvedContactId = contactId;
+    try {
+      let resolvedContactId = contactId;
 
-    // FlowAccount-style Auto-Save Contact if typing a brand-new customer/vendor
-    if (!resolvedContactId && autoSaveContact && !isEdit) {
-      const matched = contacts.find(
-        (c) => c.name.trim().toLowerCase() === customerName.trim().toLowerCase()
-      );
-      if (matched) {
-        resolvedContactId = matched.id;
-      } else {
-        try {
-          const cRes = await fetch("/api/erp/contacts", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              contactType: docType === "PO" ? "VENDOR" : "CUSTOMER",
-              name: customerName.trim(),
-              taxId: customerTaxId.trim(),
-              branchName: customerBranch.trim() || "สำนักงานใหญ่",
-              address: customerAddress.trim(),
-              phone: customerPhone.trim(),
-            }),
-          });
-          if (cRes.ok) {
-            const cData = await cRes.json();
-            resolvedContactId = cData.contact?.id || "";
+      // FlowAccount-style Auto-Save Contact if typing a brand-new customer/vendor
+      if (!resolvedContactId && autoSaveContact && !isEdit) {
+        const matched = contacts.find(
+          (c) => c.name.trim().toLowerCase() === customerName.trim().toLowerCase()
+        );
+        if (matched) {
+          resolvedContactId = matched.id;
+        } else {
+          try {
+            const cRes = await fetch("/api/erp/contacts", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                contactType: docType === "PO" ? "VENDOR" : "CUSTOMER",
+                name: customerName.trim(),
+                taxId: customerTaxId.trim(),
+                branchName: customerBranch.trim() || "สำนักงานใหญ่",
+                address: customerAddress.trim(),
+                phone: customerPhone.trim(),
+              }),
+            });
+            if (cRes.ok) {
+              const cData = await cRes.json().catch(() => ({}));
+              resolvedContactId = cData.contact?.id || "";
+            }
+          } catch {
+            // non-blocking
           }
-        } catch {
-          // non-blocking
         }
       }
-    }
 
-    const url = isEdit ? `/api/erp/documents/${editDocId}` : "/api/erp/documents";
-    const method = isEdit ? "PATCH" : "POST";
-    const res = await fetch(url, {
-      method,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        docType,
-        issueDate,
-        dueDate,
-        referenceNo,
-        projectId: projectIdParam || null,
-        contactId: resolvedContactId || null,
-        customerName,
-        customerTaxId,
-        customerBranch,
-        customerAddress,
-        customerPhone,
-        projectName,
-        vatMode,
-        vatRate,
-        discountType,
-        discountValue,
-        whtEnabled,
-        whtRate,
-        showStamp,
-        notes,
-        paymentTerms,
-        items: validItems,
-      }),
-    });
-    setSaving(false);
-    const d = await res.json();
-    if (!res.ok) {
-      setError(d.error || "บันทึกเอกสารไม่สำเร็จ");
-      return;
+      const url = isEdit ? `/api/erp/documents/${editDocId}` : "/api/erp/documents";
+      const method = isEdit ? "PATCH" : "POST";
+      const res = await fetch(url, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          docType,
+          issueDate,
+          dueDate,
+          referenceNo,
+          projectId: projectIdParam || null,
+          contactId: resolvedContactId || null,
+          customerName,
+          customerTaxId,
+          customerBranch,
+          customerAddress,
+          customerPhone,
+          projectName,
+          vatMode,
+          vatRate,
+          discountType,
+          discountValue,
+          whtEnabled,
+          whtRate,
+          showStamp,
+          notes,
+          paymentTerms,
+          items: validItems,
+        }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(d.error || "บันทึกเอกสารไม่สำเร็จ");
+        return;
+      }
+      router.push(`/erp/sales/${d.document.id}`);
+    } catch {
+      setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+    } finally {
+      setSaving(false);
     }
-    router.push(`/erp/sales/${d.document.id}`);
   }
 
   if (loadingInit) {
     return <div className="p-10 text-center text-sm text-slate-500">กำลังโหลดข้อมูลเอกสาร...</div>;
+  }
+
+  if (loadError) {
+    return (
+      <div className="p-10 text-center space-y-3">
+        <p className="text-sm font-semibold text-red-700">{loadError}</p>
+        <Link
+          href={docType === "PO" ? "/erp/po" : "/erp/sales"}
+          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" />
+          กลับไปหน้ารายการเอกสาร
+        </Link>
+      </div>
+    );
   }
 
   const meta = DOC_TYPE_META[docType] ?? DOC_TYPE_META.QT;
@@ -637,9 +728,12 @@ export default function DocumentForm({ editDocId }: { editDocId?: string }) {
                   <td className="p-2 align-top">
                     <input
                       type="number"
+                      min="0"
                       step="0.01"
                       value={it.quantity}
-                      onChange={(e) => updateItem(idx, { quantity: Number(e.target.value) || 0 })}
+                      onChange={(e) =>
+                        updateItem(idx, { quantity: Math.max(0, Number(e.target.value) || 0) })
+                      }
                       className="w-full px-2 py-1.5 rounded-lg border border-slate-200 text-right font-mono text-sm"
                     />
                   </td>
@@ -653,18 +747,24 @@ export default function DocumentForm({ editDocId }: { editDocId?: string }) {
                   <td className="p-2 align-top">
                     <input
                       type="number"
+                      min="0"
                       step="0.01"
                       value={it.unitPrice}
-                      onChange={(e) => updateItem(idx, { unitPrice: Number(e.target.value) || 0 })}
+                      onChange={(e) =>
+                        updateItem(idx, { unitPrice: Math.max(0, Number(e.target.value) || 0) })
+                      }
                       className="w-full px-2 py-1.5 rounded-lg border border-slate-200 text-right font-mono text-sm"
                     />
                   </td>
                   <td className="p-2 align-top">
                     <input
                       type="number"
+                      min="0"
                       step="0.01"
                       value={it.discount}
-                      onChange={(e) => updateItem(idx, { discount: Number(e.target.value) || 0 })}
+                      onChange={(e) =>
+                        updateItem(idx, { discount: Math.max(0, Number(e.target.value) || 0) })
+                      }
                       className="w-full px-2 py-1.5 rounded-lg border border-slate-200 text-right font-mono text-sm"
                     />
                   </td>

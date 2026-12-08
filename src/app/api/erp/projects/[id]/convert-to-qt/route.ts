@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { logAudit, requireApiAuth } from "@/lib/auth";
+import { todayBangkokIso } from "@/lib/bangkok-date";
 import { calculateDocumentTotals, parseFiniteNumber, round2 } from "@/lib/erp-calc";
 import { nextDocNumber } from "@/lib/erp-sequence";
 import { normalizeWebImageUrl, resolveWebPatternImage } from "@/lib/pattern-image-map";
+import { mapPrismaErrorResponse, parseJsonBodyOptional } from "@/lib/erp-api-helpers";
 
 export async function POST(
   request: Request,
@@ -13,10 +15,14 @@ export async function POST(
   if (auth.error) return auth.error;
 
   const { id } = await context.params;
+  const parsed = await parseJsonBodyOptional(request);
+  if (parsed.error) return parsed.error;
+  const body = parsed.body;
+
   try {
-    const body = await request.json().catch(() => ({}));
     const mode = body.mode === "LUMP_SUM" ? "LUMP_SUM" : "ITEMIZED";
-    const issueDate = String(body.issueDate ?? new Date().toISOString().slice(0, 10));
+    const rawIssueDate = typeof body.issueDate === "string" ? body.issueDate.trim() : "";
+    const issueDate = rawIssueDate || todayBangkokIso();
     const vatMode = String(body.vatMode ?? "EXCLUDE_VAT");
     const whtEnabled = Boolean(body.whtEnabled);
     const showStamp = body.showStamp !== false;
@@ -52,14 +58,32 @@ export async function POST(
       discount: number;
     }> = [];
 
-    const vatRate = company?.defaultVatRate ?? 7;
-    const grossFactor = vatMode === "INCLUDE_VAT" ? 1 + vatRate / 100 : 1;
-    const lumpSumUnitPrice =
+    const vatRate = Math.max(0, parseFiniteNumber(company?.defaultVatRate, 7));
+    const projectVatRate = 7;
+    // Always compute VAT-exclusive base first so LUMP_SUM never double-applies VAT
+    const baseSellingExVat = round2(
+      Math.max(
+        0,
+        project.sellingSubtotal > 0
+          ? project.sellingSubtotal
+          : project.grandTotal > 0
+          ? project.vatEnabled
+            ? project.grandTotal / (1 + projectVatRate / 100)
+            : project.grandTotal
+          : 0
+      )
+    );
+    const totalSelling =
       vatMode === "INCLUDE_VAT"
-        ? project.vatEnabled && project.grandTotal > 0 && Math.abs(vatRate - 7) < 0.001
+        ? project.vatEnabled &&
+          project.grandTotal > 0 &&
+          Math.abs(vatRate - projectVatRate) < 0.001 &&
+          Math.abs(
+            round2(baseSellingExVat * (1 + projectVatRate / 100)) - round2(project.grandTotal)
+          ) <= 0.02
           ? round2(project.grandTotal)
-          : round2((project.sellingSubtotal || project.grandTotal) * grossFactor)
-        : round2(project.sellingSubtotal || project.grandTotal);
+          : round2(baseSellingExVat * (1 + vatRate / 100))
+        : baseSellingExVat;
 
     if (mode === "LUMP_SUM" || parsedItems.length === 0) {
       docLines = [
@@ -73,23 +97,11 @@ export async function POST(
           imageUrl: "",
           quantity: 1,
           unit: "งาน",
-          unitPrice: lumpSumUnitPrice,
+          unitPrice: totalSelling,
           discount: 0,
         },
       ];
     } else {
-      const totalSelling =
-        vatMode === "INCLUDE_VAT"
-          ? lumpSumUnitPrice
-          : round2(
-              project.sellingSubtotal > 0
-                ? project.sellingSubtotal
-                : project.grandTotal > 0
-                ? project.vatEnabled
-                  ? project.grandTotal / (1 + vatRate / 100)
-                  : project.grandTotal
-                : 0
-            );
 
       const prepared = parsedItems.map((item, idx) => {
         const refCode = String(item.refCode ?? item.ref_code ?? `W${idx + 1}`);
@@ -249,81 +261,90 @@ export async function POST(
     const calc = calculateDocumentTotals({
       items: docLines,
       vatMode,
-      vatRate: company?.defaultVatRate ?? 7,
+      vatRate,
       discountType: "AMOUNT",
       discountValue: 0,
       whtEnabled,
       whtRate,
     });
 
-    const docNumber = await nextDocNumber("QT", issueDate);
+    const created = await prisma.$transaction(async (tx) => {
+      const docNumber = await nextDocNumber("QT", issueDate, tx);
 
-    const created = await prisma.erpDocument.create({
-      data: {
-        docType: "QT",
-        docNumber,
-        status: "PENDING",
-        issueDate,
-        dueDate: "",
-        projectId: project.id,
-        contactId: contact?.id ?? null,
-        customerName: contact?.name || project.customerName || "ลูกค้าทั่วไป",
-        customerTaxId: contact?.taxId || "",
-        customerBranch: contact?.branchName || "สำนักงานใหญ่",
-        customerAddress: contact?.address || project.customerAddress || "",
-        customerPhone: contact?.phone || project.customerPhone || "",
-        projectName: project.name,
-        vatMode,
-        vatRate: company?.defaultVatRate ?? 7,
-        discountType: "AMOUNT",
-        discountValue: 0,
-        discountAmount: calc.discountAmount,
-        subtotal: calc.subtotal,
-        afterDiscount: calc.afterDiscount,
-        priceBeforeVat: calc.priceBeforeVat,
-        vatAmount: calc.vatAmount,
-        grandTotal: calc.grandTotal,
-        whtEnabled,
-        whtRate,
-        whtAmount: calc.whtAmount,
-        netPayable: calc.netPayable,
-        bahtText: calc.bahtText,
-        showStamp,
-        notes: company?.defaultDocNote ?? "",
-        paymentTerms: company?.defaultPayTerms ?? "",
-        createdById: auth.user.id,
-        items: {
-          create: docLines.map((l, idx) => ({
-            sortOrder: idx,
-            itemCode: l.itemCode,
-            description: l.description,
-            subText: l.subText,
-            imageUrl: l.imageUrl,
-            quantity: l.quantity,
-            unit: l.unit,
-            unitPrice: l.unitPrice,
-            discount: l.discount,
-            lineTotal: calc.itemTotals[idx] ?? 0,
-          })),
+      const doc = await tx.erpDocument.create({
+        data: {
+          docType: "QT",
+          docNumber,
+          status: "PENDING",
+          issueDate,
+          dueDate: "",
+          projectId: project.id,
+          contactId: contact?.id ?? null,
+          customerName: contact?.name || project.customerName || "ลูกค้าทั่วไป",
+          customerTaxId: contact?.taxId || "",
+          customerBranch: contact?.branchName || "สำนักงานใหญ่",
+          customerAddress: contact?.address || project.customerAddress || "",
+          customerPhone: contact?.phone || project.customerPhone || "",
+          projectName: project.name,
+          vatMode,
+          vatRate,
+          discountType: "AMOUNT",
+          discountValue: 0,
+          discountAmount: calc.discountAmount,
+          subtotal: calc.subtotal,
+          afterDiscount: calc.afterDiscount,
+          priceBeforeVat: calc.priceBeforeVat,
+          vatAmount: calc.vatAmount,
+          grandTotal: calc.grandTotal,
+          whtEnabled,
+          whtRate,
+          whtAmount: calc.whtAmount,
+          netPayable: calc.netPayable,
+          bahtText: calc.bahtText,
+          showStamp,
+          notes: company?.defaultDocNote ?? "",
+          paymentTerms: company?.defaultPayTerms ?? "",
+          createdById: auth.user.id,
+          items: {
+            create: docLines.map((l, idx) => ({
+              sortOrder: idx,
+              itemCode: l.itemCode,
+              description: l.description,
+              subText: l.subText,
+              imageUrl: l.imageUrl,
+              quantity: l.quantity,
+              unit: l.unit,
+              unitPrice: l.unitPrice,
+              discount: l.discount,
+              lineTotal: calc.itemTotals[idx] ?? 0,
+            })),
+          },
         },
-      },
-      include: { items: true },
-    });
+        include: { items: true },
+      });
 
-    await prisma.erpSyncProject.update({
-      where: { id: project.id },
-      data: { status: "QUOTED" },
+      await tx.erpSyncProject.update({
+        where: { id: project.id },
+        data: { status: "QUOTED" },
+      });
+
+      return doc;
     });
 
     await logAudit(auth.user.id, "CONVERT_PROJECT_TO_QT", "DOCUMENT", created.id, {
       projectId: project.id,
-      docNumber,
+      docNumber: created.docNumber,
       whtEnabled,
       whtRate,
     });
 
     return NextResponse.json({ document: created }, { status: 201 });
   } catch (err) {
+    const mapped = mapPrismaErrorResponse(err, {
+      p2002: "เลขที่ใบเสนอราคาซ้ำกับที่มีอยู่ในระบบ กรุณาลองใหม่อีกครั้ง",
+      p2025: "ไม่พบโปรเจกต์นี้",
+    });
+    if (mapped) return mapped;
     console.error("[api/erp/projects/[id]/convert-to-qt] error:", err);
     return NextResponse.json({ error: "แปลงโปรเจกต์เป็นใบเสนอราคาไม่สำเร็จ" }, { status: 500 });
   }

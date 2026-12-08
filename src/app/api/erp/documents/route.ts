@@ -1,9 +1,17 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { logAudit, requireApiAuth } from "@/lib/auth";
+import { todayBangkokIso } from "@/lib/bangkok-date";
 import { calculateDocumentTotals, parseFiniteNumber } from "@/lib/erp-calc";
-import { nextDocNumber } from "@/lib/erp-sequence";
+import { nextDocNumber, syncDocSequenceForward } from "@/lib/erp-sequence";
 import { normalizeWebImageUrl } from "@/lib/pattern-image-map";
+import {
+  isNonEmptyInput,
+  mapPrismaErrorResponse,
+  parseJsonBody,
+  parseOptionalNonNegativeFloat,
+  parseOptionalPositiveInt,
+} from "@/lib/erp-api-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -55,19 +63,65 @@ export async function POST(request: Request) {
   const auth = await requireApiAuth(request, ["OWNER", "OFFICE"]);
   if (auth.error) return auth.error;
 
+  const parsed = await parseJsonBody(request);
+  if (parsed.error) return parsed.error;
+  const body = parsed.body;
+
   try {
-    const body = await request.json();
-    const docType = ALLOWED_DOC_TYPES.includes(body.docType) ? body.docType : "QT";
-    const issueDate = String(body.issueDate ?? new Date().toISOString().slice(0, 10));
+    const docType =
+      typeof body.docType === "string" &&
+      (ALLOWED_DOC_TYPES as readonly string[]).includes(body.docType)
+        ? body.docType
+        : "QT";
+    const rawIssueDate = typeof body.issueDate === "string" ? body.issueDate.trim() : "";
+    const issueDate = rawIssueDate || todayBangkokIso();
     const customerName = String(body.customerName ?? "").trim();
 
     if (!customerName) {
       return NextResponse.json({ error: "กรุณาระบุชื่อลูกค้า / คู่ค้า" }, { status: 400 });
     }
 
-    const rawItems = Array.isArray(body.items) ? body.items : [];
+    const rawItems = Array.isArray(body.items)
+      ? body.items.filter(
+          (it): it is Record<string, unknown> =>
+            Boolean(it) && typeof it === "object" && !Array.isArray(it)
+        )
+      : [];
     if (rawItems.length === 0) {
       return NextResponse.json({ error: "กรุณาเพิ่มอย่างน้อย 1 รายการในเอกสาร" }, { status: 400 });
+    }
+
+    const installmentNo = isNonEmptyInput(body.installmentNo)
+      ? parseOptionalPositiveInt(body.installmentNo)
+      : null;
+    if (isNonEmptyInput(body.installmentNo) && installmentNo === null) {
+      return NextResponse.json(
+        { error: "หมายเลขงวด (installmentNo) ต้องเป็นจำนวนเต็มบวก" },
+        { status: 400 }
+      );
+    }
+
+    const installmentTotal = isNonEmptyInput(body.installmentTotal)
+      ? parseOptionalPositiveInt(body.installmentTotal)
+      : null;
+    if (isNonEmptyInput(body.installmentTotal) && installmentTotal === null) {
+      return NextResponse.json(
+        { error: "จำนวนงวดทั้งหมด (installmentTotal) ต้องเป็นจำนวนเต็มบวก" },
+        { status: 400 }
+      );
+    }
+
+    const installmentPercent = isNonEmptyInput(body.installmentPercent)
+      ? parseOptionalNonNegativeFloat(body.installmentPercent)
+      : null;
+    if (
+      isNonEmptyInput(body.installmentPercent) &&
+      (installmentPercent === null || installmentPercent > 100)
+    ) {
+      return NextResponse.json(
+        { error: "เปอร์เซ็นต์งวด (installmentPercent) ต้องอยู่ระหว่าง 0–100" },
+        { status: 400 }
+      );
     }
 
     const vatMode = String(body.vatMode ?? "EXCLUDE_VAT");
@@ -79,7 +133,7 @@ export async function POST(request: Request) {
     const showStamp = body.showStamp !== false;
 
     const calc = calculateDocumentTotals({
-      items: rawItems.map((it: Record<string, unknown>) => ({
+      items: rawItems.map((it) => ({
         quantity: Math.max(0, parseFiniteNumber(it.quantity, 0)),
         unitPrice: Math.max(0, parseFiniteNumber(it.unitPrice, 0)),
         discount: Math.max(0, parseFiniteNumber(it.discount, 0)),
@@ -92,80 +146,92 @@ export async function POST(request: Request) {
       whtRate,
     });
 
-    const docNumber =
-      body.docNumber && String(body.docNumber).trim()
-        ? String(body.docNumber).trim()
-        : await nextDocNumber(docType, issueDate);
+    const manualDocNumber =
+      body.docNumber && String(body.docNumber).trim() ? String(body.docNumber).trim() : null;
 
-    const document = await prisma.erpDocument.create({
-      data: {
-        docType,
-        docNumber,
-        status: String(body.status ?? "PENDING"),
-        issueDate,
-        dueDate: String(body.dueDate ?? ""),
-        referenceNo: String(body.referenceNo ?? ""),
-        parentDocId: body.parentDocId ? String(body.parentDocId) : null,
-        rootQtId: body.rootQtId ? String(body.rootQtId) : null,
-        projectId: body.projectId ? String(body.projectId) : null,
-        contactId: body.contactId ? String(body.contactId) : null,
-        customerName,
-        customerTaxId: String(body.customerTaxId ?? ""),
-        customerBranch: String(body.customerBranch ?? "สำนักงานใหญ่"),
-        customerAddress: String(body.customerAddress ?? ""),
-        customerPhone: String(body.customerPhone ?? ""),
-        projectName: String(body.projectName ?? ""),
-        installmentNo: body.installmentNo != null ? Number(body.installmentNo) : null,
-        installmentTotal: body.installmentTotal != null ? Number(body.installmentTotal) : null,
-        installmentLabel: String(body.installmentLabel ?? ""),
-        installmentPercent: body.installmentPercent != null ? Number(body.installmentPercent) : null,
-        vatMode,
-        vatRate,
-        discountType,
-        discountValue,
-        discountAmount: calc.discountAmount,
-        subtotal: calc.subtotal,
-        afterDiscount: calc.afterDiscount,
-        priceBeforeVat: calc.priceBeforeVat,
-        vatAmount: calc.vatAmount,
-        grandTotal: calc.grandTotal,
-        whtEnabled,
-        whtRate,
-        whtAmount: calc.whtAmount,
-        netPayable: calc.netPayable,
-        paidAmount: 0,
-        bahtText: calc.bahtText,
-        showStamp,
-        notes: String(body.notes ?? ""),
-        paymentTerms: String(body.paymentTerms ?? ""),
-        internalRemark: String(body.internalRemark ?? ""),
-        createdById: auth.user.id,
-        items: {
-          create: rawItems.map((it: Record<string, unknown>, idx: number) => ({
-            sortOrder: idx,
-            itemCode: String(it.itemCode ?? ""),
-            description: String(it.description ?? ""),
-            subText: String(it.subText ?? ""),
-            imageUrl: normalizeWebImageUrl(typeof it.imageUrl === "string" ? it.imageUrl : ""),
-            quantity: Math.max(0, parseFiniteNumber(it.quantity, 0)),
-            unit: String(it.unit ?? "ชุด"),
-            unitPrice: Math.max(0, parseFiniteNumber(it.unitPrice, 0)),
-            discount: Math.max(0, parseFiniteNumber(it.discount, 0)),
-            lineTotal: calc.itemTotals[idx] ?? 0,
-          })),
+    const document = await prisma.$transaction(async (tx) => {
+      const docNumber = manualDocNumber ?? (await nextDocNumber(docType, issueDate, tx));
+      const created = await tx.erpDocument.create({
+        data: {
+          docType,
+          docNumber,
+          status: String(body.status ?? "PENDING"),
+          issueDate,
+          dueDate: String(body.dueDate ?? ""),
+          referenceNo: String(body.referenceNo ?? ""),
+          parentDocId: body.parentDocId ? String(body.parentDocId) : null,
+          rootQtId: body.rootQtId ? String(body.rootQtId) : null,
+          projectId: body.projectId ? String(body.projectId) : null,
+          contactId: body.contactId ? String(body.contactId) : null,
+          customerName,
+          customerTaxId: String(body.customerTaxId ?? ""),
+          customerBranch: String(body.customerBranch ?? "สำนักงานใหญ่"),
+          customerAddress: String(body.customerAddress ?? ""),
+          customerPhone: String(body.customerPhone ?? ""),
+          projectName: String(body.projectName ?? ""),
+          installmentNo,
+          installmentTotal,
+          installmentLabel: String(body.installmentLabel ?? ""),
+          installmentPercent,
+          vatMode,
+          vatRate,
+          discountType,
+          discountValue,
+          discountAmount: calc.discountAmount,
+          subtotal: calc.subtotal,
+          afterDiscount: calc.afterDiscount,
+          priceBeforeVat: calc.priceBeforeVat,
+          vatAmount: calc.vatAmount,
+          grandTotal: calc.grandTotal,
+          whtEnabled,
+          whtRate,
+          whtAmount: calc.whtAmount,
+          netPayable: calc.netPayable,
+          paidAmount: 0,
+          bahtText: calc.bahtText,
+          showStamp,
+          notes: String(body.notes ?? ""),
+          paymentTerms: String(body.paymentTerms ?? ""),
+          internalRemark: String(body.internalRemark ?? ""),
+          createdById: auth.user.id,
+          items: {
+            create: rawItems.map((it, idx) => ({
+              sortOrder: idx,
+              itemCode: String(it.itemCode ?? ""),
+              description: String(it.description ?? ""),
+              subText: String(it.subText ?? ""),
+              imageUrl: normalizeWebImageUrl(typeof it.imageUrl === "string" ? it.imageUrl : ""),
+              quantity: Math.max(0, parseFiniteNumber(it.quantity, 0)),
+              unit: String(it.unit ?? "ชุด"),
+              unitPrice: Math.max(0, parseFiniteNumber(it.unitPrice, 0)),
+              discount: Math.max(0, parseFiniteNumber(it.discount, 0)),
+              lineTotal: calc.itemTotals[idx] ?? 0,
+            })),
+          },
         },
-      },
-      include: { items: { orderBy: { sortOrder: "asc" } }, payments: true },
+        include: { items: { orderBy: { sortOrder: "asc" } }, payments: true },
+      });
+
+      if (manualDocNumber) {
+        await syncDocSequenceForward(docType, manualDocNumber, tx);
+      }
+
+      return created;
     });
 
     await logAudit(auth.user.id, "CREATE_DOCUMENT", "DOCUMENT", document.id, {
       docType,
-      docNumber,
+      docNumber: document.docNumber,
       grandTotal: calc.grandTotal,
     });
 
     return NextResponse.json({ document }, { status: 201 });
   } catch (err) {
+    const mapped = mapPrismaErrorResponse(err, {
+      p2002: "เลขที่เอกสารนี้มีอยู่ในระบบแล้ว",
+      p2003: "ข้อมูลอ้างอิงลูกค้าหรือโปรเจกต์ไม่ถูกต้อง",
+    });
+    if (mapped) return mapped;
     console.error("[api/erp/documents] POST error:", err);
     return NextResponse.json({ error: "สร้างเอกสารไม่สำเร็จ" }, { status: 500 });
   }

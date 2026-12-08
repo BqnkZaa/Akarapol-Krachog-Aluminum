@@ -215,24 +215,27 @@ Future<Uint8List> buildInventoryStockSheetPdf({
           mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
           crossAxisAlignment: pw.CrossAxisAlignment.start,
           children: [
-            pw.Column(
-              crossAxisAlignment: pw.CrossAxisAlignment.start,
-              children: [
-                pw.Text(
-                  shop.shopName.isNotEmpty
-                      ? shop.shopName
-                      : 'อัครพลกระจกอลูมิเนียม',
-                  style: pw.TextStyle(
-                    fontSize: 15,
-                    fontWeight: pw.FontWeight.bold,
+            pw.Expanded(
+              child: pw.Column(
+                crossAxisAlignment: pw.CrossAxisAlignment.start,
+                children: [
+                  pw.Text(
+                    shop.shopName.isNotEmpty
+                        ? shop.shopName
+                        : 'อัครพลกระจกอลูมิเนียม',
+                    style: pw.TextStyle(
+                      fontSize: 15,
+                      fontWeight: pw.FontWeight.bold,
+                    ),
                   ),
-                ),
-                pw.Text(
-                  'รายงานสต็อกอุปกรณ์ประกอบ (Hardware Inventory Stock Sheet)',
-                  style: const pw.TextStyle(fontSize: 10.5),
-                ),
-              ],
+                  pw.Text(
+                    'รายงานสต็อกอุปกรณ์ประกอบ (Hardware Inventory Stock Sheet)',
+                    style: const pw.TextStyle(fontSize: 10.5),
+                  ),
+                ],
+              ),
             ),
+            pw.SizedBox(width: 8),
             pw.Column(
               crossAxisAlignment: pw.CrossAxisAlignment.end,
               children: [
@@ -336,10 +339,20 @@ Future<void> openPoStockReceiveSheet(
   ErpDocumentModel po,
 ) async {
   final db = AppDatabase.instance;
+  final session = await db.getCloudSession();
+  if (!context.mounted) return;
+  if (session != null && !session.canAccessOffice) {
+    if (ScaffoldMessenger.maybeOf(context) != null) {
+      showToolkitSnackBar(
+        context,
+        'การรับสินค้าเข้าคลังจากใบ PO สงวนสิทธิ์เฉพาะบัญชีสำนักงาน (OFFICE) หรือเจ้าของกิจการ (OWNER) เท่านั้น',
+      );
+    }
+    return;
+  }
   await db.ensureHardwareInventorySeeded(SeedRepository.instance.visibleHardwareRates);
   final results = await Future.wait<Object?>([
     db.listErpInventoryItems(),
-    db.getCloudSession(),
     db.listErpStockTransactions(
       refType: 'PO',
       refId: po.id,
@@ -347,8 +360,7 @@ Future<void> openPoStockReceiveSheet(
     ),
   ]);
   final inventory = results[0] as List<ErpInventoryItemModel>;
-  final session = results[1] as CloudSession?;
-  final priorTxns = results[2] as List<ErpStockTxnModel>;
+  final priorTxns = results[1] as List<ErpStockTxnModel>;
   if (!context.mounted) return;
 
   await showModalBottomSheet<bool>(
@@ -382,16 +394,19 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
   final TextEditingController _ledgerSearchCtrl = TextEditingController();
 
   CloudSession? _session;
+  bool _sessionLoaded = false;
   List<ErpInventoryItemModel> _items = [];
   List<ErpStockTxnModel> _txns = [];
   bool _loading = true;
   bool _syncing = false;
+  bool _creatingPo = false;
 
   String _brandFilter = 'ทั้งหมด';
   String _statusFilter = 'ทั้งหมด'; // ทั้งหมด | มีของ | ใกล้หมด | เป็น 0 | ติดลบ
   String _ledgerTypeFilter = 'ALL'; // ALL | IN | OUT | ADJUST | RETURN
 
-  bool get _canOffice => _session == null || _session!.canAccessOffice;
+  bool get _canOffice =>
+      _sessionLoaded && (_session == null || _session!.canAccessOffice);
   String get _actorName => _session?.displayName ?? 'ผู้ใช้แอป';
 
   @override
@@ -418,19 +433,29 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
   }
 
   Future<void> _reload() async {
-    final db = AppDatabase.instance;
-    final results = await Future.wait<Object?>([
-      db.getCloudSession(),
-      db.listErpInventoryItems(),
-      db.listErpStockTransactions(limit: 300),
-    ]);
-    if (!mounted) return;
-    setState(() {
-      _session = results[0] as CloudSession?;
-      _items = results[1] as List<ErpInventoryItemModel>;
-      _txns = results[2] as List<ErpStockTxnModel>;
-      _loading = false;
-    });
+    try {
+      final db = AppDatabase.instance;
+      final results = await Future.wait<Object?>([
+        db.getCloudSession(),
+        db.listErpInventoryItems(),
+        db.listErpStockTransactions(limit: 300),
+      ]);
+      if (!mounted) return;
+      setState(() {
+        _session = results[0] as CloudSession?;
+        _sessionLoaded = true;
+        _items = results[1] as List<ErpInventoryItemModel>;
+        _txns = results[2] as List<ErpStockTxnModel>;
+        _loading = false;
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _sessionLoaded = true;
+          _loading = false;
+        });
+      }
+    }
   }
 
   Future<void> _syncNow() async {
@@ -508,6 +533,7 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
     ErpInventoryItemModel item,
     String initialType,
   ) async {
+    if (_loading || !_sessionLoaded) return;
     final saved = await showDialog<bool>(
       context: context,
       builder: (_) => _QuickStockMoveDialog(
@@ -523,7 +549,8 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
   }
 
   Future<void> _openItemDetailSheet(ErpInventoryItemModel item) async {
-    final changed = await showModalBottomSheet<bool>(
+    if (_loading || !_sessionLoaded) return;
+    await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
@@ -533,13 +560,12 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
         actorName: _actorName,
       ),
     );
-    if (changed == true) {
-      await _reload();
-    }
+    if (!mounted) return;
+    await _reload();
   }
 
   Future<void> _openCreateCustomSkuSheet() async {
-    if (!_canOffice) return;
+    if (_loading || !_canOffice) return;
     final created = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
@@ -555,6 +581,7 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
   }
 
   Future<void> _pickPoAndReceive() async {
+    if (_loading || !_canOffice) return;
     final allPos = await AppDatabase.instance.listErpDocuments(poOnly: true);
     final pos = allPos.where((d) => d.status != 'CANCELLED').toList();
     if (!mounted) return;
@@ -581,6 +608,7 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
   }
 
   Future<void> _pickProjectAndIssue() async {
+    if (_loading || !_sessionLoaded) return;
     final projects = await AppDatabase.instance.listProjects();
     if (!mounted) return;
     if (projects.isEmpty) {
@@ -596,7 +624,7 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
         items: projects,
         titleBuilder: (p) => p.name,
         subtitleBuilder: (p) =>
-            '${p.items.length} บาน · อัปเดต ${DateFormat('dd/MM/yyyy').format(p.updatedAt)}',
+            '${p.items.length} บาน · อัปเดต ${DateFormat('dd/MM/yyyy').format(p.updatedAt.toLocal())}',
         icon: Icons.folder_outlined,
       ),
     );
@@ -607,79 +635,89 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
 
   Future<void> _createLowStockPo() async {
     final lowItems = _lowStockItems;
-    if (lowItems.isEmpty || !_canOffice) return;
+    if (_loading || !_canOffice || _creatingPo || lowItems.isEmpty) return;
 
-    final db = AppDatabase.instance;
-    final poNumber = await _nextLocalPoNumber();
-    final now = DateTime.now();
-    final isoDate = DateFormat('yyyy-MM-dd').format(now);
+    setState(() => _creatingPo = true);
+    try {
+      final db = AppDatabase.instance;
+      final poNumber = await _nextLocalPoNumber();
+      final now = DateTime.now();
+      final isoDate = DateFormat('yyyy-MM-dd').format(now);
 
-    final lines = lowItems.map((it) {
-      final qty = it.suggestedReorderQty;
-      final lineTotal = ErpCalc.round2(qty * it.unitCost);
-      final metaParts = <String>[
-        if (it.brand.isNotEmpty) it.brand,
-        if (it.colorNote.isNotEmpty) it.colorNote,
-        'คงเหลือ ${_fmtStockQty(it.qtyOnHand)} / Min ${_fmtStockQty(it.minStock)}',
-      ];
-      return ErpDocLineModel(
-        itemCode: it.skuCode,
-        description: it.name,
-        subText: metaParts.join(' · '),
-        imageUrl: it.imageUrl,
-        quantity: qty,
-        unit: it.unit,
-        unitPrice: it.unitCost,
-        discount: 0,
-        lineTotal: lineTotal,
+      final lines = lowItems.map((it) {
+        final qty = it.suggestedReorderQty;
+        final lineTotal = ErpCalc.round2(qty * it.unitCost);
+        final metaParts = <String>[
+          if (it.brand.isNotEmpty) it.brand,
+          if (it.colorNote.isNotEmpty) it.colorNote,
+          'คงเหลือ ${_fmtStockQty(it.qtyOnHand)} / Min ${_fmtStockQty(it.minStock)}',
+        ];
+        return ErpDocLineModel(
+          itemCode: it.skuCode,
+          description: it.name,
+          subText: metaParts.join(' · '),
+          imageUrl: it.imageUrl,
+          quantity: qty,
+          unit: it.unit,
+          unitPrice: it.unitCost,
+          discount: 0,
+          lineTotal: lineTotal,
+        );
+      }).toList();
+
+      final totals = ErpCalc.calculateDocumentTotals(
+        items: lines
+            .map((l) => (quantity: l.quantity, unitPrice: l.unitPrice, discount: 0.0))
+            .toList(),
+        vatMode: 'EXCLUDE_VAT',
+        vatRate: 7.0,
       );
-    }).toList();
 
-    final totals = ErpCalc.calculateDocumentTotals(
-      items: lines
-          .map((l) => (quantity: l.quantity, unitPrice: l.unitPrice, discount: 0.0))
-          .toList(),
-      vatMode: 'EXCLUDE_VAT',
-      vatRate: 7.0,
-    );
+      final po = ErpDocumentModel(
+        id: db.generateLocalId('doc'),
+        docType: 'PO',
+        docNumber: poNumber,
+        status: 'PENDING',
+        issueDate: isoDate,
+        customerName: 'ผู้จำหน่ายอุปกรณ์ (รอระบุ)',
+        projectName: 'สั่งซื้อเติมสต็อกของใกล้หมด',
+        vatMode: 'EXCLUDE_VAT',
+        vatRate: 7.0,
+        subtotal: totals.subtotal,
+        priceBeforeVat: totals.priceBeforeVat,
+        vatAmount: totals.vatAmount,
+        grandTotal: totals.grandTotal,
+        netPayable: totals.netPayable,
+        bahtText: totals.bahtText,
+        notes: 'สร้างอัตโนมัติจากรายการของใกล้หมด (${lowItems.length} รายการ)',
+        items: lines,
+        updatedAt: now.toUtc().toIso8601String(),
+        syncStatus: 'pending',
+      );
 
-    final po = ErpDocumentModel(
-      id: db.generateLocalId('doc'),
-      docType: 'PO',
-      docNumber: poNumber,
-      status: 'PENDING',
-      issueDate: isoDate,
-      customerName: 'ผู้จำหน่ายอุปกรณ์ (รอระบุ)',
-      projectName: 'สั่งซื้อเติมสต็อกของใกล้หมด',
-      vatMode: 'EXCLUDE_VAT',
-      vatRate: 7.0,
-      subtotal: totals.subtotal,
-      priceBeforeVat: totals.priceBeforeVat,
-      vatAmount: totals.vatAmount,
-      grandTotal: totals.grandTotal,
-      netPayable: totals.netPayable,
-      bahtText: totals.bahtText,
-      notes: 'สร้างอัตโนมัติจากรายการของใกล้หมด (${lowItems.length} รายการ)',
-      items: lines,
-      updatedAt: now.toUtc().toIso8601String(),
-      syncStatus: 'pending',
-    );
-
-    await db.upsertErpDocument(po);
-    CloudSyncService.instance.syncNow();
-    if (!mounted) return;
-    showToolkitSnackBar(
-      context,
-      'สร้างใบสั่งซื้อ $poNumber (${lowItems.length} รายการ) เรียบร้อย',
-    );
-    await Navigator.push(
-      context,
-      MaterialPageRoute(builder: (_) => const ErpSalesDocsScreen(poOnly: true)),
-    );
-    await _reload();
+      await db.upsertErpDocument(po);
+      CloudSyncService.instance.syncNow();
+      if (!mounted) return;
+      showToolkitSnackBar(
+        context,
+        'สร้างใบสั่งซื้อ $poNumber (${lowItems.length} รายการ) เรียบร้อย',
+      );
+      await Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const ErpSalesDocsScreen(poOnly: true)),
+      );
+      await _reload();
+    } catch (e) {
+      if (mounted) {
+        showToolkitSnackBar(context, 'สร้างใบสั่งซื้อไม่สำเร็จ: $e');
+      }
+    } finally {
+      if (mounted) setState(() => _creatingPo = false);
+    }
   }
 
   Future<void> _handleExportAction(String action) async {
+    if (_loading || !_sessionLoaded) return;
     if (action == 'csv_stock') {
       final csv = buildInventoryStockCsv(_items, canSeeCost: _canOffice);
       await Clipboard.setData(ClipboardData(text: csv));
@@ -1354,10 +1392,12 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
                     borderRadius: BorderRadius.circular(12),
                   ),
                 ),
-                onPressed: _createLowStockPo,
+                onPressed: _creatingPo ? null : _createLowStockPo,
                 icon: const Icon(Icons.shopping_cart_checkout_rounded, size: 20),
                 label: Text(
-                  'ออกใบสั่งซื้อ (PO) ของใกล้หมด (${lowItems.length} รายการ)',
+                  _creatingPo
+                      ? 'กำลังสร้างใบสั่งซื้อ (PO)...'
+                      : 'ออกใบสั่งซื้อ (PO) ของใกล้หมด (${lowItems.length} รายการ)',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
@@ -1596,7 +1636,7 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
                   )
                 : const Icon(Icons.sync_rounded),
           ),
-          if (_canOffice)
+          if (!_loading && _canOffice)
             IconButton(
               key: const ValueKey('inv_btn_add_sku'),
               tooltip: 'เพิ่มอุปกรณ์ใหม่',
@@ -1604,6 +1644,7 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
               icon: const Icon(Icons.add_box_outlined),
             ),
           PopupMenuButton<String>(
+            enabled: !_loading,
             tooltip: 'ส่งออกข้อมูล',
             icon: const Icon(Icons.download_outlined),
             onSelected: _handleExportAction,
@@ -1719,6 +1760,7 @@ class _QuickStockMoveDialogState extends State<_QuickStockMoveDialog> {
   }
 
   Future<void> _submit() async {
+    if (_saving) return;
     final parsed = _parseStockNum(_qtyCtrl.text);
     if (parsed == null) {
       setState(() => _error = 'กรุณากรอกจำนวนเป็นตัวเลขที่ถูกต้อง');
@@ -1748,22 +1790,33 @@ class _QuickStockMoveDialogState extends State<_QuickStockMoveDialog> {
       _saving = true;
     });
 
-    final costParsed = widget.canOffice ? _parseStockNum(_costCtrl.text) : null;
-    await AppDatabase.instance.recordLocalStockMovement(
-      itemId: widget.item.id,
-      txnType: _txnType,
-      qtyDelta: delta,
-      unitCost: costParsed,
-      updateUnitCost: widget.canOffice && _txnType == 'IN' && _updateUnitCost,
-      refType: _txnType == 'ADJUST' ? 'COUNT' : 'MANUAL',
-      refNumber: _refCtrl.text.trim(),
-      note: _noteCtrl.text.trim(),
-      actorName: widget.actorName,
-      transactedAt: _todayIsoDate(),
-    );
-    CloudSyncService.instance.syncNow();
-    if (!mounted) return;
-    Navigator.pop(context, true);
+    try {
+      final costParsed = widget.canOffice ? _parseStockNum(_costCtrl.text) : null;
+      await AppDatabase.instance.recordLocalStockMovement(
+        itemId: widget.item.id,
+        txnType: _txnType,
+        qtyDelta: delta,
+        unitCost: costParsed,
+        updateUnitCost: widget.canOffice && _txnType == 'IN' && _updateUnitCost,
+        refType: _txnType == 'ADJUST' ? 'COUNT' : 'MANUAL',
+        refNumber: _refCtrl.text.trim(),
+        note: _noteCtrl.text.trim(),
+        actorName: widget.actorName,
+        transactedAt: _todayIsoDate(),
+      );
+      CloudSyncService.instance.syncNow();
+      if (!mounted) return;
+      if (ModalRoute.of(context)?.isCurrent == true) {
+        Navigator.pop(context, true);
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _error = 'บันทึกสต็อกไม่สำเร็จ: $e';
+        });
+      }
+    }
   }
 
   @override
@@ -1780,11 +1833,13 @@ class _QuickStockMoveDialogState extends State<_QuickStockMoveDialog> {
             ('RETURN', 'คืนคลัง (+)'),
           ];
 
-    return AlertDialog(
-      title: Text(
-        '${_txnTypeThai(_txnType)} · ${widget.item.skuCode}',
-        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-      ),
+    return PopScope(
+      canPop: !_saving,
+      child: AlertDialog(
+        title: Text(
+          '${_txnTypeThai(_txnType)} · ${widget.item.skuCode}',
+          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+        ),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1923,6 +1978,7 @@ class _QuickStockMoveDialogState extends State<_QuickStockMoveDialog> {
           child: const Text('บันทึกสต็อก'),
         ),
       ],
+      ),
     );
   }
 }
@@ -1951,6 +2007,9 @@ class _InventoryItemDetailSheetState extends State<_InventoryItemDetailSheet> {
   late ErpInventoryItemModel _item;
   List<ErpStockTxnModel> _txns = [];
   bool _dirty = false;
+  bool _saving = false;
+  String? _statusError;
+  String? _statusSuccess;
 
   late final TextEditingController _nameCtrl;
   late final TextEditingController _minCtrl;
@@ -1996,33 +2055,57 @@ class _InventoryItemDetailSheetState extends State<_InventoryItemDetailSheet> {
   }
 
   Future<void> _saveMetadata() async {
+    if (_saving || !widget.canOffice) return;
     final cleanName = _nameCtrl.text.trim();
     if (cleanName.isEmpty) {
-      showToolkitSnackBar(context, 'กรุณากรอกชื่ออุปกรณ์');
+      setState(() {
+        _statusError = 'กรุณากรอกชื่ออุปกรณ์';
+        _statusSuccess = null;
+      });
       return;
     }
-    final nextMin = math.max(0.0, _parseStockNum(_minCtrl.text) ?? 0.0);
-    final nextCost = math.max(0.0, _parseStockNum(_costCtrl.text) ?? _item.unitCost);
+    setState(() {
+      _saving = true;
+      _statusError = null;
+      _statusSuccess = null;
+    });
+    try {
+      // Re-fetch fresh item from SQLite so concurrent qtyOnHand updates aren't overwritten
+      final db = AppDatabase.instance;
+      final fresh = await db.getErpInventoryItem(_item.id) ?? _item;
+      final nextMin = math.max(0.0, _parseStockNum(_minCtrl.text) ?? 0.0);
+      final nextCost = math.max(0.0, _parseStockNum(_costCtrl.text) ?? fresh.unitCost);
 
-    final updated = _item.copyWith(
-      name: cleanName,
-      minStock: nextMin,
-      location: _locCtrl.text.trim(),
-      unitCost: widget.canOffice ? nextCost : _item.unitCost,
-      note: _noteCtrl.text.trim(),
-      updatedAt: DateTime.now().toUtc().toIso8601String(),
-      syncStatus: 'pending',
-    );
-    await AppDatabase.instance.upsertErpInventoryItem(updated);
-    CloudSyncService.instance.syncNow();
-    _dirty = true;
-    if (!mounted) return;
-    setState(() => _item = updated);
-    showToolkitSnackBar(context, 'บันทึกข้อมูลอุปกรณ์เรียบร้อย');
+      final updated = fresh.copyWith(
+        name: cleanName,
+        minStock: nextMin,
+        location: _locCtrl.text.trim(),
+        unitCost: widget.canOffice ? nextCost : fresh.unitCost,
+        note: _noteCtrl.text.trim(),
+        updatedAt: DateTime.now().toUtc().toIso8601String(),
+        syncStatus: 'pending',
+      );
+      await db.upsertErpInventoryItem(updated);
+      CloudSyncService.instance.syncNow();
+      _dirty = true;
+      if (!mounted) return;
+      setState(() {
+        _item = updated;
+        _saving = false;
+        _statusSuccess = 'บันทึกข้อมูลอุปกรณ์เรียบร้อย';
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _statusError = 'บันทึกไม่สำเร็จ: $e';
+        });
+      }
+    }
   }
 
   Future<void> _deleteCustomItem() async {
-    if (!widget.canOffice || !_item.isCustom) return;
+    if (_saving || !widget.canOffice || !_item.isCustom) return;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -2046,56 +2129,76 @@ class _InventoryItemDetailSheetState extends State<_InventoryItemDetailSheet> {
       ),
     );
     if (confirmed != true || !mounted) return;
-    final nowIso = DateTime.now().toUtc().toIso8601String();
-    final freedSku = _item.skuCode.contains('__DEL_')
-        ? _item.skuCode
-        : '${_item.skuCode}__DEL_${DateTime.now().millisecondsSinceEpoch.toRadixString(36).toUpperCase()}';
-    await AppDatabase.instance.upsertErpInventoryItem(
-      _item.copyWith(
-        skuCode: freedSku,
-        isActive: false,
-        deletedAt: nowIso,
-        updatedAt: nowIso,
-        syncStatus: 'pending',
-      ),
-    );
-    CloudSyncService.instance.syncNow();
-    if (!mounted) return;
-    Navigator.pop(context, true);
+    setState(() {
+      _saving = true;
+      _statusError = null;
+      _statusSuccess = null;
+    });
+    try {
+      final db = AppDatabase.instance;
+      final fresh = await db.getErpInventoryItem(_item.id) ?? _item;
+      final nowIso = DateTime.now().toUtc().toIso8601String();
+      final freedSku = fresh.skuCode.contains('__DEL_')
+          ? fresh.skuCode
+          : '${fresh.skuCode}__DEL_${DateTime.now().millisecondsSinceEpoch.toRadixString(36).toUpperCase()}';
+      await db.upsertErpInventoryItem(
+        fresh.copyWith(
+          skuCode: freedSku,
+          isActive: false,
+          deletedAt: nowIso,
+          updatedAt: nowIso,
+          syncStatus: 'pending',
+        ),
+      );
+      CloudSyncService.instance.syncNow();
+      if (!mounted) return;
+      if (ModalRoute.of(context)?.isCurrent == true) {
+        Navigator.pop(context, true);
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _statusError = 'ลบอุปกรณ์ไม่สำเร็จ: $e';
+        });
+      }
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
-    return Padding(
-      padding: EdgeInsets.fromLTRB(16, 12, 16, 16 + bottomInset),
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.of(context).size.height * 0.88,
-        ),
-        child: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      '${_item.skuCode} · ${_item.brand}',
-                      style: const TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w800,
-                        color: ToolkitColors.royalBlue,
+    return PopScope(
+      canPop: !_saving,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(16, 12, 16, 16 + bottomInset),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(context).size.height * 0.88,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '${_item.skuCode} · ${_item.brand}',
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          color: ToolkitColors.royalBlue,
+                        ),
                       ),
                     ),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.close_rounded),
-                    onPressed: () => Navigator.pop(context, _dirty),
-                  ),
-                ],
-              ),
+                    IconButton(
+                      icon: const Icon(Icons.close_rounded),
+                      onPressed: _saving ? null : () => Navigator.pop(context, _dirty),
+                    ),
+                  ],
+                ),
               Text(
                 _item.name,
                 style: const TextStyle(
@@ -2150,21 +2253,23 @@ class _InventoryItemDetailSheetState extends State<_InventoryItemDetailSheet> {
                               ),
                               minimumSize: Size.zero,
                             ),
-                            onPressed: () async {
-                              final ok = await showDialog<bool>(
-                                context: context,
-                                builder: (_) => _QuickStockMoveDialog(
-                                  item: _item,
-                                  initialType: 'IN',
-                                  canOffice: widget.canOffice,
-                                  actorName: widget.actorName,
-                                ),
-                              );
-                              if (ok == true) {
-                                _dirty = true;
-                                await _loadLedger();
-                              }
-                            },
+                            onPressed: _saving
+                                ? null
+                                : () async {
+                                    final ok = await showDialog<bool>(
+                                      context: context,
+                                      builder: (_) => _QuickStockMoveDialog(
+                                        item: _item,
+                                        initialType: 'IN',
+                                        canOffice: widget.canOffice,
+                                        actorName: widget.actorName,
+                                      ),
+                                    );
+                                    if (ok == true) {
+                                      _dirty = true;
+                                      await _loadLedger();
+                                    }
+                                  },
                             child: const Text('+ รับเข้า', style: TextStyle(fontSize: 12)),
                           ),
                         OutlinedButton(
@@ -2176,21 +2281,23 @@ class _InventoryItemDetailSheetState extends State<_InventoryItemDetailSheet> {
                             ),
                             minimumSize: Size.zero,
                           ),
-                          onPressed: () async {
-                            final ok = await showDialog<bool>(
-                              context: context,
-                              builder: (_) => _QuickStockMoveDialog(
-                                item: _item,
-                                initialType: 'OUT',
-                                canOffice: widget.canOffice,
-                                actorName: widget.actorName,
-                              ),
-                            );
-                            if (ok == true) {
-                              _dirty = true;
-                              await _loadLedger();
-                            }
-                          },
+                          onPressed: _saving
+                              ? null
+                              : () async {
+                                  final ok = await showDialog<bool>(
+                                    context: context,
+                                    builder: (_) => _QuickStockMoveDialog(
+                                      item: _item,
+                                      initialType: 'OUT',
+                                      canOffice: widget.canOffice,
+                                      actorName: widget.actorName,
+                                    ),
+                                  );
+                                  if (ok == true) {
+                                    _dirty = true;
+                                    await _loadLedger();
+                                  }
+                                },
                           child: const Text('- เบิกออก', style: TextStyle(fontSize: 12)),
                         ),
                       ],
@@ -2260,22 +2367,43 @@ class _InventoryItemDetailSheetState extends State<_InventoryItemDetailSheet> {
                   ),
                 ),
                 const SizedBox(height: 8),
+                if (_statusError != null) ...[
+                  Text(
+                    _statusError!,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFFDC2626),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                ] else if (_statusSuccess != null) ...[
+                  Text(
+                    _statusSuccess!,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF047857),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                ],
                 Row(
                   children: [
                     Expanded(
                       child: FilledButton.icon(
-                        onPressed: _saveMetadata,
+                        onPressed: _saving ? null : _saveMetadata,
                         style: FilledButton.styleFrom(
                           backgroundColor: ToolkitColors.royalBlue,
                         ),
                         icon: const Icon(Icons.save_outlined, size: 18),
-                        label: const Text('บันทึกการแก้ไข'),
+                        label: Text(_saving ? 'กำลังบันทึก...' : 'บันทึกการแก้ไข'),
                       ),
                     ),
                     if (_item.isCustom) ...[
                       const SizedBox(width: 8),
                       OutlinedButton.icon(
-                        onPressed: _deleteCustomItem,
+                        onPressed: _saving ? null : _deleteCustomItem,
                         style: OutlinedButton.styleFrom(
                           foregroundColor: const Color(0xFFDC2626),
                         ),
@@ -2355,7 +2483,8 @@ class _InventoryItemDetailSheetState extends State<_InventoryItemDetailSheet> {
                     ),
                   );
                 }),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -2410,6 +2539,7 @@ class _CreateCustomSkuSheetState extends State<_CreateCustomSkuSheet> {
   }
 
   Future<void> _save() async {
+    if (_saving) return;
     final cleanName = _nameCtrl.text.trim();
     if (cleanName.isEmpty) {
       setState(() => _error = 'กรุณากรอกชื่ออุปกรณ์');
@@ -2434,78 +2564,91 @@ class _CreateCustomSkuSheetState extends State<_CreateCustomSkuSheet> {
       _saving = true;
     });
 
-    final db = AppDatabase.instance;
-    final id = db.generateLocalId('hwc');
-    final nowIso = DateTime.now().toUtc().toIso8601String();
-    final unitCost = math.max(0.0, _parseStockNum(_costCtrl.text) ?? 0.0);
-    final minStock = math.max(0.0, _parseStockNum(_minCtrl.text) ?? 0.0);
-    final initQty = _parseStockNum(_initQtyCtrl.text) ?? 0.0;
+    try {
+      final db = AppDatabase.instance;
+      final id = db.generateLocalId('hwc');
+      final nowIso = DateTime.now().toUtc().toIso8601String();
+      final unitCost = math.max(0.0, _parseStockNum(_costCtrl.text) ?? 0.0);
+      final minStock = math.max(0.0, _parseStockNum(_minCtrl.text) ?? 0.0);
+      final initQty = _parseStockNum(_initQtyCtrl.text) ?? 0.0;
 
-    final item = ErpInventoryItemModel(
-      id: id,
-      skuCode: skuCode,
-      name: cleanName,
-      brand: _brandCtrl.text.trim().isNotEmpty ? _brandCtrl.text.trim() : 'OTHER',
-      subCategory:
-          _subCatCtrl.text.trim().isNotEmpty ? _subCatCtrl.text.trim() : 'ทั่วไป',
-      colorNote: _colorCtrl.text.trim(),
-      unit: _unitCtrl.text.trim().isNotEmpty ? _unitCtrl.text.trim() : 'ชิ้น',
-      unitCost: unitCost,
-      qtyOnHand: 0.0,
-      minStock: minStock,
-      location: _locCtrl.text.trim(),
-      isCustom: true,
-      isActive: true,
-      updatedAt: nowIso,
-      syncStatus: 'pending',
-    );
-
-    await db.upsertErpInventoryItem(item);
-    if (initQty != 0) {
-      await db.recordLocalStockMovement(
-        itemId: id,
-        txnType: initQty > 0 ? 'IN' : 'ADJUST',
-        qtyDelta: initQty,
+      final item = ErpInventoryItemModel(
+        id: id,
+        skuCode: skuCode,
+        name: cleanName,
+        brand: _brandCtrl.text.trim().isNotEmpty ? _brandCtrl.text.trim() : 'OTHER',
+        subCategory:
+            _subCatCtrl.text.trim().isNotEmpty ? _subCatCtrl.text.trim() : 'ทั่วไป',
+        colorNote: _colorCtrl.text.trim(),
+        unit: _unitCtrl.text.trim().isNotEmpty ? _unitCtrl.text.trim() : 'ชิ้น',
         unitCost: unitCost,
-        refType: 'COUNT',
-        note: 'ยอดยกมาเริ่มต้น',
-        actorName: widget.actorName,
-        transactedAt: _todayIsoDate(),
+        qtyOnHand: 0.0,
+        minStock: minStock,
+        location: _locCtrl.text.trim(),
+        isCustom: true,
+        isActive: true,
+        updatedAt: nowIso,
+        syncStatus: 'pending',
       );
+
+      await db.upsertErpInventoryItem(item);
+      if (initQty != 0) {
+        await db.recordLocalStockMovement(
+          itemId: id,
+          txnType: initQty > 0 ? 'IN' : 'ADJUST',
+          qtyDelta: initQty,
+          unitCost: unitCost,
+          refType: 'COUNT',
+          note: 'ยอดยกมาเริ่มต้น',
+          actorName: widget.actorName,
+          transactedAt: _todayIsoDate(),
+        );
+      }
+      CloudSyncService.instance.syncNow();
+      if (!mounted) return;
+      if (ModalRoute.of(context)?.isCurrent == true) {
+        Navigator.pop(context, true);
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _error = 'บันทึกอุปกรณ์ไม่สำเร็จ: $e';
+        });
+      }
     }
-    CloudSyncService.instance.syncNow();
-    if (!mounted) return;
-    Navigator.pop(context, true);
   }
 
   @override
   Widget build(BuildContext context) {
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
-    return Padding(
-      padding: EdgeInsets.fromLTRB(16, 12, 16, 16 + bottomInset),
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.of(context).size.height * 0.88,
-        ),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  const Expanded(
-                    child: Text(
-                      'เพิ่มอุปกรณ์กำหนดเองเข้าคลัง',
-                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+    return PopScope(
+      canPop: !_saving,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(16, 12, 16, 16 + bottomInset),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(context).size.height * 0.88,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'เพิ่มอุปกรณ์กำหนดเองเข้าคลัง',
+                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                      ),
                     ),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.close_rounded),
-                    onPressed: () => Navigator.pop(context, false),
-                  ),
-                ],
-              ),
+                    IconButton(
+                      icon: const Icon(Icons.close_rounded),
+                      onPressed: _saving ? null : () => Navigator.pop(context, false),
+                    ),
+                  ],
+                ),
               const SizedBox(height: 8),
               TextField(
                 controller: _skuCtrl,
@@ -2644,19 +2787,20 @@ class _CreateCustomSkuSheetState extends State<_CreateCustomSkuSheet> {
                 ),
               ],
               const SizedBox(height: 12),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  onPressed: _saving ? null : _save,
-                  style: FilledButton.styleFrom(
-                    backgroundColor: ToolkitColors.royalBlue,
-                    padding: const EdgeInsets.symmetric(vertical: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed: _saving ? null : _save,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: ToolkitColors.royalBlue,
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                    ),
+                    icon: const Icon(Icons.add_rounded),
+                    label: const Text('บันทึกอุปกรณ์เข้าคลัง'),
                   ),
-                  icon: const Icon(Icons.add_rounded),
-                  label: const Text('บันทึกอุปกรณ์เข้าคลัง'),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -2720,6 +2864,7 @@ class _ProjectStockIssueSheetState extends State<_ProjectStockIssueSheet> {
   final _noteCtrl = TextEditingController();
   late List<_EditableBomIssueLine> _lines;
   bool _saving = false;
+  String? _errorText;
 
   bool get _canOffice =>
       widget.session == null || widget.session!.canAccessOffice;
@@ -2783,7 +2928,7 @@ class _ProjectStockIssueSheetState extends State<_ProjectStockIssueSheet> {
         priorNetIssued: priorIssued,
         matchedItem: matched,
         createNewIfUnmatched: _canOffice && matched == null,
-        initialQty: remaining > 0 ? remaining : entry.qty,
+        initialQty: remaining,
       );
     }).toList();
   }
@@ -2823,12 +2968,16 @@ class _ProjectStockIssueSheetState extends State<_ProjectStockIssueSheet> {
   }
 
   Future<void> _submit() async {
+    if (_saving) return;
     final db = AppDatabase.instance;
     final actorName = widget.session?.displayName ?? 'ผู้ใช้แอป';
     final existingItems = List<ErpInventoryItemModel>.from(widget.inventory);
     int recordedCount = 0;
 
-    setState(() => _saving = true);
+    setState(() {
+      _saving = true;
+      _errorText = null;
+    });
     try {
       for (final line in _lines) {
         if (!line.selected) continue;
@@ -2875,23 +3024,31 @@ class _ProjectStockIssueSheetState extends State<_ProjectStockIssueSheet> {
 
       if (recordedCount == 0) {
         if (mounted) {
-          setState(() => _saving = false);
-          showToolkitSnackBar(context, 'กรุณาเลือกรายการและระบุจำนวนมากกว่า 0');
+          setState(() {
+            _saving = false;
+            _errorText = 'กรุณาเลือกรายการและระบุจำนวนมากกว่า 0';
+          });
         }
         return;
       }
 
       CloudSyncService.instance.syncNow();
       if (!mounted) return;
-      showToolkitSnackBar(
-        context,
-        '${_mode == 'RETURN' ? 'คืนอุปกรณ์เข้าคลัง' : 'เบิกตัดสต็อกตามโปรเจกต์'} $recordedCount รายการเรียบร้อย',
-      );
-      Navigator.pop(context, true);
+      if (ScaffoldMessenger.maybeOf(context) != null) {
+        showToolkitSnackBar(
+          context,
+          '${_mode == 'RETURN' ? 'คืนอุปกรณ์เข้าคลัง' : 'เบิกตัดสต็อกตามโปรเจกต์'} $recordedCount รายการเรียบร้อย',
+        );
+      }
+      if (ModalRoute.of(context)?.isCurrent == true) {
+        Navigator.pop(context, true);
+      }
     } catch (e) {
       if (mounted) {
-        setState(() => _saving = false);
-        showToolkitSnackBar(context, 'เกิดข้อผิดพลาด: $e');
+        setState(() {
+          _saving = false;
+          _errorText = 'เกิดข้อผิดพลาด: $e';
+        });
       }
     }
   }
@@ -2899,45 +3056,47 @@ class _ProjectStockIssueSheetState extends State<_ProjectStockIssueSheet> {
   @override
   Widget build(BuildContext context) {
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
-    return Padding(
-      padding: EdgeInsets.fromLTRB(16, 12, 16, 16 + bottomInset),
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.of(context).size.height * 0.88,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'เบิก / คืนอุปกรณ์ตามโปรเจกต์',
-                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-                      ),
-                      Text(
-                        widget.project.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 12.5,
-                          color: ToolkitColors.royalBlue,
-                          fontWeight: FontWeight.w600,
+    return PopScope(
+      canPop: !_saving,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(16, 12, 16, 16 + bottomInset),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(context).size.height * 0.88,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'เบิก / คืนอุปกรณ์ตามโปรเจกต์',
+                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
                         ),
-                      ),
-                    ],
+                        Text(
+                          widget.project.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            color: ToolkitColors.royalBlue,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.close_rounded),
-                  onPressed: () => Navigator.pop(context, false),
-                ),
-              ],
-            ),
+                  IconButton(
+                    icon: const Icon(Icons.close_rounded),
+                    onPressed: _saving ? null : () => Navigator.pop(context, false),
+                  ),
+                ],
+              ),
             if (widget.priorTxns.isNotEmpty)
               Container(
                 margin: const EdgeInsets.only(bottom: 8),
@@ -3133,6 +3292,17 @@ class _ProjectStockIssueSheetState extends State<_ProjectStockIssueSheet> {
                 isDense: true,
               ),
             ),
+            if (_errorText != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _errorText!,
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFFDC2626),
+                ),
+              ),
+            ],
             const SizedBox(height: 10),
             SizedBox(
               width: double.infinity,
@@ -3158,6 +3328,7 @@ class _ProjectStockIssueSheetState extends State<_ProjectStockIssueSheet> {
             ),
           ],
         ),
+      ),
       ),
     );
   }
@@ -3218,6 +3389,7 @@ class _PoStockReceiveSheetState extends State<_PoStockReceiveSheet> {
   bool _updateUnitCost = true;
   late List<_EditablePoReceiveLine> _lines;
   bool _saving = false;
+  String? _errorText;
 
   @override
   void initState() {
@@ -3244,7 +3416,7 @@ class _PoStockReceiveSheetState extends State<_PoStockReceiveSheet> {
         priorReceived: prior,
         matchedItem: matched,
         createNewIfUnmatched: matched == null,
-        initialQty: rem > 0 ? rem : line.quantity,
+        initialQty: rem,
       );
     }).toList();
   }
@@ -3259,12 +3431,22 @@ class _PoStockReceiveSheetState extends State<_PoStockReceiveSheet> {
   }
 
   Future<void> _submit() async {
+    if (_saving) return;
+    if (widget.session != null && !widget.session!.canAccessOffice) {
+      setState(() {
+        _errorText = 'สิทธิ์เฉพาะบัญชีสำนักงาน (OFFICE) หรือเจ้าของกิจการ (OWNER) เท่านั้น';
+      });
+      return;
+    }
     final db = AppDatabase.instance;
     final actorName = widget.session?.displayName ?? 'ผู้ใช้แอป';
     final existingItems = List<ErpInventoryItemModel>.from(widget.inventory);
     int count = 0;
 
-    setState(() => _saving = true);
+    setState(() {
+      _saving = true;
+      _errorText = null;
+    });
     try {
       for (final line in _lines) {
         if (!line.selected) continue;
@@ -3320,23 +3502,31 @@ class _PoStockReceiveSheetState extends State<_PoStockReceiveSheet> {
 
       if (count == 0) {
         if (mounted) {
-          setState(() => _saving = false);
-          showToolkitSnackBar(context, 'กรุณาเลือกรายการที่ต้องการรับเข้าอย่างน้อย 1 รายการ');
+          setState(() {
+            _saving = false;
+            _errorText = 'กรุณาเลือกรายการที่ต้องการรับเข้าอย่างน้อย 1 รายการ';
+          });
         }
         return;
       }
 
       CloudSyncService.instance.syncNow();
       if (!mounted) return;
-      showToolkitSnackBar(
-        context,
-        'รับเข้าสต็อกจาก ${widget.po.docNumber} เรียบร้อย ($count รายการ)',
-      );
-      Navigator.pop(context, true);
+      if (ScaffoldMessenger.maybeOf(context) != null) {
+        showToolkitSnackBar(
+          context,
+          'รับเข้าสต็อกจาก ${widget.po.docNumber} เรียบร้อย ($count รายการ)',
+        );
+      }
+      if (ModalRoute.of(context)?.isCurrent == true) {
+        Navigator.pop(context, true);
+      }
     } catch (e) {
       if (mounted) {
-        setState(() => _saving = false);
-        showToolkitSnackBar(context, 'รับเข้าสต็อกไม่สำเร็จ: $e');
+        setState(() {
+          _saving = false;
+          _errorText = 'รับเข้าสต็อกไม่สำเร็จ: $e';
+        });
       }
     }
   }
@@ -3344,47 +3534,49 @@ class _PoStockReceiveSheetState extends State<_PoStockReceiveSheet> {
   @override
   Widget build(BuildContext context) {
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
-    return Padding(
-      padding: EdgeInsets.fromLTRB(16, 12, 16, 16 + bottomInset),
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.of(context).size.height * 0.88,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'รับเข้าสต็อกจาก ${widget.po.docNumber}',
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
+    return PopScope(
+      canPop: !_saving,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(16, 12, 16, 16 + bottomInset),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(context).size.height * 0.88,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'รับเข้าสต็อกจาก ${widget.po.docNumber}',
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
-                      ),
-                      Text(
-                        widget.po.customerName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 12.5,
-                          color: ToolkitColors.slateMuted,
+                        Text(
+                          widget.po.customerName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            color: ToolkitColors.slateMuted,
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.close_rounded),
-                  onPressed: () => Navigator.pop(context, false),
-                ),
-              ],
-            ),
+                  IconButton(
+                    icon: const Icon(Icons.close_rounded),
+                    onPressed: _saving ? null : () => Navigator.pop(context, false),
+                  ),
+                ],
+              ),
             if (widget.priorTxns.isNotEmpty)
               Container(
                 margin: const EdgeInsets.only(top: 6, bottom: 4),
@@ -3559,6 +3751,17 @@ class _PoStockReceiveSheetState extends State<_PoStockReceiveSheet> {
                 isDense: true,
               ),
             ),
+            if (_errorText != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _errorText!,
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFFDC2626),
+                ),
+              ),
+            ],
             const SizedBox(height: 10),
             SizedBox(
               width: double.infinity,
@@ -3574,6 +3777,7 @@ class _PoStockReceiveSheetState extends State<_PoStockReceiveSheet> {
             ),
           ],
         ),
+      ),
       ),
     );
   }

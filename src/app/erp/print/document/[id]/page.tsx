@@ -90,7 +90,7 @@ function DocumentA4Sheet({
       : round2(Math.max(0, doc.subtotal - doc.discountAmount));
 
   return (
-    <div className="a4-sheet bg-white text-slate-900 w-[210mm] min-h-[297mm] mx-auto p-[12mm] shadow-lg print:shadow-none print:m-0 flex flex-col justify-between text-[12px] leading-snug">
+    <div className="a4-sheet bg-white text-slate-900 w-[210mm] min-h-[297mm] print:w-auto print:min-h-[275mm] mx-auto p-[12mm] print:p-0 shadow-lg print:shadow-none print:m-0 flex flex-col justify-between text-[12px] leading-snug">
       <div className="space-y-4">
         {/* Top Brand + Doc Title Banner */}
         <div className="flex items-start justify-between gap-4 pb-3 border-b-2" style={{ borderColor: meta.accentHex }}>
@@ -198,7 +198,7 @@ function DocumentA4Sheet({
             {doc.items.map((it, idx) => {
               const imgSrc = normalizeWebImageUrl(it.imageUrl);
               return (
-                <tr key={it.id} className={idx % 2 === 1 ? "bg-slate-50/70" : ""}>
+                <tr key={it.id} className={`break-inside-avoid ${idx % 2 === 1 ? "bg-slate-50/70" : ""}`}>
                   <td className="py-2 px-2 text-center border border-slate-200 align-top">
                     {idx + 1}
                   </td>
@@ -247,7 +247,7 @@ function DocumentA4Sheet({
         </table>
 
         {/* Totals & Baht Text */}
-        <div className="grid grid-cols-12 gap-4 items-start">
+        <div className="grid grid-cols-12 gap-4 items-start break-inside-avoid">
           <div className="col-span-7 space-y-2">
             <div className="rounded-lg bg-slate-100 px-3 py-2 text-center font-bold text-[12px] text-slate-800 border border-slate-200">
               ( {doc.bahtText} )
@@ -330,7 +330,7 @@ function DocumentA4Sheet({
       </div>
 
       {/* Signature Footer */}
-      <div className="pt-8 grid grid-cols-3 gap-6 text-center text-[11px]">
+      <div className="pt-8 grid grid-cols-3 gap-6 text-center text-[11px] break-inside-avoid">
         <div className="flex flex-col justify-between">
           <p className="font-semibold text-slate-700">ผู้รับสินค้า / ลูกค้าอนุมัติ</p>
           <div className="h-16" />
@@ -390,11 +390,17 @@ export default function PrintDocumentPage() {
   const [showStampOnPrint, setShowStampOnPrint] = useState(true);
 
   useEffect(() => {
-    setLoadError("");
-    Promise.all([fetch(`/api/erp/documents/${id}`), fetch("/api/erp/company")])
+    let active = true;
+    const ac = new AbortController();
+    Promise.all([
+      fetch(`/api/erp/documents/${id}`, { signal: ac.signal }),
+      fetch("/api/erp/company", { signal: ac.signal }),
+    ])
       .then(async ([dRes, cRes]) => {
+        if (!active) return;
         if (!dRes.ok) {
           const d = await dRes.json().catch(() => ({}));
+          if (!active) return;
           setLoadError(
             d.error ||
               (dRes.status === 403
@@ -407,12 +413,23 @@ export default function PrintDocumentPage() {
           setLoadError("โหลดข้อมูลบริษัทไม่สำเร็จ");
           return;
         }
-        const loadedDoc = (await dRes.json()).document as PrintDoc;
+        const docJson = await dRes.json();
+        const compJson = await cRes.json();
+        if (!active) return;
+        const loadedDoc = docJson.document as PrintDoc;
+        setLoadError("");
         setDoc(loadedDoc);
         setShowStampOnPrint(loadedDoc.showStamp !== false);
-        setCompany((await cRes.json()).company);
+        setCompany(compJson.company);
       })
-      .catch(() => setLoadError("ไม่สามารถโหลดเอกสารได้ กรุณาลองใหม่"));
+      .catch((err) => {
+        if (!active || err?.name === "AbortError") return;
+        setLoadError("ไม่สามารถโหลดเอกสารได้ กรุณาลองใหม่");
+      });
+    return () => {
+      active = false;
+      ac.abort();
+    };
   }, [id]);
 
   if (loadError) {
@@ -440,7 +457,7 @@ export default function PrintDocumentPage() {
     <div className="min-h-screen bg-slate-200 py-6 print:bg-white print:py-0">
       <style>{`
         @media print {
-          @page { size: A4; margin: 0; }
+          @page { size: A4; margin: 10mm; }
           .a4-sheet { page-break-after: always; }
           .a4-sheet:last-child { page-break-after: auto; }
         }

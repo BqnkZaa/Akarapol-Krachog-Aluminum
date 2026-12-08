@@ -1333,8 +1333,27 @@ void main() {
       await flushRealAsync(tester);
       expect(find.textContaining('STAFF'), findsWidgets);
 
-      // Test Sales Doc bottom sheet: add 2nd line, delete 2nd line, close cleanly
-      await tester.pumpWidget(wrapApp(const ErpSalesDocsScreen(poOnly: false)));
+      // Verify STAFF is properly blocked by internal RBAC guard on ErpSalesDocsScreen
+      await tester.pumpWidget(wrapApp(const ErpSalesDocsScreen(key: ValueKey('sales_staff_blocked'), poOnly: false)));
+      await flushRealAsync(tester);
+      expect(find.text('สร้างเอกสาร'), findsNothing);
+
+      // Switch to OWNER session to test Sales Doc bottom sheet: add/delete line & close cleanly
+      await tester.runAsync(() async {
+        await AppDatabase.instance.saveCloudSession(const CloudSession(
+          serverUrl: 'https://akarapol-krachog-aluminum.vercel.app',
+          token: 'tok_owner_ui',
+          userId: 'u_owner_ui',
+          email: 'owner@akkaraphon.local',
+          displayName: 'เจ้าของกิจการ',
+          role: 'OWNER',
+          canViewPayroll: true,
+          expiresAt: '2027-01-01T00:00:00.000Z',
+        ));
+        await CloudSyncService.instance.refreshStateFromLocal();
+      });
+
+      await tester.pumpWidget(wrapApp(const ErpSalesDocsScreen(key: ValueKey('sales_owner_ok'), poOnly: false)));
       await flushRealAsync(tester);
       await tester.tap(find.text('สร้างเอกสาร'));
       await flushRealAsync(tester);

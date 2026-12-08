@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { getCurrentSessionTokenHash, hashPassword, logAudit, requireApiAuth } from "@/lib/auth";
+import { mapPrismaErrorResponse, parseJsonBody } from "@/lib/erp-api-helpers";
 
 export async function PATCH(
   request: Request,
@@ -15,13 +16,28 @@ export async function PATCH(
     return NextResponse.json({ error: "ไม่มีสิทธิ์แก้ไขผู้ใช้อื่น" }, { status: 403 });
   }
 
+  const parsed = await parseJsonBody(request);
+  if (parsed.error) return parsed.error;
+  const body = parsed.body;
+
   try {
-    const body = await request.json();
+    const existing = await prisma.erpUser.findUnique({
+      where: { id },
+      select: { id: true, role: true, canViewPayroll: true },
+    });
+    if (!existing) {
+      return NextResponse.json({ error: "ไม่พบบัญชีผู้ใช้นี้" }, { status: 404 });
+    }
+
     const data: Record<string, unknown> = {};
     let passwordReset = false;
 
     if (body.displayName !== undefined) {
-      data.displayName = String(body.displayName).trim();
+      const trimmed = String(body.displayName).trim();
+      if (!trimmed) {
+        return NextResponse.json({ error: "กรุณาระบุชื่อแสดง" }, { status: 400 });
+      }
+      data.displayName = trimmed;
     }
     if (body.password !== undefined && body.password !== null && String(body.password) !== "") {
       const pwd = String(body.password);
@@ -36,7 +52,10 @@ export async function PATCH(
     }
 
     if (auth.user.role === "OWNER") {
-      if (body.role && ["OWNER", "OFFICE", "STAFF"].includes(body.role)) {
+      if (
+        typeof body.role === "string" &&
+        ["OWNER", "OFFICE", "STAFF"].includes(body.role)
+      ) {
         if (isSelf && body.role !== "OWNER") {
           return NextResponse.json(
             { error: "ไม่สามารถลดสิทธิ์บัญชีผู้ดูแลระบบ (OWNER) ที่กำลังใช้งานอยู่ได้" },
@@ -45,9 +64,19 @@ export async function PATCH(
         }
         data.role = body.role;
       }
-      if (body.canViewPayroll !== undefined) {
+
+      const effectiveRole = (data.role as string | undefined) ?? existing.role;
+      if (effectiveRole === "STAFF") {
+        // STAFF accounts must never retain canViewPayroll = true (including demotion from OFFICE)
+        data.canViewPayroll = false;
+      } else if (effectiveRole === "OWNER") {
+        if (data.role === "OWNER" || body.canViewPayroll !== undefined) {
+          data.canViewPayroll = true;
+        }
+      } else if (body.canViewPayroll !== undefined) {
         data.canViewPayroll = Boolean(body.canViewPayroll);
       }
+
       if (body.isActive !== undefined && !isSelf) {
         data.isActive = Boolean(body.isActive);
       }
@@ -80,8 +109,19 @@ export async function PATCH(
     }
 
     await logAudit(auth.user.id, "UPDATE_USER", "USER", id, { fields: Object.keys(data) });
-    return NextResponse.json({ user: updated });
+    return NextResponse.json({
+      user: {
+        ...updated,
+        canViewPayroll:
+          updated.role === "OWNER" || (updated.role === "OFFICE" && updated.canViewPayroll),
+      },
+    });
   } catch (err) {
+    const mapped = mapPrismaErrorResponse(err, {
+      p2025: "ไม่พบบัญชีผู้ใช้นี้",
+      p2002: "อีเมลนี้ถูกใช้งานแล้ว",
+    });
+    if (mapped) return mapped;
     console.error("[api/erp/users/[id]] PATCH error:", err);
     return NextResponse.json({ error: "อัปเดตข้อมูลผู้ใช้ไม่สำเร็จ" }, { status: 500 });
   }
@@ -104,6 +144,8 @@ export async function DELETE(
     await logAudit(auth.user.id, "DELETE_USER", "USER", id);
     return NextResponse.json({ ok: true });
   } catch (err) {
+    const mapped = mapPrismaErrorResponse(err, { p2025: "ไม่พบบัญชีผู้ใช้นี้" });
+    if (mapped) return mapped;
     console.error("[api/erp/users/[id]] DELETE error:", err);
     return NextResponse.json({ error: "ลบผู้ใช้ไม่สำเร็จ" }, { status: 500 });
   }

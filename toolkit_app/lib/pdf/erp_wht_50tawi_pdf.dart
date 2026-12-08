@@ -22,227 +22,465 @@ class ErpWht50TawiPdfGenerator {
     return s;
   }
 
+  static const _incomeRows = <({String code, String label, List<String> matches})>[
+    (
+      code: '40_1_SALARY',
+      label: '1. เงินเดือน ค่าจ้าง เบี้ยเลี้ยง โบนัส ฯลฯ ตามมาตรา 40(1)',
+      matches: ['40_1_SALARY'],
+    ),
+    (
+      code: '40_2_COMMISSION',
+      label: '2. ค่าธรรมเนียม ค่านายหน้า ฯลฯ ตามมาตรา 40(2)',
+      matches: ['40_2_COMMISSION'],
+    ),
+    (
+      code: '40_3_ROYALTY',
+      label: '3. ค่าแห่งลิขสิทธิ์ ฯลฯ ตามมาตรา 40(3)',
+      matches: ['40_3_ROYALTY'],
+    ),
+    (
+      code: '40_6_PROFESSION',
+      label: '4. ค่าวิชาชีพอิสระ ตามมาตรา 40(6)',
+      matches: ['40_6_PROFESSION'],
+    ),
+    (
+      code: '40_8_SERVICE',
+      label: '5. เงินได้อื่น ๆ (ระบุ: ค่าจ้างทำของ / ค่าบริการ / ค่าเช่า / ค่าขนส่ง)',
+      matches: ['40_8_SERVICE', '40_8_RENT', '40_8_TRANSPORT', '40_8_OTHER'],
+    ),
+  ];
+
+  /// Generates Official Thai 50 Tawi A4 PDF.
+  /// [copyMode]: `'BOTH'` (default — Copy 1 + Copy 2 on 2 separate A4 sheets),
+  /// `'ONE'` / `'COPY1'` (Copy 1 only), or `'COPY2'` (Copy 2 only).
   static Future<Uint8List> build({
     required ErpWhtCertModel cert,
     required ShopInfo shop,
+    String copyMode = 'BOTH',
     String? testFontsDir,
   }) async {
     final fonts = await PdfFonts.load(testFontsDir: testFontsDir);
     final pdf = pw.Document(theme: fonts.theme);
 
-    final companyName = shop.shopName.trim().isNotEmpty
-        ? shop.shopName.trim()
-        : 'บริษัท อัครพลกระจกอลูมิเนียม จำกัด';
-    final companyTax = shop.taxId.trim().isNotEmpty ? shop.taxId.trim() : '0135565024403';
-    final companyAddr = shop.address.trim().isNotEmpty
-        ? shop.address.trim()
-        : '43/19 หมู่ 3 ตำบลบึงกาสาม อำเภอหนองเสือ จังหวัดปทุมธานี 12170';
+    final modeUpper = copyMode.trim().toUpperCase();
+    final copies = (modeUpper == 'ONE' || modeUpper == 'COPY1' || modeUpper == '1')
+        ? const [1]
+        : (modeUpper == 'COPY2' || modeUpper == '2')
+            ? const [2]
+            : const [1, 2];
 
-    final bahtWords = cert.bahtText.isNotEmpty
-        ? cert.bahtText
-        : ThaiBahtText.convert(cert.whtAmount);
+    for (final copyNo in copies) {
+      pdf.addPage(
+        pw.MultiPage(
+          maxPages: 20,
+          pageFormat: PdfPageFormat.a4,
+          margin: const pw.EdgeInsets.all(24),
+          build: (_) => _buildSheet(cert, shop, copyNo, fonts),
+        ),
+      );
+    }
 
-    pdf.addPage(
-      pw.Page(
-        pageFormat: PdfPageFormat.a4,
-        margin: const pw.EdgeInsets.all(26),
-        build: (_) => pw.Column(
-          crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+    return pdf.save();
+  }
+
+  static List<pw.Widget> _buildSheet(
+    ErpWhtCertModel cert,
+    ShopInfo shop,
+    int copyNo,
+    PdfFontBundle fonts,
+  ) {
+    String cleanText(String s) => fonts.sanitize(s);
+
+    final companyName = cleanText(
+      shop.shopName.trim().isNotEmpty
+          ? shop.shopName.trim()
+          : 'บริษัท อัครพลกระจกอลูมิเนียม จำกัด',
+    );
+    final companyTax = cleanText(
+      shop.taxId.trim().isNotEmpty ? shop.taxId.trim() : '0135565024403',
+    );
+    final companyAddrLines = PdfFonts.splitLinesForMultiPage(
+      shop.address.trim().isNotEmpty
+          ? shop.address.trim()
+          : '43/19 หมู่ 3 ตำบลบึงกาสาม อำเภอหนองเสือ จังหวัดปทุมธานี 12170',
+      supportedRunes: fonts.supportedRunes,
+      maxCharsPerChunk: 220,
+    );
+
+    final payeeName = cleanText(cert.payeeName.trim());
+    final payeeTax = cleanText(cert.payeeTaxId.trim());
+    final payeeAddrLines = PdfFonts.splitLinesForMultiPage(
+      cert.payeeAddress.trim(),
+      supportedRunes: fonts.supportedRunes,
+      maxCharsPerChunk: 220,
+    );
+
+    final bookNo = cleanText(cert.bookNo.trim());
+    final seqNo = cleanText(cert.seqNo.trim());
+    final certNumber = cleanText(cert.certNumber.trim());
+
+    final bahtWords = cleanText(
+      cert.bahtText.trim().isNotEmpty
+          ? cert.bahtText.trim()
+          : ThaiBahtText.convert(cert.whtAmount),
+    );
+
+    final codeKey = cert.incomeTypeCode.trim();
+    var matchedIdx = _incomeRows.indexWhere((r) => r.matches.contains(codeKey));
+    if (matchedIdx < 0) {
+      matchedIdx = _incomeRows.length - 1; // fallback to row 5 (Section 40(8)/other)
+    }
+
+    final descLines = PdfFonts.splitLinesForMultiPage(
+      cert.incomeDescription.trim(),
+      supportedRunes: fonts.supportedRunes,
+      maxCharsPerChunk: 180,
+    );
+    const maxInlineDescLines = 16;
+    final inlineDescLines = descLines.take(maxInlineDescLines).toList();
+    final overflowDescLines = descLines.length > maxInlineDescLines
+        ? descLines.sublist(maxInlineDescLines)
+        : const <String>[];
+
+    final copyTitle = copyNo == 1
+        ? 'ฉบับที่ 1 (สำหรับผู้ถูกหักภาษี ณ ที่จ่าย ใช้แนบพร้อมกับแบบแสดงรายการภาษี)'
+        : 'ฉบับที่ 2 (สำหรับผู้ถูกหักภาษี ณ ที่จ่าย เก็บไว้เป็นหลักฐาน)';
+    final copySub = copyNo == 1
+        ? 'COPY 1 — For Payee (Attach to Tax Return)'
+        : 'COPY 2 — For Payee (Keep as Reference)';
+
+    return [
+      pw.Row(
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
+        mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+        children: [
+          pw.Expanded(
+            child: pw.Column(
+              crossAxisAlignment: pw.CrossAxisAlignment.start,
+              children: [
+                pw.Text(
+                  copyTitle,
+                  style: pw.TextStyle(fontSize: 8.5, fontWeight: pw.FontWeight.bold),
+                ),
+                pw.Text(
+                  copySub,
+                  style: const pw.TextStyle(fontSize: 7.5, color: PdfColors.grey600),
+                ),
+              ],
+            ),
+          ),
+          pw.SizedBox(width: 8),
+          pw.Column(
+            crossAxisAlignment: pw.CrossAxisAlignment.end,
+            children: [
+              pw.Text(
+                'เล่มที่ ${bookNo.isNotEmpty ? bookNo : '.......'}   เลขที่ $certNumber',
+                style: pw.TextStyle(fontSize: 9.5, fontWeight: pw.FontWeight.bold),
+              ),
+            ],
+          ),
+        ],
+      ),
+      pw.Divider(color: PdfColors.black, thickness: 1.2),
+      pw.SizedBox(height: 3),
+      pw.Center(
+        child: pw.Text(
+          'หนังสือรับรองการหักภาษี ณ ที่จ่าย',
+          style: pw.TextStyle(fontSize: 14.5, fontWeight: pw.FontWeight.bold),
+        ),
+      ),
+      pw.Center(
+        child: pw.Text(
+          'ตามมาตรา 50 ทวิ แห่งประมวลรัษฎากร',
+          style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold),
+        ),
+      ),
+      pw.SizedBox(height: 8),
+
+      // Payer Box (per-line children so spanning MultiPage never overflows)
+      pw.Container(
+        padding: const pw.EdgeInsets.all(8),
+        decoration: pw.BoxDecoration(
+          border: pw.Border.all(color: PdfColors.black),
+          borderRadius: pw.BorderRadius.circular(4),
+        ),
+        child: pw.Column(
+          crossAxisAlignment: pw.CrossAxisAlignment.start,
           children: [
             pw.Row(
               mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
               children: [
-                pw.Column(
-                  crossAxisAlignment: pw.CrossAxisAlignment.start,
-                  children: [
-                    pw.Text('ฉบับที่ 1 (สำหรับผู้ถูกหักภาษี ณ ที่จ่าย ใช้แนบพร้อมแบบแสดงรายการภาษี)', style: const pw.TextStyle(fontSize: 8.5)),
-                    pw.Text('ฉบับที่ 2 (สำหรับผู้ถูกหักภาษี ณ ที่จ่าย เก็บไว้เป็นหลักฐาน)', style: const pw.TextStyle(fontSize: 8.5, color: PdfColors.grey700)),
-                  ],
+                pw.Expanded(
+                  child: pw.Text(
+                    'ผู้มีหน้าที่หักภาษี ณ ที่จ่าย :',
+                    style: pw.TextStyle(fontSize: 9.5, fontWeight: pw.FontWeight.bold),
+                  ),
                 ),
-                pw.Text('เลขที่ ${cert.certNumber}', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
+                pw.SizedBox(width: 8),
+                pw.Text(
+                  'เลขประจำตัวผู้เสียภาษีอากร: $companyTax',
+                  style: pw.TextStyle(fontSize: 9.5, fontWeight: pw.FontWeight.bold),
+                ),
               ],
             ),
-            pw.Divider(color: PdfColors.black, thickness: 1.2),
-            pw.SizedBox(height: 4),
-            pw.Center(
-              child: pw.Text(
-                'หนังสือรับรองการหักภาษี ณ ที่จ่าย',
-                style: pw.TextStyle(fontSize: 15, fontWeight: pw.FontWeight.bold),
-              ),
-            ),
-            pw.Center(
-              child: pw.Text(
-                'ตามมาตรา 50 ทวิ แห่งประมวลรัษฎากร',
-                style: pw.TextStyle(fontSize: 10.5, fontWeight: pw.FontWeight.bold),
-              ),
-            ),
-            pw.SizedBox(height: 10),
+            pw.SizedBox(height: 2.5),
+            pw.Text('ชื่อ: $companyName', style: const pw.TextStyle(fontSize: 9.5)),
+            if (companyAddrLines.isEmpty)
+              pw.Text('ที่อยู่: -', style: const pw.TextStyle(fontSize: 9))
+            else
+              for (int i = 0; i < companyAddrLines.length; i++)
+                pw.Text(
+                  i == 0 ? 'ที่อยู่: ${companyAddrLines[i]}' : companyAddrLines[i],
+                  style: const pw.TextStyle(fontSize: 9),
+                ),
+          ],
+        ),
+      ),
+      pw.SizedBox(height: 7),
 
-            // Payer Box
-            pw.Container(
-              padding: const pw.EdgeInsets.all(9),
-              decoration: pw.BoxDecoration(
-                border: pw.Border.all(color: PdfColors.black),
-                borderRadius: pw.BorderRadius.circular(4),
-              ),
-              child: pw.Column(
-                crossAxisAlignment: pw.CrossAxisAlignment.start,
-                children: [
-                  pw.Row(
-                    mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-                    children: [
-                      pw.Text('ผู้มีหน้าที่หักภาษี ณ ที่จ่าย :', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
-                      pw.Text('เลขประจำตัวผู้เสียภาษีอากร: $companyTax', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
-                    ],
-                  ),
-                  pw.SizedBox(height: 3),
-                  pw.Text('ชื่อ: $companyName', style: const pw.TextStyle(fontSize: 10)),
-                  pw.Text('ที่อยู่: $companyAddr', style: const pw.TextStyle(fontSize: 9.5)),
-                ],
-              ),
-            ),
-            pw.SizedBox(height: 8),
-
-            // Payee Box
-            pw.Container(
-              padding: const pw.EdgeInsets.all(9),
-              decoration: pw.BoxDecoration(
-                border: pw.Border.all(color: PdfColors.black),
-                borderRadius: pw.BorderRadius.circular(4),
-              ),
-              child: pw.Column(
-                crossAxisAlignment: pw.CrossAxisAlignment.start,
-                children: [
-                  pw.Row(
-                    mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-                    children: [
-                      pw.Text('ผู้ถูกหักภาษี ณ ที่จ่าย :', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
-                      pw.Text(
-                        'เลขผู้เสียภาษี / บัตร ปชช.: ${cert.payeeTaxId.isEmpty ? '-' : cert.payeeTaxId}',
-                        style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold),
-                      ),
-                    ],
-                  ),
-                  pw.SizedBox(height: 3),
-                  pw.Text('ชื่อ: ${cert.payeeName}', style: const pw.TextStyle(fontSize: 10)),
-                  pw.Text('ที่อยู่: ${cert.payeeAddress.isEmpty ? '-' : cert.payeeAddress}', style: const pw.TextStyle(fontSize: 9.5)),
-                  pw.Divider(color: PdfColors.grey400, height: 10),
-                  pw.Wrap(
-                    spacing: 12,
-                    children: [
-                      pw.Text('ในแบบ:', style: pw.TextStyle(fontSize: 9.5, fontWeight: pw.FontWeight.bold)),
-                      _chk(cert.formType == 'PND1A', '(1) ภ.ง.ด.1ก'),
-                      _chk(cert.formType == 'PND3', '(4) ภ.ง.ด.3'),
-                      _chk(cert.formType == 'PND53', '(7) ภ.ง.ด.53'),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            pw.SizedBox(height: 10),
-
-            // Income Table
-            pw.Table(
-              border: pw.TableBorder.all(color: PdfColors.black, width: 0.8),
-              columnWidths: const {
-                0: pw.FlexColumnWidth(4.5),
-                1: pw.FixedColumnWidth(84),
-                2: pw.FixedColumnWidth(88),
-                3: pw.FixedColumnWidth(88),
-              },
+      // Payee Box
+      pw.Container(
+        padding: const pw.EdgeInsets.all(8),
+        decoration: pw.BoxDecoration(
+          border: pw.Border.all(color: PdfColors.black),
+          borderRadius: pw.BorderRadius.circular(4),
+        ),
+        child: pw.Column(
+          crossAxisAlignment: pw.CrossAxisAlignment.start,
+          children: [
+            pw.Row(
+              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
               children: [
-                pw.TableRow(
-                  decoration: const pw.BoxDecoration(color: PdfColors.grey200),
-                  children: [
-                    _cell('ประเภทเงินได้พึงประเมินที่จ่าย', bold: true),
-                    _cell('วัน เดือน ปี ที่จ่าย', bold: true, align: pw.TextAlign.center),
-                    _cell('จำนวนเงินที่จ่าย', bold: true, align: pw.TextAlign.right),
-                    _cell('ภาษีที่หักและนำส่งไว้', bold: true, align: pw.TextAlign.right),
-                  ],
+                pw.Expanded(
+                  child: pw.Text(
+                    'ผู้ถูกหักภาษี ณ ที่จ่าย :',
+                    style: pw.TextStyle(fontSize: 9.5, fontWeight: pw.FontWeight.bold),
+                  ),
                 ),
-                pw.TableRow(
-                  children: [
-                    pw.Padding(
-                      padding: const pw.EdgeInsets.all(6),
-                      child: pw.Column(
-                        crossAxisAlignment: pw.CrossAxisAlignment.start,
-                        children: [
-                          pw.Text(cert.incomeDescription, style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
-                          pw.Text('อัตราภาษีหัก ณ ที่จ่าย ${_fmtRate(cert.whtRate)}%', style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey700)),
-                        ],
-                      ),
-                    ),
-                    _cell(ErpCalc.formatThaiDate(cert.paymentDate), align: pw.TextAlign.center),
-                    _cell(_money.format(cert.amountPaid), align: pw.TextAlign.right),
-                    _cell(_money.format(cert.whtAmount), align: pw.TextAlign.right, bold: true),
-                  ],
-                ),
-                pw.TableRow(
-                  decoration: const pw.BoxDecoration(color: PdfColors.grey200),
-                  children: [
-                    _cell('รวมเงินที่จ่ายและภาษีที่หักนำส่ง', bold: true, align: pw.TextAlign.right),
-                    _cell(''),
-                    _cell(_money.format(cert.amountPaid), bold: true, align: pw.TextAlign.right),
-                    _cell(_money.format(cert.whtAmount), bold: true, align: pw.TextAlign.right),
-                  ],
+                pw.SizedBox(width: 8),
+                pw.Text(
+                  'เลขผู้เสียภาษี / บัตร ปชช.: ${payeeTax.isEmpty ? '-' : payeeTax}',
+                  style: pw.TextStyle(fontSize: 9.5, fontWeight: pw.FontWeight.bold),
                 ),
               ],
             ),
-            pw.Container(
-              padding: const pw.EdgeInsets.all(7),
-              decoration: const pw.BoxDecoration(
-                border: pw.Border(
-                  left: pw.BorderSide(color: PdfColors.black, width: 0.8),
-                  right: pw.BorderSide(color: PdfColors.black, width: 0.8),
-                  bottom: pw.BorderSide(color: PdfColors.black, width: 0.8),
+            pw.SizedBox(height: 2.5),
+            pw.Text('ชื่อ: $payeeName', style: const pw.TextStyle(fontSize: 9.5)),
+            if (payeeAddrLines.isEmpty)
+              pw.Text('ที่อยู่: -', style: const pw.TextStyle(fontSize: 9))
+            else
+              for (int i = 0; i < payeeAddrLines.length; i++)
+                pw.Text(
+                  i == 0 ? 'ที่อยู่: ${payeeAddrLines[i]}' : payeeAddrLines[i],
+                  style: const pw.TextStyle(fontSize: 9),
                 ),
-              ),
-              child: pw.Text(
-                'รวมเงินภาษีที่หักนำส่ง (ตัวอักษร):  ( $bahtWords )',
-                style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold),
-              ),
+            pw.Divider(color: PdfColors.grey400, height: 9),
+            pw.Wrap(
+              spacing: 10,
+              runSpacing: 4,
+              children: [
+                pw.Text(
+                  'ลำดับที่ ${seqNo.isNotEmpty ? seqNo : '1'} ในแบบ:',
+                  style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold),
+                ),
+                _chk(cert.formType == 'PND1A', '(1) ภ.ง.ด.1ก'),
+                _chk(cert.formType == 'PND1A_SPECIAL', '(2) ภ.ง.ด.1ก พิเศษ'),
+                _chk(cert.formType == 'PND2', '(3) ภ.ง.ด.2'),
+                _chk(cert.formType == 'PND3', '(4) ภ.ง.ด.3'),
+                _chk(cert.formType == 'PND2A', '(5) ภ.ง.ด.2ก'),
+                _chk(cert.formType == 'PND3A', '(6) ภ.ง.ด.3ก'),
+                _chk(cert.formType == 'PND53', '(7) ภ.ง.ด.53'),
+              ],
             ),
-            pw.SizedBox(height: 8),
+          ],
+        ),
+      ),
+      pw.SizedBox(height: 8),
 
-            pw.Container(
-              padding: const pw.EdgeInsets.all(8),
-              decoration: pw.BoxDecoration(border: pw.Border.all(color: PdfColors.black)),
-              child: pw.Wrap(
-                spacing: 14,
-                children: [
-                  pw.Text('ผู้จ่ายเงิน:', style: pw.TextStyle(fontSize: 9.5, fontWeight: pw.FontWeight.bold)),
-                  _chk(cert.payerCondition == 'WITHHOLD', '(1) หัก ณ ที่จ่าย'),
-                  _chk(cert.payerCondition == 'PAY_ALWAYS', '(2) ออกให้ตลอดไป'),
-                  _chk(cert.payerCondition == 'PAY_ONCE', '(3) ออกให้ครั้งเดียว'),
-                ],
-              ),
-            ),
-            pw.SizedBox(height: 12),
-
-            // Certification & signature
-            pw.Container(
-              padding: const pw.EdgeInsets.all(12),
-              decoration: pw.BoxDecoration(border: pw.Border.all(color: PdfColors.black)),
-              child: pw.Row(
-                crossAxisAlignment: pw.CrossAxisAlignment.end,
-                children: [
-                  pw.Expanded(
-                    child: pw.Text(
-                      'คำเตือน: ผู้มีหน้าที่ออกหนังสือรับรองการหักภาษี ณ ที่จ่าย ฝ่าฝืนไม่ปฏิบัติตามมาตรา 50 ทวิ แห่งประมวลรัษฎากร ต้องรับโทษทางอาญาตามมาตรา 35 แห่งประมวลรัษฎากร',
-                      style: const pw.TextStyle(fontSize: 8.5, color: PdfColors.grey700),
-                    ),
-                  ),
-                  pw.SizedBox(width: 16),
-                  pw.Expanded(
-                    child: pw.Column(
-                      children: [
-                        pw.Text('ขอรับรองว่าข้อความและตัวเลขดังกล่าวถูกต้องตรงกับความจริงทุกประการ', style: const pw.TextStyle(fontSize: 9), textAlign: pw.TextAlign.center),
-                        pw.SizedBox(height: 24),
-                        pw.Text('ลงชื่อ .................................................... ผู้จ่ายเงิน', style: const pw.TextStyle(fontSize: 9.5)),
-                        pw.Text('( $companyName )', style: const pw.TextStyle(fontSize: 9.5)),
-                        pw.Text('วันที่ ${ErpCalc.formatThaiDate(cert.paymentDate)}', style: const pw.TextStyle(fontSize: 9)),
+      // Statutory Section 40 Income Table
+      pw.Table(
+        border: pw.TableBorder.all(color: PdfColors.black, width: 0.8),
+        columnWidths: const {
+          0: pw.FlexColumnWidth(4.5),
+          1: pw.FixedColumnWidth(82),
+          2: pw.FixedColumnWidth(86),
+          3: pw.FixedColumnWidth(86),
+        },
+        children: [
+          pw.TableRow(
+            repeat: true,
+            decoration: const pw.BoxDecoration(color: PdfColors.grey200),
+            children: [
+              _cell('ประเภทเงินได้พึงประเมินที่จ่าย', bold: true),
+              _cell('วัน เดือน ปี ที่จ่าย', bold: true, align: pw.TextAlign.center),
+              _cell('จำนวนเงินที่จ่าย', bold: true, align: pw.TextAlign.right),
+              _cell('ภาษีที่หักและนำส่งไว้', bold: true, align: pw.TextAlign.right),
+            ],
+          ),
+          for (int ri = 0; ri < _incomeRows.length; ri++)
+            pw.TableRow(
+              children: [
+                pw.Padding(
+                  padding: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 4.5),
+                  child: pw.Column(
+                    crossAxisAlignment: pw.CrossAxisAlignment.start,
+                    children: [
+                      pw.Text(
+                        _incomeRows[ri].label,
+                        style: pw.TextStyle(
+                          fontSize: 9,
+                          fontWeight: ri == matchedIdx
+                              ? pw.FontWeight.bold
+                              : pw.FontWeight.normal,
+                        ),
+                      ),
+                      if (ri == matchedIdx) ...[
+                        if (inlineDescLines.isEmpty)
+                          pw.Padding(
+                            padding: const pw.EdgeInsets.only(top: 1.5, left: 8),
+                            child: pw.Text(
+                              '- อัตราภาษีหัก ณ ที่จ่าย ${_fmtRate(cert.whtRate)}%',
+                              style: const pw.TextStyle(
+                                fontSize: 8.5,
+                                color: PdfColors.blue900,
+                              ),
+                            ),
+                          )
+                        else ...[
+                          for (int di = 0; di < inlineDescLines.length; di++)
+                            pw.Padding(
+                              padding: const pw.EdgeInsets.only(top: 1.5, left: 8),
+                              child: pw.Text(
+                                di == 0
+                                    ? '- ${inlineDescLines[di]}'
+                                    : inlineDescLines[di],
+                                style: pw.TextStyle(
+                                  fontSize: 8.5,
+                                  fontWeight: di == 0
+                                      ? pw.FontWeight.bold
+                                      : pw.FontWeight.normal,
+                                  color: PdfColors.blue900,
+                                ),
+                              ),
+                            ),
+                          pw.Padding(
+                            padding: const pw.EdgeInsets.only(top: 1, left: 8),
+                            child: pw.Text(
+                              'อัตราภาษีหัก ณ ที่จ่าย ${_fmtRate(cert.whtRate)}%'
+                              '${overflowDescLines.isNotEmpty ? ' (มีรายละเอียดเพิ่มเติมด้านล่าง)' : ''}',
+                              style: const pw.TextStyle(
+                                fontSize: 8,
+                                color: PdfColors.grey700,
+                              ),
+                            ),
+                          ),
+                        ],
                       ],
-                    ),
+                    ],
+                  ),
+                ),
+                _cell(
+                  ri == matchedIdx ? ErpCalc.formatThaiDate(cert.paymentDate) : '',
+                  align: pw.TextAlign.center,
+                ),
+                _cell(
+                  ri == matchedIdx ? _money.format(cert.amountPaid) : '',
+                  align: pw.TextAlign.right,
+                ),
+                _cell(
+                  ri == matchedIdx ? _money.format(cert.whtAmount) : '',
+                  align: pw.TextAlign.right,
+                  bold: ri == matchedIdx,
+                ),
+              ],
+            ),
+          pw.TableRow(
+            decoration: const pw.BoxDecoration(color: PdfColors.grey200),
+            children: [
+              _cell('รวมเงินที่จ่ายและภาษีที่หักนำส่ง', bold: true, align: pw.TextAlign.right),
+              _cell(''),
+              _cell(_money.format(cert.amountPaid), bold: true, align: pw.TextAlign.right),
+              _cell(_money.format(cert.whtAmount), bold: true, align: pw.TextAlign.right),
+            ],
+          ),
+        ],
+      ),
+      pw.Container(
+        padding: const pw.EdgeInsets.all(6),
+        decoration: const pw.BoxDecoration(
+          border: pw.Border(
+            left: pw.BorderSide(color: PdfColors.black, width: 0.8),
+            right: pw.BorderSide(color: PdfColors.black, width: 0.8),
+            bottom: pw.BorderSide(color: PdfColors.black, width: 0.8),
+          ),
+        ),
+        child: pw.Text(
+          'รวมเงินภาษีที่หักนำส่ง (ตัวอักษร):  ( $bahtWords )',
+          style: pw.TextStyle(fontSize: 9.5, fontWeight: pw.FontWeight.bold),
+        ),
+      ),
+      if (overflowDescLines.isNotEmpty) ...[
+        pw.SizedBox(height: 6),
+        pw.Text(
+          'รายละเอียดประเภทเงินได้ (ต่อ):',
+          style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold),
+        ),
+        for (final line in overflowDescLines)
+          pw.Padding(
+            padding: const pw.EdgeInsets.only(top: 1, left: 8),
+            child: pw.Text(line, style: const pw.TextStyle(fontSize: 8.5)),
+          ),
+      ],
+      pw.SizedBox(height: 7),
+
+      pw.Container(
+        padding: const pw.EdgeInsets.all(7),
+        decoration: pw.BoxDecoration(border: pw.Border.all(color: PdfColors.black)),
+        child: pw.Wrap(
+          spacing: 12,
+          runSpacing: 4,
+          children: [
+            pw.Text('ผู้จ่ายเงิน:', style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold)),
+            _chk(cert.payerCondition == 'WITHHOLD', '(1) หัก ณ ที่จ่าย'),
+            _chk(cert.payerCondition == 'PAY_ALWAYS', '(2) ออกให้ตลอดไป'),
+            _chk(cert.payerCondition == 'PAY_ONCE', '(3) ออกให้ครั้งเดียว'),
+            _chk(cert.payerCondition == 'OTHER', '(4) อื่น ๆ'),
+          ],
+        ),
+      ),
+      pw.SizedBox(height: 10),
+
+      // Certification & signature
+      pw.Container(
+        padding: const pw.EdgeInsets.all(10),
+        decoration: pw.BoxDecoration(border: pw.Border.all(color: PdfColors.black)),
+        child: pw.Row(
+          crossAxisAlignment: pw.CrossAxisAlignment.end,
+          children: [
+            pw.Expanded(
+              child: pw.Text(
+                'คำเตือน: ผู้มีหน้าที่ออกหนังสือรับรองการหักภาษี ณ ที่จ่าย ฝ่าฝืนไม่ปฏิบัติตามมาตรา 50 ทวิ แห่งประมวลรัษฎากร ต้องรับโทษทางอาญาตามมาตรา 35 แห่งประมวลรัษฎากร',
+                style: const pw.TextStyle(fontSize: 8.5, color: PdfColors.grey700),
+              ),
+            ),
+            pw.SizedBox(width: 14),
+            pw.Expanded(
+              child: pw.Column(
+                children: [
+                  pw.Text(
+                    'ขอรับรองว่าข้อความและตัวเลขดังกล่าวถูกต้องตรงกับความจริงทุกประการ',
+                    style: const pw.TextStyle(fontSize: 8.5),
+                    textAlign: pw.TextAlign.center,
+                  ),
+                  pw.SizedBox(height: 22),
+                  pw.Text(
+                    'ลงชื่อ .................................................... ผู้จ่ายเงิน',
+                    style: const pw.TextStyle(fontSize: 9),
+                  ),
+                  pw.Text('( $companyName )', style: const pw.TextStyle(fontSize: 9)),
+                  pw.Text(
+                    'วันที่ออกหนังสือรับรอง: ${ErpCalc.formatThaiDate(cert.paymentDate)}',
+                    style: const pw.TextStyle(fontSize: 8.5),
                   ),
                 ],
               ),
@@ -250,9 +488,7 @@ class ErpWht50TawiPdfGenerator {
           ],
         ),
       ),
-    );
-
-    return pdf.save();
+    ];
   }
 
   static pw.Widget _chk(bool checked, String label) => pw.Row(

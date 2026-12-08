@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Plus, Receipt, FileCheck2, Trash2, CheckCircle2, Edit3 } from "lucide-react";
 import { calculateExpenseTotals, formatMoney, formatThaiDate } from "@/lib/erp-calc";
+import { todayBangkokIso } from "@/lib/bangkok-date";
 import { EXPENSE_CATEGORIES } from "@/components/erp/erp-labels";
 
 interface ExpenseRow {
@@ -44,8 +45,9 @@ export default function ErpExpensesPage() {
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [issuingId, setIssuingId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
-  const [expenseDate, setExpenseDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [expenseDate, setExpenseDate] = useState(() => todayBangkokIso());
   const [vendorContactId, setVendorContactId] = useState("");
   const [vendorName, setVendorName] = useState("");
   const [vendorTaxId, setVendorTaxId] = useState("");
@@ -58,23 +60,51 @@ export default function ErpExpensesPage() {
   const [paymentMethod, setPaymentMethod] = useState("TRANSFER");
 
   async function load() {
-    const [eRes, vRes] = await Promise.all([
-      fetch("/api/erp/expenses"),
-      fetch("/api/erp/contacts?type=VENDOR"),
-    ]);
-    if (eRes.ok) setExpenses((await eRes.json()).expenses || []);
-    if (vRes.ok) setVendors((await vRes.json()).contacts || []);
+    try {
+      const [eRes, vRes] = await Promise.all([
+        fetch("/api/erp/expenses"),
+        fetch("/api/erp/contacts?type=VENDOR"),
+      ]);
+      if (eRes.ok) setExpenses((await eRes.json()).expenses || []);
+      if (vRes.ok) setVendors((await vRes.json()).contacts || []);
+    } catch {
+      setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+    }
   }
 
   useEffect(() => {
-    void load();
+    let active = true;
+    const ac = new AbortController();
+    Promise.all([
+      fetch("/api/erp/expenses", { signal: ac.signal }),
+      fetch("/api/erp/contacts?type=VENDOR", { signal: ac.signal }),
+    ])
+      .then(async ([eRes, vRes]) => {
+        if (!active) return;
+        if (eRes.ok) {
+          const eData = await eRes.json();
+          if (active) setExpenses(eData.expenses || []);
+        }
+        if (vRes.ok) {
+          const vData = await vRes.json();
+          if (active) setVendors(vData.contacts || []);
+        }
+      })
+      .catch((err) => {
+        if (!active || err?.name === "AbortError") return;
+        setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+      });
+    return () => {
+      active = false;
+      ac.abort();
+    };
   }, []);
 
   const preview = calculateExpenseTotals({ amount, vatMode, vatRate: 7, whtRate });
 
   function openNew() {
     setEditingId(null);
-    setExpenseDate(new Date().toISOString().slice(0, 10));
+    setExpenseDate(todayBangkokIso());
     setVendorContactId("");
     setVendorName("");
     setVendorTaxId("");
@@ -109,35 +139,40 @@ export default function ErpExpensesPage() {
     if (saving) return;
     setSaving(true);
     setError("");
-    const url = editingId ? `/api/erp/expenses/${editingId}` : "/api/erp/expenses";
-    const method = editingId ? "PATCH" : "POST";
-    const res = await fetch(url, {
-      method,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        expenseDate,
-        vendorContactId: vendorContactId || null,
-        vendorName,
-        vendorTaxId,
-        vendorAddress,
-        category,
-        description,
-        amount,
-        vatMode,
-        whtRate,
-        paymentMethod,
-      }),
-    });
-    setSaving(false);
-    if (res.ok) {
-      setShowForm(false);
-      setEditingId(null);
-      setToast(editingId ? "แก้ไขรายการค่าใช้จ่ายเรียบร้อยแล้ว" : "บันทึกค่าใช้จ่ายเรียบร้อยแล้ว");
-      setTimeout(() => setToast(""), 3500);
-      await load();
-    } else {
-      const d = await res.json().catch(() => ({}));
-      setError(d.error || "บันทึกค่าใช้จ่ายไม่สำเร็จ");
+    try {
+      const url = editingId ? `/api/erp/expenses/${editingId}` : "/api/erp/expenses";
+      const method = editingId ? "PATCH" : "POST";
+      const res = await fetch(url, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          expenseDate,
+          vendorContactId: vendorContactId || null,
+          vendorName,
+          vendorTaxId,
+          vendorAddress,
+          category,
+          description,
+          amount,
+          vatMode,
+          whtRate,
+          paymentMethod,
+        }),
+      });
+      if (res.ok) {
+        setShowForm(false);
+        setEditingId(null);
+        setToast(editingId ? "แก้ไขรายการค่าใช้จ่ายเรียบร้อยแล้ว" : "บันทึกค่าใช้จ่ายเรียบร้อยแล้ว");
+        setTimeout(() => setToast(""), 3500);
+        await load();
+      } else {
+        const d = await res.json().catch(() => ({}));
+        setError(d.error || "บันทึกค่าใช้จ่ายไม่สำเร็จ");
+      }
+    } catch {
+      setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -145,40 +180,58 @@ export default function ErpExpensesPage() {
     if (issuingId) return;
     setIssuingId(exp.id);
     setError("");
-    const isJuristic =
-      /(บริษัท|บจก|บมจ|หจก|ห้างหุ้นส่วน|จำกัด|co\.?\s*,?\s*ltd|ltd\.?|inc\.?)/i.test(
-        exp.vendorName
-      );
-    const res = await fetch("/api/erp/wht", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        formType: isJuristic ? "PND53" : "PND3",
-        payeeName: exp.vendorName,
-        payeeTaxId: exp.vendorTaxId,
-        payeeAddress: exp.vendorAddress,
-        paymentDate: exp.expenseDate,
-        incomeTypeCode: "40_8_SERVICE",
-        incomeDescription: exp.description,
-        amountPaid: exp.amountBeforeVat,
-        whtRate: exp.whtRate > 0 ? exp.whtRate : 3,
-        linkedExpenseId: exp.id,
-      }),
-    });
-    setIssuingId(null);
-    if (res.ok) {
-      const d = await res.json();
-      router.push(`/erp/print/wht/${d.cert.id}`);
-    } else {
+    try {
+      const isJuristic =
+        /(บริษัท|บจก|บมจ|หจก|ห้างหุ้นส่วน|จำกัด|co\.?\s*,?\s*ltd|ltd\.?|inc\.?)/i.test(
+          exp.vendorName
+        );
+      const res = await fetch("/api/erp/wht", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          formType: isJuristic ? "PND53" : "PND3",
+          payeeName: exp.vendorName,
+          payeeTaxId: exp.vendorTaxId,
+          payeeAddress: exp.vendorAddress,
+          paymentDate: exp.expenseDate,
+          incomeTypeCode: "40_8_SERVICE",
+          incomeDescription: exp.description,
+          amountPaid: exp.amountBeforeVat,
+          whtRate: exp.whtRate > 0 ? exp.whtRate : 3,
+          linkedExpenseId: exp.id,
+        }),
+      });
       const d = await res.json().catch(() => ({}));
-      setError(d.error || "ออกหนังสือรับรอง 50 ทวิไม่สำเร็จ");
+      if (res.ok && d.cert?.id) {
+        router.push(`/erp/print/wht/${d.cert.id}`);
+      } else {
+        setError(d.error || "ออกหนังสือรับรอง 50 ทวิไม่สำเร็จ");
+      }
+    } catch {
+      setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+    } finally {
+      setIssuingId(null);
     }
   }
 
   async function handleDelete(exp: ExpenseRow) {
+    if (deletingId) return;
     if (!confirm(`ลบรายการค่าใช้จ่าย ${exp.expNumber} ?`)) return;
-    await fetch(`/api/erp/expenses/${exp.id}`, { method: "DELETE" });
-    await load();
+    setDeletingId(exp.id);
+    setError("");
+    try {
+      const res = await fetch(`/api/erp/expenses/${exp.id}`, { method: "DELETE" });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        setError(d.error || "ลบรายการค่าใช้จ่ายไม่สำเร็จ");
+        return;
+      }
+      await load();
+    } catch {
+      setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+    } finally {
+      setDeletingId(null);
+    }
   }
 
   const totalSum = expenses.reduce((a, e) => a + e.totalAmount, 0);
@@ -310,9 +363,10 @@ export default function ErpExpensesPage() {
               <label className="block text-xs font-semibold text-slate-600 mb-1">จำนวนเงิน (บาท)</label>
               <input
                 type="number"
+                min="0"
                 step="0.01"
                 value={amount}
-                onChange={(e) => setAmount(Number(e.target.value) || 0)}
+                onChange={(e) => setAmount(Math.max(0, Number(e.target.value) || 0))}
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm text-right font-mono font-bold"
               />
             </div>
@@ -448,9 +502,10 @@ export default function ErpExpensesPage() {
                     </button>
                     <button
                       type="button"
+                      disabled={deletingId === exp.id}
                       onClick={() => handleDelete(exp)}
                       title="ลบ"
-                      className="p-1.5 rounded-lg text-slate-400 hover:text-red-600"
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 disabled:opacity-40"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>

@@ -60,6 +60,7 @@ export default function ErpSettingsPage() {
   const [profileDiscounts, setProfileDiscounts] = useState<Record<string, number>>({});
   const [users, setUsers] = useState<UserRow[]>([]);
   const [saving, setSaving] = useState(false);
+  const [userBusy, setUserBusy] = useState(false);
   const [toast, setToast] = useState("");
   const [error, setError] = useState("");
 
@@ -74,29 +75,66 @@ export default function ErpSettingsPage() {
 
   async function loadAll() {
     setError("");
-    const [cRes, uRes] = await Promise.all([
-      fetch("/api/erp/company"),
-      fetch("/api/erp/users"),
-    ]);
-    if (cRes.ok) {
-      const cData = await cRes.json();
-      setCompany({
-        ...cData.company,
-        stampUrl: cData.company.stampUrl ?? "",
-        signatureUrl: cData.company.signatureUrl ?? "",
-      });
-      setProfileDiscounts(parseProfileDiscountsJson(cData.company.profileDiscountsJson));
-    }
-    if (uRes.ok) {
-      const uData = await uRes.json();
-      setUsers(uData.users || []);
-    } else if (uRes.status === 403) {
-      setError("หน้านี้สำหรับบัญชีเจ้าของกิจการ (OWNER) เท่านั้น");
+    try {
+      const [cRes, uRes] = await Promise.all([
+        fetch("/api/erp/company"),
+        fetch("/api/erp/users"),
+      ]);
+      if (cRes.ok) {
+        const cData = await cRes.json();
+        setCompany({
+          ...cData.company,
+          stampUrl: cData.company.stampUrl ?? "",
+          signatureUrl: cData.company.signatureUrl ?? "",
+        });
+        setProfileDiscounts(parseProfileDiscountsJson(cData.company.profileDiscountsJson));
+      }
+      if (uRes.ok) {
+        const uData = await uRes.json();
+        setUsers(uData.users || []);
+      } else if (uRes.status === 403) {
+        setError("หน้านี้สำหรับบัญชีเจ้าของกิจการ (OWNER) เท่านั้น");
+      }
+    } catch {
+      setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
     }
   }
 
   useEffect(() => {
-    void loadAll();
+    let active = true;
+    const ac = new AbortController();
+    Promise.all([
+      fetch("/api/erp/company", { signal: ac.signal }),
+      fetch("/api/erp/users", { signal: ac.signal }),
+    ])
+      .then(async ([cRes, uRes]) => {
+        if (!active) return;
+        if (cRes.ok) {
+          const cData = await cRes.json();
+          if (!active) return;
+          setCompany({
+            ...cData.company,
+            stampUrl: cData.company.stampUrl ?? "",
+            signatureUrl: cData.company.signatureUrl ?? "",
+          });
+          setProfileDiscounts(parseProfileDiscountsJson(cData.company.profileDiscountsJson));
+        }
+        if (uRes.ok) {
+          const uData = await uRes.json();
+          if (!active) return;
+          setUsers(uData.users || []);
+        } else if (uRes.status === 403) {
+          setError("หน้านี้สำหรับบัญชีเจ้าของกิจการ (OWNER) เท่านั้น");
+        }
+      })
+      .catch((err) => {
+        if (!active || err?.name === "AbortError") return;
+        setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+      });
+    return () => {
+      active = false;
+      ac.abort();
+    };
   }, []);
 
   function showToast(msg: string) {
@@ -109,9 +147,16 @@ export default function ErpSettingsPage() {
     file: File | null
   ) {
     if (!file || !company) return;
+    setError("");
     const reader = new FileReader();
+    reader.onerror = () => {
+      setError("ไม่สามารถอ่านไฟล์รูปภาพได้ กรุณาลองใหม่");
+    };
     reader.onload = () => {
       const img = new window.Image();
+      img.onerror = () => {
+        setError("ไฟล์รูปภาพไม่ถูกต้องหรือไม่รองรับ กรุณาเลือกไฟล์ PNG, JPG หรือ WebP");
+      };
       img.onload = () => {
         const maxDim = field === "signatureUrl" ? 480 : 360;
         const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
@@ -139,106 +184,146 @@ export default function ErpSettingsPage() {
 
   async function saveCompany(e: React.FormEvent) {
     e.preventDefault();
-    if (!company) return;
+    if (!company || saving) return;
     setSaving(true);
     setError("");
-    const res = await fetch("/api/erp/company", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        ...company,
-        profileDiscountsJson: JSON.stringify(profileDiscounts),
-      }),
-    });
-    setSaving(false);
-    const d = await res.json();
-    if (!res.ok) {
-      setError(d.error || "บันทึกข้อมูลบริษัทไม่สำเร็จ");
-      return;
-    }
-    if (d.company) {
-      setCompany({
-        ...d.company,
-        stampUrl: d.company.stampUrl ?? "",
-        signatureUrl: d.company.signatureUrl ?? "",
+    try {
+      const res = await fetch("/api/erp/company", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...company,
+          profileDiscountsJson: JSON.stringify(profileDiscounts),
+        }),
       });
-      setProfileDiscounts(parseProfileDiscountsJson(d.company.profileDiscountsJson));
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(d.error || "บันทึกข้อมูลบริษัทไม่สำเร็จ");
+        return;
+      }
+      if (d.company) {
+        setCompany({
+          ...d.company,
+          stampUrl: d.company.stampUrl ?? "",
+          signatureUrl: d.company.signatureUrl ?? "",
+        });
+        setProfileDiscounts(parseProfileDiscountsJson(d.company.profileDiscountsJson));
+      }
+      showToast("บันทึกข้อมูลบริษัทเรียบร้อยแล้ว (ซิงค์ไปแอป Android อัตโนมัติ)");
+    } catch {
+      setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+    } finally {
+      setSaving(false);
     }
-    showToast("บันทึกข้อมูลบริษัทเรียบร้อยแล้ว (ซิงค์ไปแอป Android อัตโนมัติ)");
   }
 
   async function createUser(e: React.FormEvent) {
     e.preventDefault();
+    if (userBusy) return;
+    setUserBusy(true);
     setError("");
-    const res = await fetch("/api/erp/users", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        email: newEmail,
-        displayName: newName,
-        password: newPassword,
-        role: newRole,
-        canViewPayroll: newRole === "OWNER" ? true : newCanPayroll,
-      }),
-    });
-    const d = await res.json();
-    if (!res.ok) {
-      setError(d.error || "สร้างผู้ใช้ไม่สำเร็จ");
-      return;
+    try {
+      const res = await fetch("/api/erp/users", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: newEmail,
+          displayName: newName,
+          password: newPassword,
+          role: newRole,
+          canViewPayroll: newRole === "OWNER" ? true : newCanPayroll,
+        }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(d.error || "สร้างผู้ใช้ไม่สำเร็จ");
+        return;
+      }
+      setNewEmail("");
+      setNewName("");
+      setNewPassword("");
+      setNewRole("OFFICE");
+      setNewCanPayroll(false);
+      showToast(`สร้างบัญชี ${d.user?.displayName || newName} เรียบร้อยแล้ว`);
+      await loadAll();
+    } catch {
+      setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+    } finally {
+      setUserBusy(false);
     }
-    setNewEmail("");
-    setNewName("");
-    setNewPassword("");
-    setNewRole("OFFICE");
-    setNewCanPayroll(false);
-    showToast(`สร้างบัญชี ${d.user.displayName} เรียบร้อยแล้ว`);
-    await loadAll();
   }
 
   async function toggleUserField(u: UserRow, patch: Record<string, unknown>) {
-    const res = await fetch(`/api/erp/users/${u.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(patch),
-    });
-    if (res.ok) {
-      showToast("อัปเดตสิทธิ์ผู้ใช้แล้ว");
-      await loadAll();
-    } else {
-      const d = await res.json();
-      setError(d.error || "อัปเดตไม่สำเร็จ");
+    if (userBusy) return;
+    setUserBusy(true);
+    setError("");
+    try {
+      const res = await fetch(`/api/erp/users/${u.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+      if (res.ok) {
+        showToast("อัปเดตสิทธิ์ผู้ใช้แล้ว");
+        await loadAll();
+      } else {
+        const d = await res.json().catch(() => ({}));
+        setError(d.error || "อัปเดตไม่สำเร็จ");
+      }
+    } catch {
+      setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+    } finally {
+      setUserBusy(false);
     }
   }
 
   async function submitResetPassword(userId: string) {
+    if (userBusy) return;
     if (resetPasswordVal.length < 6) {
       setError("รหัสผ่านใหม่ต้องมีอย่างน้อย 6 ตัวอักษร");
       return;
     }
-    const res = await fetch(`/api/erp/users/${userId}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ password: resetPasswordVal }),
-    });
-    if (res.ok) {
-      setResetUserId(null);
-      setResetPasswordVal("");
-      showToast("เปลี่ยนรหัสผ่านเรียบร้อยแล้ว (บังคับเข้าสู่ระบบใหม่ในเครื่องอื่นอัตโนมัติ)");
-    } else {
-      const d = await res.json().catch(() => ({}));
-      setError(d.error || "เปลี่ยนรหัสผ่านไม่สำเร็จ");
+    setUserBusy(true);
+    setError("");
+    try {
+      const res = await fetch(`/api/erp/users/${userId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: resetPasswordVal }),
+      });
+      if (res.ok) {
+        setResetUserId(null);
+        setResetPasswordVal("");
+        showToast("เปลี่ยนรหัสผ่านเรียบร้อยแล้ว (บังคับเข้าสู่ระบบใหม่ในเครื่องอื่นอัตโนมัติ)");
+      } else {
+        const d = await res.json().catch(() => ({}));
+        setError(d.error || "เปลี่ยนรหัสผ่านไม่สำเร็จ");
+      }
+    } catch {
+      setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+    } finally {
+      setUserBusy(false);
     }
   }
 
   async function deleteUser(u: UserRow) {
+    if (userBusy) return;
     if (!confirm(`ยืนยันการลบบัญชี ${u.displayName} (${u.email}) ?`)) return;
-    const res = await fetch(`/api/erp/users/${u.id}`, { method: "DELETE" });
-    if (res.ok) {
-      showToast("ลบบัญชีผู้ใช้แล้ว");
-      await loadAll();
-    } else {
-      const d = await res.json();
-      setError(d.error || "ลบไม่สำเร็จ");
+    setUserBusy(true);
+    setError("");
+    try {
+      const res = await fetch(`/api/erp/users/${u.id}`, { method: "DELETE" });
+      if (res.ok) {
+        showToast("ลบบัญชีผู้ใช้แล้ว");
+        await loadAll();
+      } else {
+        const d = await res.json().catch(() => ({}));
+        setError(d.error || "ลบไม่สำเร็จ");
+      }
+    } catch {
+      setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+    } finally {
+      setUserBusy(false);
     }
   }
 
@@ -386,7 +471,11 @@ export default function ErpSettingsPage() {
                     <input
                       type="file"
                       accept="image/png,image/jpeg,image/webp"
-                      onChange={(e) => handleImageUpload("logoUrl", e.target.files?.[0] ?? null)}
+                      onChange={(e) => {
+                        const file = e.target.files?.[0] ?? null;
+                        e.target.value = "";
+                        handleImageUpload("logoUrl", file);
+                      }}
                       className="block w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100"
                     />
                     <button
@@ -421,7 +510,11 @@ export default function ErpSettingsPage() {
                     <input
                       type="file"
                       accept="image/png,image/jpeg,image/webp"
-                      onChange={(e) => handleImageUpload("stampUrl", e.target.files?.[0] ?? null)}
+                      onChange={(e) => {
+                        const file = e.target.files?.[0] ?? null;
+                        e.target.value = "";
+                        handleImageUpload("stampUrl", file);
+                      }}
                       className="block w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-emerald-50 file:text-emerald-700 hover:file:bg-emerald-100"
                     />
                     {company.stampUrl && (
@@ -458,9 +551,11 @@ export default function ErpSettingsPage() {
                     <input
                       type="file"
                       accept="image/png,image/jpeg,image/webp"
-                      onChange={(e) =>
-                        handleImageUpload("signatureUrl", e.target.files?.[0] ?? null)
-                      }
+                      onChange={(e) => {
+                        const file = e.target.files?.[0] ?? null;
+                        e.target.value = "";
+                        handleImageUpload("signatureUrl", file);
+                      }}
                       className="block w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-sky-50 file:text-sky-700 hover:file:bg-sky-100"
                     />
                     {company.signatureUrl && (
@@ -695,10 +790,11 @@ export default function ErpSettingsPage() {
               )}
               <button
                 type="submit"
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold"
+                disabled={userBusy}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-50 text-white text-sm font-semibold"
               >
                 <Plus className="w-4 h-4" />
-                สร้างบัญชีผู้ใช้
+                {userBusy ? "กำลังดำเนินการ..." : "สร้างบัญชีผู้ใช้"}
               </button>
             </div>
           </form>
@@ -733,8 +829,9 @@ export default function ErpSettingsPage() {
                       ) : u.role === "OFFICE" ? (
                         <button
                           type="button"
+                          disabled={userBusy}
                           onClick={() => toggleUserField(u, { canViewPayroll: !u.canViewPayroll })}
-                          className={`text-xs px-2.5 py-1 rounded-lg font-semibold ${
+                          className={`text-xs px-2.5 py-1 rounded-lg font-semibold disabled:opacity-50 ${
                             u.canViewPayroll
                               ? "bg-emerald-100 text-emerald-800"
                               : "bg-slate-100 text-slate-600"
@@ -749,8 +846,9 @@ export default function ErpSettingsPage() {
                     <td className="px-4 py-3">
                       <button
                         type="button"
+                        disabled={userBusy}
                         onClick={() => toggleUserField(u, { isActive: !u.isActive })}
-                        className={`text-xs px-2.5 py-1 rounded-full font-semibold ${
+                        className={`text-xs px-2.5 py-1 rounded-full font-semibold disabled:opacity-50 ${
                           u.isActive ? "bg-emerald-100 text-emerald-800" : "bg-red-100 text-red-700"
                         }`}
                       >
@@ -769,8 +867,9 @@ export default function ErpSettingsPage() {
                           />
                           <button
                             type="button"
+                            disabled={userBusy}
                             onClick={() => submitResetPassword(u.id)}
-                            className="px-2 py-1 text-xs bg-blue-600 text-white rounded-lg font-semibold"
+                            className="px-2 py-1 text-xs bg-blue-600 text-white rounded-lg font-semibold disabled:opacity-50"
                           >
                             บันทึก
                           </button>
@@ -797,8 +896,9 @@ export default function ErpSettingsPage() {
                       )}
                       <button
                         type="button"
+                        disabled={userBusy}
                         onClick={() => deleteUser(u)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold text-red-700 bg-red-50 hover:bg-red-100"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold text-red-700 bg-red-50 hover:bg-red-100 disabled:opacity-50"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                         ลบ

@@ -461,10 +461,17 @@ export function computeProjectSellingSubtotal(params: {
   profitPercent: number;
   profitBaseMode: ProfitBaseMode;
 }): number {
-  const { baseCost, laborCost, profitPercent, profitBaseMode } = params;
-  return profitBaseMode === "materialPlusLabor"
-    ? round2((baseCost + laborCost) * (1 + profitPercent / 100))
-    : round2(baseCost * (1 + profitPercent / 100) + laborCost);
+  const baseCost = Math.max(0, Number.isFinite(params.baseCost) ? params.baseCost : 0);
+  const laborCost = Math.max(0, Number.isFinite(params.laborCost) ? params.laborCost : 0);
+  const profitPercent = Math.max(
+    0,
+    Number.isFinite(params.profitPercent) ? params.profitPercent : 0
+  );
+  const raw =
+    params.profitBaseMode === "materialPlusLabor"
+      ? (baseCost + laborCost) * (1 + profitPercent / 100)
+      : baseCost * (1 + profitPercent / 100) + laborCost;
+  return round2(Math.max(0, raw));
 }
 
 export const DEFAULT_PROFILE_DISCOUNTS: Record<string, number> = {};

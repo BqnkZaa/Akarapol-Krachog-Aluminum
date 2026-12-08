@@ -27,6 +27,7 @@ class _CloudAuthAndSyncScreenState extends State<CloudAuthAndSyncScreen> {
   Future<void> _init() async {
     final url = await AppDatabase.instance.getCloudServerUrl();
     final session = await AppDatabase.instance.getCloudSession();
+    if (!mounted) return;
     _serverCtrl.text = url;
     if (session != null) {
       _emailCtrl.text = session.email;
@@ -44,6 +45,7 @@ class _CloudAuthAndSyncScreenState extends State<CloudAuthAndSyncScreen> {
   }
 
   Future<void> _doLogin() async {
+    if (_busy || CloudSyncService.instance.state.value.syncing) return;
     if (_emailCtrl.text.trim().isEmpty || _passwordCtrl.text.isEmpty) {
       setState(() {
         _statusMsg = 'กรุณากรอกอีเมลและรหัสผ่าน';
@@ -55,43 +57,72 @@ class _CloudAuthAndSyncScreenState extends State<CloudAuthAndSyncScreen> {
       _busy = true;
       _statusMsg = null;
     });
-    final res = await CloudSyncService.instance.login(
-      serverUrl: _serverCtrl.text,
-      email: _emailCtrl.text,
-      password: _passwordCtrl.text,
-    );
-    if (!mounted) return;
-    setState(() {
-      _busy = false;
-      _statusMsg = res.message;
-      _isError = !res.ok;
-      if (res.ok) _passwordCtrl.clear();
-    });
+    try {
+      final res = await CloudSyncService.instance.login(
+        serverUrl: _serverCtrl.text,
+        email: _emailCtrl.text,
+        password: _passwordCtrl.text,
+      );
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _statusMsg = res.message;
+        _isError = !res.ok;
+        if (res.ok) _passwordCtrl.clear();
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _statusMsg = 'เข้าสู่ระบบไม่สำเร็จ: $e';
+        _isError = true;
+      });
+    }
   }
 
   Future<void> _doSync() async {
+    if (_busy || CloudSyncService.instance.state.value.syncing) return;
     setState(() {
       _busy = true;
       _statusMsg = null;
     });
-    final res = await CloudSyncService.instance.syncNow();
-    if (!mounted) return;
-    setState(() {
-      _busy = false;
-      _statusMsg = res.message;
-      _isError = !res.ok;
-    });
+    try {
+      final res = await CloudSyncService.instance.syncNow();
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _statusMsg = res.message;
+        _isError = !res.ok;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _statusMsg = 'ซิงค์ไม่สำเร็จ: $e';
+        _isError = true;
+      });
+    }
   }
 
   Future<void> _doLogout() async {
+    if (_busy || CloudSyncService.instance.state.value.syncing) return;
     setState(() => _busy = true);
-    await CloudSyncService.instance.logout();
-    if (!mounted) return;
-    setState(() {
-      _busy = false;
-      _statusMsg = 'ออกจากระบบคลาวด์แล้ว (ข้อมูลออฟไลน์ในเครื่องยังคงอยู่ครบ)';
-      _isError = false;
-    });
+    try {
+      await CloudSyncService.instance.logout();
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _statusMsg = 'ออกจากระบบคลาวด์แล้ว (ข้อมูลออฟไลน์ในเครื่องยังคงอยู่ครบ)';
+        _isError = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _statusMsg = 'ออกจากระบบไม่สำเร็จ: $e';
+        _isError = true;
+      });
+    }
   }
 
   @override
@@ -220,7 +251,7 @@ class _CloudAuthAndSyncScreenState extends State<CloudAuthAndSyncScreen> {
                 ),
                 const SizedBox(height: 10),
                 OutlinedButton.icon(
-                  onPressed: _busy ? null : _doLogout,
+                  onPressed: (_busy || syncState.syncing) ? null : _doLogout,
                   style: OutlinedButton.styleFrom(
                     foregroundColor: const Color(0xFFB91C1C),
                     side: const BorderSide(color: Color(0xFFFCA5A5)),
@@ -228,7 +259,7 @@ class _CloudAuthAndSyncScreenState extends State<CloudAuthAndSyncScreen> {
                     padding: const EdgeInsets.symmetric(vertical: 12),
                   ),
                   icon: const Icon(Icons.logout_rounded),
-                  label: const Text('ออกจากระบบคลาวด์'),
+                  label: Text(syncState.syncing ? 'กำลังซิงค์...' : 'ออกจากระบบคลาวด์'),
                 ),
               ] else ...[
                 Container(

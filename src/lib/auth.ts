@@ -125,12 +125,13 @@ export async function getCurrentUser(request?: Request): Promise<AuthenticatedUs
   if (session.expiresAt.getTime() < Date.now()) return null;
   if (!session.user || !session.user.isActive) return null;
 
+  const role = (session.user.role as ErpRole) || "STAFF";
   return {
     id: session.user.id,
     email: session.user.email,
     displayName: session.user.displayName,
-    role: (session.user.role as ErpRole) || "STAFF",
-    canViewPayroll: session.user.role === "OWNER" || session.user.canViewPayroll,
+    role,
+    canViewPayroll: role === "OWNER" || (role === "OFFICE" && session.user.canViewPayroll),
     isActive: session.user.isActive,
   };
 }

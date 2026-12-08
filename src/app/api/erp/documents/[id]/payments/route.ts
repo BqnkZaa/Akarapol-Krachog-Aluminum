@@ -1,8 +1,23 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { logAudit, requireApiAuth } from "@/lib/auth";
+import { todayBangkokIso } from "@/lib/bangkok-date";
 import { parseFiniteNumber, round2 } from "@/lib/erp-calc";
 import { syncParentQtStatus } from "@/lib/erp-doc-helpers";
+import {
+  ApiHttpError,
+  mapPrismaErrorResponse,
+  parseJsonBody,
+} from "@/lib/erp-api-helpers";
+
+interface LockedDocumentRow {
+  id: string;
+  docType: string;
+  status: string;
+  grandTotal: number;
+  rootQtId: string | null;
+  parentDocId: string | null;
+}
 
 export async function POST(
   request: Request,
@@ -12,23 +27,11 @@ export async function POST(
   if (auth.error) return auth.error;
 
   const { id } = await context.params;
+  const parsed = await parseJsonBody(request);
+  if (parsed.error) return parsed.error;
+  const body = parsed.body;
 
   try {
-    const doc = await prisma.erpDocument.findFirst({
-      where: { id, deletedAt: null },
-      include: { payments: true },
-    });
-    if (!doc) {
-      return NextResponse.json({ error: "ไม่พบเอกสารนี้" }, { status: 404 });
-    }
-    if (doc.status === "CANCELLED") {
-      return NextResponse.json(
-        { error: "ไม่สามารถบันทึกรับชำระเงินสำหรับเอกสารที่ถูกยกเลิกแล้วได้" },
-        { status: 400 }
-      );
-    }
-
-    const body = await request.json();
     const amount = round2(Math.max(0, parseFiniteNumber(body.amount, 0)));
     const whtDeducted = round2(Math.max(0, parseFiniteNumber(body.whtDeducted, 0)));
     const hasExplicitNet =
@@ -45,44 +48,80 @@ export async function POST(
       return NextResponse.json({ error: "กรุณาระบุจำนวนเงินรับชำระมากกว่า 0" }, { status: 400 });
     }
 
-    const payment = await prisma.erpDocumentPayment.create({
-      data: {
-        documentId: id,
-        paymentDate: String(body.paymentDate ?? new Date().toISOString().slice(0, 10)),
-        amount,
-        whtDeducted,
-        netReceived,
-        paymentMethod: String(body.paymentMethod ?? "TRANSFER"),
-        bankAccount: String(body.bankAccount ?? ""),
-        referenceNo: String(body.referenceNo ?? ""),
-        note: String(body.note ?? ""),
-        createdById: auth.user.id,
-      },
+    const rawPayDate = typeof body.paymentDate === "string" ? body.paymentDate.trim() : "";
+    const paymentDate = rawPayDate || todayBangkokIso();
+
+    const result = await prisma.$transaction(async (tx) => {
+      const lockedDocs = await tx.$queryRaw<LockedDocumentRow[]>`
+        SELECT id, "docType", status, "grandTotal", "rootQtId", "parentDocId"
+        FROM "erp_documents"
+        WHERE id = ${id} AND "deletedAt" IS NULL
+        FOR UPDATE
+      `;
+      const doc = lockedDocs[0];
+      if (!doc) {
+        throw new ApiHttpError(404, "ไม่พบเอกสารนี้");
+      }
+      if (doc.status === "CANCELLED") {
+        throw new ApiHttpError(400, "ไม่สามารถบันทึกรับชำระเงินสำหรับเอกสารที่ถูกยกเลิกแล้วได้");
+      }
+
+      const payment = await tx.erpDocumentPayment.create({
+        data: {
+          documentId: id,
+          paymentDate,
+          amount,
+          whtDeducted,
+          netReceived,
+          paymentMethod: String(body.paymentMethod ?? "TRANSFER"),
+          bankAccount: String(body.bankAccount ?? ""),
+          referenceNo: String(body.referenceNo ?? ""),
+          note: String(body.note ?? ""),
+          createdById: auth.user.id,
+        },
+      });
+
+      const allPayments = await tx.erpDocumentPayment.findMany({
+        where: { documentId: id },
+        select: { amount: true },
+      });
+      const newPaid = round2(allPayments.reduce((acc, p) => acc + p.amount, 0));
+      const grandTotal = round2(parseFiniteNumber(doc.grandTotal, 0));
+      const nextStatus = newPaid >= grandTotal - 0.01 ? "COMPLETED" : "PARTIAL";
+
+      const updated = await tx.erpDocument.update({
+        where: { id },
+        data: { paidAmount: newPaid, status: nextStatus },
+        include: {
+          items: { orderBy: { sortOrder: "asc" } },
+          payments: { orderBy: { paymentDate: "asc" } },
+        },
+      });
+
+      if (doc.docType !== "QT") {
+        await syncParentQtStatus(doc, tx);
+      }
+
+      return { payment, updated, nextStatus };
     });
-
-    const newPaid = round2(doc.payments.reduce((acc, p) => acc + p.amount, 0) + amount);
-    const nextStatus = newPaid >= doc.grandTotal - 0.01 ? "COMPLETED" : "PARTIAL";
-
-    const updated = await prisma.erpDocument.update({
-      where: { id },
-      data: { paidAmount: newPaid, status: nextStatus },
-      include: {
-        items: { orderBy: { sortOrder: "asc" } },
-        payments: { orderBy: { paymentDate: "asc" } },
-      },
-    });
-
-    await syncParentQtStatus(doc);
 
     await logAudit(auth.user.id, "RECORD_PAYMENT", "DOCUMENT", id, {
       amount,
       whtDeducted,
       netReceived,
-      nextStatus,
+      nextStatus: result.nextStatus,
     });
 
-    return NextResponse.json({ payment, document: updated }, { status: 201 });
+    return NextResponse.json(
+      { payment: result.payment, document: result.updated },
+      { status: 201 }
+    );
   } catch (err) {
+    if (err instanceof ApiHttpError) {
+      return NextResponse.json({ error: err.message }, { status: err.status });
+    }
+    const mapped = mapPrismaErrorResponse(err, { p2025: "ไม่พบเอกสารนี้" });
+    if (mapped) return mapped;
     console.error("[api/erp/documents/[id]/payments] POST error:", err);
     return NextResponse.json({ error: "บันทึกรับชำระเงินไม่สำเร็จ" }, { status: 500 });
   }
@@ -103,47 +142,66 @@ export async function DELETE(
   }
 
   try {
-    const doc = await prisma.erpDocument.findFirst({ where: { id, deletedAt: null } });
-    if (!doc) {
-      return NextResponse.json({ error: "ไม่พบเอกสารนี้" }, { status: 404 });
-    }
-    if (doc.status === "CANCELLED") {
-      return NextResponse.json(
-        { error: "ไม่สามารถแก้ไขรายการรับชำระของเอกสารที่ถูกยกเลิกแล้วได้" },
-        { status: 400 }
-      );
-    }
+    const result = await prisma.$transaction(async (tx) => {
+      const lockedDocs = await tx.$queryRaw<LockedDocumentRow[]>`
+        SELECT id, "docType", status, "grandTotal", "rootQtId", "parentDocId"
+        FROM "erp_documents"
+        WHERE id = ${id} AND "deletedAt" IS NULL
+        FOR UPDATE
+      `;
+      const doc = lockedDocs[0];
+      if (!doc) {
+        throw new ApiHttpError(404, "ไม่พบเอกสารนี้");
+      }
+      if (doc.status === "CANCELLED") {
+        throw new ApiHttpError(400, "ไม่สามารถแก้ไขรายการรับชำระของเอกสารที่ถูกยกเลิกแล้วได้");
+      }
 
-    await prisma.erpDocumentPayment.deleteMany({
-      where: { id: paymentId, documentId: id },
+      await tx.erpDocumentPayment.deleteMany({
+        where: { id: paymentId, documentId: id },
+      });
+
+      const remainingPayments = await tx.erpDocumentPayment.findMany({
+        where: { documentId: id },
+        select: { amount: true },
+      });
+      const newPaid = round2(remainingPayments.reduce((acc, p) => acc + p.amount, 0));
+      const grandTotal = round2(parseFiniteNumber(doc.grandTotal, 0));
+      const nextStatus =
+        newPaid <= 0.001
+          ? "PENDING"
+          : newPaid >= grandTotal - 0.01
+          ? "COMPLETED"
+          : "PARTIAL";
+
+      const updated = await tx.erpDocument.update({
+        where: { id },
+        data: { paidAmount: newPaid, status: nextStatus },
+        include: {
+          items: { orderBy: { sortOrder: "asc" } },
+          payments: { orderBy: { paymentDate: "asc" } },
+        },
+      });
+
+      if (doc.docType !== "QT") {
+        await syncParentQtStatus(doc, tx);
+      }
+
+      return { updated, newPaid };
     });
 
-    const remainingPayments = await prisma.erpDocumentPayment.findMany({
-      where: { documentId: id },
-      orderBy: { paymentDate: "asc" },
-    });
-    const newPaid = round2(remainingPayments.reduce((acc, p) => acc + p.amount, 0));
-    const nextStatus =
-      newPaid <= 0.001
-        ? "PENDING"
-        : newPaid >= doc.grandTotal - 0.01
-        ? "COMPLETED"
-        : "PARTIAL";
-
-    const updated = await prisma.erpDocument.update({
-      where: { id },
-      data: { paidAmount: newPaid, status: nextStatus },
-      include: {
-        items: { orderBy: { sortOrder: "asc" } },
-        payments: { orderBy: { paymentDate: "asc" } },
-      },
+    await logAudit(auth.user.id, "DELETE_PAYMENT", "DOCUMENT", id, {
+      paymentId,
+      newPaid: result.newPaid,
     });
 
-    await syncParentQtStatus(doc);
-    await logAudit(auth.user.id, "DELETE_PAYMENT", "DOCUMENT", id, { paymentId, newPaid });
-
-    return NextResponse.json({ ok: true, document: updated });
+    return NextResponse.json({ ok: true, document: result.updated });
   } catch (err) {
+    if (err instanceof ApiHttpError) {
+      return NextResponse.json({ error: err.message }, { status: err.status });
+    }
+    const mapped = mapPrismaErrorResponse(err, { p2025: "ไม่พบเอกสารนี้" });
+    if (mapped) return mapped;
     console.error("[api/erp/documents/[id]/payments] DELETE error:", err);
     return NextResponse.json({ error: "ลบรายการรับชำระไม่สำเร็จ" }, { status: 500 });
   }

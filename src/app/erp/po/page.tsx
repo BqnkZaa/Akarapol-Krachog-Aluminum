@@ -19,14 +19,36 @@ interface PoRow {
 export default function ErpPoPage() {
   const [docs, setDocs] = useState<PoRow[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
 
   useEffect(() => {
-    fetch("/api/erp/documents?group=PO")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
+    let active = true;
+    const ac = new AbortController();
+    fetch("/api/erp/documents?group=PO", { signal: ac.signal })
+      .then(async (r) => {
+        if (!active) return;
+        if (!r.ok) {
+          const d = await r.json().catch(() => ({}));
+          if (!active) return;
+          setError(d.error || "ไม่สามารถโหลดรายการใบสั่งซื้อได้");
+          setLoading(false);
+          return;
+        }
+        const d = await r.json();
+        if (!active) return;
+        setError("");
         if (d?.documents) setDocs(d.documents);
         setLoading(false);
+      })
+      .catch((err) => {
+        if (!active || err?.name === "AbortError") return;
+        setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+        setLoading(false);
       });
+    return () => {
+      active = false;
+      ac.abort();
+    };
   }, []);
 
   return (
@@ -46,6 +68,12 @@ export default function ErpPoPage() {
           สร้างใบสั่งซื้อ (PO)
         </Link>
       </div>
+
+      {error && (
+        <div className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-sm font-semibold text-red-700">
+          {error}
+        </div>
+      )}
 
       <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-x-auto">
         <table className="w-full text-sm">

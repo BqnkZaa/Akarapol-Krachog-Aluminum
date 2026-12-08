@@ -19,16 +19,19 @@ class ErpCalc {
     bool whtEnabled = false,
     double whtRate = 3.0,
   }) {
+    final safeVatRate = !vatRate.isFinite ? 7.0 : (vatRate < 0 ? 0.0 : vatRate);
+    final safeWhtRate = !whtRate.isFinite ? 3.0 : (whtRate < 0 ? 0.0 : whtRate);
+
     final itemTotals = items.map((it) {
-      final qty = it.quantity < 0 ? 0.0 : it.quantity;
-      final price = it.unitPrice < 0 ? 0.0 : it.unitPrice;
-      final disc = it.discount < 0 ? 0.0 : it.discount;
+      final qty = (!it.quantity.isFinite || it.quantity < 0) ? 0.0 : it.quantity;
+      final price = (!it.unitPrice.isFinite || it.unitPrice < 0) ? 0.0 : it.unitPrice;
+      final disc = (!it.discount.isFinite || it.discount < 0) ? 0.0 : it.discount;
       final raw = qty * price - disc;
       return round2(raw < 0 ? 0.0 : raw);
     }).toList();
 
     final subtotal = round2(itemTotals.fold(0.0, (a, b) => a + b));
-    final safeDiscVal = discountValue < 0 ? 0.0 : discountValue;
+    final safeDiscVal = (!discountValue.isFinite || discountValue < 0) ? 0.0 : discountValue;
     final rawDisc = discountType == 'PERCENT'
         ? round2(subtotal * ((safeDiscVal > 100 ? 100.0 : safeDiscVal) / 100.0))
         : round2(safeDiscVal > subtotal ? subtotal : safeDiscVal);
@@ -41,11 +44,12 @@ class ErpCalc {
 
     if (vatMode == 'EXCLUDE_VAT') {
       priceBeforeVat = afterDiscount;
-      vatAmount = round2(priceBeforeVat * (vatRate / 100.0));
+      vatAmount = round2(priceBeforeVat * (safeVatRate / 100.0));
       grandTotal = round2(priceBeforeVat + vatAmount);
     } else if (vatMode == 'INCLUDE_VAT') {
       grandTotal = afterDiscount;
-      priceBeforeVat = vatRate > 0 ? round2(grandTotal / (1.0 + vatRate / 100.0)) : grandTotal;
+      priceBeforeVat =
+          safeVatRate > 0 ? round2(grandTotal / (1.0 + safeVatRate / 100.0)) : grandTotal;
       vatAmount = round2(grandTotal - priceBeforeVat);
     } else {
       priceBeforeVat = afterDiscount;
@@ -53,7 +57,7 @@ class ErpCalc {
       grandTotal = afterDiscount;
     }
 
-    final whtAmount = whtEnabled ? round2(priceBeforeVat * (whtRate / 100.0)) : 0.0;
+    final whtAmount = whtEnabled ? round2(priceBeforeVat * (safeWhtRate / 100.0)) : 0.0;
     final netPayable = round2((grandTotal - whtAmount).clamp(0.0, double.infinity));
     final bahtText = ThaiBahtText.convert(grandTotal);
 
@@ -78,12 +82,17 @@ class ErpCalc {
     if (plans.isEmpty) {
       throw ArgumentError('ต้องกำหนดอย่างน้อย 1 งวด');
     }
+    for (final p in plans) {
+      if (!p.percent.isFinite || p.percent <= 0) {
+        throw ArgumentError('เปอร์เซ็นต์ของแต่ละงวดต้องมากกว่า 0%');
+      }
+    }
     final sumPct = round2(plans.fold(0.0, (a, b) => a + b.percent));
     if ((sumPct - 100.0).abs() > 0.05) {
       throw ArgumentError('ผลรวมเปอร์เซ็นต์ทุกงวดต้องเท่ากับ 100% (ปัจจุบัน $sumPct%)');
     }
 
-    final totalRounded = round2(totalBaseAmount);
+    final totalRounded = round2(totalBaseAmount.isFinite ? totalBaseAmount : 0.0);
     double allocated = 0.0;
     final out = <ErpComputedInstallment>[];
 
@@ -122,27 +131,34 @@ class ErpCalc {
     bool ssoManualOverride = false,
     double ssoManualAmount = 0.0,
   }) {
-    final safeDays = workDays < 0 ? 0.0 : workDays;
-    final safeRate = wageRate < 0 ? 0.0 : wageRate;
+    final safeDays = (!workDays.isFinite || workDays < 0) ? 0.0 : workDays;
+    final safeRate = (!wageRate.isFinite || wageRate < 0) ? 0.0 : wageRate;
     final basePay = round2(safeDays * safeRate);
     final totalAdditions = round2(
-      (otAmount < 0 ? 0.0 : otAmount) +
-          (allowanceAmount < 0 ? 0.0 : allowanceAmount) +
-          (otherAddAmount < 0 ? 0.0 : otherAddAmount),
+      ((!otAmount.isFinite || otAmount < 0) ? 0.0 : otAmount) +
+          ((!allowanceAmount.isFinite || allowanceAmount < 0) ? 0.0 : allowanceAmount) +
+          ((!otherAddAmount.isFinite || otherAddAmount < 0) ? 0.0 : otherAddAmount),
     );
     final grossPay = round2(basePay + totalAdditions);
     final totalDeductions = round2(
-      (advanceDeduct < 0 ? 0.0 : advanceDeduct) +
-          (absenceDeduct < 0 ? 0.0 : absenceDeduct) +
-          (otherDeduct < 0 ? 0.0 : otherDeduct),
+      ((!advanceDeduct.isFinite || advanceDeduct < 0) ? 0.0 : advanceDeduct) +
+          ((!absenceDeduct.isFinite || absenceDeduct < 0) ? 0.0 : absenceDeduct) +
+          ((!otherDeduct.isFinite || otherDeduct < 0) ? 0.0 : otherDeduct),
     );
+
+    final safeSsoRate =
+        !ssoRatePercent.isFinite ? 5.0 : (ssoRatePercent < 0 ? 0.0 : ssoRatePercent);
+    final safeSsoCap =
+        !ssoCapForRun.isFinite ? 375.0 : (ssoCapForRun < 0 ? 0.0 : ssoCapForRun);
+    final safeSsoManual =
+        (!ssoManualAmount.isFinite || ssoManualAmount < 0) ? 0.0 : ssoManualAmount;
 
     double ssoEmployee = 0.0;
     if (ssoManualOverride) {
-      ssoEmployee = round2(ssoManualAmount < 0 ? 0.0 : ssoManualAmount);
+      ssoEmployee = round2(safeSsoManual);
     } else if (ssoEnabled && basePay > 0) {
-      final raw = round2(basePay * (ssoRatePercent / 100.0));
-      ssoEmployee = raw > ssoCapForRun ? round2(ssoCapForRun) : raw;
+      final raw = round2(basePay * (safeSsoRate / 100.0));
+      ssoEmployee = raw > safeSsoCap ? round2(safeSsoCap) : raw;
     }
 
     final netPay = round2((grossPay - totalDeductions - ssoEmployee).clamp(0.0, double.infinity));
@@ -164,22 +180,25 @@ class ErpCalc {
     double vatRate = 7.0,
     double whtRate = 0.0,
   }) {
-    final safe = amount < 0 ? 0.0 : amount;
+    final safe = (!amount.isFinite || amount < 0) ? 0.0 : amount;
+    final safeVatRate = !vatRate.isFinite ? 7.0 : (vatRate < 0 ? 0.0 : vatRate);
+    final safeWhtRate = !whtRate.isFinite ? 0.0 : (whtRate < 0 ? 0.0 : whtRate);
     double beforeVat = round2(safe);
     double vatAmount = 0.0;
     double totalAmount = round2(safe);
 
     if (vatMode == 'EXCLUDE_VAT') {
       beforeVat = round2(safe);
-      vatAmount = round2(beforeVat * (vatRate / 100.0));
+      vatAmount = round2(beforeVat * (safeVatRate / 100.0));
       totalAmount = round2(beforeVat + vatAmount);
     } else if (vatMode == 'INCLUDE_VAT') {
       totalAmount = round2(safe);
-      beforeVat = vatRate > 0 ? round2(totalAmount / (1.0 + vatRate / 100.0)) : totalAmount;
+      beforeVat =
+          safeVatRate > 0 ? round2(totalAmount / (1.0 + safeVatRate / 100.0)) : totalAmount;
       vatAmount = round2(totalAmount - beforeVat);
     }
 
-    final whtAmount = whtRate > 0 ? round2(beforeVat * (whtRate / 100.0)) : 0.0;
+    final whtAmount = safeWhtRate > 0 ? round2(beforeVat * (safeWhtRate / 100.0)) : 0.0;
     final netPaid = round2((totalAmount - whtAmount).clamp(0.0, double.infinity));
 
     return ErpExpenseTotals(

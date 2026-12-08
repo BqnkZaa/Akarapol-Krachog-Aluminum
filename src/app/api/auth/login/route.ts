@@ -6,6 +6,7 @@ import {
   setSessionCookie,
   verifyPassword,
 } from "@/lib/auth";
+import { sanitizeCompanyForRole } from "@/lib/erp-api-helpers";
 
 export async function POST(request: Request) {
   let body: Record<string, unknown>;
@@ -61,9 +62,10 @@ export async function POST(request: Request) {
         email: user.email,
         displayName: user.displayName,
         role: user.role,
-        canViewPayroll: user.role === "OWNER" || user.canViewPayroll,
+        canViewPayroll:
+          user.role === "OWNER" || (user.role === "OFFICE" && user.canViewPayroll),
       },
-      company,
+      company: sanitizeCompanyForRole(company, user.role),
     });
   } catch (err) {
     console.error("[api/auth/login] Error:", err);

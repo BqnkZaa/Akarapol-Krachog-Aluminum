@@ -7,8 +7,14 @@ import '../engine/bin_packer.dart';
 import '../engine/material_mutation_helper.dart';
 import '../engine/pricing_engine.dart';
 import '../models/app_models.dart';
+import '../services/cloud_sync_service.dart';
 import 'alupro_thumbnail_widgets.dart';
 import 'theme_tokens.dart';
+
+bool _isStaffLoggedIn() {
+  final s = CloudSyncService.instance.state.value;
+  return s.loggedIn && (s.userRole ?? '').toUpperCase() == 'STAFF';
+}
 
 final NumberFormat _pickerBahtFmt = NumberFormat('#,##0', 'en_US');
 
@@ -52,7 +58,8 @@ double _keyboardSafePickerHeight(BuildContext context) {
   if (kbInset > 0) {
     return (usable * 0.94).clamp(220.0, usable);
   }
-  return (media.size.height * 0.85).clamp(280.0, usable);
+  final minH = usable < 280.0 ? usable : 280.0;
+  return (media.size.height * 0.85).clamp(minH, usable);
 }
 
 class CatalogProfileOption {
@@ -498,14 +505,15 @@ class _ProfileCatalogPickerBodyState extends State<_ProfileCatalogPickerBody> {
                               Column(
                                 crossAxisAlignment: CrossAxisAlignment.end,
                                 children: [
-                                  Text(
-                                    'เริ่ม ฿${_pickerBahtFmt.format(opt.minPrice)}',
-                                    style: const TextStyle(
-                                      fontSize: 12.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: ToolkitColors.royalBlue,
+                                  if (!_isStaffLoggedIn())
+                                    Text(
+                                      'เริ่ม ฿${_pickerBahtFmt.format(opt.minPrice)}',
+                                      style: const TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: ToolkitColors.royalBlue,
+                                      ),
                                     ),
-                                  ),
                                   Text(
                                     'ยาว ${opt.stockM.toStringAsFixed(1)} ม.',
                                     style: const TextStyle(
@@ -661,7 +669,9 @@ class _HardwareCatalogPickerBodyState
                         ),
                       ),
                       Text(
-                        'พบ ${filtered.length} รายการ (พร้อมรูปภาพและราคามาตรฐาน)',
+                        _isStaffLoggedIn()
+                            ? 'พบ ${filtered.length} รายการ (พร้อมรูปภาพ)'
+                            : 'พบ ${filtered.length} รายการ (พร้อมรูปภาพและราคามาตรฐาน)',
                         style: const TextStyle(
                           fontSize: 12,
                           color: ToolkitColors.slateMuted,
@@ -859,15 +869,17 @@ class _HardwareCatalogPickerBodyState
                                   ],
                                 ),
                               ),
-                              const SizedBox(width: 8),
-                              Text(
-                                '฿${_pickerBahtFmt.format(hw.effectivePrice)}/${hw.unit}',
-                                style: const TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: ToolkitColors.royalBlue,
+                              if (!_isStaffLoggedIn()) ...[
+                                const SizedBox(width: 8),
+                                Text(
+                                  '฿${_pickerBahtFmt.format(hw.effectivePrice)}/${hw.unit}',
+                                  style: const TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: ToolkitColors.royalBlue,
+                                  ),
                                 ),
-                              ),
+                              ],
                             ],
                           ),
                         ),
@@ -1695,11 +1707,15 @@ class _HardwareItemEditorBodyState extends State<_HardwareItemEditorBody> {
     final hw = widget.existingHardware;
     _codeCtrl = TextEditingController(text: hw?.code ?? '');
     _nameCtrl = TextEditingController(text: hw?.name ?? '');
-    _qtyCtrl = TextEditingController(
-      text: hw?.numericQty != null
-          ? hw!.numericQty.toString()
-          : (_isEditing ? '' : '1'),
-    );
+    String initialQtyText = _isEditing ? '' : '1';
+    if (hw?.numericQty != null) {
+      initialQtyText = hw!.numericQty.toString();
+    } else if (hw?.decimalQty != null) {
+      final d = hw!.decimalQty!;
+      initialQtyText =
+          d == d.roundToDouble() ? d.round().toString() : d.toString();
+    }
+    _qtyCtrl = TextEditingController(text: initialQtyText);
     _unitCtrl = TextEditingController(
       text: hw?.unitOrNote.trim().isNotEmpty == true
           ? hw!.unitOrNote.trim()
@@ -1842,7 +1858,8 @@ class _HardwareItemEditorBodyState extends State<_HardwareItemEditorBody> {
                           child: TextField(
                             key: const ValueKey('edit_hw_qty_field'),
                             controller: _qtyCtrl,
-                            keyboardType: TextInputType.number,
+                            keyboardType: const TextInputType.numberWithOptions(
+                                decimal: true),
                             decoration: const InputDecoration(
                               labelText: 'จำนวน (เว้นว่าง = ตามหน้างาน)',
                               border: OutlineInputBorder(),
@@ -2440,15 +2457,17 @@ class _ProfileAutocompleteFieldsState extends State<ProfileAutocompleteFields> {
                                     ],
                                   ),
                                 ),
-                                const SizedBox(width: 6),
-                                Text(
-                                  '฿${_pickerBahtFmt.format(opt.minPrice)}',
-                                  style: const TextStyle(
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: ToolkitColors.slateDark,
+                                if (!_isStaffLoggedIn()) ...[
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    '฿${_pickerBahtFmt.format(opt.minPrice)}',
+                                    style: const TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: ToolkitColors.slateDark,
+                                    ),
                                   ),
-                                ),
+                                ],
                               ],
                             ),
                           ),
@@ -2467,12 +2486,16 @@ class _ProfileAutocompleteFieldsState extends State<ProfileAutocompleteFields> {
                         Icon(Icons.open_in_new_rounded,
                             size: 14, color: ToolkitColors.royalBlue),
                         SizedBox(width: 5),
-                        Text(
-                          'เปิดคลังหน้าตัดเต็มหน้าจอ (กรองตามแบรนด์ทั้งหมด)',
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w700,
-                            color: ToolkitColors.royalBlue,
+                        Flexible(
+                          child: Text(
+                            'เปิดคลังหน้าตัดเต็มหน้าจอ (กรองตามแบรนด์ทั้งหมด)',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: ToolkitColors.royalBlue,
+                            ),
                           ),
                         ),
                       ],
@@ -2788,35 +2811,47 @@ class _HardwareAutocompleteFieldsState
                                     children: [
                                       Row(
                                         children: [
-                                          Text(
-                                            hw.code,
-                                            style: const TextStyle(
-                                              fontSize: 12,
-                                              fontWeight: FontWeight.w800,
-                                              color: ToolkitColors.royalBlue,
+                                          ConstrainedBox(
+                                            constraints: const BoxConstraints(
+                                                maxWidth: 110),
+                                            child: Text(
+                                              hw.code,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w800,
+                                                color: ToolkitColors.royalBlue,
+                                              ),
                                             ),
                                           ),
                                           const SizedBox(width: 6),
                                           if (hw.brand.isNotEmpty)
-                                            Container(
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                      horizontal: 5,
-                                                      vertical: 1),
-                                              decoration: BoxDecoration(
-                                                color: const Color(0xFFF1F5F9),
-                                                borderRadius:
-                                                    BorderRadius.circular(5),
-                                              ),
-                                              child: Text(
-                                                hw.subCategory.isNotEmpty
-                                                    ? '${hw.brand} · ${hw.subCategory}'
-                                                    : hw.brand,
-                                                style: const TextStyle(
-                                                  fontSize: 9.5,
-                                                  fontWeight: FontWeight.w700,
+                                            Flexible(
+                                              child: Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                        horizontal: 5,
+                                                        vertical: 1),
+                                                decoration: BoxDecoration(
                                                   color:
-                                                      ToolkitColors.slateMuted,
+                                                      const Color(0xFFF1F5F9),
+                                                  borderRadius:
+                                                      BorderRadius.circular(5),
+                                                ),
+                                                child: Text(
+                                                  hw.subCategory.isNotEmpty
+                                                      ? '${hw.brand} · ${hw.subCategory}'
+                                                      : hw.brand,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: const TextStyle(
+                                                    fontSize: 9.5,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: ToolkitColors
+                                                        .slateMuted,
+                                                  ),
                                                 ),
                                               ),
                                             ),
@@ -2834,15 +2869,17 @@ class _HardwareAutocompleteFieldsState
                                     ],
                                   ),
                                 ),
-                                const SizedBox(width: 6),
-                                Text(
-                                  '฿${_pickerBahtFmt.format(hw.effectivePrice)}/${hw.unit}',
-                                  style: const TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w700,
-                                    color: ToolkitColors.slateDark,
+                                if (!_isStaffLoggedIn()) ...[
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    '฿${_pickerBahtFmt.format(hw.effectivePrice)}/${hw.unit}',
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: ToolkitColors.slateDark,
+                                    ),
                                   ),
-                                ),
+                                ],
                               ],
                             ),
                           ),
@@ -2861,12 +2898,16 @@ class _HardwareAutocompleteFieldsState
                         Icon(Icons.open_in_new_rounded,
                             size: 14, color: ToolkitColors.royalBlue),
                         SizedBox(width: 5),
-                        Text(
-                          'เปิดคลังอุปกรณ์ ALUMET · VVP · RP เต็มหน้าจอ',
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w700,
-                            color: ToolkitColors.royalBlue,
+                        Flexible(
+                          child: Text(
+                            'เปิดคลังอุปกรณ์ ALUMET · VVP · RP เต็มหน้าจอ',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: ToolkitColors.royalBlue,
+                            ),
                           ),
                         ),
                       ],

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { createContext, useContext, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
@@ -32,6 +32,12 @@ export interface ErpShellUser {
   displayName: string;
   role: "OWNER" | "OFFICE" | "STAFF";
   canViewPayroll: boolean;
+}
+
+const ErpUserContext = createContext<ErpShellUser | null>(null);
+
+export function useErpUser(): ErpShellUser | null {
+  return useContext(ErpUserContext);
 }
 
 interface NavGroup {
@@ -106,7 +112,7 @@ export default function ErpShell({
 
   // Print routes render clean full-page A4 without chrome
   if (pathname?.startsWith("/erp/print/")) {
-    return <>{children}</>;
+    return <ErpUserContext.Provider value={user}>{children}</ErpUserContext.Provider>;
   }
 
   // P0-4 RBAC Route Guard: show clear Thai access-denied view if user navigates directly to a restricted URL
@@ -135,10 +141,17 @@ export default function ErpShell({
   })();
 
   async function handleLogout() {
+    if (loggingOut) return;
     setLoggingOut(true);
-    await fetch("/api/auth/logout", { method: "POST" });
-    router.push("/login");
-    router.refresh();
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+      router.push("/login");
+      router.refresh();
+    } catch {
+      // Allow retry if network fails
+    } finally {
+      setLoggingOut(false);
+    }
   }
 
   const canAccess = (item: NavGroup["items"][number]) => {
@@ -247,7 +260,8 @@ export default function ErpShell({
   );
 
   return (
-    <div className="min-h-screen flex flex-col lg:flex-row bg-slate-50 text-slate-900">
+    <ErpUserContext.Provider value={user}>
+    <div className="min-h-screen flex flex-col lg:flex-row print:block bg-slate-50 text-slate-900">
       {/* Mobile Header */}
       <div className="lg:hidden h-14 bg-slate-900 text-white px-4 flex items-center justify-between sticky top-0 z-40 print:hidden">
         <div className="flex items-center gap-2.5 min-w-0">
@@ -285,7 +299,7 @@ export default function ErpShell({
       </aside>
 
       {/* Main Content */}
-      <main className="flex-1 min-w-0 overflow-x-hidden">
+      <main className="flex-1 min-w-0 overflow-x-hidden print:overflow-visible">
         <div className="max-w-7xl mx-auto p-4 md:p-6 lg:p-8">
           {isRouteDenied ? (
             <div className="max-w-lg mx-auto mt-12 bg-white rounded-2xl border border-amber-200 p-8 text-center space-y-3 shadow-xs">
@@ -309,5 +323,6 @@ export default function ErpShell({
         </div>
       </main>
     </div>
+    </ErpUserContext.Provider>
   );
 }

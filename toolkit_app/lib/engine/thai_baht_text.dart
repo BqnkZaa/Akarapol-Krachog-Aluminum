@@ -23,24 +23,38 @@ class ThaiBahtText {
     'แสน',
   ];
 
-  /// Converts a non-negative Baht amount into standard Thai accounting words,
-  /// e.g. `13800.00` -> `หนึ่งหมื่นสามพันแปดร้อยบาทถ้วน`,
-  /// `13899.30` -> `หนึ่งหมื่นสามพันแปดร้อยเก้าสิบเก้าบาทสามสิบสตางค์`.
+  /// Converts a Baht amount into standard Thai accounting words,
+  /// matching Web `src/lib/erp-calc.ts` `thaiBahtText()`:
+  /// - `13800.00` -> `หนึ่งหมื่นสามพันแปดร้อยบาทถ้วน`
+  /// - `13899.30` -> `หนึ่งหมื่นสามพันแปดร้อยเก้าสิบเก้าบาทสามสิบสตางค์`
+  /// - `0.50` -> `ห้าสิบสตางค์`
+  /// - `-100.00` -> `ลบหนึ่งร้อยบาทถ้วน`
   static String convert(double amount) {
-    if (amount.isNaN || amount.isInfinite || amount <= 0) {
+    if (amount.isNaN || amount.isInfinite) {
       return 'ศูนย์บาทถ้วน';
     }
 
-    final totalSatang = (amount * 100.0).round();
+    final totalSatangSigned = (amount * 100.0).round();
+    if (totalSatangSigned == 0) {
+      return 'ศูนย์บาทถ้วน';
+    }
+
+    final isNegative = totalSatangSigned < 0;
+    final totalSatang = totalSatangSigned.abs();
     final baht = totalSatang ~/ 100;
     final satang = totalSatang % 100;
 
-    final bahtText = baht == 0 ? 'ศูนย์' : _readInteger(baht);
-    if (satang == 0) {
-      return '$bahtTextบาทถ้วน';
+    final buf = StringBuffer();
+    if (baht > 0) {
+      buf.write('${_readInteger(baht)}บาท');
     }
-    final satangText = _readInteger(satang);
-    return '$bahtTextบาท$satangTextสตางค์';
+    if (satang == 0) {
+      buf.write('ถ้วน');
+    } else {
+      buf.write('${_readInteger(satang)}สตางค์');
+    }
+    final text = buf.toString();
+    return isNegative ? 'ลบ$text' : text;
   }
 
   static String _readInteger(int number) {

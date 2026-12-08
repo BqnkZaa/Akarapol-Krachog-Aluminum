@@ -8,10 +8,16 @@ import '../data/seed_repository.dart';
 import '../engine/parametric_system_resolver.dart';
 import '../engine/quotation_spec_formatter.dart';
 import '../models/app_models.dart';
+import '../services/cloud_sync_service.dart';
 import 'alupro_thumbnail_widgets.dart';
 import 'custom_system_studio_screens.dart';
 import 'result_and_pricing_screens.dart';
 import 'theme_tokens.dart';
+
+bool _isStaffLoggedIn([CloudSyncState? st]) {
+  final s = st ?? CloudSyncService.instance.state.value;
+  return s.loggedIn && (s.userRole ?? '').toUpperCase() == 'STAFF';
+}
 
 class PickedPatternSelection {
   final String brandTitle;
@@ -43,6 +49,10 @@ class CategorySelectScreen extends StatefulWidget {
 
 class _CategorySelectScreenState extends State<CategorySelectScreen> {
   Future<void> _openStudio() async {
+    if (_isStaffLoggedIn()) {
+      showToolkitSnackBar(context, 'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น');
+      return;
+    }
     await Navigator.push(
       context,
       MaterialPageRoute(builder: (_) => const CustomSystemListScreen()),
@@ -53,6 +63,7 @@ class _CategorySelectScreenState extends State<CategorySelectScreen> {
   @override
   Widget build(BuildContext context) {
     final cats = CatalogDefinitions.mergedCategories();
+    final isStaff = _isStaffLoggedIn();
 
     return Scaffold(
       appBar: AppBar(
@@ -62,7 +73,7 @@ class _CategorySelectScreenState extends State<CategorySelectScreen> {
               : 'เลือกหมวดระบบอลูมิเนียม',
         ),
         actions: [
-          if (!widget.pickMode)
+          if (!widget.pickMode && !isStaff)
             IconButton(
               tooltip: 'เพิ่ม / จัดการชุดโปรไฟล์ใหม่',
               onPressed: _openStudio,
@@ -164,23 +175,26 @@ class _CategorySelectScreenState extends State<CategorySelectScreen> {
                   },
                 ),
               ],
-              const SizedBox(height: 16),
-              OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(vertical: 13),
-                  side: const BorderSide(color: ToolkitColors.royalBlue),
-                  foregroundColor: ToolkitColors.royalBlue,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
+              if (!isStaff) ...[
+                const SizedBox(height: 16),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(vertical: 13),
+                    side: const BorderSide(color: ToolkitColors.royalBlue),
+                    foregroundColor: ToolkitColors.royalBlue,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                  onPressed: _openStudio,
+                  icon: const Icon(Icons.add_circle_outline_rounded, size: 19),
+                  label: const Text(
+                    'เพิ่ม / จัดการชุดโปรไฟล์ใหม่',
+                    style:
+                        TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
                   ),
                 ),
-                onPressed: _openStudio,
-                icon: const Icon(Icons.add_circle_outline_rounded, size: 19),
-                label: const Text(
-                  'เพิ่ม / จัดการชุดโปรไฟล์ใหม่',
-                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
-                ),
-              ),
+              ],
             ],
           );
         },
@@ -215,6 +229,10 @@ class _BrandSelectScreenState extends State<BrandSelectScreen> {
   }
 
   Future<void> _openStudioForCategory() async {
+    if (_isStaffLoggedIn()) {
+      showToolkitSnackBar(context, 'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น');
+      return;
+    }
     await Navigator.push(
       context,
       MaterialPageRoute(
@@ -229,15 +247,17 @@ class _BrandSelectScreenState extends State<BrandSelectScreen> {
   @override
   Widget build(BuildContext context) {
     final category = _activeCategory;
+    final isStaff = _isStaffLoggedIn();
     return Scaffold(
       appBar: AppBar(
         title: Text(category.title),
         actions: [
-          IconButton(
-            tooltip: 'เพิ่มชุดโปรไฟล์ในหมวดนี้',
-            onPressed: _openStudioForCategory,
-            icon: const Icon(Icons.add_box_outlined),
-          ),
+          if (!isStaff)
+            IconButton(
+              tooltip: 'เพิ่มชุดโปรไฟล์ในหมวดนี้',
+              onPressed: _openStudioForCategory,
+              icon: const Icon(Icons.add_box_outlined),
+            ),
         ],
       ),
       body: ListView(
@@ -1421,6 +1441,7 @@ class _SizeAndSpecInputScreenState extends State<SizeAndSpecInputScreen> {
     );
     if (picked == null || !mounted) return;
     final prevOpts = Map<String, String>.from(_selectedOpts);
+    final List<_MutableSizeRow> extraRows = [];
     setState(() {
       _brandTitle = picked.brandTitle;
       _priceBrandKey = picked.priceBrandKey;
@@ -1429,8 +1450,20 @@ class _SizeAndSpecInputScreenState extends State<SizeAndSpecInputScreen> {
       _initOptionsForPattern(_pattern, carryOver: prevOpts);
       if (_rows.isEmpty) {
         _rows.add(_MutableSizeRow());
+      } else if ((_pattern.tableMode == InputTableMode.cornerW1W2 ||
+              _pattern.tableMode == InputTableMode.singleSet) &&
+          _rows.length > 1) {
+        extraRows.addAll(_rows.sublist(1));
+        _rows.removeRange(1, _rows.length);
       }
     });
+    if (extraRows.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        for (final r in extraRows) {
+          r.dispose();
+        }
+      });
+    }
     showToolkitSnackBar(
       context,
       'เปลี่ยนแบบเป็น $_brandTitle · ${_pattern.title} แล้ว (คงขนาดเดิมไว้ครบ)',
@@ -1683,63 +1716,65 @@ class _SizeAndSpecInputScreenState extends State<SizeAndSpecInputScreen> {
                                   ),
                                 ),
                               ),
-                              const SizedBox(width: 8),
-                              Builder(
-                                builder: (_) {
-                                  final hasOv = SeedRepository.instance
-                                          .getFormulaOverride(pat.id) !=
-                                      null;
-                                  return OutlinedButton.icon(
-                                    key: const ValueKey(
-                                        'btn_input_edit_formula'),
-                                    style: OutlinedButton.styleFrom(
-                                      foregroundColor: hasOv
-                                          ? ToolkitColors.vipGoldText
-                                          : ToolkitColors.slateDark,
-                                      backgroundColor: hasOv
-                                          ? ToolkitColors.vipGoldBg
-                                          : null,
-                                      side: BorderSide(
-                                        color: hasOv
+                              if (!_isStaffLoggedIn()) ...[
+                                const SizedBox(width: 8),
+                                Builder(
+                                  builder: (_) {
+                                    final hasOv = SeedRepository.instance
+                                            .getFormulaOverride(pat.id) !=
+                                        null;
+                                    return OutlinedButton.icon(
+                                      key: const ValueKey(
+                                          'btn_input_edit_formula'),
+                                      style: OutlinedButton.styleFrom(
+                                        foregroundColor: hasOv
                                             ? ToolkitColors.vipGoldText
-                                                .withValues(alpha: 0.5)
-                                            : ToolkitColors.cardBorder,
-                                      ),
-                                      padding: const EdgeInsets.symmetric(
-                                          vertical: 8, horizontal: 10),
-                                      visualDensity: VisualDensity.compact,
-                                    ),
-                                    onPressed: () async {
-                                      final changed =
-                                          await Navigator.push<bool>(
-                                        context,
-                                        MaterialPageRoute(
-                                          builder: (_) =>
-                                              FormulaOverrideEditorScreen(
-                                            pattern: pat,
-                                            brandTitle: _brandTitle,
-                                            priceBrandKey: _priceBrandKey,
-                                            systemTitle: _systemTitle,
-                                            selectedOptions: _selectedOpts,
-                                          ),
+                                            : ToolkitColors.slateDark,
+                                        backgroundColor: hasOv
+                                            ? ToolkitColors.vipGoldBg
+                                            : null,
+                                        side: BorderSide(
+                                          color: hasOv
+                                              ? ToolkitColors.vipGoldText
+                                                  .withValues(alpha: 0.5)
+                                              : ToolkitColors.cardBorder,
                                         ),
-                                      );
-                                      if (changed == true && mounted) {
-                                        setState(() {});
-                                      }
-                                    },
-                                    icon: const Icon(Icons.tune_rounded,
-                                        size: 16),
-                                    label: Text(
-                                      hasOv ? 'สูตรแก้เอง' : 'แก้ไขสูตร',
-                                      style: const TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w700,
+                                        padding: const EdgeInsets.symmetric(
+                                            vertical: 8, horizontal: 10),
+                                        visualDensity: VisualDensity.compact,
                                       ),
-                                    ),
-                                  );
-                                },
-                              ),
+                                      onPressed: () async {
+                                        final changed =
+                                            await Navigator.push<bool>(
+                                          context,
+                                          MaterialPageRoute(
+                                            builder: (_) =>
+                                                FormulaOverrideEditorScreen(
+                                              pattern: pat,
+                                              brandTitle: _brandTitle,
+                                              priceBrandKey: _priceBrandKey,
+                                              systemTitle: _systemTitle,
+                                              selectedOptions: _selectedOpts,
+                                            ),
+                                          ),
+                                        );
+                                        if (changed == true && mounted) {
+                                          setState(() {});
+                                        }
+                                      },
+                                      icon: const Icon(Icons.tune_rounded,
+                                          size: 16),
+                                      label: Text(
+                                        hasOv ? 'สูตรแก้เอง' : 'แก้ไขสูตร',
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ],
                             ],
                           ),
                         ],
@@ -1958,6 +1993,7 @@ class _SizeAndSpecInputScreenState extends State<SizeAndSpecInputScreen> {
           padding: const EdgeInsets.only(bottom: 14),
           child: DropdownButtonFormField<String>(
             initialValue: curVal,
+            isExpanded: true,
             decoration: InputDecoration(
               labelText: grp.title,
               border: const OutlineInputBorder(),
@@ -1970,6 +2006,8 @@ class _SizeAndSpecInputScreenState extends State<SizeAndSpecInputScreen> {
                     value: c.id,
                     child: Text(
                       c.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontSize: 13.5),
                     ),
                   ),
@@ -2164,6 +2202,7 @@ class _SizeAndSpecInputScreenState extends State<SizeAndSpecInputScreen> {
           ...List.generate(_rows.length, (idx) {
             final r = _rows[idx];
             return Padding(
+              key: ObjectKey(r),
               padding: const EdgeInsets.only(bottom: 10),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -2212,8 +2251,11 @@ class _SizeAndSpecInputScreenState extends State<SizeAndSpecInputScreen> {
                         IconButton(
                           visualDensity: VisualDensity.compact,
                           onPressed: () {
+                            final removed = _rows[idx];
                             setState(() {
-                              final removed = _rows.removeAt(idx);
+                              _rows.removeAt(idx);
+                            });
+                            WidgetsBinding.instance.addPostFrameCallback((_) {
                               removed.dispose();
                             });
                           },

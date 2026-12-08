@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Plus, Printer, FileCheck2, Trash2, Edit3, Copy, CheckCircle2 } from "lucide-react";
 import { formatMoney, formatThaiDate, round2 } from "@/lib/erp-calc";
+import { todayBangkokIso } from "@/lib/bangkok-date";
 import { WHT_FORM_TYPES, WHT_INCOME_TYPES } from "@/components/erp/erp-labels";
 
 interface WhtRow {
@@ -38,9 +39,10 @@ export default function ErpWhtPage() {
   const [toast, setToast] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const [formType, setFormType] = useState("PND3");
-  const [paymentDate, setPaymentDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [paymentDate, setPaymentDate] = useState(() => todayBangkokIso());
   const [payeeContactId, setPayeeContactId] = useState("");
   const [payeeName, setPayeeName] = useState("");
   const [payeeTaxId, setPayeeTaxId] = useState("");
@@ -51,18 +53,66 @@ export default function ErpWhtPage() {
   const [whtRate, setWhtRate] = useState(3);
   const [payerCondition, setPayerCondition] = useState("WITHHOLD");
 
-  async function load(ft = formFilter) {
-    const [wRes, cRes] = await Promise.all([
-      fetch(`/api/erp/wht?formType=${encodeURIComponent(ft)}`),
-      fetch("/api/erp/contacts"),
-    ]);
-    if (wRes.ok) setCerts((await wRes.json()).certs || []);
-    if (cRes.ok) setContacts((await cRes.json()).contacts || []);
+  const abortRef = useRef<AbortController | null>(null);
+  const reqSeqRef = useRef(0);
+
+  async function loadCerts(ft = formFilter) {
+    if (abortRef.current) abortRef.current.abort();
+    const ac = new AbortController();
+    abortRef.current = ac;
+    const seq = ++reqSeqRef.current;
+
+    try {
+      const wRes = await fetch(`/api/erp/wht?formType=${encodeURIComponent(ft)}`, {
+        signal: ac.signal,
+      });
+      if (seq !== reqSeqRef.current) return;
+      if (wRes.ok) {
+        const d = await wRes.json();
+        if (seq !== reqSeqRef.current) return;
+        setCerts(d.certs || []);
+      } else {
+        const d = await wRes.json().catch(() => ({}));
+        if (seq !== reqSeqRef.current) return;
+        setError(d.error || "ไม่สามารถโหลดรายการ 50 ทวิได้");
+      }
+    } catch (err) {
+      if ((err as { name?: string })?.name === "AbortError") return;
+      if (seq !== reqSeqRef.current) return;
+      setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+    }
   }
 
   useEffect(() => {
-    void load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const ac = new AbortController();
+    abortRef.current = ac;
+    const seq = ++reqSeqRef.current;
+
+    void (async () => {
+      try {
+        const [wRes, cRes] = await Promise.all([
+          fetch("/api/erp/wht?formType=ALL", { signal: ac.signal }),
+          fetch("/api/erp/contacts", { signal: ac.signal }),
+        ]);
+        if (seq !== reqSeqRef.current) return;
+        if (wRes.ok) {
+          const wData = await wRes.json();
+          if (seq === reqSeqRef.current) setCerts(wData.certs || []);
+        }
+        if (cRes.ok) {
+          const cData = await cRes.json();
+          if (seq === reqSeqRef.current) setContacts(cData.contacts || []);
+        }
+      } catch (err) {
+        if ((err as { name?: string })?.name === "AbortError") return;
+        if (seq !== reqSeqRef.current) return;
+        setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+      }
+    })();
+
+    return () => {
+      ac.abort();
+    };
   }, []);
 
   const computedWht = round2(amountPaid * (whtRate / 100));
@@ -70,7 +120,7 @@ export default function ErpWhtPage() {
   function openNew() {
     setEditingId(null);
     setFormType("PND3");
-    setPaymentDate(new Date().toISOString().slice(0, 10));
+    setPaymentDate(todayBangkokIso());
     setPayeeContactId("");
     setPayeeName("");
     setPayeeTaxId("");
@@ -86,7 +136,7 @@ export default function ErpWhtPage() {
   function populateFrom(c: WhtRow, asEdit: boolean) {
     setEditingId(asEdit ? c.id : null);
     setFormType(c.formType);
-    setPaymentDate(asEdit ? c.paymentDate : new Date().toISOString().slice(0, 10));
+    setPaymentDate(asEdit ? c.paymentDate : todayBangkokIso());
     setPayeeContactId("");
     setPayeeName(c.payeeName);
     setPayeeTaxId(c.payeeTaxId);
@@ -104,43 +154,62 @@ export default function ErpWhtPage() {
     if (saving) return;
     setSaving(true);
     setError("");
-    const url = editingId ? `/api/erp/wht/${editingId}` : "/api/erp/wht";
-    const method = editingId ? "PATCH" : "POST";
-    const res = await fetch(url, {
-      method,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        formType,
-        paymentDate,
-        payeeContactId: payeeContactId || null,
-        payeeName,
-        payeeTaxId,
-        payeeAddress,
-        incomeTypeCode,
-        incomeDescription,
-        amountPaid,
-        whtRate,
-        whtAmount: computedWht,
-        payerCondition,
-      }),
-    });
-    setSaving(false);
-    if (res.ok) {
-      setShowForm(false);
-      setEditingId(null);
-      setToast(editingId ? "แก้ไขหนังสือรับรอง 50 ทวิ เรียบร้อยแล้ว" : "ออกหนังสือรับรอง 50 ทวิ เรียบร้อยแล้ว");
-      setTimeout(() => setToast(""), 3500);
-      await load();
-    } else {
-      const d = await res.json().catch(() => ({}));
-      setError(d.error || "บันทึกหนังสือรับรอง 50 ทวิไม่สำเร็จ");
+    try {
+      const url = editingId ? `/api/erp/wht/${editingId}` : "/api/erp/wht";
+      const method = editingId ? "PATCH" : "POST";
+      const res = await fetch(url, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          formType,
+          paymentDate,
+          payeeContactId: payeeContactId || null,
+          payeeName,
+          payeeTaxId,
+          payeeAddress,
+          incomeTypeCode,
+          incomeDescription,
+          amountPaid,
+          whtRate,
+          whtAmount: computedWht,
+          payerCondition,
+        }),
+      });
+      if (res.ok) {
+        setShowForm(false);
+        setEditingId(null);
+        setToast(editingId ? "แก้ไขหนังสือรับรอง 50 ทวิ เรียบร้อยแล้ว" : "ออกหนังสือรับรอง 50 ทวิ เรียบร้อยแล้ว");
+        setTimeout(() => setToast(""), 3500);
+        await loadCerts();
+      } else {
+        const d = await res.json().catch(() => ({}));
+        setError(d.error || "บันทึกหนังสือรับรอง 50 ทวิไม่สำเร็จ");
+      }
+    } catch {
+      setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+    } finally {
+      setSaving(false);
     }
   }
 
   async function handleDelete(c: WhtRow) {
+    if (deletingId) return;
     if (!confirm(`ยกเลิกหนังสือรับรอง 50 ทวิ เลขที่ ${c.certNumber} ?`)) return;
-    await fetch(`/api/erp/wht/${c.id}`, { method: "DELETE" });
-    await load();
+    setDeletingId(c.id);
+    setError("");
+    try {
+      const res = await fetch(`/api/erp/wht/${c.id}`, { method: "DELETE" });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        setError(d.error || "ยกเลิกหนังสือรับรอง 50 ทวิไม่สำเร็จ");
+        return;
+      }
+      await loadCerts();
+    } catch {
+      setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+    } finally {
+      setDeletingId(null);
+    }
   }
 
   return (
@@ -288,9 +357,10 @@ export default function ErpWhtPage() {
               <label className="block text-xs font-semibold text-slate-600 mb-1">จำนวนเงินที่จ่าย (ก่อน VAT)</label>
               <input
                 type="number"
+                min="0"
                 step="0.01"
                 value={amountPaid}
-                onChange={(e) => setAmountPaid(Number(e.target.value) || 0)}
+                onChange={(e) => setAmountPaid(Math.max(0, Number(e.target.value) || 0))}
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm text-right font-mono font-bold"
               />
             </div>
@@ -298,9 +368,13 @@ export default function ErpWhtPage() {
               <label className="block text-xs font-semibold text-slate-600 mb-1">อัตราหัก ณ ที่จ่าย (%)</label>
               <input
                 type="number"
+                min="0"
+                max="100"
                 step="0.5"
                 value={whtRate}
-                onChange={(e) => setWhtRate(Number(e.target.value) || 0)}
+                onChange={(e) =>
+                  setWhtRate(Math.max(0, Math.min(100, Number(e.target.value) || 0)))
+                }
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm text-right font-mono"
               />
             </div>
@@ -357,7 +431,7 @@ export default function ErpWhtPage() {
             type="button"
             onClick={() => {
               setFormFilter(t.k);
-              void load(t.k);
+              void loadCerts(t.k);
             }}
             className={`px-3.5 py-1.5 rounded-lg ${
               formFilter === t.k ? "bg-blue-700 text-white" : "text-slate-600 hover:bg-slate-100"
@@ -437,9 +511,10 @@ export default function ErpWhtPage() {
                     </button>
                     <button
                       type="button"
+                      disabled={deletingId === c.id}
                       onClick={() => handleDelete(c)}
                       title="ยกเลิก"
-                      className="p-1.5 rounded-lg text-slate-400 hover:text-red-600"
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 disabled:opacity-40"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>

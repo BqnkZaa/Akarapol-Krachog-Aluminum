@@ -909,11 +909,13 @@ class PricingEngine {
           final ex = mergedHardwareMap[key];
           if (ex == null) {
             mergedHardwareMap[key] = h;
-          } else if (ex.decimalQty != null && h.decimalQty != null) {
+          } else if (ex.decimalQty != null || h.decimalQty != null) {
+            final exQty = ex.effectiveQty ?? 0.0;
+            final hQty = h.effectiveQty ?? 0.0;
             mergedHardwareMap[key] = AggregatedHardwareItem(
               code: ex.code,
               name: ex.name,
-              decimalQty: round2(ex.decimalQty! + h.decimalQty!),
+              decimalQty: round2(exQty + hQty),
               unitOrNote: ex.unitOrNote,
             );
           } else if (ex.numericQty != null && h.numericQty != null) {
@@ -923,6 +925,8 @@ class PricingEngine {
               numericQty: ex.numericQty! + h.numericQty!,
               unitOrNote: ex.unitOrNote,
             );
+          } else if (ex.numericQty == null && h.numericQty != null) {
+            mergedHardwareMap[key] = h;
           }
         }
       }

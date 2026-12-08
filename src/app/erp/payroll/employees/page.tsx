@@ -48,19 +48,51 @@ export default function PayrollEmployeesPage() {
   const [form, setForm] = useState(EMPTY_EMP);
   const [toast, setToast] = useState("");
   const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   async function load() {
-    const res = await fetch("/api/erp/employees");
-    if (res.ok) {
-      const d = await res.json();
-      setEmployees(d.employees || []);
-    } else if (res.status === 403) {
-      setError("บัญชีนี้ไม่มีสิทธิ์เข้าถึงระบบค่าแรงลูกน้อง");
+    try {
+      const res = await fetch("/api/erp/employees");
+      if (res.ok) {
+        const d = await res.json();
+        setEmployees(d.employees || []);
+      } else if (res.status === 403) {
+        setError("บัญชีนี้ไม่มีสิทธิ์เข้าถึงระบบค่าแรงลูกน้อง");
+      } else {
+        const d = await res.json().catch(() => ({}));
+        setError(d.error || "ไม่สามารถโหลดรายชื่อช่างได้");
+      }
+    } catch {
+      setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
     }
   }
 
   useEffect(() => {
-    void load();
+    let active = true;
+    const ac = new AbortController();
+    fetch("/api/erp/employees", { signal: ac.signal })
+      .then(async (res) => {
+        if (!active) return;
+        if (res.ok) {
+          const d = await res.json();
+          if (active) setEmployees(d.employees || []);
+        } else if (res.status === 403) {
+          setError("บัญชีนี้ไม่มีสิทธิ์เข้าถึงระบบค่าแรงลูกน้อง");
+        } else {
+          const d = await res.json().catch(() => ({}));
+          if (active) setError(d.error || "ไม่สามารถโหลดรายชื่อช่างได้");
+        }
+      })
+      .catch((err) => {
+        if (!active || err?.name === "AbortError") return;
+        setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+      });
+    return () => {
+      active = false;
+      ac.abort();
+    };
   }, []);
 
   function notify(msg: string) {
@@ -75,28 +107,37 @@ export default function PayrollEmployeesPage() {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (saving) return;
+    setSaving(true);
     setError("");
-    const url = editingId ? `/api/erp/employees/${editingId}` : "/api/erp/employees";
-    const method = editingId ? "PATCH" : "POST";
-    const res = await fetch(url, {
-      method,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(form),
-    });
-    const d = await res.json();
-    if (!res.ok) {
-      setError(d.error || "บันทึกข้อมูลช่างไม่สำเร็จ");
-      return;
+    try {
+      const url = editingId ? `/api/erp/employees/${editingId}` : "/api/erp/employees";
+      const method = editingId ? "PATCH" : "POST";
+      const res = await fetch(url, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(form),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(d.error || "บันทึกข้อมูลช่างไม่สำเร็จ");
+        return;
+      }
+      setShowForm(false);
+      setEditingId(null);
+      setForm(EMPTY_EMP);
+      notify("บันทึกข้อมูลช่างเรียบร้อยแล้ว");
+      await load();
+    } catch {
+      setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+    } finally {
+      setSaving(false);
     }
-    setShowForm(false);
-    setEditingId(null);
-    setForm(EMPTY_EMP);
-    notify("บันทึกข้อมูลช่างเรียบร้อยแล้ว");
-    await load();
   }
 
   async function handleCsvImport(e: React.FormEvent) {
     e.preventDefault();
+    if (importing) return;
     const lines = csvText
       .split(/\r?\n/)
       .map((l) => l.trim())
@@ -111,7 +152,7 @@ export default function PayrollEmployeesPage() {
           nickname: cols[2] || "",
           department: cols[3] || "ประกอบติดตั้ง",
           wageType: cols[4]?.toUpperCase() === "MONTHLY" ? "MONTHLY" : "DAILY",
-          baseWageRate: Number(cols[5]) || 500,
+          baseWageRate: Math.max(0, Number(cols[5]) || 500),
           paymentMethod: cols[6]?.includes("สด") || cols[6]?.toUpperCase() === "CASH" ? "CASH" : "TRANSFER",
           bankName: cols[7] || "",
           bankAccountNo: cols[8] || "",
@@ -124,24 +165,48 @@ export default function PayrollEmployeesPage() {
       setError("ไม่พบข้อมูลที่นำเข้าได้ กรุณาตรวจสอบรูปแบบ CSV");
       return;
     }
-    const res = await fetch("/api/erp/employees", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ employees: parsed }),
-    });
-    if (res.ok) {
-      const d = await res.json();
+    setImporting(true);
+    setError("");
+    try {
+      const res = await fetch("/api/erp/employees", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ employees: parsed }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(d.error || "นำเข้าข้อมูล CSV ไม่สำเร็จ");
+        return;
+      }
       setShowCsv(false);
       setCsvText("");
       notify(`นำเข้าข้อมูลช่าง ${d.createdCount} คนเรียบร้อยแล้ว`);
       await load();
+    } catch {
+      setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+    } finally {
+      setImporting(false);
     }
   }
 
   async function handleDelete(emp: EmployeeRow) {
+    if (deletingId) return;
     if (!confirm(`ลบรายชื่อช่าง ${emp.empCode} ${emp.fullName} ?`)) return;
-    await fetch(`/api/erp/employees/${emp.id}`, { method: "DELETE" });
-    await load();
+    setDeletingId(emp.id);
+    setError("");
+    try {
+      const res = await fetch(`/api/erp/employees/${emp.id}`, { method: "DELETE" });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        setError(d.error || "ลบรายชื่อช่างไม่สำเร็จ");
+        return;
+      }
+      await load();
+    } catch {
+      setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+    } finally {
+      setDeletingId(null);
+    }
   }
 
   return (
@@ -206,8 +271,12 @@ export default function PayrollEmployeesPage() {
             <button type="button" onClick={() => setShowCsv(false)} className="px-3 py-1.5 text-xs text-slate-600">
               ยกเลิก
             </button>
-            <button type="submit" className="px-4 py-2 rounded-xl bg-blue-700 text-white text-xs font-semibold">
-              นำเข้าทั้งหมด
+            <button
+              type="submit"
+              disabled={importing}
+              className="px-4 py-2 rounded-xl bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold"
+            >
+              {importing ? "กำลังนำเข้า..." : "นำเข้าทั้งหมด"}
             </button>
           </div>
         </form>
@@ -272,9 +341,12 @@ export default function PayrollEmployeesPage() {
               </label>
               <input
                 type="number"
+                min="0"
                 step="10"
                 value={form.baseWageRate}
-                onChange={(e) => setForm({ ...form, baseWageRate: Number(e.target.value) || 0 })}
+                onChange={(e) =>
+                  setForm({ ...form, baseWageRate: Math.max(0, Number(e.target.value) || 0) })
+                }
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm text-right font-mono"
               />
             </div>
@@ -338,9 +410,10 @@ export default function PayrollEmployeesPage() {
             </button>
             <button
               type="submit"
-              className="px-5 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold"
+              disabled={saving}
+              className="px-5 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-50 text-white text-sm font-semibold"
             >
-              บันทึกข้อมูลช่าง
+              {saving ? "กำลังบันทึก..." : "บันทึกข้อมูลช่าง"}
             </button>
           </div>
         </form>
@@ -437,8 +510,9 @@ export default function PayrollEmployeesPage() {
                     </button>
                     <button
                       type="button"
+                      disabled={deletingId === emp.id}
                       onClick={() => handleDelete(emp)}
-                      className="p-1.5 rounded-lg text-red-600 hover:bg-red-50"
+                      className="p-1.5 rounded-lg text-red-600 hover:bg-red-50 disabled:opacity-40"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>

@@ -32,15 +32,15 @@ export default function ErpCloudPricesPage() {
   const [stockM, setStockM] = useState(6.4);
   const [price, setPrice] = useState(0);
   const [saving, setSaving] = useState(false);
+  const [deletingKey, setDeletingKey] = useState<string | null>(null);
   const [toast, setToast] = useState("");
   const [error, setError] = useState("");
 
-  async function load() {
-    const res = await fetch("/api/erp/formulas");
-    if (!res.ok) return;
-    const d = await res.json();
+  function parsePriceRows(
+    overrides: Array<{ key: string; kind: string; payloadJson: string; updatedAt: string }>
+  ): PriceRow[] {
     const parsed: PriceRow[] = [];
-    for (const p of (d.priceOverrides || []) as Array<{ key: string; kind: string; payloadJson: string; updatedAt: string }>) {
+    for (const p of overrides) {
       try {
         const obj = JSON.parse(p.payloadJson) as Record<string, unknown>;
         parsed.push({
@@ -60,11 +60,48 @@ export default function ErpCloudPricesPage() {
         // ignore malformed row
       }
     }
-    setRows(parsed);
+    return parsed;
+  }
+
+  async function load() {
+    try {
+      const res = await fetch("/api/erp/formulas");
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        setError(d.error || "ไม่สามารถโหลดรายการราคาคลาวด์ได้");
+        return;
+      }
+      const d = await res.json();
+      setRows(parsePriceRows(d.priceOverrides || []));
+    } catch {
+      setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+    }
   }
 
   useEffect(() => {
-    void load();
+    let active = true;
+    const ac = new AbortController();
+    fetch("/api/erp/formulas", { signal: ac.signal })
+      .then(async (res) => {
+        if (!active) return;
+        if (!res.ok) {
+          const d = await res.json().catch(() => ({}));
+          if (!active) return;
+          setError(d.error || "ไม่สามารถโหลดรายการราคาคลาวด์ได้");
+          return;
+        }
+        const d = await res.json();
+        if (!active) return;
+        setRows(parsePriceRows(d.priceOverrides || []));
+      })
+      .catch((err) => {
+        if (!active || err?.name === "AbortError") return;
+        setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+      });
+    return () => {
+      active = false;
+      ac.abort();
+    };
   }, []);
 
   function notify(msg: string) {
@@ -78,63 +115,82 @@ export default function ErpCloudPricesPage() {
     if (saving) return;
     setSaving(true);
     setError("");
-    let key = "";
-    let payload: Record<string, unknown> = {};
-    if (kind === "PROFILE") {
-      const skuKey = `${brand.trim()}|${code.trim()}|${thickness.trim()}|${color.trim()}`;
-      key = `PROFILE::${skuKey}`;
-      payload = {
-        skuKey,
-        brand: brand.trim(),
-        code: code.trim(),
-        name: name.trim() || code.trim(),
-        thickness: thickness.trim(),
-        color: color.trim(),
-        stockM,
-        pricePerBar: price,
-        inStock: true,
-      };
-    } else {
-      const rateKey = `${kind}|${code.trim() || name.trim()}`;
-      key = `${kind}::${rateKey}`;
-      payload = {
-        rateKey,
-        category: kind,
-        code: code.trim(),
-        name: name.trim() || code.trim(),
-        unit: unit.trim() || (kind === "GLASS" ? "ตร.ม." : "ชิ้น"),
-        price,
-      };
-    }
+    try {
+      let key = "";
+      let payload: Record<string, unknown> = {};
+      if (kind === "PROFILE") {
+        const skuKey = `${brand.trim()}|${code.trim()}|${thickness.trim()}|${color.trim()}`;
+        key = `PROFILE::${skuKey}`;
+        payload = {
+          skuKey,
+          brand: brand.trim(),
+          code: code.trim(),
+          name: name.trim() || code.trim(),
+          thickness: thickness.trim(),
+          color: color.trim(),
+          stockM,
+          pricePerBar: price,
+          inStock: true,
+        };
+      } else {
+        const rateKey = `${kind}|${code.trim() || name.trim()}`;
+        key = `${kind}::${rateKey}`;
+        payload = {
+          rateKey,
+          category: kind,
+          code: code.trim(),
+          name: name.trim() || code.trim(),
+          unit: unit.trim() || (kind === "GLASS" ? "ตร.ม." : "ชิ้น"),
+          price,
+        };
+      }
 
-    const res = await fetch("/api/erp/formulas", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        priceOverrides: [{ key, kind, payloadJson: JSON.stringify(payload) }],
-      }),
-    });
-    setSaving(false);
-    if (res.ok) {
-      setShowNew(false);
-      setCode("");
-      setName("");
-      setPrice(0);
-      notify("บันทึกราคาขึ้นคลาวด์แล้ว — แอป Android ทุกเครื่องจะอัปเดตราคาอัตโนมัติเมื่อซิงค์");
-      await load();
-    } else {
-      const d = await res.json().catch(() => ({}));
-      setError(d.error || "บันทึกราคาไม่สำเร็จ");
+      const res = await fetch("/api/erp/formulas", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          priceOverrides: [{ key, kind, payloadJson: JSON.stringify(payload) }],
+        }),
+      });
+      if (res.ok) {
+        setShowNew(false);
+        setCode("");
+        setName("");
+        setPrice(0);
+        notify("บันทึกราคาขึ้นคลาวด์แล้ว — แอป Android ทุกเครื่องจะอัปเดตราคาอัตโนมัติเมื่อซิงค์");
+        await load();
+      } else {
+        const d = await res.json().catch(() => ({}));
+        setError(d.error || "บันทึกราคาไม่สำเร็จ");
+      }
+    } catch {
+      setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+    } finally {
+      setSaving(false);
     }
   }
 
   async function handleDelete(r: PriceRow) {
+    if (deletingKey) return;
     if (!confirm(`ลบรายการราคาคลาวด์ ${r.code || r.name} (กลับไปใช้ราคามาตรฐานในแอป)?`)) return;
-    await fetch(`/api/erp/formulas?kind=price&id=${encodeURIComponent(r.key)}`, {
-      method: "DELETE",
-    });
-    notify("ลบราคากำหนดเองแล้ว (แอปทุกเครื่องจะกลับใช้ราคามาตรฐานเมื่อซิงค์)");
-    await load();
+    setDeletingKey(r.key);
+    setError("");
+    try {
+      const res = await fetch(`/api/erp/formulas?kind=price&id=${encodeURIComponent(r.key)}`, {
+        method: "DELETE",
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        setError(d.error || "ลบรายการราคาไม่สำเร็จ");
+        return;
+      }
+      notify("ลบราคากำหนดเองแล้ว (แอปทุกเครื่องจะกลับใช้ราคามาตรฐานเมื่อซิงค์)");
+      await load();
+    } catch {
+      setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+    } finally {
+      setDeletingKey(null);
+    }
   }
 
   const filtered = tab === "ALL" ? rows : rows.filter((r) => r.kind === tab);
@@ -247,9 +303,10 @@ export default function ErpCloudPricesPage() {
                   <label className="block text-xs font-semibold text-slate-600 mb-1">ความยาวเส้น (เมตร)</label>
                   <input
                     type="number"
+                    min="0.1"
                     step="0.1"
                     value={stockM}
-                    onChange={(e) => setStockM(Number(e.target.value) || 6.4)}
+                    onChange={(e) => setStockM(Math.max(0.1, Number(e.target.value) || 6.4))}
                     className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm text-right font-mono"
                   />
                 </div>
@@ -269,10 +326,11 @@ export default function ErpCloudPricesPage() {
               <label className="block text-xs font-semibold text-slate-600 mb-1">ราคาใหม่ (บาท) *</label>
               <input
                 type="number"
+                min="0"
                 step="0.01"
                 required
                 value={price}
-                onChange={(e) => setPrice(Number(e.target.value) || 0)}
+                onChange={(e) => setPrice(Math.max(0, Number(e.target.value) || 0))}
                 className="w-full px-3 py-2 rounded-xl border border-emerald-400 bg-emerald-50/40 text-sm text-right font-mono font-bold"
               />
             </div>
@@ -358,8 +416,9 @@ export default function ErpCloudPricesPage() {
                   <td className="px-4 py-3 text-right">
                     <button
                       type="button"
+                      disabled={deletingKey === r.key}
                       onClick={() => handleDelete(r)}
-                      className="p-1.5 rounded-lg text-slate-400 hover:text-red-600"
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 disabled:opacity-40"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>

@@ -25,6 +25,7 @@ import {
   RefreshCw,
   LayoutDashboard,
 } from "lucide-react";
+import { todayBangkokIso } from "@/lib/bangkok-date";
 
 export type CatalogProfile = {
   brand: string;
@@ -891,6 +892,7 @@ export default function FormulaStudioClient({
   const [copiedFlag, setCopiedFlag] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
   const [importText, setImportText] = useState("");
+  const [importError, setImportError] = useState("");
   const [profilePickerRowIdx, setProfilePickerRowIdx] = useState<number | null>(
     null
   );
@@ -906,6 +908,7 @@ export default function FormulaStudioClient({
   const [cloudUser, setCloudUser] = useState<{ displayName: string; role: string } | null>(null);
   const [cloudSyncing, setCloudSyncing] = useState(false);
   const [cloudLastSynced, setCloudLastSynced] = useState<string | null>(null);
+  const cloudBootPulledRef = useRef(false);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -972,12 +975,15 @@ export default function FormulaStudioClient({
           `ดึงสูตรจากคลาวด์แล้ว (แก้สูตรเดิม ${data.formulaOverrides?.length ?? 0} แบบ, สูตรใหม่ ${data.customSystems?.length ?? 0} ชุด)`
         );
       }
+    } catch {
+      if (!silent) showToast("เชื่อมต่อคลาวด์ไม่สำเร็จ กรุณาลองใหม่");
     } finally {
       setCloudSyncing(false);
     }
   };
 
   const handleSaveToCloud = async () => {
+    if (cloudSyncing) return;
     if (!cloudUser) {
       showToast("กรุณาเข้าสู่ระบบ ERP ก่อนบันทึกขึ้นคลาวด์");
       return;
@@ -1017,7 +1023,7 @@ export default function FormulaStudioClient({
           customSystems: customSystemsPayload,
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         showToast(data.error || "บันทึกสูตรขึ้นคลาวด์ไม่สำเร็จ");
         return;
@@ -1032,22 +1038,6 @@ export default function FormulaStudioClient({
       setCloudSyncing(false);
     }
   };
-
-  useEffect(() => {
-    let active = true;
-    fetch("/api/auth/me")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        if (!active || !d?.authenticated || !d.user) return;
-        setCloudUser({ displayName: d.user.displayName, role: d.user.role });
-        void handlePullFromCloud(true);
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -1081,6 +1071,24 @@ export default function FormulaStudioClient({
     }, 0);
     return () => window.clearTimeout(timer);
   }, []);
+
+  useEffect(() => {
+    if (!hydrated || cloudBootPulledRef.current) return;
+    cloudBootPulledRef.current = true;
+    let active = true;
+    fetch("/api/auth/me")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!active || !d?.authenticated || !d.user) return;
+        setCloudUser({ displayName: d.user.displayName, role: d.user.role });
+        void handlePullFromCloud(true);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hydrated]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1457,7 +1465,7 @@ export default function FormulaStudioClient({
     const blob = new Blob([jsonStr], { type: "application/json;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
-    const dateTag = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+    const dateTag = todayBangkokIso().replace(/-/g, "");
     a.href = url;
     a.download = `akkaraphon-formulas-${dateTag}.json`;
     a.click();
@@ -1540,6 +1548,7 @@ export default function FormulaStudioClient({
 
     setShowImportModal(false);
     setImportText("");
+    setImportError("");
     showToast(
       `นำเข้าสำเร็จ: สูตรแก้ไขของเดิม ${incomingOverrides.length} แบบ · ชุดสร้างใหม่ ${incomingSystems.length} ชุด`
     );
@@ -1548,11 +1557,17 @@ export default function FormulaStudioClient({
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    setImportError("");
     try {
       const text = await file.text();
       parseAndImportRawJson(text);
-    } catch {
-      showToast("อ่านไฟล์ JSON ไม่สำเร็จ กรุณาตรวจสอบรูปแบบไฟล์");
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : "อ่านไฟล์ JSON ไม่สำเร็จ กรุณาตรวจสอบรูปแบบไฟล์";
+      setImportError(msg);
+      showToast(msg);
     } finally {
       e.target.value = "";
     }
@@ -1701,7 +1716,10 @@ export default function FormulaStudioClient({
 
             <button
               type="button"
-              onClick={() => setShowImportModal(true)}
+              onClick={() => {
+                setImportError("");
+                setShowImportModal(true);
+              }}
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-medium hover:bg-slate-50 transition-colors cursor-pointer"
             >
               <Upload className="w-3.5 h-3.5" />
@@ -1740,7 +1758,7 @@ export default function FormulaStudioClient({
 
       {/* Toast Banner */}
       {toast && (
-        <div className="fixed bottom-5 right-5 z-50 bg-[#0F2557] text-white text-sm font-medium px-4 py-3 rounded-xl shadow-lg border border-blue-800 flex items-center gap-2 max-w-md">
+        <div className="fixed bottom-5 right-5 z-[60] bg-[#0F2557] text-white text-sm font-medium px-4 py-3 rounded-xl shadow-lg border border-blue-800 flex items-center gap-2 max-w-md">
           <Check className="w-4 h-4 text-emerald-300 shrink-0" />
           <span>{toast}</span>
         </div>
@@ -3508,7 +3526,10 @@ export default function FormulaStudioClient({
               </h3>
               <button
                 type="button"
-                onClick={() => setShowImportModal(false)}
+                onClick={() => {
+                  setImportError("");
+                  setShowImportModal(false);
+                }}
                 className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
               >
                 <X className="w-5 h-5" />
@@ -3519,6 +3540,11 @@ export default function FormulaStudioClient({
               <code className="font-mono">akkaraphon_formulas_backup</code>)
               หรือชุดโปรไฟล์เดี่ยว เพื่อนำมาแก้ไขเพิ่มเติมบนคอมพิวเตอร์
             </p>
+            {importError && (
+              <div className="rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-xs font-semibold text-red-700">
+                {importError}
+              </div>
+            )}
             <div className="flex items-center gap-2">
               <input
                 ref={fileInputRef}
@@ -3539,14 +3565,20 @@ export default function FormulaStudioClient({
             <textarea
               rows={7}
               value={importText}
-              onChange={(e) => setImportText(e.target.value)}
+              onChange={(e) => {
+                setImportText(e.target.value);
+                if (importError) setImportError("");
+              }}
               placeholder='วางข้อความ JSON ที่นี่... เช่น { "type": "akkaraphon_formulas_backup", ... }'
               className="w-full rounded-lg border border-slate-300 p-3 font-mono text-xs focus:border-[#0F2557] focus:outline-none"
             />
             <div className="flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() => setShowImportModal(false)}
+                onClick={() => {
+                  setImportError("");
+                  setShowImportModal(false);
+                }}
                 className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
               >
                 ยกเลิก
@@ -3554,14 +3586,16 @@ export default function FormulaStudioClient({
               <button
                 type="button"
                 onClick={() => {
+                  setImportError("");
                   try {
                     parseAndImportRawJson(importText);
                   } catch (err) {
-                    showToast(
+                    const msg =
                       err instanceof Error
                         ? err.message
-                        : "รูปแบบ JSON ไม่ถูกต้อง"
-                    );
+                        : "รูปแบบ JSON ไม่ถูกต้อง";
+                    setImportError(msg);
+                    showToast(msg);
                   }
                 }}
                 className="px-4 py-2 rounded-lg bg-[#0F2557] text-white text-xs font-semibold hover:bg-[#17357A] cursor-pointer"

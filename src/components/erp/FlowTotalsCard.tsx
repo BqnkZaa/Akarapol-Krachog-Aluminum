@@ -33,6 +33,7 @@ export interface FlowTotalsCardProps {
   onToggleShowStamp: (show: boolean) => void;
 
   readOnly?: boolean;
+  readOnlyMessage?: string;
   disabled?: boolean;
   saveStatus?: FlowTotalsSaveStatus;
   saveError?: string;
@@ -100,6 +101,7 @@ export default function FlowTotalsCard({
   onChangeWht,
   onToggleShowStamp,
   readOnly = false,
+  readOnlyMessage,
   disabled = false,
   saveStatus = "idle",
   saveError,
@@ -132,11 +134,12 @@ export default function FlowTotalsCard({
     }
   }, [discountValue]);
 
+  const displayWhtRate = whtEnabled ? whtRate : whtRate > 0 ? whtRate : 3;
   const whtRateOptions: number[] = STANDARD_WHT_RATES.includes(
-    whtRate as (typeof STANDARD_WHT_RATES)[number]
+    displayWhtRate as (typeof STANDARD_WHT_RATES)[number]
   )
     ? [...STANDARD_WHT_RATES]
-    : [...STANDARD_WHT_RATES, whtRate].sort((a, b) => a - b);
+    : [...STANDARD_WHT_RATES, displayWhtRate].sort((a, b) => a - b);
 
   function handleDiscountInputChange(raw: string) {
     setDiscountText(raw);
@@ -319,16 +322,20 @@ export default function FlowTotalsCard({
               disabled={isLocked}
               ariaLabel="เปิดหรือปิดหักภาษี ณ ที่จ่าย"
               onChange={(nextEnabled) => {
+                const effectiveRate = nextEnabled && whtRate <= 0 ? 3 : whtRate;
                 if (onChangeWht) {
-                  onChangeWht(nextEnabled, whtRate);
+                  onChangeWht(nextEnabled, effectiveRate);
                 } else {
+                  if (nextEnabled && whtRate <= 0) {
+                    onChangeWhtRate(3);
+                  }
                   onToggleWht(nextEnabled);
                 }
               }}
             />
           </div>
           <select
-            value={whtRate}
+            value={displayWhtRate}
             disabled={isLocked}
             aria-label="อัตราภาษีหัก ณ ที่จ่าย"
             onChange={(e) => {
@@ -413,7 +420,7 @@ export default function FlowTotalsCard({
           )}
           {readOnly && saveStatus === "idle" && (
             <span className="text-[11px] text-slate-400">
-              เอกสารถูกยกเลิกแล้ว (ดูได้อย่างเดียว)
+              {readOnlyMessage || "เอกสารถูกยกเลิกแล้ว (ดูได้อย่างเดียว)"}
             </span>
           )}
         </div>

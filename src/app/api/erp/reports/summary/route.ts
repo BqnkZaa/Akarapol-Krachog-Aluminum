@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { requireApiAuth } from "@/lib/auth";
+import { currentBangkokYearMonth } from "@/lib/bangkok-date";
 import { deduplicateSalesRevenueDocs, getLastDayOfMonth, round2 } from "@/lib/erp-calc";
 
 export const dynamic = "force-dynamic";
@@ -10,11 +11,8 @@ export async function GET(request: Request) {
   if (auth.error) return auth.error;
 
   const { searchParams } = new URL(request.url);
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = now.getMonth() + 1;
+  const { year: y, month: m, ym } = currentBangkokYearMonth();
   const lastDay = getLastDayOfMonth(y, m);
-  const ym = `${y}-${String(m).padStart(2, "0")}`;
   const defaultFrom = `${ym}-01`;
   const defaultTo = `${ym}-${String(lastDay).padStart(2, "0")}`;
   const from = searchParams.get("from") || defaultFrom;

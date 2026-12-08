@@ -14,6 +14,7 @@ import {
   Check,
 } from "lucide-react";
 import { formatMoney, round2 } from "@/lib/erp-calc";
+import { todayBangkokIso } from "@/lib/bangkok-date";
 
 export interface InventoryItemDto {
   id: string;
@@ -87,14 +88,6 @@ interface ProjectIssueLineState {
   issueQty: number;
 }
 
-function todayLocalIso(): string {
-  const d = new Date();
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
-}
-
 // =============================================================================
 // 1. PO Receive Stock Modal (รับอุปกรณ์เข้าสต็อกจากใบสั่งซื้อ PO)
 // =============================================================================
@@ -119,7 +112,7 @@ export function PoReceiveStockModal({
   } | null>(null);
   const [priorCount, setPriorCount] = useState(0);
   const [lines, setLines] = useState<PoReceiveLineState[]>([]);
-  const [transactedAt, setTransactedAt] = useState(todayLocalIso);
+  const [transactedAt, setTransactedAt] = useState(todayBangkokIso);
   const [updateUnitCost, setUpdateUnitCost] = useState(true);
   const [note, setNote] = useState("");
   const [loading, setLoading] = useState(true);
@@ -129,26 +122,45 @@ export function PoReceiveStockModal({
   useEffect(() => {
     let active = true;
     async function init() {
-      const [invRes, poRes] = await Promise.all([
-        fetch("/api/erp/inventory"),
-        initialPoId ? Promise.resolve(null) : fetch("/api/erp/documents?group=PO"),
-      ]);
-      if (!active) return;
-      if (invRes.ok) {
-        const d = await invRes.json();
-        setInventory(d.items || []);
-      }
-      if (poRes && poRes.ok) {
-        const d = await poRes.json();
-        const docs = ((d.documents || []) as PoOption[]).filter(
-          (x) => x.status !== "CANCELLED"
-        );
-        setPoList(docs);
-        if (!initialPoId && docs.length > 0) {
-          setSelectedPoId(docs[0].id);
-        } else if (!initialPoId) {
-          setLoading(false);
+      try {
+        const [invRes, poRes] = await Promise.all([
+          fetch("/api/erp/inventory"),
+          initialPoId ? Promise.resolve(null) : fetch("/api/erp/documents?group=PO"),
+        ]);
+        if (!active) return;
+        if (invRes.ok) {
+          const d = await invRes.json();
+          if (!active) return;
+          setInventory(d.items || []);
+        } else {
+          const d = await invRes.json().catch(() => ({}));
+          if (!active) return;
+          setError(d.error || "ไม่สามารถโหลดรายการคลังอุปกรณ์ได้");
         }
+        if (poRes) {
+          if (poRes.ok) {
+            const d = await poRes.json();
+            if (!active) return;
+            const docs = ((d.documents || []) as PoOption[]).filter(
+              (x) => x.status !== "CANCELLED"
+            );
+            setPoList(docs);
+            if (!initialPoId && docs.length > 0) {
+              setSelectedPoId(docs[0].id);
+            } else if (!initialPoId) {
+              setLoading(false);
+            }
+          } else {
+            const d = await poRes.json().catch(() => ({}));
+            if (!active) return;
+            setError(d.error || "ไม่สามารถโหลดรายการใบสั่งซื้อ (PO) ได้");
+            setLoading(false);
+          }
+        }
+      } catch {
+        if (!active) return;
+        setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+        setLoading(false);
       }
     }
     void init();
@@ -195,7 +207,7 @@ export function PoReceiveStockModal({
               itemId: matchedId,
               createNew: !matchedId,
               newSkuCode: rawCode && !["ALU", "GLS", "HW", "01", "02", "03"].includes(rawCode) ? rawCode : "",
-              receiveQty: remain > 0 ? remain : ordered,
+              receiveQty: remain,
               unitCost: Number(l.unitPrice) || 0,
             };
           }
@@ -226,7 +238,7 @@ export function PoReceiveStockModal({
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!selectedPoId) return;
+    if (!selectedPoId || submitting) return;
     const activeLines = lines.filter((l) => l.selected && l.receiveQty > 0);
     if (activeLines.length === 0) {
       setError("กรุณาเลือกอย่างน้อย 1 รายการที่มีจำนวนรับเข้ามากกว่า 0");
@@ -234,32 +246,37 @@ export function PoReceiveStockModal({
     }
     setSubmitting(true);
     setError("");
-    const res = await fetch("/api/erp/inventory/receive-po", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        poId: selectedPoId,
-        transactedAt,
-        note: note.trim(),
-        updateUnitCost,
-        lines: activeLines.map((l) => ({
-          itemId: l.itemId || undefined,
-          createNew: !l.itemId && l.createNew,
-          skuCode: l.newSkuCode.trim() || undefined,
-          name: l.description,
-          unit: l.unit,
-          qty: l.receiveQty,
-          unitCost: l.unitCost,
-        })),
-      }),
-    });
-    const d = await res.json().catch(() => ({}));
-    setSubmitting(false);
-    if (!res.ok) {
-      setError(d.error || "บันทึกรับของเข้าสต็อกไม่สำเร็จ");
-      return;
+    try {
+      const res = await fetch("/api/erp/inventory/receive-po", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          poId: selectedPoId,
+          transactedAt,
+          note: note.trim(),
+          updateUnitCost,
+          lines: activeLines.map((l) => ({
+            itemId: l.itemId || undefined,
+            createNew: !l.itemId && l.createNew,
+            skuCode: l.newSkuCode.trim() || undefined,
+            name: l.description,
+            unit: l.unit,
+            qty: l.receiveQty,
+            unitCost: l.unitCost,
+          })),
+        }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(d.error || "บันทึกรับของเข้าสต็อกไม่สำเร็จ");
+        return;
+      }
+      onSuccess(`รับอุปกรณ์เข้าสต็อกจาก ${d.poNumber || poInfo?.docNumber || "PO"} สำเร็จ ${d.count} รายการ`);
+    } catch {
+      setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+    } finally {
+      setSubmitting(false);
     }
-    onSuccess(`รับอุปกรณ์เข้าสต็อกจาก ${d.poNumber || poInfo?.docNumber || "PO"} สำเร็จ ${d.count} รายการ`);
   }
 
   const selectedCount = lines.filter((l) => l.selected && l.receiveQty > 0).length;
@@ -435,7 +452,11 @@ export function PoReceiveStockModal({
                                 if (val === "__CREATE_NEW__") {
                                   updateLine(idx, { itemId: "", createNew: true });
                                 } else {
-                                  updateLine(idx, { itemId: val, createNew: false, selected: true });
+                                  updateLine(idx, {
+                                    itemId: val,
+                                    createNew: false,
+                                    selected: line.receiveQty > 0,
+                                  });
                                 }
                               }}
                               className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
@@ -556,7 +577,7 @@ export function ProjectIssueStockModal({
   const [canOffice, setCanOffice] = useState(false);
   const [mode, setMode] = useState<"OUT" | "RETURN">("OUT");
   const [lines, setLines] = useState<ProjectIssueLineState[]>([]);
-  const [transactedAt, setTransactedAt] = useState(todayLocalIso);
+  const [transactedAt, setTransactedAt] = useState(todayBangkokIso);
   const [note, setNote] = useState("");
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -565,24 +586,43 @@ export function ProjectIssueStockModal({
   useEffect(() => {
     let active = true;
     async function init() {
-      const [invRes, projRes] = await Promise.all([
-        fetch("/api/erp/inventory"),
-        initialProjectId ? Promise.resolve(null) : fetch("/api/erp/projects"),
-      ]);
-      if (!active) return;
-      if (invRes.ok) {
-        const d = await invRes.json();
-        setInventory(d.items || []);
-      }
-      if (projRes && projRes.ok) {
-        const d = await projRes.json();
-        const list = (d.projects || []) as ProjectOption[];
-        setProjects(list);
-        if (!initialProjectId && list.length > 0) {
-          setSelectedProjectId(list[0].id);
-        } else if (!initialProjectId) {
-          setLoading(false);
+      try {
+        const [invRes, projRes] = await Promise.all([
+          fetch("/api/erp/inventory"),
+          initialProjectId ? Promise.resolve(null) : fetch("/api/erp/projects"),
+        ]);
+        if (!active) return;
+        if (invRes.ok) {
+          const d = await invRes.json();
+          if (!active) return;
+          setInventory(d.items || []);
+        } else {
+          const d = await invRes.json().catch(() => ({}));
+          if (!active) return;
+          setError(d.error || "ไม่สามารถโหลดรายการคลังอุปกรณ์ได้");
         }
+        if (projRes) {
+          if (projRes.ok) {
+            const d = await projRes.json();
+            if (!active) return;
+            const list = (d.projects || []) as ProjectOption[];
+            setProjects(list);
+            if (!initialProjectId && list.length > 0) {
+              setSelectedProjectId(list[0].id);
+            } else if (!initialProjectId) {
+              setLoading(false);
+            }
+          } else {
+            const d = await projRes.json().catch(() => ({}));
+            if (!active) return;
+            setError(d.error || "ไม่สามารถโหลดรายการโปรเจกต์ได้");
+            setLoading(false);
+          }
+        }
+      } catch {
+        if (!active) return;
+        setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+        setLoading(false);
       }
     }
     void init();
@@ -627,11 +667,11 @@ export function ProjectIssueStockModal({
               refCodes: Array.isArray(l.refCodes) ? (l.refCodes as string[]) : [],
               matchType: (l.matchType as "CODE" | "NAME" | "NONE") || "NONE",
               alreadyIssuedQty: prevIssued,
-              selected: Boolean(matchedId) && (remain > 0 || (prevIssued === 0 && reqQty > 0)),
+              selected: Boolean(matchedId) && remain > 0,
               itemId: matchedId,
               createNew: allowCreateNew && !matchedId,
               newSkuCode: rawCode,
-              issueQty: remain > 0 ? remain : reqQty,
+              issueQty: remain,
             };
           }
         );
@@ -673,7 +713,7 @@ export function ProjectIssueStockModal({
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!selectedProjectId) return;
+    if (!selectedProjectId || submitting) return;
     const activeLines = lines.filter((l) => l.selected && l.issueQty > 0);
     if (activeLines.length === 0) {
       setError("กรุณาเลือกอย่างน้อย 1 รายการที่มีจำนวนมากกว่า 0");
@@ -681,35 +721,40 @@ export function ProjectIssueStockModal({
     }
     setSubmitting(true);
     setError("");
-    const res = await fetch("/api/erp/inventory/issue-project", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        projectId: selectedProjectId,
-        mode,
-        transactedAt,
-        note: note.trim(),
-        lines: activeLines.map((l) => ({
-          itemId: l.itemId || undefined,
-          createNew: !l.itemId && l.createNew,
-          skuCode: l.newSkuCode.trim() || undefined,
-          name: l.name,
-          unit: l.unit,
-          qty: l.issueQty,
-        })),
-      }),
-    });
-    const d = await res.json().catch(() => ({}));
-    setSubmitting(false);
-    if (!res.ok) {
-      setError(d.error || "บันทึกเบิก/ตัดสต็อกไม่สำเร็จ");
-      return;
+    try {
+      const res = await fetch("/api/erp/inventory/issue-project", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          projectId: selectedProjectId,
+          mode,
+          transactedAt,
+          note: note.trim(),
+          lines: activeLines.map((l) => ({
+            itemId: l.itemId || undefined,
+            createNew: !l.itemId && l.createNew,
+            skuCode: l.newSkuCode.trim() || undefined,
+            name: l.name,
+            unit: l.unit,
+            qty: l.issueQty,
+          })),
+        }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(d.error || "บันทึกเบิก/ตัดสต็อกไม่สำเร็จ");
+        return;
+      }
+      onSuccess(
+        mode === "RETURN"
+          ? `รับคืนอุปกรณ์จากโปรเจกต์ "${d.projectName}" เข้าคลังแล้ว ${d.count} รายการ`
+          : `เบิกตัดสต็อกสำหรับโปรเจกต์ "${d.projectName}" เรียบร้อยแล้ว ${d.count} รายการ`
+      );
+    } catch {
+      setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+    } finally {
+      setSubmitting(false);
     }
-    onSuccess(
-      mode === "RETURN"
-        ? `รับคืนอุปกรณ์จากโปรเจกต์ "${d.projectName}" เข้าคลังแล้ว ${d.count} รายการ`
-        : `เบิกตัดสต็อกสำหรับโปรเจกต์ "${d.projectName}" เรียบร้อยแล้ว ${d.count} รายการ`
-    );
   }
 
   const matchedCount = lines.filter((l) => Boolean(l.itemId)).length;
@@ -1098,19 +1143,40 @@ export function HardwareCatalogPickerModal({
 }) {
   const [items, setItems] = useState<InventoryItemDto[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
   const [q, setQ] = useState("");
   const [brand, setBrand] = useState("ALL");
   const [onlyLow, setOnlyLow] = useState(false);
   const [selectedMap, setSelectedMap] = useState<Record<string, number>>({});
 
   useEffect(() => {
-    fetch("/api/erp/inventory")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
+    let active = true;
+    const ac = new AbortController();
+    fetch("/api/erp/inventory", { signal: ac.signal })
+      .then(async (r) => {
+        if (!active) return;
+        if (!r.ok) {
+          const d = await r.json().catch(() => ({}));
+          if (!active) return;
+          setLoadError(d.error || "ไม่สามารถโหลดรายการอุปกรณ์จากคลังได้");
+          setLoading(false);
+          return;
+        }
+        const d = await r.json();
+        if (!active) return;
+        setLoadError("");
         if (d?.items) setItems(d.items);
         setLoading(false);
       })
-      .catch(() => setLoading(false));
+      .catch((err) => {
+        if (!active || err?.name === "AbortError") return;
+        setLoadError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+        setLoading(false);
+      });
+    return () => {
+      active = false;
+      ac.abort();
+    };
   }, []);
 
   const brands = useMemo(() => {
@@ -1223,6 +1289,8 @@ export function HardwareCatalogPickerModal({
         <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
           {loading ? (
             <div className="p-10 text-center text-sm text-slate-400">กำลังโหลดคลังอุปกรณ์...</div>
+          ) : loadError ? (
+            <div className="p-10 text-center text-sm font-semibold text-red-600">{loadError}</div>
           ) : filtered.length === 0 ? (
             <div className="p-10 text-center text-sm text-slate-400">ไม่พบอุปกรณ์ที่ค้นหา</div>
           ) : (

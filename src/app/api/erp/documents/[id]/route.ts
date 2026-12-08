@@ -4,6 +4,7 @@ import { logAudit, requireApiAuth } from "@/lib/auth";
 import { calculateDocumentTotals, parseFiniteNumber, round2 } from "@/lib/erp-calc";
 import { syncParentQtStatus } from "@/lib/erp-doc-helpers";
 import { normalizeWebImageUrl } from "@/lib/pattern-image-map";
+import { mapPrismaErrorResponse, parseJsonBody } from "@/lib/erp-api-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -27,29 +28,32 @@ export async function GET(
     return NextResponse.json({ error: "ไม่พบเอกสารนี้" }, { status: 404 });
   }
 
-  // Fetch child/related documents in the same sales chain
-  const rootId = document.rootQtId || (document.docType === "QT" ? document.id : document.parentDocId);
-  const relatedDocs = rootId
-    ? await prisma.erpDocument.findMany({
-        where: {
-          deletedAt: null,
-          OR: [{ id: rootId }, { rootQtId: rootId }, { parentDocId: document.id }],
-        },
-        select: {
-          id: true,
-          docType: true,
-          docNumber: true,
-          status: true,
-          issueDate: true,
-          installmentNo: true,
-          installmentTotal: true,
-          installmentLabel: true,
-          grandTotal: true,
-          paidAmount: true,
-        },
-        orderBy: [{ createdAt: "asc" }],
-      })
-    : [];
+  // Fetch child/related documents in the same sales chain (supports standalone BL/TIV roots too)
+  const rootId = document.rootQtId || document.parentDocId || document.id;
+  const relatedDocs = await prisma.erpDocument.findMany({
+    where: {
+      deletedAt: null,
+      OR: [
+        { id: rootId },
+        { rootQtId: rootId },
+        { parentDocId: rootId },
+        { parentDocId: document.id },
+      ],
+    },
+    select: {
+      id: true,
+      docType: true,
+      docNumber: true,
+      status: true,
+      issueDate: true,
+      installmentNo: true,
+      installmentTotal: true,
+      installmentLabel: true,
+      grandTotal: true,
+      paidAmount: true,
+    },
+    orderBy: [{ createdAt: "asc" }],
+  });
 
   return NextResponse.json({ document, relatedDocs });
 }
@@ -62,6 +66,10 @@ export async function PATCH(
   if (auth.error) return auth.error;
 
   const { id } = await context.params;
+  const parsed = await parseJsonBody(request);
+  if (parsed.error) return parsed.error;
+  const body = parsed.body;
+
   try {
     const existing = await prisma.erpDocument.findFirst({
       where: { id, deletedAt: null },
@@ -73,8 +81,6 @@ export async function PATCH(
     if (!existing) {
       return NextResponse.json({ error: "ไม่พบเอกสารนี้" }, { status: 404 });
     }
-
-    const body = await request.json();
 
     const metadataPatch = {
       ...(body.status !== undefined && { status: String(body.status) }),
@@ -126,14 +132,18 @@ export async function PATCH(
     }
 
     const hasIncomingItems = Array.isArray(body.items);
-    if (hasIncomingItems && body.items.length === 0) {
+    const incomingItems: Array<Record<string, unknown>> = hasIncomingItems
+      ? (body.items as unknown[]).filter(
+          (it): it is Record<string, unknown> =>
+            Boolean(it) && typeof it === "object" && !Array.isArray(it)
+        )
+      : [];
+    if (hasIncomingItems && incomingItems.length === 0) {
       return NextResponse.json(
         { error: "กรุณาเพิ่มอย่างน้อย 1 รายการในเอกสาร" },
         { status: 400 }
       );
     }
-
-    const incomingItems: Array<Record<string, unknown>> = hasIncomingItems ? body.items : [];
     const vatMode = body.vatMode !== undefined ? String(body.vatMode) : existing.vatMode;
     const vatRate =
       body.vatRate !== undefined
@@ -254,6 +264,12 @@ export async function PATCH(
     });
     return NextResponse.json({ document: updated });
   } catch (err) {
+    const mapped = mapPrismaErrorResponse(err, {
+      p2025: "ไม่พบเอกสารนี้",
+      p2002: "เลขที่เอกสารนี้มีอยู่ในระบบแล้ว",
+      p2003: "ข้อมูลอ้างอิงลูกค้าไม่ถูกต้อง",
+    });
+    if (mapped) return mapped;
     console.error("[api/erp/documents/[id]] PATCH error:", err);
     return NextResponse.json({ error: "แก้ไขเอกสารไม่สำเร็จ" }, { status: 500 });
   }
@@ -267,10 +283,31 @@ export async function DELETE(
   if (auth.error) return auth.error;
 
   const { id } = await context.params;
-  await prisma.erpDocument.updateMany({
-    where: { id },
-    data: { deletedAt: new Date(), status: "CANCELLED" },
-  });
-  await logAudit(auth.user.id, "DELETE_DOCUMENT", "DOCUMENT", id);
-  return NextResponse.json({ ok: true });
+  try {
+    const existing = await prisma.erpDocument.findFirst({
+      where: { id, deletedAt: null },
+      select: { id: true, docType: true, rootQtId: true, parentDocId: true },
+    });
+    if (!existing) {
+      return NextResponse.json({ error: "ไม่พบเอกสารนี้" }, { status: 404 });
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.erpDocument.update({
+        where: { id },
+        data: { deletedAt: new Date(), status: "CANCELLED" },
+      });
+      if (existing.docType !== "QT") {
+        await syncParentQtStatus(existing, tx);
+      }
+    });
+
+    await logAudit(auth.user.id, "DELETE_DOCUMENT", "DOCUMENT", id);
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    const mapped = mapPrismaErrorResponse(err, { p2025: "ไม่พบเอกสารนี้" });
+    if (mapped) return mapped;
+    console.error("[api/erp/documents/[id]] DELETE error:", err);
+    return NextResponse.json({ error: "ลบเอกสารไม่สำเร็จ" }, { status: 500 });
+  }
 }

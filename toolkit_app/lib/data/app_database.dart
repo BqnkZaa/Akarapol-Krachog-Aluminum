@@ -153,6 +153,8 @@ class AppDatabase {
   ShopSelectionDefaults? _cachedShopSelectionDefaults;
   Map<String, PatternFormulaOverride>? _cachedFormulaOverrides;
   Set<String>? _cachedDirtyPriceKeys;
+  Set<String>? _cachedDirtyFormulaIds;
+  Set<String>? _cachedDirtyCustomSystemIds;
   bool? _cachedCompanyDiscountsDirty;
 
   Future<Database> get database async {
@@ -161,7 +163,7 @@ class AppDatabase {
     final path = p.join(dbDir, 'akkaraphon_toolkit_v1.db');
     _db = await openDatabase(
       path,
-      version: 6,
+      version: 7,
       onCreate: (db, _) => _ensureAllTables(db),
       onUpgrade: (db, _, _) => _ensureAllTables(db),
       onConfigure: (db) async {
@@ -181,6 +183,8 @@ class AppDatabase {
     _cachedShopSelectionDefaults = null;
     _cachedFormulaOverrides = null;
     _cachedDirtyPriceKeys = null;
+    _cachedDirtyFormulaIds = null;
+    _cachedDirtyCustomSystemIds = null;
     _cachedCompanyDiscountsDirty = null;
   }
 
@@ -197,6 +201,8 @@ class AppDatabase {
         ShopSelectionDefaults.defaultBrandProfileDiscounts;
     _cachedFormulaOverrides = {};
     _cachedDirtyPriceKeys = {};
+    _cachedDirtyFormulaIds = {};
+    _cachedDirtyCustomSystemIds = {};
     _cachedCompanyDiscountsDirty = false;
     await _ensureAllTables(testDb);
   }
@@ -334,7 +340,7 @@ class AppDatabase {
       )
     ''');
 
-    // Non-destructive v2 -> v3 column additions on `projects`
+    // Non-destructive v2 -> v3 -> v7 column additions on `projects`
     final projCols = await db.rawQuery("PRAGMA table_info('projects')");
     final projColNames = projCols.map((r) => r['name'] as String).toSet();
     if (!projColNames.contains('cloud_id')) {
@@ -345,6 +351,27 @@ class AppDatabase {
     }
     if (!projColNames.contains('deleted_at')) {
       await db.execute('ALTER TABLE projects ADD COLUMN deleted_at TEXT');
+    }
+    if (!projColNames.contains('customer_name')) {
+      await db.execute("ALTER TABLE projects ADD COLUMN customer_name TEXT NOT NULL DEFAULT ''");
+    }
+    if (!projColNames.contains('customer_phone')) {
+      await db.execute("ALTER TABLE projects ADD COLUMN customer_phone TEXT NOT NULL DEFAULT ''");
+    }
+    if (!projColNames.contains('customer_address')) {
+      await db.execute("ALTER TABLE projects ADD COLUMN customer_address TEXT NOT NULL DEFAULT ''");
+    }
+    if (!projColNames.contains('customer_contact_id')) {
+      await db.execute('ALTER TABLE projects ADD COLUMN customer_contact_id TEXT');
+    }
+    if (!projColNames.contains('status')) {
+      await db.execute("ALTER TABLE projects ADD COLUMN status TEXT NOT NULL DEFAULT 'DRAFT'");
+    }
+    if (!projColNames.contains('vat_enabled')) {
+      await db.execute('ALTER TABLE projects ADD COLUMN vat_enabled INTEGER NOT NULL DEFAULT 1');
+    }
+    if (!projColNames.contains('cost_summary_json')) {
+      await db.execute("ALTER TABLE projects ADD COLUMN cost_summary_json TEXT NOT NULL DEFAULT '{}'");
     }
 
     // Phase 2 v0.2.0 Offline-First ERP Local Cache Tables
@@ -637,7 +664,14 @@ class AppDatabase {
   Future<void> markCompanyDiscountsDirty(bool dirty) async {
     _cachedCompanyDiscountsDirty = dirty;
     await _setFlag('dirty_company_profile_discounts_v1', dirty ? '1' : null);
+    await _setFlag(
+      'company_profile_discounts_updated_at_v1',
+      dirty ? DateTime.now().toUtc().toIso8601String() : null,
+    );
   }
+
+  Future<String?> getCompanyDiscountsUpdatedAt() async =>
+      _getFlag('company_profile_discounts_updated_at_v1');
 
   Future<ShopSelectionDefaults> getShopSelectionDefaults() async {
     if (_cachedShopSelectionDefaults != null) {
@@ -681,6 +715,114 @@ class AppDatabase {
   }
 
   // --- Built-in Pattern Formula Overrides (stored in app_flags) ---
+  Future<Set<String>> _getDirtyFormulaIds() async {
+    if (_cachedDirtyFormulaIds != null) {
+      return Set<String>.from(_cachedDirtyFormulaIds!);
+    }
+    final raw = await _getFlag('dirty_formula_override_ids_v1');
+    if (raw == null || raw.isEmpty) {
+      _cachedDirtyFormulaIds = {};
+      return {};
+    }
+    try {
+      _cachedDirtyFormulaIds = Set<String>.from(
+        (jsonDecode(raw) as List<dynamic>).map((e) => e.toString()),
+      );
+      return Set<String>.from(_cachedDirtyFormulaIds!);
+    } catch (_) {
+      _cachedDirtyFormulaIds = {};
+      return {};
+    }
+  }
+
+  Future<bool> isFormulaOverrideDirty(String patternId) async {
+    final ids = await _getDirtyFormulaIds();
+    return ids.contains(patternId);
+  }
+
+  Future<void> _addDirtyFormulaId(String patternId) async {
+    final current = await _getDirtyFormulaIds();
+    if (current.add(patternId)) {
+      _cachedDirtyFormulaIds = Set<String>.from(current);
+      await _setFlag('dirty_formula_override_ids_v1', jsonEncode(current.toList()));
+    }
+  }
+
+  Future<void> removeDirtyFormulaIds(Iterable<String> patternIds) async {
+    final toRemove = patternIds.toSet();
+    if (toRemove.isEmpty) return;
+    final current = await _getDirtyFormulaIds();
+    current.removeAll(toRemove);
+    _cachedDirtyFormulaIds = Set<String>.from(current);
+    await _setFlag(
+      'dirty_formula_override_ids_v1',
+      current.isEmpty ? null : jsonEncode(current.toList()),
+    );
+  }
+
+  Future<void> clearDirtyFormulaIds() async {
+    _cachedDirtyFormulaIds = {};
+    await _setFlag('dirty_formula_override_ids_v1', null);
+  }
+
+  Future<void> removeDirtyFormulaIdsIfUnchanged(
+    List<Map<String, dynamic>> pushedFormulas,
+  ) async {
+    if (pushedFormulas.isEmpty) return;
+    final all = await getAllFormulaOverrides();
+    final safeToClear = <String>[];
+    for (final m in pushedFormulas) {
+      final pid = m['patternId'] as String? ?? '';
+      if (pid.isEmpty) continue;
+      final isDelete = m['deletedAt'] != null && m['deletedAt'].toString().isNotEmpty;
+      final cur = all[pid];
+      if (isDelete) {
+        if (cur == null) safeToClear.add(pid);
+      } else if (cur != null) {
+        final pushedDt = DateTime.tryParse(m['updatedAt']?.toString() ?? '')?.toUtc();
+        final curDt = cur.updatedAt.toUtc();
+        if (pushedDt == null || !curDt.isAfter(pushedDt)) {
+          safeToClear.add(pid);
+        }
+      }
+    }
+    if (safeToClear.isNotEmpty) {
+      await removeDirtyFormulaIds(safeToClear);
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> listFormulaOverridesForSync({
+    String? sinceIso,
+  }) async {
+    final dirtyIds = await _getDirtyFormulaIds();
+    final fullPush = sinceIso == null || sinceIso.isEmpty;
+    final all = await getAllFormulaOverrides();
+    final out = <Map<String, dynamic>>[];
+    final seen = <String>{};
+
+    for (final ov in all.values) {
+      if (!fullPush && !dirtyIds.contains(ov.patternId)) continue;
+      seen.add(ov.patternId);
+      out.add({
+        'patternId': ov.patternId,
+        'formulaJson': jsonEncode(ov.toJson()),
+        'updatedAt': ov.updatedAt.toUtc().toIso8601String(),
+      });
+    }
+
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    for (final dk in dirtyIds) {
+      if (seen.contains(dk)) continue;
+      out.add({
+        'patternId': dk,
+        'formulaJson': '{}',
+        'updatedAt': nowIso,
+        'deletedAt': nowIso,
+      });
+    }
+    return out;
+  }
+
   Future<Map<String, PatternFormulaOverride>> getAllFormulaOverrides() async {
     if (_cachedFormulaOverrides != null) {
       return Map<String, PatternFormulaOverride>.from(_cachedFormulaOverrides!);
@@ -716,7 +858,10 @@ class AppDatabase {
     return all[patternId];
   }
 
-  Future<void> saveFormulaOverride(PatternFormulaOverride ov) async {
+  Future<void> saveFormulaOverride(
+    PatternFormulaOverride ov, {
+    bool markDirty = true,
+  }) async {
     final current = await getAllFormulaOverrides();
     current[ov.patternId] = ov;
     _cachedFormulaOverrides = current;
@@ -732,9 +877,17 @@ class AppDatabase {
       },
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
+    if (markDirty) {
+      await _addDirtyFormulaId(ov.patternId);
+    } else {
+      await removeDirtyFormulaIds([ov.patternId]);
+    }
   }
 
-  Future<void> deleteFormulaOverride(String patternId) async {
+  Future<void> deleteFormulaOverride(
+    String patternId, {
+    bool markDirty = true,
+  }) async {
     final current = await getAllFormulaOverrides();
     current.remove(patternId);
     _cachedFormulaOverrides = current;
@@ -750,6 +903,11 @@ class AppDatabase {
       },
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
+    if (markDirty) {
+      await _addDirtyFormulaId(patternId);
+    } else {
+      await removeDirtyFormulaIds([patternId]);
+    }
   }
 
   // --- Export / Import Custom Profile Systems & Formula Overrides JSON ---
@@ -856,6 +1014,62 @@ class AppDatabase {
   Future<void> clearDirtyPriceKeys() async {
     _cachedDirtyPriceKeys = {};
     await _setFlag('dirty_price_override_keys_v1', null);
+  }
+
+  Future<bool> isPriceOverrideDirty(String syncKey) async {
+    final keys = await _getDirtyPriceKeys();
+    return keys.contains(syncKey);
+  }
+
+  Future<String?> getPriceOverrideUpdatedAt(String syncKey) async {
+    final db = await database;
+    final sep = syncKey.indexOf('::');
+    final kind = sep > 0 ? syncKey.substring(0, sep).toUpperCase() : 'PROFILE';
+    final inner = sep > 0 ? syncKey.substring(sep + 2) : syncKey;
+    if (kind == 'PROFILE') {
+      final rows = await db.query(
+        'custom_prices',
+        columns: ['updated_at'],
+        where: 'sku_key = ?',
+        whereArgs: [inner],
+        limit: 1,
+      );
+      return rows.isEmpty ? null : rows.first['updated_at'] as String?;
+    } else {
+      final rows = await db.query(
+        'custom_material_rates',
+        columns: ['updated_at'],
+        where: 'rate_key = ?',
+        whereArgs: [inner],
+        limit: 1,
+      );
+      return rows.isEmpty ? null : rows.first['updated_at'] as String?;
+    }
+  }
+
+  Future<void> removeDirtyPriceKeysIfUnchanged(
+    List<Map<String, dynamic>> pushedOverrides,
+  ) async {
+    if (pushedOverrides.isEmpty) return;
+    final safeToClear = <String>[];
+    for (final m in pushedOverrides) {
+      final syncKey = m['key'] as String? ?? '';
+      if (syncKey.isEmpty) continue;
+      final isDelete = m['deletedAt'] != null && m['deletedAt'].toString().isNotEmpty;
+      final curUpd = await getPriceOverrideUpdatedAt(syncKey);
+      if (isDelete) {
+        if (curUpd == null) safeToClear.add(syncKey);
+      } else if (curUpd != null) {
+        final pushedDt = DateTime.tryParse(m['updatedAt']?.toString() ?? '')?.toUtc();
+        final curDt = DateTime.tryParse(curUpd)?.toUtc();
+        if (pushedDt == null || curDt == null || !curDt.isAfter(pushedDt)) {
+          safeToClear.add(syncKey);
+        }
+      }
+    }
+    if (safeToClear.isNotEmpty) {
+      await removeDirtyPriceKeys(safeToClear);
+    }
   }
 
   Future<void> removeDirtyPriceKeys(Iterable<String> keys) async {
@@ -1220,6 +1434,148 @@ class AppDatabase {
   }
 
   // --- Custom Profile Systems (Studio) ---
+  Future<Set<String>> _getDirtyCustomSystemIds() async {
+    if (_cachedDirtyCustomSystemIds != null) {
+      return Set<String>.from(_cachedDirtyCustomSystemIds!);
+    }
+    final raw = await _getFlag('dirty_custom_system_ids_v1');
+    if (raw == null || raw.isEmpty) {
+      _cachedDirtyCustomSystemIds = {};
+      return {};
+    }
+    try {
+      _cachedDirtyCustomSystemIds = Set<String>.from(
+        (jsonDecode(raw) as List<dynamic>).map((e) => e.toString()),
+      );
+      return Set<String>.from(_cachedDirtyCustomSystemIds!);
+    } catch (_) {
+      _cachedDirtyCustomSystemIds = {};
+      return {};
+    }
+  }
+
+  Future<bool> isCustomSystemDirty(String id) async {
+    final ids = await _getDirtyCustomSystemIds();
+    return ids.contains(id);
+  }
+
+  Future<void> _addDirtyCustomSystemId(String id) async {
+    final current = await _getDirtyCustomSystemIds();
+    if (current.add(id)) {
+      _cachedDirtyCustomSystemIds = Set<String>.from(current);
+      await _setFlag('dirty_custom_system_ids_v1', jsonEncode(current.toList()));
+    }
+  }
+
+  Future<void> removeDirtyCustomSystemIds(Iterable<String> ids) async {
+    final toRemove = ids.toSet();
+    if (toRemove.isEmpty) return;
+    final current = await _getDirtyCustomSystemIds();
+    current.removeAll(toRemove);
+    _cachedDirtyCustomSystemIds = Set<String>.from(current);
+    await _setFlag(
+      'dirty_custom_system_ids_v1',
+      current.isEmpty ? null : jsonEncode(current.toList()),
+    );
+  }
+
+  Future<void> clearDirtyCustomSystemIds() async {
+    _cachedDirtyCustomSystemIds = {};
+    await _setFlag('dirty_custom_system_ids_v1', null);
+  }
+
+  Future<void> removeDirtyCustomSystemIdsIfUnchanged(
+    List<Map<String, dynamic>> pushedSystems,
+  ) async {
+    if (pushedSystems.isEmpty) return;
+    final db = await database;
+    final safeToClear = <String>[];
+    for (final m in pushedSystems) {
+      final sysId = m['id'] as String? ?? '';
+      if (sysId.isEmpty) continue;
+      final isDelete = m['deletedAt'] != null && m['deletedAt'].toString().isNotEmpty;
+      final rows = await db.query(
+        'custom_profile_systems',
+        columns: ['updated_at'],
+        where: 'id = ?',
+        whereArgs: [sysId],
+        limit: 1,
+      );
+      if (isDelete) {
+        if (rows.isEmpty) safeToClear.add(sysId);
+      } else if (rows.isNotEmpty) {
+        final pushedDt = DateTime.tryParse(m['updatedAt']?.toString() ?? '')?.toUtc();
+        final curDt = DateTime.tryParse(rows.first['updated_at'] as String? ?? '')?.toUtc();
+        if (pushedDt == null || curDt == null || !curDt.isAfter(pushedDt)) {
+          safeToClear.add(sysId);
+        }
+      }
+    }
+    if (safeToClear.isNotEmpty) {
+      await removeDirtyCustomSystemIds(safeToClear);
+    }
+  }
+
+  Future<String?> getCustomSystemUpdatedAt(String id) async {
+    final db = await database;
+    final rows = await db.query(
+      'custom_profile_systems',
+      columns: ['updated_at'],
+      where: 'id = ?',
+      whereArgs: [id],
+      limit: 1,
+    );
+    return rows.isEmpty ? null : rows.first['updated_at'] as String?;
+  }
+
+  Future<List<Map<String, dynamic>>> listCustomSystemsForSync({
+    String? sinceIso,
+  }) async {
+    final dirtyIds = await _getDirtyCustomSystemIds();
+    final fullPush = sinceIso == null || sinceIso.isEmpty;
+    final all = await listCustomProfileSystems();
+    final out = <Map<String, dynamic>>[];
+    final seen = <String>{};
+
+    for (final s in all) {
+      if (!fullPush && !dirtyIds.contains(s.id)) continue;
+      seen.add(s.id);
+      out.add({
+        'id': s.id,
+        'categoryId': s.categoryId,
+        'brandId': s.brandId,
+        'brandTitle': s.brandTitle,
+        'priceBrandKey': s.priceBrandKey,
+        'brandLogoPath': s.brandLogoPath,
+        'systemTitle': s.systemTitle,
+        'patternTitle': s.patternTitle,
+        'patternSubtitle': s.patternSubtitle,
+        'patternImagePath': s.patternImagePath,
+        'tableMode': s.tableMode.name,
+        'auxType': s.auxType.name,
+        'auxLabel': s.auxLabel,
+        'formulaJson': jsonEncode(s.formulaTable.toJson()),
+        'profileImagesJson': jsonEncode(s.profileImagePaths),
+        'enabled': s.enabled,
+        'updatedAt': s.updatedAt.toUtc().toIso8601String(),
+      });
+    }
+
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    for (final dk in dirtyIds) {
+      if (seen.contains(dk)) continue;
+      out.add({
+        'id': dk,
+        'formulaJson': '{}',
+        'profileImagesJson': '{}',
+        'enabled': false,
+        'updatedAt': nowIso,
+        'deletedAt': nowIso,
+      });
+    }
+    return out;
+  }
+
   Future<List<CustomProfileSystem>> listCustomProfileSystems() async {
     final db = await database;
     final rows = await db.query(
@@ -1229,22 +1585,38 @@ class AppDatabase {
     return rows.map(CustomProfileSystem.fromMap).toList();
   }
 
-  Future<void> upsertCustomProfileSystem(CustomProfileSystem system) async {
+  Future<void> upsertCustomProfileSystem(
+    CustomProfileSystem system, {
+    bool markDirty = true,
+  }) async {
     final db = await database;
     await db.insert(
       'custom_profile_systems',
       system.toMap(),
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
+    if (markDirty) {
+      await _addDirtyCustomSystemId(system.id);
+    } else {
+      await removeDirtyCustomSystemIds([system.id]);
+    }
   }
 
-  Future<void> deleteCustomProfileSystem(String id) async {
+  Future<void> deleteCustomProfileSystem(
+    String id, {
+    bool markDirty = true,
+  }) async {
     final db = await database;
     await db.delete(
       'custom_profile_systems',
       where: 'id = ?',
       whereArgs: [id],
     );
+    if (markDirty) {
+      await _addDirtyCustomSystemId(id);
+    } else {
+      await removeDirtyCustomSystemIds([id]);
+    }
   }
 
   // --- Projects & Items ---
@@ -1269,6 +1641,17 @@ class AppDatabase {
           id: pid,
           name: pr['name'] as String,
           note: pr['note'] as String? ?? '',
+          customerName: pr['customer_name'] as String? ?? '',
+          customerPhone: pr['customer_phone'] as String? ?? '',
+          customerAddress: pr['customer_address'] as String? ?? '',
+          customerContactId: pr['customer_contact_id'] as String?,
+          status: (pr['status'] as String?)?.isNotEmpty == true
+              ? pr['status'] as String
+              : 'DRAFT',
+          vatEnabled: (pr['vat_enabled'] as int? ?? 1) != 0,
+          costSummaryJson: (pr['cost_summary_json'] as String?)?.isNotEmpty == true
+              ? pr['cost_summary_json'] as String
+              : '{}',
           createdAt: DateTime.parse(pr['created_at'] as String),
           updatedAt: DateTime.parse(pr['updated_at'] as String),
           items: itemRows.map(SavedProjectItem.fromMap).toList(),
@@ -1297,6 +1680,17 @@ class AppDatabase {
       id: projectId,
       name: pr['name'] as String,
       note: pr['note'] as String? ?? '',
+      customerName: pr['customer_name'] as String? ?? '',
+      customerPhone: pr['customer_phone'] as String? ?? '',
+      customerAddress: pr['customer_address'] as String? ?? '',
+      customerContactId: pr['customer_contact_id'] as String?,
+      status: (pr['status'] as String?)?.isNotEmpty == true
+          ? pr['status'] as String
+          : 'DRAFT',
+      vatEnabled: (pr['vat_enabled'] as int? ?? 1) != 0,
+      costSummaryJson: (pr['cost_summary_json'] as String?)?.isNotEmpty == true
+          ? pr['cost_summary_json'] as String
+          : '{}',
       createdAt: DateTime.parse(pr['created_at'] as String),
       updatedAt: DateTime.parse(pr['updated_at'] as String),
       items: itemRows.map(SavedProjectItem.fromMap).toList(),
@@ -1626,6 +2020,81 @@ class AppDatabase {
   Future<void> saveLastSyncedAt(String? iso) async =>
       _setFlag('cloud_last_synced_at_v1', iso);
 
+  static bool shouldPreserveLocalPendingRow({
+    required String? localSyncStatus,
+    required String? localUpdatedAt,
+    required String? incomingUpdatedAt,
+    DateTime? syncStartedAt,
+  }) {
+    if (localSyncStatus == null || localSyncStatus == 'synced') {
+      return false;
+    }
+    final localDt = DateTime.tryParse(localUpdatedAt ?? '')?.toUtc();
+    if (localDt == null) return false;
+    if (syncStartedAt != null && !localDt.isBefore(syncStartedAt.toUtc())) {
+      return true;
+    }
+    final inDt = DateTime.tryParse(incomingUpdatedAt ?? '')?.toUtc();
+    if (inDt != null && localDt.isAfter(inDt)) {
+      return true;
+    }
+    return false;
+  }
+
+  Future<bool> markErpRowSyncedIfUnchanged(
+    String table,
+    String id,
+    String expectedUpdatedAt,
+  ) async {
+    final db = await database;
+    final updated = await db.update(
+      table,
+      {'sync_status': 'synced'},
+      where: 'id = ? AND updated_at = ?',
+      whereArgs: [id, expectedUpdatedAt],
+    );
+    return updated > 0;
+  }
+
+  Future<void> markStockTransactionSynced(String id) async {
+    final db = await database;
+    await db.update(
+      'erp_stock_transactions',
+      {'sync_status': 'synced'},
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
+  Future<bool> applyCloudErpRowIfNotNewerPending({
+    required String table,
+    required String id,
+    required String incomingUpdatedAt,
+    required Map<String, dynamic> dbMap,
+    DateTime? syncStartedAt,
+  }) async {
+    final db = await database;
+    final existing = await db.query(
+      table,
+      columns: ['sync_status', 'updated_at'],
+      where: 'id = ?',
+      whereArgs: [id],
+      limit: 1,
+    );
+    if (existing.isNotEmpty) {
+      if (shouldPreserveLocalPendingRow(
+        localSyncStatus: existing.first['sync_status'] as String?,
+        localUpdatedAt: existing.first['updated_at'] as String?,
+        incomingUpdatedAt: incomingUpdatedAt,
+        syncStartedAt: syncStartedAt,
+      )) {
+        return false;
+      }
+    }
+    await db.insert(table, dbMap, conflictAlgorithm: ConflictAlgorithm.replace);
+    return true;
+  }
+
   Future<List<Map<String, dynamic>>> listPendingProjectRawRows() async {
     final db = await database;
     final rows = await db.query(
@@ -1651,6 +2120,17 @@ class AppDatabase {
         'cloudId': cloudId,
         'name': r['name'] as String,
         'note': r['note'] as String? ?? '',
+        'customerName': r['customer_name'] as String? ?? '',
+        'customerPhone': r['customer_phone'] as String? ?? '',
+        'customerAddress': r['customer_address'] as String? ?? '',
+        'customerContactId': r['customer_contact_id'] as String?,
+        'status': (r['status'] as String?)?.isNotEmpty == true
+            ? r['status'] as String
+            : 'DRAFT',
+        'vatEnabled': (r['vat_enabled'] as int? ?? 1) != 0,
+        'costSummaryJson': (r['cost_summary_json'] as String?)?.isNotEmpty == true
+            ? r['cost_summary_json'] as String
+            : '{}',
         'updatedAt': r['updated_at'] as String,
         'deletedAt': r['deleted_at'] as String?,
         'items': items.map(SavedProjectItem.fromMap).toList(),
@@ -1659,14 +2139,27 @@ class AppDatabase {
     return result;
   }
 
-  Future<void> markProjectSynced(int localId, String cloudId) async {
+  Future<void> markProjectSynced(
+    int localId,
+    String cloudId, {
+    String? expectedUpdatedAt,
+  }) async {
     final db = await database;
-    await db.update(
-      'projects',
-      {'cloud_id': cloudId, 'sync_status': 'synced'},
-      where: 'id = ?',
-      whereArgs: [localId],
-    );
+    if (expectedUpdatedAt != null && expectedUpdatedAt.isNotEmpty) {
+      await db.update(
+        'projects',
+        {'cloud_id': cloudId, 'sync_status': 'synced'},
+        where: 'id = ? AND updated_at = ?',
+        whereArgs: [localId, expectedUpdatedAt],
+      );
+    } else {
+      await db.update(
+        'projects',
+        {'cloud_id': cloudId, 'sync_status': 'synced'},
+        where: 'id = ?',
+        whereArgs: [localId],
+      );
+    }
   }
 
   Future<void> purgeSyncedDeletedProjects() async {
@@ -1677,12 +2170,29 @@ class AppDatabase {
     );
   }
 
-  Future<void> applyCloudProjectDelta(Map<String, dynamic> proj) async {
+  Future<void> applyCloudProjectDelta(
+    Map<String, dynamic> proj, {
+    bool canAccessOffice = true,
+    DateTime? syncStartedAt,
+  }) async {
     final db = await database;
     final cloudId = proj['id'] as String? ?? '';
     if (cloudId.isEmpty) return;
     final existing = await db.query('projects', where: 'cloud_id = ?', whereArgs: [cloudId]);
+    final updatedAt = proj['updatedAt'] as String? ?? DateTime.now().toUtc().toIso8601String();
     final deletedAt = proj['deletedAt'] as String?;
+
+    if (existing.isNotEmpty) {
+      if (shouldPreserveLocalPendingRow(
+        localSyncStatus: existing.first['sync_status'] as String?,
+        localUpdatedAt: existing.first['updated_at'] as String?,
+        incomingUpdatedAt: deletedAt ?? updatedAt,
+        syncStartedAt: syncStartedAt,
+      )) {
+        return;
+      }
+    }
+
     if (deletedAt != null && deletedAt.isNotEmpty) {
       if (existing.isNotEmpty) {
         await db.delete('projects', where: 'cloud_id = ?', whereArgs: [cloudId]);
@@ -1690,15 +2200,59 @@ class AppDatabase {
       return;
     }
 
+    final exRow = existing.isNotEmpty ? existing.first : null;
     final name = proj['name'] as String? ?? 'โปรเจกต์';
     final note = proj['note'] as String? ?? '';
-    final updatedAt = proj['updatedAt'] as String? ?? DateTime.now().toUtc().toIso8601String();
+    final customerName = proj.containsKey('customerName')
+        ? (proj['customerName'] as String? ?? '')
+        : (exRow?['customer_name'] as String? ?? '');
+    final customerPhone = proj.containsKey('customerPhone')
+        ? (proj['customerPhone'] as String? ?? '')
+        : (exRow?['customer_phone'] as String? ?? '');
+    final customerAddress = proj.containsKey('customerAddress')
+        ? (proj['customerAddress'] as String? ?? '')
+        : (exRow?['customer_address'] as String? ?? '');
+    final String? customerContactId;
+    if (proj.containsKey('customerContactId')) {
+      final rawCid = (proj['customerContactId'] as String?)?.trim();
+      customerContactId = (rawCid != null && rawCid.isNotEmpty) ? rawCid : null;
+    } else {
+      customerContactId = exRow?['customer_contact_id'] as String?;
+    }
+    final status = proj.containsKey('status')
+        ? ((proj['status'] as String?)?.trim().isNotEmpty == true
+            ? (proj['status'] as String).trim()
+            : 'DRAFT')
+        : (exRow?['status'] as String? ?? 'DRAFT');
+    final int vatEnabledInt = proj.containsKey('vatEnabled')
+        ? (proj['vatEnabled'] != false ? 1 : 0)
+        : (exRow?['vat_enabled'] as int? ?? 1);
+    final String costSummaryJson;
+    if (proj.containsKey('costSummaryJson')) {
+      final rawSummary = proj['costSummaryJson'];
+      if (rawSummary is String && rawSummary.trim().isNotEmpty) {
+        costSummaryJson = rawSummary;
+      } else if (rawSummary is Map) {
+        costSummaryJson = jsonEncode(rawSummary);
+      } else {
+        costSummaryJson = '{}';
+      }
+    } else {
+      costSummaryJson = exRow?['cost_summary_json'] as String? ?? '{}';
+    }
 
     int localProjectId;
     if (existing.isEmpty) {
       localProjectId = await db.insert('projects', {
         'name': name,
         'note': note,
+        'customer_name': customerName,
+        'customer_phone': customerPhone,
+        'customer_address': customerAddress,
+        'customer_contact_id': customerContactId,
+        'status': status,
+        'vat_enabled': vatEnabledInt,
+        'cost_summary_json': costSummaryJson,
         'cloud_id': cloudId,
         'sync_status': 'synced',
         'created_at': proj['createdAt'] as String? ?? updatedAt,
@@ -1708,7 +2262,19 @@ class AppDatabase {
       localProjectId = existing.first['id'] as int;
       await db.update(
         'projects',
-        {'name': name, 'note': note, 'sync_status': 'synced', 'updated_at': updatedAt},
+        {
+          'name': name,
+          'note': note,
+          'customer_name': customerName,
+          'customer_phone': customerPhone,
+          'customer_address': customerAddress,
+          'customer_contact_id': customerContactId,
+          'status': status,
+          'vat_enabled': vatEnabledInt,
+          'cost_summary_json': costSummaryJson,
+          'sync_status': 'synced',
+          'updated_at': updatedAt,
+        },
         where: 'id = ?',
         whereArgs: [localProjectId],
       );
@@ -1748,24 +2314,66 @@ class AppDatabase {
       } catch (_) {}
     }
 
-    // P0-3: Restore pricingConfig (profit %, labor cost) edited on PC Web
-    final rawPricing = proj['pricingConfigJson'];
-    Map<String, dynamic>? cfgMap;
-    if (rawPricing is Map) {
-      cfgMap = Map<String, dynamic>.from(rawPricing);
-    } else if (rawPricing is String && rawPricing.trim().startsWith('{')) {
-      try {
-        cfgMap = jsonDecode(rawPricing) as Map<String, dynamic>;
-      } catch (_) {}
-    }
-    if (cfgMap != null && cfgMap.isNotEmpty) {
-      try {
-        await saveProjectPricingConfig(
-          localProjectId,
-          ProjectPricingConfig.fromJson(cfgMap),
-          markProjectPending: false,
-        );
-      } catch (_) {}
+    // P0-3 + #1: Restore pricingConfig and merge top-level profitPercent / laborCost edited on PC Web
+    if (canAccessOffice) {
+      final rawPricing = proj['pricingConfigJson'];
+      Map<String, dynamic>? cfgMap;
+      if (rawPricing is Map) {
+        cfgMap = Map<String, dynamic>.from(rawPricing);
+      } else if (rawPricing is String && rawPricing.trim().startsWith('{')) {
+        try {
+          cfgMap = jsonDecode(rawPricing) as Map<String, dynamic>;
+        } catch (_) {}
+      }
+      final hasCfgMap = cfgMap != null && cfgMap.isNotEmpty;
+      final rawTopProfit = proj['profitPercent'];
+      final double? topProfit = (rawTopProfit is num && rawTopProfit.toDouble().isFinite)
+          ? rawTopProfit.toDouble().clamp(0.0, 200.0)
+          : null;
+      final rawTopLabor = proj['laborCost'];
+      final double? topLabor = (rawTopLabor is num && rawTopLabor.toDouble().isFinite)
+          ? rawTopLabor.toDouble().clamp(0.0, 10000000.0)
+          : null;
+
+      if (hasCfgMap || topProfit != null || topLabor != null) {
+        try {
+          var mergedCfg = hasCfgMap
+              ? ProjectPricingConfig.fromJson(cfgMap)
+              : ((await getProjectPricingConfig(localProjectId)) ??
+                  const ProjectPricingConfig());
+
+          if (topProfit != null) {
+            mergedCfg = mergedCfg.copyWith(profitPercent: topProfit);
+          }
+
+          if (topLabor != null) {
+            final hasExplicitLaborMode = hasCfgMap && cfgMap.containsKey('laborMode');
+            final prevComputed = (cfgMap?['computedLaborCost'] as num?)?.toDouble();
+            if (mergedCfg.laborMode == LaborCostMode.flatBaht) {
+              mergedCfg = mergedCfg.copyWith(laborRate: topLabor);
+            } else if (!hasExplicitLaborMode) {
+              if (topLabor > 0) {
+                mergedCfg = mergedCfg.copyWith(
+                  laborMode: LaborCostMode.flatBaht,
+                  laborRate: topLabor,
+                );
+              }
+            } else if ((prevComputed != null && (topLabor - prevComputed).abs() > 0.01) ||
+                (mergedCfg.laborRate == 0.0 && topLabor > 0)) {
+              mergedCfg = mergedCfg.copyWith(
+                laborMode: LaborCostMode.flatBaht,
+                laborRate: topLabor,
+              );
+            }
+          }
+
+          await saveProjectPricingConfig(
+            localProjectId,
+            mergedCfg,
+            markProjectPending: false,
+          );
+        } catch (_) {}
+      }
     }
   }
 
@@ -2218,11 +2826,19 @@ class AppDatabase {
     });
   }
 
-  /// Purges cloud-synced (`sync_status = 'synced'`) ERP rows on logout or account switch
-  /// so shared devices never leak cached OWNER/OFFICE financial or payroll data,
-  /// while preserving any unsynced local `'pending'` mutations.
-  Future<void> purgeSyncedErpCache() async {
+  /// Purges cloud-synced (`sync_status = 'synced'`) ERP rows and cached
+  /// pricing/discount data on logout or account switch so shared devices never
+  /// leak OWNER/OFFICE financial, margin, or payroll data, while preserving
+  /// unsynced local `'pending'` ERP mutations.
+  Future<void> purgeSyncedErpCache({
+    bool preserveUnsyncedLocalPricing = false,
+  }) async {
     final db = await database;
+    final dirtyPriceKeys =
+        preserveUnsyncedLocalPricing ? await _getDirtyPriceKeys() : const <String>{};
+    final discountsDirty =
+        preserveUnsyncedLocalPricing ? await isCompanyDiscountsDirty() : false;
+
     await db.transaction((txn) async {
       for (final table in [
         'erp_contacts',
@@ -2236,33 +2852,153 @@ class AppDatabase {
       ]) {
         await txn.delete(table, where: "sync_status = 'synced'");
       }
+
+      if (!preserveUnsyncedLocalPricing) {
+        await txn.delete('custom_prices');
+        await txn.delete('custom_material_rates');
+        await txn.delete(
+          'app_flags',
+          where: 'flag_key LIKE ?',
+          whereArgs: ['project_pricing_%'],
+        );
+        await txn.delete(
+          'app_flags',
+          where: 'flag_key IN (?, ?, ?)',
+          whereArgs: [
+            'dirty_price_override_keys_v1',
+            'dirty_company_profile_discounts_v1',
+            'company_profile_discounts_updated_at_v1',
+          ],
+        );
+      } else {
+        final profRows = await txn.query('custom_prices', columns: ['sku_key']);
+        for (final r in profRows) {
+          final skuKey = r['sku_key'] as String? ?? '';
+          if (!dirtyPriceKeys.contains('PROFILE::$skuKey')) {
+            await txn.delete(
+              'custom_prices',
+              where: 'sku_key = ?',
+              whereArgs: [skuKey],
+            );
+          }
+        }
+        final matRows = await txn.query(
+          'custom_material_rates',
+          columns: ['rate_key', 'category'],
+        );
+        for (final r in matRows) {
+          final rk = r['rate_key'] as String? ?? '';
+          final cat = r['category'] as String? ?? 'HARDWARE';
+          if (!dirtyPriceKeys.contains('$cat::$rk')) {
+            await txn.delete(
+              'custom_material_rates',
+              where: 'rate_key = ?',
+              whereArgs: [rk],
+            );
+          }
+        }
+        final syncedProjs = await txn.query(
+          'projects',
+          columns: ['id'],
+          where: "sync_status = 'synced'",
+        );
+        for (final r in syncedProjs) {
+          final pid = r['id'] as int?;
+          if (pid != null) {
+            await txn.delete(
+              'app_flags',
+              where: 'flag_key = ?',
+              whereArgs: ['project_pricing_$pid'],
+            );
+          }
+        }
+      }
     });
+
+    if (!preserveUnsyncedLocalPricing) {
+      _cachedCustomPrices = {};
+      _cachedMaterialRates = {};
+      _cachedProjectPricingConfigs = {};
+      _cachedDirtyPriceKeys = {};
+      _cachedCompanyDiscountsDirty = false;
+    } else {
+      _cachedCustomPrices = null;
+      _cachedMaterialRates = null;
+      _cachedProjectPricingConfigs = null;
+    }
+
+    if (!discountsDirty) {
+      final curDefs = await getShopSelectionDefaults();
+      if (curDefs.brandProfileDiscounts.isNotEmpty) {
+        final resetDefs = curDefs.copyWith(
+          brandProfileDiscounts: ShopSelectionDefaults.defaultBrandProfileDiscounts,
+        );
+        await saveShopSelectionDefaults(resetDefs);
+      } else {
+        PricingEngine.activeBrandProfileDiscounts =
+            ShopSelectionDefaults.defaultBrandProfileDiscounts;
+      }
+    }
   }
 
-  Future<int> countPendingSyncItems() async {
+  Future<int> countPendingSyncItems({CloudSession? session}) async {
     final db = await database;
+    final effectiveSession = session ?? await getCloudSession();
+    final canOffice = effectiveSession == null || effectiveSession.canAccessOffice;
+    final canPayroll = effectiveSession == null || effectiveSession.canAccessPayroll;
+
     int total = 0;
-    for (final table in [
-      'projects',
-      'erp_contacts',
-      'erp_documents',
-      'erp_employees',
-      'erp_payroll_runs',
-      'erp_expenses',
-      'erp_wht_certs',
-      'erp_inventory_items',
-      'erp_stock_transactions',
-    ]) {
-      final r = await db.rawQuery(
-        "SELECT COUNT(*) AS c FROM $table WHERE sync_status != 'synced'",
-      );
-      total += (r.first['c'] as int?) ?? 0;
+
+    final projRes = await db.rawQuery(
+      "SELECT COUNT(*) AS c FROM projects WHERE sync_status != 'synced' OR cloud_id IS NULL",
+    );
+    total += (projRes.first['c'] as int?) ?? 0;
+
+    final stkRes = canOffice
+        ? await db.rawQuery(
+            "SELECT COUNT(*) AS c FROM erp_stock_transactions WHERE sync_status != 'synced'",
+          )
+        : await db.rawQuery(
+            "SELECT COUNT(*) AS c FROM erp_stock_transactions WHERE sync_status != 'synced' AND txn_type IN ('OUT', 'RETURN')",
+          );
+    total += (stkRes.first['c'] as int?) ?? 0;
+
+    if (canOffice) {
+      for (final table in [
+        'erp_contacts',
+        'erp_documents',
+        'erp_expenses',
+        'erp_wht_certs',
+        'erp_inventory_items',
+      ]) {
+        final r = await db.rawQuery(
+          "SELECT COUNT(*) AS c FROM $table WHERE sync_status != 'synced'",
+        );
+        total += (r.first['c'] as int?) ?? 0;
+      }
+      final dirtyPrices = await _getDirtyPriceKeys();
+      total += dirtyPrices.length;
+      final dirtyFormulas = await _getDirtyFormulaIds();
+      total += dirtyFormulas.length;
+      final dirtySystems = await _getDirtyCustomSystemIds();
+      total += dirtySystems.length;
+      if (await isCompanyDiscountsDirty()) {
+        total += 1;
+      }
     }
-    final dirtyPrices = await _getDirtyPriceKeys();
-    total += dirtyPrices.length;
-    if (await isCompanyDiscountsDirty()) {
-      total += 1;
+
+    if (canPayroll) {
+      for (final table in [
+        'erp_employees',
+        'erp_payroll_runs',
+      ]) {
+        final r = await db.rawQuery(
+          "SELECT COUNT(*) AS c FROM $table WHERE sync_status != 'synced'",
+        );
+        total += (r.first['c'] as int?) ?? 0;
+      }
     }
+
     return total;
   }
 }

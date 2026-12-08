@@ -108,6 +108,24 @@ void showAluproImageZoomDialog(
                         assetPath,
                         fit: BoxFit.contain,
                         filterQuality: FilterQuality.medium,
+                        errorBuilder: (_, _, _) => const Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.image_not_supported_outlined,
+                              size: 40,
+                              color: ToolkitColors.slateMuted,
+                            ),
+                            SizedBox(height: 8),
+                            Text(
+                              'ไม่พบไฟล์รูปภาพ',
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: ToolkitColors.slateMuted,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),

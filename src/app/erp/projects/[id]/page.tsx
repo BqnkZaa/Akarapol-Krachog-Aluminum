@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import {
@@ -77,7 +77,10 @@ export default function ProjectPricingDetailPage() {
   const [whtRate, setWhtRate] = useState(3);
   const [toast, setToast] = useState("");
   const [error, setError] = useState("");
-  const [loadError, setLoadError] = useState("");
+  const [loadErrorState, setLoadErrorState] = useState<{ projectId: string; message: string }>({
+    projectId: "",
+    message: "",
+  });
   const [overrideSelling, setOverrideSelling] = useState<string>("");
   const [profitBaseMode, setProfitBaseMode] = useState<ProfitBaseMode>("materialOnly");
   const [showIssueStock, setShowIssueStock] = useState(false);
@@ -89,66 +92,170 @@ export default function ProjectPricingDetailPage() {
     lastTransactedAt: string | null;
   } | null>(null);
 
-  async function load() {
-    setLoadError("");
-    const [pRes, meRes] = await Promise.all([
-      fetch(`/api/erp/projects/${id}`),
-      fetch("/api/auth/me"),
-    ]);
+  const loadSeqRef = useRef(0);
+  const loadAbortRef = useRef<AbortController | null>(null);
+  const loadError = loadErrorState.projectId === id ? loadErrorState.message : "";
 
-    let officeAllowed = false;
-    if (meRes.ok) {
-      const me = await meRes.json();
-      officeAllowed = me?.user?.role === "OWNER" || me?.user?.role === "OFFICE";
-      setCanOffice(officeAllowed);
-    }
+  async function load(targetId = id) {
+    if (loadAbortRef.current) loadAbortRef.current.abort();
+    const ac = new AbortController();
+    loadAbortRef.current = ac;
+    const seq = ++loadSeqRef.current;
 
-    if (pRes.ok) {
-      const d = await pRes.json();
-      const p = d.project as ProjectDetail;
-      setProject(p);
-      setHardwareBomCount(Array.isArray(d.hardwareBom) ? d.hardwareBom.length : 0);
-      setStockIssueSummary(d.stockIssueSummary ?? null);
-      const loadedMode = extractProfitBaseMode(p.pricingConfigJson);
-      setProfitBaseMode(loadedMode);
-      // Preserve custom overrideSellingSubtotal across reload & convert-to-qt
-      if (officeAllowed) {
-        const baseMat = round2(p.materialCost + p.glassCost + p.hardwareCost);
-        const autoSub = computeProjectSellingSubtotal({
-          baseCost: baseMat,
-          laborCost: p.laborCost,
-          profitPercent: p.profitPercent,
-          profitBaseMode: loadedMode,
+    try {
+      const [pRes, meRes] = await Promise.all([
+        fetch(`/api/erp/projects/${targetId}`, { signal: ac.signal }),
+        fetch("/api/auth/me", { signal: ac.signal }),
+      ]);
+      if (seq !== loadSeqRef.current) return;
+
+      let officeAllowed = false;
+      if (meRes.ok) {
+        const me = await meRes.json();
+        if (seq !== loadSeqRef.current) return;
+        officeAllowed = me?.user?.role === "OWNER" || me?.user?.role === "OFFICE";
+        setCanOffice(officeAllowed);
+      }
+
+      if (pRes.ok) {
+        const d = await pRes.json();
+        if (seq !== loadSeqRef.current) return;
+        const p = d.project as ProjectDetail;
+        setLoadErrorState({ projectId: targetId, message: "" });
+        setProject(p);
+        setHardwareBomCount(Array.isArray(d.hardwareBom) ? d.hardwareBom.length : 0);
+        setStockIssueSummary(d.stockIssueSummary ?? null);
+        const loadedMode = extractProfitBaseMode(p.pricingConfigJson);
+        setProfitBaseMode(loadedMode);
+        // Preserve custom overrideSellingSubtotal across reload & convert-to-qt
+        if (officeAllowed) {
+          const baseMat = round2(p.materialCost + p.glassCost + p.hardwareCost);
+          const autoSub = computeProjectSellingSubtotal({
+            baseCost: baseMat,
+            laborCost: p.laborCost,
+            profitPercent: p.profitPercent,
+            profitBaseMode: loadedMode,
+          });
+          if (p.sellingSubtotal > 0 && Math.abs(p.sellingSubtotal - autoSub) > 0.01) {
+            setOverrideSelling(String(p.sellingSubtotal));
+          } else {
+            setOverrideSelling("");
+          }
+        }
+      } else {
+        const d = await pRes.json().catch(() => ({}));
+        if (seq !== loadSeqRef.current) return;
+        setLoadErrorState({
+          projectId: targetId,
+          message:
+            d.error ||
+            (pRes.status === 403
+              ? "บัญชีนี้ไม่มีสิทธิ์เข้าถึงโปรเจกต์นี้"
+              : "ไม่พบข้อมูลโปรเจกต์นี้"),
         });
-        if (p.sellingSubtotal > 0 && Math.abs(p.sellingSubtotal - autoSub) > 0.01) {
-          setOverrideSelling(String(p.sellingSubtotal));
-        } else {
-          setOverrideSelling("");
+        return;
+      }
+
+      if (officeAllowed) {
+        const cRes = await fetch("/api/erp/contacts?type=CUSTOMER", { signal: ac.signal });
+        if (seq !== loadSeqRef.current) return;
+        if (cRes.ok) {
+          const c = await cRes.json();
+          if (seq !== loadSeqRef.current) return;
+          setContacts(c.contacts || []);
         }
       }
-    } else {
-      const d = await pRes.json().catch(() => ({}));
-      setLoadError(
-        d.error ||
-          (pRes.status === 403
-            ? "บัญชีนี้ไม่มีสิทธิ์เข้าถึงโปรเจกต์นี้"
-            : "ไม่พบข้อมูลโปรเจกต์นี้")
-      );
-      return;
-    }
-
-    if (officeAllowed) {
-      const cRes = await fetch("/api/erp/contacts?type=CUSTOMER");
-      if (cRes.ok) {
-        const c = await cRes.json();
-        setContacts(c.contacts || []);
-      }
+    } catch (err) {
+      if ((err as { name?: string })?.name === "AbortError") return;
+      if (seq !== loadSeqRef.current) return;
+      setLoadErrorState({
+        projectId: targetId,
+        message: "ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่",
+      });
     }
   }
 
   useEffect(() => {
-    void load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const ac = new AbortController();
+    loadAbortRef.current = ac;
+    const seq = ++loadSeqRef.current;
+
+    void (async () => {
+      try {
+        const [pRes, meRes] = await Promise.all([
+          fetch(`/api/erp/projects/${id}`, { signal: ac.signal }),
+          fetch("/api/auth/me", { signal: ac.signal }),
+        ]);
+        if (seq !== loadSeqRef.current) return;
+
+        let officeAllowed = false;
+        if (meRes.ok) {
+          const me = await meRes.json();
+          if (seq !== loadSeqRef.current) return;
+          officeAllowed = me?.user?.role === "OWNER" || me?.user?.role === "OFFICE";
+          setCanOffice(officeAllowed);
+        }
+
+        if (pRes.ok) {
+          const d = await pRes.json();
+          if (seq !== loadSeqRef.current) return;
+          const p = d.project as ProjectDetail;
+          setLoadErrorState({ projectId: id, message: "" });
+          setProject(p);
+          setHardwareBomCount(Array.isArray(d.hardwareBom) ? d.hardwareBom.length : 0);
+          setStockIssueSummary(d.stockIssueSummary ?? null);
+          const loadedMode = extractProfitBaseMode(p.pricingConfigJson);
+          setProfitBaseMode(loadedMode);
+          if (officeAllowed) {
+            const baseMat = round2(p.materialCost + p.glassCost + p.hardwareCost);
+            const autoSub = computeProjectSellingSubtotal({
+              baseCost: baseMat,
+              laborCost: p.laborCost,
+              profitPercent: p.profitPercent,
+              profitBaseMode: loadedMode,
+            });
+            if (p.sellingSubtotal > 0 && Math.abs(p.sellingSubtotal - autoSub) > 0.01) {
+              setOverrideSelling(String(p.sellingSubtotal));
+            } else {
+              setOverrideSelling("");
+            }
+          }
+        } else {
+          const d = await pRes.json().catch(() => ({}));
+          if (seq !== loadSeqRef.current) return;
+          setLoadErrorState({
+            projectId: id,
+            message:
+              d.error ||
+              (pRes.status === 403
+                ? "บัญชีนี้ไม่มีสิทธิ์เข้าถึงโปรเจกต์นี้"
+                : "ไม่พบข้อมูลโปรเจกต์นี้"),
+          });
+          return;
+        }
+
+        if (officeAllowed) {
+          const cRes = await fetch("/api/erp/contacts?type=CUSTOMER", { signal: ac.signal });
+          if (seq !== loadSeqRef.current) return;
+          if (cRes.ok) {
+            const c = await cRes.json();
+            if (seq !== loadSeqRef.current) return;
+            setContacts(c.contacts || []);
+          }
+        }
+      } catch (err) {
+        if ((err as { name?: string })?.name === "AbortError") return;
+        if (seq !== loadSeqRef.current) return;
+        setLoadErrorState({
+          projectId: id,
+          message: "ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่",
+        });
+      }
+    })();
+
+    return () => {
+      ac.abort();
+    };
   }, [id]);
 
   if (loadError) {
@@ -199,66 +306,75 @@ export default function ProjectPricingDetailPage() {
   const netTransferTotal = round2(Math.max(0, computedGrandTotal - whtAmount));
 
   async function handleSave(): Promise<boolean> {
-    if (!project || !canOffice) return false;
+    if (!project || !canOffice || saving) return false;
     setSaving(true);
     setError("");
-    const res = await fetch(`/api/erp/projects/${project.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        name: project.name,
-        note: project.note,
-        customerName: project.customerName,
-        customerPhone: project.customerPhone,
-        customerAddress: project.customerAddress,
-        customerContactId: project.customerContactId,
-        status: "PRICED",
-        materialCost: project.materialCost,
-        glassCost: project.glassCost,
-        hardwareCost: project.hardwareCost,
-        laborCost: project.laborCost,
-        profitPercent: project.profitPercent,
-        profitBaseMode,
-        vatEnabled: project.vatEnabled,
-        overrideSellingSubtotal: overrideSelling.trim() !== "" ? Number(overrideSelling) : null,
-      }),
-    });
-    setSaving(false);
-    if (res.ok) {
-      const d = await res.json();
-      setProject((prev) => (prev ? { ...prev, ...d.project } : prev));
-      setToast("บันทึกราคาโปรเจกต์เรียบร้อยแล้ว (ซิงค์กลับแอป Android อัตโนมัติ)");
-      setTimeout(() => setToast(""), 3500);
-      return true;
+    try {
+      const res = await fetch(`/api/erp/projects/${project.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: project.name,
+          note: project.note,
+          customerName: project.customerName,
+          customerPhone: project.customerPhone,
+          customerAddress: project.customerAddress,
+          customerContactId: project.customerContactId,
+          status: "PRICED",
+          materialCost: project.materialCost,
+          glassCost: project.glassCost,
+          hardwareCost: project.hardwareCost,
+          laborCost: project.laborCost,
+          profitPercent: project.profitPercent,
+          profitBaseMode,
+          vatEnabled: project.vatEnabled,
+          overrideSellingSubtotal: overrideSelling.trim() !== "" ? Number(overrideSelling) : null,
+        }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (res.ok) {
+        if (d.project) setProject((prev) => (prev ? { ...prev, ...d.project } : prev));
+        setToast("บันทึกราคาโปรเจกต์เรียบร้อยแล้ว (ซิงค์กลับแอป Android อัตโนมัติ)");
+        setTimeout(() => setToast(""), 3500);
+        return true;
+      }
+      setError(d.error || "บันทึกราคาโปรเจกต์ไม่สำเร็จ");
+      return false;
+    } catch {
+      setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+      return false;
+    } finally {
+      setSaving(false);
     }
-    const d = await res.json().catch(() => ({}));
-    setError(d.error || "บันทึกราคาโปรเจกต์ไม่สำเร็จ");
-    return false;
   }
 
   async function handleConvertToQt() {
-    if (!project || !canOffice || converting) return;
+    if (!project || !canOffice || converting || saving) return;
     const saved = await handleSave();
     if (!saved) return;
     setConverting(true);
     setError("");
-    const res = await fetch(`/api/erp/projects/${project.id}/convert-to-qt`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        mode: qtMode,
-        vatMode: project.vatEnabled ? "EXCLUDE_VAT" : "NO_VAT",
-        whtEnabled,
-        whtRate: clampedWhtRate,
-      }),
-    });
-    setConverting(false);
-    if (res.ok) {
-      const d = await res.json();
-      router.push(`/erp/sales/${d.document.id}`);
-    } else {
+    try {
+      const res = await fetch(`/api/erp/projects/${project.id}/convert-to-qt`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: qtMode,
+          vatMode: project.vatEnabled ? "EXCLUDE_VAT" : "NO_VAT",
+          whtEnabled,
+          whtRate: clampedWhtRate,
+        }),
+      });
       const d = await res.json().catch(() => ({}));
-      setError(d.error || "แปลงเป็นใบเสนอราคาไม่สำเร็จ");
+      if (res.ok) {
+        router.push(`/erp/sales/${d.document.id}`);
+      } else {
+        setError(d.error || "แปลงเป็นใบเสนอราคาไม่สำเร็จ");
+      }
+    } catch {
+      setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+    } finally {
+      setConverting(false);
     }
   }
 
@@ -539,7 +655,7 @@ export default function ProjectPricingDetailPage() {
             )}
           </div>
 
-          {project.documents.length > 0 && (
+          {canOffice && project.documents.length > 0 && (
             <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
               <h2 className="text-sm font-bold text-slate-900">เอกสารที่เชื่อมโยงกับโปรเจกต์นี้</h2>
               <div className="flex flex-wrap gap-2">
@@ -573,9 +689,12 @@ export default function ProjectPricingDetailPage() {
               <label className="block text-xs font-semibold text-slate-600 mb-1">ต้นทุนอลูมิเนียม (บาท)</label>
               <input
                 type="number"
+                min="0"
                 step="0.01"
                 value={project.materialCost}
-                onChange={(e) => setProject({ ...project, materialCost: Number(e.target.value) || 0 })}
+                onChange={(e) =>
+                  setProject({ ...project, materialCost: Math.max(0, Number(e.target.value) || 0) })
+                }
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm text-right font-mono"
               />
             </div>
@@ -583,9 +702,12 @@ export default function ProjectPricingDetailPage() {
               <label className="block text-xs font-semibold text-slate-600 mb-1">ต้นทุนกระจก (บาท)</label>
               <input
                 type="number"
+                min="0"
                 step="0.01"
                 value={project.glassCost}
-                onChange={(e) => setProject({ ...project, glassCost: Number(e.target.value) || 0 })}
+                onChange={(e) =>
+                  setProject({ ...project, glassCost: Math.max(0, Number(e.target.value) || 0) })
+                }
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm text-right font-mono"
               />
             </div>
@@ -593,9 +715,12 @@ export default function ProjectPricingDetailPage() {
               <label className="block text-xs font-semibold text-slate-600 mb-1">ต้นทุนอุปกรณ์ฮาร์ดแวร์ (บาท)</label>
               <input
                 type="number"
+                min="0"
                 step="0.01"
                 value={project.hardwareCost}
-                onChange={(e) => setProject({ ...project, hardwareCost: Number(e.target.value) || 0 })}
+                onChange={(e) =>
+                  setProject({ ...project, hardwareCost: Math.max(0, Number(e.target.value) || 0) })
+                }
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm text-right font-mono"
               />
             </div>
@@ -610,9 +735,12 @@ export default function ProjectPricingDetailPage() {
                 <label className="block text-xs font-semibold text-slate-600 mb-1">บวกกำไร (%)</label>
                 <input
                   type="number"
+                  min="0"
                   step="1"
                   value={project.profitPercent}
-                  onChange={(e) => setProject({ ...project, profitPercent: Number(e.target.value) || 0 })}
+                  onChange={(e) =>
+                    setProject({ ...project, profitPercent: Math.max(0, Number(e.target.value) || 0) })
+                  }
                   className="w-full px-3 py-2 rounded-xl border border-blue-300 bg-blue-50/40 text-sm text-right font-sans tabular-nums font-bold"
                 />
               </div>
@@ -620,9 +748,12 @@ export default function ProjectPricingDetailPage() {
                 <label className="block text-xs font-semibold text-slate-600 mb-1">ค่าแรงติดตั้ง (บาท)</label>
                 <input
                   type="number"
+                  min="0"
                   step="100"
                   value={project.laborCost}
-                  onChange={(e) => setProject({ ...project, laborCost: Number(e.target.value) || 0 })}
+                  onChange={(e) =>
+                    setProject({ ...project, laborCost: Math.max(0, Number(e.target.value) || 0) })
+                  }
                   className="w-full px-3 py-2 rounded-xl border border-blue-300 bg-blue-50/40 text-sm text-right font-sans tabular-nums font-bold"
                 />
               </div>
@@ -662,9 +793,19 @@ export default function ProjectPricingDetailPage() {
               </label>
               <input
                 type="number"
+                min="0"
+                step="0.01"
                 placeholder={`อัตโนมัติ: ${formatMoney(autoSellingSubtotal)}`}
                 value={overrideSelling}
-                onChange={(e) => setOverrideSelling(e.target.value)}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  if (raw === "") {
+                    setOverrideSelling("");
+                  } else {
+                    const num = Number(raw);
+                    setOverrideSelling(Number.isFinite(num) && num < 0 ? "0" : raw);
+                  }
+                }}
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm text-right font-sans tabular-nums"
               />
             </div>

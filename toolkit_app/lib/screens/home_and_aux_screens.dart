@@ -16,6 +16,11 @@ import 'projects_and_quotation_screens.dart';
 import 'result_and_pricing_screens.dart';
 import 'theme_tokens.dart';
 
+bool _isStaffLoggedIn([CloudSyncState? st]) {
+  final s = st ?? CloudSyncService.instance.state.value;
+  return s.loggedIn && (s.userRole ?? '').toUpperCase() == 'STAFF';
+}
+
 class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key});
 
@@ -380,108 +385,118 @@ class HomeScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 14),
 
-                  // VIP Tools Quick Shortcuts Card
-                  Container(
-                    padding: const EdgeInsets.all(15),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: ToolkitColors.cardBorder),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Row(
+                  // VIP Tools Quick Shortcuts Card (Hidden for logged-in STAFF)
+                  ValueListenableBuilder<CloudSyncState>(
+                    valueListenable: CloudSyncService.instance.state,
+                    builder: (context, syncSt, _) {
+                      if (_isStaffLoggedIn(syncSt)) {
+                        return const SizedBox.shrink();
+                      }
+                      return Container(
+                        padding: const EdgeInsets.all(15),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: ToolkitColors.cardBorder),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Icon(
-                              Icons.verified_rounded,
-                              size: 18,
-                              color: ToolkitColors.vipGoldText,
-                            ),
-                            SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                'ตั้งค่าระบบทำราคาและใบเสนอราคา (VIP)',
-                                style: TextStyle(
-                                  fontSize: 13.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: ToolkitColors.slateDark,
+                            const Row(
+                              children: [
+                                Icon(
+                                  Icons.verified_rounded,
+                                  size: 18,
+                                  color: ToolkitColors.vipGoldText,
                                 ),
-                              ),
+                                SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    'ตั้งค่าระบบทำราคาและใบเสนอราคา (VIP)',
+                                    style: TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: ToolkitColors.slateDark,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                _ShortcutChip(
+                                  icon: Icons.storefront_outlined,
+                                  label: 'ข้อมูลร้านของฉัน',
+                                  onTap: () {
+                                    Navigator.push(
+                                      context,
+                                      MaterialPageRoute(
+                                        builder: (_) => const ShopInfoScreen(),
+                                      ),
+                                    );
+                                  },
+                                ),
+                                _ShortcutChip(
+                                  icon: Icons.price_change_outlined,
+                                  label: 'จัดการ/อัปเดตราคา',
+                                  onTap: () {
+                                    Navigator.push(
+                                      context,
+                                      MaterialPageRoute(
+                                        builder: (_) =>
+                                            const CustomPriceScreen(),
+                                      ),
+                                    );
+                                  },
+                                ),
+                                _ShortcutChip(
+                                  icon: Icons.handyman_outlined,
+                                  label: 'คลังอุปกรณ์ (ALUMET · VVP · RP)',
+                                  onTap: () {
+                                    Navigator.push(
+                                      context,
+                                      MaterialPageRoute(
+                                        builder: (_) =>
+                                            const HardwareCatalogScreen(),
+                                      ),
+                                    );
+                                  },
+                                ),
+                                _ShortcutChip(
+                                  icon: Icons.architecture_rounded,
+                                  label: 'เพิ่มชุดโปรไฟล์ใหม่',
+                                  onTap: () {
+                                    Navigator.push(
+                                      context,
+                                      MaterialPageRoute(
+                                        builder: (_) =>
+                                            const CustomSystemListScreen(),
+                                      ),
+                                    );
+                                  },
+                                ),
+                                _ShortcutChip(
+                                  icon: Icons.handshake_outlined,
+                                  label: 'ตัวแทนจำหน่าย ORM',
+                                  onTap: () {
+                                    Navigator.push(
+                                      context,
+                                      MaterialPageRoute(
+                                        builder: (_) =>
+                                            const OrmDealersScreen(),
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ],
                             ),
                           ],
                         ),
-                        const SizedBox(height: 10),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [
-                            _ShortcutChip(
-                              icon: Icons.storefront_outlined,
-                              label: 'ข้อมูลร้านของฉัน',
-                              onTap: () {
-                                Navigator.push(
-                                  context,
-                                  MaterialPageRoute(
-                                    builder: (_) => const ShopInfoScreen(),
-                                  ),
-                                );
-                              },
-                            ),
-                            _ShortcutChip(
-                              icon: Icons.price_change_outlined,
-                              label: 'จัดการ/อัปเดตราคา',
-                              onTap: () {
-                                Navigator.push(
-                                  context,
-                                  MaterialPageRoute(
-                                    builder: (_) => const CustomPriceScreen(),
-                                  ),
-                                );
-                              },
-                            ),
-                            _ShortcutChip(
-                              icon: Icons.handyman_outlined,
-                              label: 'คลังอุปกรณ์ (ALUMET · VVP · RP)',
-                              onTap: () {
-                                Navigator.push(
-                                  context,
-                                  MaterialPageRoute(
-                                    builder: (_) =>
-                                        const HardwareCatalogScreen(),
-                                  ),
-                                );
-                              },
-                            ),
-                            _ShortcutChip(
-                              icon: Icons.architecture_rounded,
-                              label: 'เพิ่มชุดโปรไฟล์ใหม่',
-                              onTap: () {
-                                Navigator.push(
-                                  context,
-                                  MaterialPageRoute(
-                                    builder: (_) =>
-                                        const CustomSystemListScreen(),
-                                  ),
-                                );
-                              },
-                            ),
-                            _ShortcutChip(
-                              icon: Icons.handshake_outlined,
-                              label: 'ตัวแทนจำหน่าย ORM',
-                              onTap: () {
-                                Navigator.push(
-                                  context,
-                                  MaterialPageRoute(
-                                    builder: (_) => const OrmDealersScreen(),
-                                  ),
-                                );
-                              },
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
+                      );
+                    },
                   ),
                 ],
               ),
@@ -1069,69 +1084,17 @@ class _HardwareCatalogScreenState extends State<HardwareCatalogScreen> {
   }
 
   Future<void> _editPriceDialog(MaterialRateItem item) async {
-    final ctrl =
-        TextEditingController(text: item.effectivePrice.toStringAsFixed(2));
-    await showDialog<void>(
+    if (_isStaffLoggedIn()) {
+      showToolkitSnackBar(context, 'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น');
+      return;
+    }
+    final changed = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(item.code.isNotEmpty ? '${item.code} · ${item.brand}' : item.name),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              '${item.name}\nหมวด: ${item.subCategory.isNotEmpty ? item.subCategory : 'อุปกรณ์ทั่วไป'} · หน่วย: ${item.unit}',
-              style: const TextStyle(fontSize: 12.5, color: ToolkitColors.slateMuted),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: ctrl,
-              autofocus: true,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              decoration: InputDecoration(
-                labelText: 'ราคาต่อ ${item.unit} (บาท)',
-                border: const OutlineInputBorder(),
-                isDense: true,
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          if (item.customPrice != null)
-            TextButton(
-              onPressed: () async {
-                await AppDatabase.instance.deleteCustomMaterialRate(item.rateKey);
-                if (ctx.mounted) Navigator.pop(ctx);
-                _loadOverrides();
-              },
-              child: const Text('คืนค่าราคาตั้งต้น'),
-            ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('ยกเลิก'),
-          ),
-          FilledButton(
-            onPressed: () async {
-              final val = double.tryParse(ctrl.text.trim());
-              if (val == null || val < 0) return;
-              await AppDatabase.instance.upsertCustomMaterialRate(
-                CustomMaterialRateOverride(
-                  rateKey: item.rateKey,
-                  category: 'HARDWARE',
-                  code: item.code,
-                  name: item.name,
-                  unit: item.unit,
-                  price: val,
-                ),
-              );
-              if (ctx.mounted) Navigator.pop(ctx);
-              _loadOverrides();
-            },
-            child: const Text('บันทึกราคา'),
-          ),
-        ],
-      ),
+      builder: (_) => _HardwarePriceEditDialog(item: item),
     );
+    if (changed == true && mounted) {
+      await _loadOverrides();
+    }
   }
 
   @override
@@ -1314,9 +1277,12 @@ class _HardwareCatalogScreenState extends State<HardwareCatalogScreen> {
                                 code: item.code,
                                 name: item.name,
                               );
+                          final isStaff = _isStaffLoggedIn();
                           return InkWell(
                             borderRadius: BorderRadius.circular(14),
-                            onTap: () => _editPriceDialog(item),
+                            onTap: isStaff
+                                ? null
+                                : () => _editPriceDialog(item),
                             child: Container(
                               padding: const EdgeInsets.all(11),
                               decoration: BoxDecoration(
@@ -1419,36 +1385,39 @@ class _HardwareCatalogScreenState extends State<HardwareCatalogScreen> {
                                       ],
                                     ),
                                   ),
-                                  const SizedBox(width: 8),
-                                  Column(
-                                    crossAxisAlignment: CrossAxisAlignment.end,
-                                    children: [
-                                      Text(
-                                        '฿${_bahtFmt.format(item.effectivePrice)}',
-                                        style: const TextStyle(
-                                          fontSize: 14.5,
-                                          fontWeight: FontWeight.w800,
-                                          color: ToolkitColors.slateDark,
-                                        ),
-                                      ),
-                                      Text(
-                                        'ต่อ ${item.unit}',
-                                        style: const TextStyle(
-                                          fontSize: 11,
-                                          color: ToolkitColors.slateMuted,
-                                        ),
-                                      ),
-                                      if (item.customPrice != null)
-                                        const Text(
-                                          'ราคาแก้เอง',
-                                          style: TextStyle(
-                                            fontSize: 10,
-                                            fontWeight: FontWeight.w700,
-                                            color: ToolkitColors.vipGoldText,
+                                  if (!isStaff) ...[
+                                    const SizedBox(width: 8),
+                                    Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.end,
+                                      children: [
+                                        Text(
+                                          '฿${_bahtFmt.format(item.effectivePrice)}',
+                                          style: const TextStyle(
+                                            fontSize: 14.5,
+                                            fontWeight: FontWeight.w800,
+                                            color: ToolkitColors.slateDark,
                                           ),
                                         ),
-                                    ],
-                                  ),
+                                        Text(
+                                          'ต่อ ${item.unit}',
+                                          style: const TextStyle(
+                                            fontSize: 11,
+                                            color: ToolkitColors.slateMuted,
+                                          ),
+                                        ),
+                                        if (item.customPrice != null)
+                                          const Text(
+                                            'ราคาแก้เอง',
+                                            style: TextStyle(
+                                              fontSize: 10,
+                                              fontWeight: FontWeight.w700,
+                                              color: ToolkitColors.vipGoldText,
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                  ],
                                 ],
                               ),
                             ),
@@ -1458,6 +1427,105 @@ class _HardwareCatalogScreenState extends State<HardwareCatalogScreen> {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _HardwarePriceEditDialog extends StatefulWidget {
+  final MaterialRateItem item;
+
+  const _HardwarePriceEditDialog({required this.item});
+
+  @override
+  State<_HardwarePriceEditDialog> createState() =>
+      _HardwarePriceEditDialogState();
+}
+
+class _HardwarePriceEditDialogState extends State<_HardwarePriceEditDialog> {
+  late final TextEditingController _ctrl;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = TextEditingController(
+      text: widget.item.effectivePrice.toStringAsFixed(2),
+    );
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final item = widget.item;
+    return AlertDialog(
+      title: Text(
+          item.code.isNotEmpty ? '${item.code} · ${item.brand}' : item.name),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '${item.name}\nหมวด: ${item.subCategory.isNotEmpty ? item.subCategory : 'อุปกรณ์ทั่วไป'} · หน่วย: ${item.unit}',
+            style: const TextStyle(
+                fontSize: 12.5, color: ToolkitColors.slateMuted),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _ctrl,
+            autofocus: true,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: InputDecoration(
+              labelText: 'ราคาต่อ ${item.unit} (บาท)',
+              border: const OutlineInputBorder(),
+              isDense: true,
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        if (item.customPrice != null)
+          TextButton(
+            onPressed: _saving
+                ? null
+                : () async {
+                    setState(() => _saving = true);
+                    await AppDatabase.instance
+                        .deleteCustomMaterialRate(item.rateKey);
+                    if (context.mounted) Navigator.pop(context, true);
+                  },
+            child: const Text('คืนค่าราคาตั้งต้น'),
+          ),
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.pop(context, false),
+          child: const Text('ยกเลิก'),
+        ),
+        FilledButton(
+          onPressed: _saving
+              ? null
+              : () async {
+                  final val = double.tryParse(_ctrl.text.trim());
+                  if (val == null || val < 0) return;
+                  setState(() => _saving = true);
+                  await AppDatabase.instance.upsertCustomMaterialRate(
+                    CustomMaterialRateOverride(
+                      rateKey: item.rateKey,
+                      category: 'HARDWARE',
+                      code: item.code,
+                      name: item.name,
+                      unit: item.unit,
+                      price: val,
+                    ),
+                  );
+                  if (context.mounted) Navigator.pop(context, true);
+                },
+          child: const Text('บันทึกราคา'),
+        ),
+      ],
     );
   }
 }

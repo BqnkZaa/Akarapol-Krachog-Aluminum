@@ -9,6 +9,7 @@ import {
   isLowStockItem,
   todayIsoDate,
 } from "@/lib/erp-inventory";
+import { sanitizeCsvFilenameToken } from "@/lib/erp-api-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -86,7 +87,9 @@ export async function GET(request: Request) {
         ])
       );
 
-      const dateTag = from || to ? `${from || "start"}_to_${to || "end"}` : todayIsoDate();
+      const safeFrom = sanitizeCsvFilenameToken(from, "start");
+      const safeTo = sanitizeCsvFilenameToken(to, "end");
+      const dateTag = from || to ? `${safeFrom}_to_${safeTo}` : todayIsoDate();
       return new NextResponse(csv, {
         headers: {
           "Content-Type": "text/csv; charset=utf-8",

@@ -9,6 +9,7 @@ import {
   generateCustomSkuCodeTx,
   matchHardwareToInventory,
 } from "@/lib/erp-inventory";
+import { parseJsonBody } from "@/lib/erp-api-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -136,8 +137,11 @@ export async function POST(request: Request) {
   const auth = await requireApiAuth(request, ["OWNER", "OFFICE"]);
   if (auth.error) return auth.error;
 
+  const parsed = await parseJsonBody(request);
+  if (parsed.error) return parsed.error;
+  const body = parsed.body;
+
   try {
-    const body = await request.json();
     const poId = String(body?.poId ?? "").trim();
     if (!poId) {
       return NextResponse.json({ error: "กรุณาระบุเลขที่ใบสั่งซื้อ (poId)" }, { status: 400 });
@@ -158,7 +162,10 @@ export async function POST(request: Request) {
     }
 
     const rawLines: Record<string, unknown>[] = Array.isArray(body?.lines)
-      ? (body.lines as Record<string, unknown>[])
+      ? body.lines.filter(
+          (l): l is Record<string, unknown> =>
+            Boolean(l) && typeof l === "object" && !Array.isArray(l)
+        )
       : [];
     const validLines = rawLines.filter((line) => parseFiniteNumber(line?.qty, 0) > 0);
     if (validLines.length === 0) {
@@ -189,13 +196,9 @@ export async function POST(request: Request) {
         const qty = round2(Math.abs(parseFiniteNumber(line.qty, 0)));
         if (qty <= 0) continue;
 
-        const hasUnitCost =
-          line.unitCost !== undefined &&
-          line.unitCost !== null &&
-          (typeof line.unitCost !== "string" || line.unitCost.trim() !== "");
-        const parsedCost = hasUnitCost
-          ? round2(Math.max(0, parseFiniteNumber(line.unitCost, 0)))
-          : undefined;
+        const rawCost = parseFiniteNumber(line.unitCost, Number.NaN);
+        const parsedCost =
+          Number.isFinite(rawCost) && rawCost >= 0 ? round2(rawCost) : undefined;
 
         let targetItemId = String(line.itemId ?? "").trim();
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Plus, Search, Printer, FileText } from "lucide-react";
 import { formatMoney, formatThaiDate } from "@/lib/erp-calc";
@@ -36,26 +36,84 @@ export default function ErpSalesPage() {
   const [status, setStatus] = useState("ALL");
   const [q, setQ] = useState("");
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
 
-  async function load(type = docType, st = status, search = q) {
-    setLoading(true);
+  const abortRef = useRef<AbortController | null>(null);
+  const reqSeqRef = useRef(0);
+  const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  async function load(type = docType, st = status, search = q, showSpinner = true) {
+    if (abortRef.current) abortRef.current.abort();
+    const ac = new AbortController();
+    abortRef.current = ac;
+    const seq = ++reqSeqRef.current;
+
+    if (showSpinner) {
+      setLoading(true);
+      setError("");
+    }
     const params = new URLSearchParams();
     if (type === "ALL") params.set("group", "SALES");
     else params.set("docType", type);
     if (st !== "ALL") params.set("status", st);
     if (search.trim()) params.set("q", search.trim());
 
-    const res = await fetch(`/api/erp/documents?${params.toString()}`);
-    if (res.ok) {
-      const d = await res.json();
-      setDocs(d.documents || []);
+    try {
+      const res = await fetch(`/api/erp/documents?${params.toString()}`, {
+        signal: ac.signal,
+      });
+      if (seq !== reqSeqRef.current) return;
+      if (res.ok) {
+        const d = await res.json();
+        if (seq !== reqSeqRef.current) return;
+        setDocs(d.documents || []);
+        setError("");
+      } else {
+        const d = await res.json().catch(() => ({}));
+        if (seq !== reqSeqRef.current) return;
+        setError(d.error || "โหลดรายการเอกสารไม่สำเร็จ");
+      }
+    } catch (err) {
+      if ((err as { name?: string })?.name === "AbortError") return;
+      if (seq !== reqSeqRef.current) return;
+      setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+    } finally {
+      if (seq === reqSeqRef.current) setLoading(false);
     }
-    setLoading(false);
   }
 
   useEffect(() => {
-    void load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const ac = new AbortController();
+    abortRef.current = ac;
+    const seq = ++reqSeqRef.current;
+
+    void (async () => {
+      try {
+        const res = await fetch("/api/erp/documents?group=SALES", { signal: ac.signal });
+        if (seq !== reqSeqRef.current) return;
+        if (res.ok) {
+          const d = await res.json();
+          if (seq !== reqSeqRef.current) return;
+          setDocs(d.documents || []);
+          setError("");
+        } else {
+          const d = await res.json().catch(() => ({}));
+          if (seq !== reqSeqRef.current) return;
+          setError(d.error || "โหลดรายการเอกสารไม่สำเร็จ");
+        }
+      } catch (err) {
+        if ((err as { name?: string })?.name === "AbortError") return;
+        if (seq !== reqSeqRef.current) return;
+        setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+      } finally {
+        if (seq === reqSeqRef.current) setLoading(false);
+      }
+    })();
+
+    return () => {
+      ac.abort();
+      if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+    };
   }, []);
 
   const totalSum = docs
@@ -89,6 +147,7 @@ export default function ErpSalesPage() {
             key={t.key}
             type="button"
             onClick={() => {
+              if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
               setDocType(t.key);
               void load(t.key, status, q);
             }}
@@ -111,8 +170,12 @@ export default function ErpSalesPage() {
             <input
               value={q}
               onChange={(e) => {
-                setQ(e.target.value);
-                void load(docType, status, e.target.value);
+                const nextQ = e.target.value;
+                setQ(nextQ);
+                if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+                searchTimerRef.current = setTimeout(() => {
+                  void load(docType, status, nextQ);
+                }, 200);
               }}
               placeholder="ค้นหาเลขที่เอกสาร, ลูกค้า, ชื่อโปรเจกต์..."
               className="w-full pl-10 pr-4 py-2 rounded-xl bg-white border border-slate-300 text-sm"
@@ -121,6 +184,7 @@ export default function ErpSalesPage() {
           <select
             value={status}
             onChange={(e) => {
+              if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
               setStatus(e.target.value);
               void load(docType, e.target.value, q);
             }}
@@ -139,6 +203,12 @@ export default function ErpSalesPage() {
           <span className="text-blue-700 font-bold">฿{formatMoney(totalSum)}</span>
         </div>
       </div>
+
+      {error && (
+        <div className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-sm font-semibold text-red-700">
+          {error}
+        </div>
+      )}
 
       {/* Table */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-x-auto">

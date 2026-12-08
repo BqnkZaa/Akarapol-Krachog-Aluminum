@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Plus, Search, Trash2, Edit3, Building2 } from "lucide-react";
 
 interface ContactRow {
@@ -38,21 +38,69 @@ export default function ErpContactsPage() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const abortRef = useRef<AbortController | null>(null);
+  const reqSeqRef = useRef(0);
+  const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   async function load(type = filterType, search = q) {
-    const res = await fetch(
-      `/api/erp/contacts?type=${encodeURIComponent(type)}&q=${encodeURIComponent(search)}`
-    );
-    if (res.ok) {
-      const d = await res.json();
-      setContacts(d.contacts || []);
+    if (abortRef.current) abortRef.current.abort();
+    const ac = new AbortController();
+    abortRef.current = ac;
+    const seq = ++reqSeqRef.current;
+
+    try {
+      const res = await fetch(
+        `/api/erp/contacts?type=${encodeURIComponent(type)}&q=${encodeURIComponent(search)}`,
+        { signal: ac.signal }
+      );
+      if (seq !== reqSeqRef.current) return;
+      if (res.ok) {
+        const d = await res.json();
+        if (seq !== reqSeqRef.current) return;
+        setContacts(d.contacts || []);
+      } else {
+        const d = await res.json().catch(() => ({}));
+        if (seq !== reqSeqRef.current) return;
+        setError(d.error || "ไม่สามารถโหลดข้อมูลลูกค้า/คู่ค้าได้");
+      }
+    } catch (err) {
+      if ((err as { name?: string })?.name === "AbortError") return;
+      if (seq !== reqSeqRef.current) return;
+      setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
     }
   }
 
   useEffect(() => {
-    void load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const ac = new AbortController();
+    abortRef.current = ac;
+    const seq = ++reqSeqRef.current;
+
+    void (async () => {
+      try {
+        const res = await fetch("/api/erp/contacts?type=ALL&q=", { signal: ac.signal });
+        if (seq !== reqSeqRef.current) return;
+        if (res.ok) {
+          const d = await res.json();
+          if (seq !== reqSeqRef.current) return;
+          setContacts(d.contacts || []);
+        } else {
+          const d = await res.json().catch(() => ({}));
+          if (seq !== reqSeqRef.current) return;
+          setError(d.error || "ไม่สามารถโหลดข้อมูลลูกค้า/คู่ค้าได้");
+        }
+      } catch (err) {
+        if ((err as { name?: string })?.name === "AbortError") return;
+        if (seq !== reqSeqRef.current) return;
+        setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+      }
+    })();
+
+    return () => {
+      ac.abort();
+      if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+    };
   }, []);
 
   async function handleSubmit(e: React.FormEvent) {
@@ -60,22 +108,27 @@ export default function ErpContactsPage() {
     if (saving) return;
     setSaving(true);
     setError("");
-    const url = editingId ? `/api/erp/contacts/${editingId}` : "/api/erp/contacts";
-    const method = editingId ? "PATCH" : "POST";
-    const res = await fetch(url, {
-      method,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(form),
-    });
-    setSaving(false);
-    if (res.ok) {
-      setShowForm(false);
-      setEditingId(null);
-      setForm(EMPTY_FORM);
-      await load();
-    } else {
-      const d = await res.json().catch(() => ({}));
-      setError(d.error || "บันทึกข้อมูลลูกค้า/คู่ค้าไม่สำเร็จ");
+    try {
+      const url = editingId ? `/api/erp/contacts/${editingId}` : "/api/erp/contacts";
+      const method = editingId ? "PATCH" : "POST";
+      const res = await fetch(url, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(form),
+      });
+      if (res.ok) {
+        setShowForm(false);
+        setEditingId(null);
+        setForm(EMPTY_FORM);
+        await load();
+      } else {
+        const d = await res.json().catch(() => ({}));
+        setError(d.error || "บันทึกข้อมูลลูกค้า/คู่ค้าไม่สำเร็จ");
+      }
+    } catch {
+      setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -97,9 +150,23 @@ export default function ErpContactsPage() {
   }
 
   async function handleDelete(c: ContactRow) {
+    if (deletingId) return;
     if (!confirm(`ลบรายชื่อ "${c.name}" ?`)) return;
-    await fetch(`/api/erp/contacts/${c.id}`, { method: "DELETE" });
-    await load();
+    setDeletingId(c.id);
+    setError("");
+    try {
+      const res = await fetch(`/api/erp/contacts/${c.id}`, { method: "DELETE" });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        setError(d.error || "ลบรายชื่อไม่สำเร็จ");
+        return;
+      }
+      await load();
+    } catch {
+      setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+    } finally {
+      setDeletingId(null);
+    }
   }
 
   return (
@@ -217,8 +284,12 @@ export default function ErpContactsPage() {
           <input
             value={q}
             onChange={(e) => {
-              setQ(e.target.value);
-              void load(filterType, e.target.value);
+              const nextQ = e.target.value;
+              setQ(nextQ);
+              if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+              searchTimerRef.current = setTimeout(() => {
+                void load(filterType, nextQ);
+              }, 200);
             }}
             placeholder="ค้นหาชื่อ, เลขภาษี, เบอร์โทร..."
             className="w-full pl-10 pr-4 py-2 rounded-xl bg-white border border-slate-300 text-sm"
@@ -234,6 +305,7 @@ export default function ErpContactsPage() {
               key={t.k}
               type="button"
               onClick={() => {
+                if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
                 setFilterType(t.k);
                 void load(t.k, q);
               }}
@@ -290,8 +362,9 @@ export default function ErpContactsPage() {
                     </button>
                     <button
                       type="button"
+                      disabled={deletingId === c.id}
                       onClick={() => handleDelete(c)}
-                      className="p-1.5 rounded-lg text-red-600 hover:bg-red-50"
+                      className="p-1.5 rounded-lg text-red-600 hover:bg-red-50 disabled:opacity-40"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>

@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:printing/printing.dart';
@@ -28,6 +29,63 @@ String _fmtRate(double v) {
   return s;
 }
 
+Widget _buildOfficeAccessDeniedCard({
+  required String title,
+  required String message,
+}) {
+  return Center(
+    child: Padding(
+      padding: const EdgeInsets.all(20),
+      child: Container(
+        constraints: const BoxConstraints(maxWidth: 420),
+        padding: const EdgeInsets.all(20),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: ToolkitColors.cardBorder),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFEF3C7),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Icon(
+                Icons.lock_outline_rounded,
+                color: Color(0xFFD97706),
+                size: 28,
+              ),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              title,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontWeight: FontWeight.w700,
+                fontSize: 15.5,
+                color: ToolkitColors.slateDark,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              message,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 13,
+                height: 1.45,
+                color: ToolkitColors.slateMuted,
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
 class ErpHubScreen extends StatefulWidget {
   const ErpHubScreen({super.key});
 
@@ -44,6 +102,7 @@ class _ErpHubScreenState extends State<ErpHubScreen> {
   int _invCount = 0;
   int _invLowCount = 0;
   CloudSession? _session;
+  bool _sessionLoaded = false;
 
   @override
   void initState() {
@@ -52,43 +111,56 @@ class _ErpHubScreenState extends State<ErpHubScreen> {
   }
 
   Future<void> _loadCounts() async {
-    final db = AppDatabase.instance;
-    await db.ensureHardwareInventorySeeded(
-      SeedRepository.instance.visibleHardwareRates,
-    );
-    final results = await Future.wait<Object?>([
-      db.getCloudSession(),
-      db.listErpDocuments(salesOnly: true),
-      db.listErpDocuments(poOnly: true),
-      db.listErpEmployees(),
-      db.listErpExpenses(),
-      db.listErpWhtCerts(),
-      db.listErpInventoryItems(),
-    ]);
-    final session = results[0] as CloudSession?;
-    final sales = results[1] as List<ErpDocumentModel>;
-    final pos = results[2] as List<ErpDocumentModel>;
-    final emps = results[3] as List<ErpEmployeeModel>;
-    final exps = results[4] as List<ErpExpenseModel>;
-    final whts = results[5] as List<ErpWhtCertModel>;
-    final invItems = results[6] as List<ErpInventoryItemModel>;
-    if (!mounted) return;
-    setState(() {
-      _session = session;
-      _salesCount = sales.length;
-      _poCount = pos.length;
-      _empCount = emps.length;
-      _expCount = exps.length;
-      _whtCount = whts.length;
-      _invCount = invItems.length;
-      _invLowCount = invItems.where((i) => i.isLowStock).length;
-    });
+    try {
+      final db = AppDatabase.instance;
+      final initialSession = await db.getCloudSession();
+      if (!mounted) return;
+      if (!_sessionLoaded) {
+        setState(() {
+          _session = initialSession;
+          _sessionLoaded = true;
+        });
+      }
+      await db.ensureHardwareInventorySeeded(
+        SeedRepository.instance.visibleHardwareRates,
+      );
+      final results = await Future.wait<Object?>([
+        db.getCloudSession(),
+        db.listErpDocuments(salesOnly: true),
+        db.listErpDocuments(poOnly: true),
+        db.listErpEmployees(),
+        db.listErpExpenses(),
+        db.listErpWhtCerts(),
+        db.listErpInventoryItems(),
+      ]);
+      final session = results[0] as CloudSession?;
+      final sales = results[1] as List<ErpDocumentModel>;
+      final pos = results[2] as List<ErpDocumentModel>;
+      final emps = results[3] as List<ErpEmployeeModel>;
+      final exps = results[4] as List<ErpExpenseModel>;
+      final whts = results[5] as List<ErpWhtCertModel>;
+      final invItems = results[6] as List<ErpInventoryItemModel>;
+      if (!mounted) return;
+      setState(() {
+        _session = session;
+        _sessionLoaded = true;
+        _salesCount = sales.length;
+        _poCount = pos.length;
+        _empCount = emps.length;
+        _expCount = exps.length;
+        _whtCount = whts.length;
+        _invCount = invItems.length;
+        _invLowCount = invItems.where((i) => i.isLowStock).length;
+      });
+    } catch (_) {}
   }
 
   @override
   Widget build(BuildContext context) {
-    final canOffice = _session == null || _session!.canAccessOffice;
-    final canPayroll = _session == null || _session!.canAccessPayroll;
+    final canOffice =
+        _sessionLoaded && (_session == null || _session!.canAccessOffice);
+    final canPayroll =
+        _sessionLoaded && (_session == null || _session!.canAccessPayroll);
 
     return Scaffold(
       appBar: AppBar(
@@ -263,7 +335,7 @@ class _ErpHubScreenState extends State<ErpHubScreen> {
                 },
               ),
 
-            if (!canOffice && !canPayroll)
+            if (_sessionLoaded && !canOffice && !canPayroll)
               Container(
                 padding: const EdgeInsets.all(18),
                 decoration: BoxDecoration(
@@ -468,6 +540,12 @@ class ErpSalesDocsScreen extends StatefulWidget {
 class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
   List<ErpDocumentModel> _docs = [];
   String _typeFilter = 'ALL';
+  CloudSession? _session;
+  bool _sessionLoaded = false;
+  bool _busy = false;
+
+  bool get _canOffice =>
+      _sessionLoaded && (_session == null || _session!.canAccessOffice);
 
   @override
   void initState() {
@@ -476,13 +554,28 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
   }
 
   Future<void> _load() async {
-    final list = await AppDatabase.instance.listErpDocuments(
-      docType: widget.poOnly ? 'PO' : (_typeFilter == 'ALL' ? null : _typeFilter),
-      poOnly: widget.poOnly,
-      salesOnly: !widget.poOnly,
-    );
-    if (!mounted) return;
-    setState(() => _docs = list);
+    try {
+      final db = AppDatabase.instance;
+      final results = await Future.wait<Object?>([
+        db.getCloudSession(),
+        db.listErpDocuments(
+          docType: widget.poOnly ? 'PO' : (_typeFilter == 'ALL' ? null : _typeFilter),
+          poOnly: widget.poOnly,
+          salesOnly: !widget.poOnly,
+        ),
+      ]);
+      if (!mounted) return;
+      final session = results[0] as CloudSession?;
+      final canOffice = session == null || session.canAccessOffice;
+      final list = canOffice
+          ? results[1] as List<ErpDocumentModel>
+          : const <ErpDocumentModel>[];
+      setState(() {
+        _session = session;
+        _sessionLoaded = true;
+        _docs = list;
+      });
+    } catch (_) {}
   }
 
   Future<String> _nextLocalDocNumber(String docType) async {
@@ -502,6 +595,7 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
   }
 
   Future<void> _openDocFormSheet({ErpDocumentModel? existing}) async {
+    if (!_canOffice || _busy) return;
     final db = AppDatabase.instance;
     final projects = await db.listProjects();
     final contacts = await db.listErpContacts();
@@ -523,6 +617,7 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
   }
 
   Future<void> _openSplitInstallmentsSheet(ErpDocumentModel qt) async {
+    if (!_canOffice || _busy || qt.status == 'CANCELLED') return;
     final presets = <String, List<({String label, double percent})>>{
       '50/50 (มัดจำ 50% + ส่งมอบ 50%)': [
         (label: 'งวดที่ 1 มัดจำเริ่มงาน 50%', percent: 50),
@@ -540,117 +635,167 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
       ],
     };
     String selectedKey = presets.keys.first;
+    bool saving = false;
+    String? errorText;
+
+    final baseForSplit = qt.vatMode == 'INCLUDE_VAT'
+        ? qt.grandTotal
+        : (qt.priceBeforeVat > 0 ? qt.priceBeforeVat : qt.grandTotal);
 
     final ok = await showDialog<bool>(
       context: context,
+      barrierDismissible: false,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlg) => AlertDialog(
-          title: Text('แบ่งงวดวางบิล (${qt.docNumber})'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'ยอดตั้งต้นก่อน VAT: ฿${_moneyFmt.format(qt.priceBeforeVat)}',
-                style: const TextStyle(fontSize: 13, color: ToolkitColors.slateMuted),
-              ),
-              const SizedBox(height: 10),
-              ...presets.keys.map(
-                (k) => ListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  leading: Icon(
-                    selectedKey == k ? Icons.radio_button_checked : Icons.radio_button_off,
-                    color: ToolkitColors.royalBlue,
-                    size: 20,
+        builder: (ctx, setDlg) => PopScope(
+          canPop: !saving,
+          child: AlertDialog(
+            title: Text('แบ่งงวดวางบิล (${qt.docNumber})'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    qt.vatMode == 'INCLUDE_VAT'
+                        ? 'ยอดตั้งต้นรวม VAT: ฿${_moneyFmt.format(baseForSplit)}'
+                        : 'ยอดตั้งต้นก่อน VAT: ฿${_moneyFmt.format(baseForSplit)}',
+                    style: const TextStyle(fontSize: 13, color: ToolkitColors.slateMuted),
                   ),
-                  title: Text(k, style: const TextStyle(fontSize: 13)),
-                  onTap: () => setDlg(() => selectedKey = k),
-                ),
+                  const SizedBox(height: 10),
+                  ...presets.keys.map(
+                    (k) => ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(
+                        selectedKey == k ? Icons.radio_button_checked : Icons.radio_button_off,
+                        color: ToolkitColors.royalBlue,
+                        size: 20,
+                      ),
+                      title: Text(k, style: const TextStyle(fontSize: 13)),
+                      onTap: saving ? null : () => setDlg(() => selectedKey = k),
+                    ),
+                  ),
+                  if (errorText != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      errorText!,
+                      style: const TextStyle(
+                        color: Color(0xFFB91C1C),
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: saving ? null : () => Navigator.pop(ctx, false),
+                child: const Text('ยกเลิก'),
+              ),
+              ElevatedButton(
+                onPressed: saving
+                    ? null
+                    : () async {
+                        setDlg(() {
+                          saving = true;
+                          errorText = null;
+                        });
+                        try {
+                          final db = AppDatabase.instance;
+                          final splits = ErpCalc.calculateInstallmentSplit(
+                            baseForSplit,
+                            presets[selectedKey]!,
+                          );
+                          final now = DateTime.now();
+                          final isoDate = DateFormat('yyyy-MM-dd').format(now);
+                          final rootQtId = qt.rootQtId ?? qt.id;
+
+                          for (final sp in splits) {
+                            final blNum = await _nextLocalDocNumber('BL');
+                            final totals = ErpCalc.calculateDocumentTotals(
+                              items: [(quantity: 1, unitPrice: sp.baseAmount, discount: 0)],
+                              vatMode: qt.vatMode,
+                              vatRate: qt.vatRate,
+                              whtEnabled: qt.whtEnabled,
+                              whtRate: qt.whtRate,
+                            );
+                            await db.upsertErpDocument(ErpDocumentModel(
+                              id: db.generateLocalId('doc'),
+                              docType: 'BL',
+                              docNumber: blNum,
+                              status: 'PENDING',
+                              issueDate: isoDate,
+                              referenceNo: qt.docNumber,
+                              parentDocId: qt.id,
+                              rootQtId: rootQtId,
+                              projectId: qt.projectId,
+                              contactId: qt.contactId,
+                              customerName: qt.customerName,
+                              customerTaxId: qt.customerTaxId,
+                              customerBranch: qt.customerBranch,
+                              customerAddress: qt.customerAddress,
+                              customerPhone: qt.customerPhone,
+                              projectName: qt.projectName,
+                              installmentNo: sp.installmentNo,
+                              installmentTotal: sp.installmentTotal,
+                              installmentLabel: sp.label,
+                              installmentPercent: sp.percent,
+                              vatMode: qt.vatMode,
+                              vatRate: qt.vatRate,
+                              subtotal: totals.subtotal,
+                              priceBeforeVat: totals.priceBeforeVat,
+                              vatAmount: totals.vatAmount,
+                              grandTotal: totals.grandTotal,
+                              whtEnabled: qt.whtEnabled,
+                              whtRate: qt.whtRate,
+                              whtAmount: totals.whtAmount,
+                              netPayable: totals.netPayable,
+                              bahtText: totals.bahtText,
+                              notes: qt.notes,
+                              paymentTerms: qt.paymentTerms,
+                              internalRemark: qt.internalRemark,
+                              showStamp: qt.showStamp,
+                              items: [
+                                ErpDocLineModel(
+                                  itemCode: '01',
+                                  description: '${sp.label} — อ้างอิง ${qt.docNumber}',
+                                  quantity: 1,
+                                  unit: 'งวด',
+                                  unitPrice: sp.baseAmount,
+                                  lineTotal: sp.baseAmount,
+                                ),
+                              ],
+                              updatedAt: now.toUtc().toIso8601String(),
+                              syncStatus: 'pending',
+                            ));
+                          }
+
+                          // Mark parent QT as PARTIAL (matches Web convert/route.ts)
+                          final qtJson = qt.toCloudJson();
+                          qtJson['status'] = 'PARTIAL';
+                          qtJson['updatedAt'] = now.toUtc().toIso8601String();
+                          await db.upsertErpDocument(
+                            ErpDocumentModel.fromCloudJson(qtJson, syncStatus: 'pending'),
+                          );
+                          CloudSyncService.instance.syncNow();
+                          if (ctx.mounted && ModalRoute.of(ctx)?.isCurrent == true) {
+                            Navigator.pop(ctx, true);
+                          }
+                        } catch (e) {
+                          if (ctx.mounted) {
+                            setDlg(() {
+                              saving = false;
+                              errorText = 'สร้างใบวางบิลไม่สำเร็จ: $e';
+                            });
+                          }
+                        }
+                      },
+                child: Text(saving ? 'กำลังสร้าง...' : 'สร้างใบวางบิลทุกงวด'),
               ),
             ],
           ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('ยกเลิก')),
-            ElevatedButton(
-              onPressed: () async {
-                final db = AppDatabase.instance;
-                final base = qt.priceBeforeVat > 0 ? qt.priceBeforeVat : qt.grandTotal;
-                final splits = ErpCalc.calculateInstallmentSplit(base, presets[selectedKey]!);
-                final now = DateTime.now();
-                final isoDate = DateFormat('yyyy-MM-dd').format(now);
-
-                for (final sp in splits) {
-                  final blNum = await _nextLocalDocNumber('BL');
-                  final totals = ErpCalc.calculateDocumentTotals(
-                    items: [(quantity: 1, unitPrice: sp.baseAmount, discount: 0)],
-                    vatMode: qt.vatMode == 'NO_VAT' ? 'NO_VAT' : 'EXCLUDE_VAT',
-                    vatRate: qt.vatRate,
-                    whtEnabled: qt.whtEnabled,
-                    whtRate: qt.whtRate,
-                  );
-                  await db.upsertErpDocument(ErpDocumentModel(
-                    id: db.generateLocalId('doc'),
-                    docType: 'BL',
-                    docNumber: blNum,
-                    status: 'PENDING',
-                    issueDate: isoDate,
-                    referenceNo: qt.docNumber,
-                    parentDocId: qt.id,
-                    rootQtId: qt.id,
-                    projectId: qt.projectId,
-                    contactId: qt.contactId,
-                    customerName: qt.customerName,
-                    customerTaxId: qt.customerTaxId,
-                    customerBranch: qt.customerBranch,
-                    customerAddress: qt.customerAddress,
-                    customerPhone: qt.customerPhone,
-                    projectName: qt.projectName,
-                    installmentNo: sp.installmentNo,
-                    installmentTotal: sp.installmentTotal,
-                    installmentLabel: sp.label,
-                    installmentPercent: sp.percent,
-                    vatMode: qt.vatMode == 'NO_VAT' ? 'NO_VAT' : 'EXCLUDE_VAT',
-                    vatRate: qt.vatRate,
-                    subtotal: totals.subtotal,
-                    priceBeforeVat: totals.priceBeforeVat,
-                    vatAmount: totals.vatAmount,
-                    grandTotal: totals.grandTotal,
-                    whtEnabled: qt.whtEnabled,
-                    whtRate: qt.whtRate,
-                    whtAmount: totals.whtAmount,
-                    netPayable: totals.netPayable,
-                    bahtText: totals.bahtText,
-                    internalRemark: qt.internalRemark,
-                    showStamp: qt.showStamp,
-                    items: [
-                      ErpDocLineModel(
-                        itemCode: '01',
-                        description: '${sp.label} — อ้างอิง ${qt.docNumber}',
-                        quantity: 1,
-                        unit: 'งวด',
-                        unitPrice: sp.baseAmount,
-                        lineTotal: sp.baseAmount,
-                      ),
-                    ],
-                    updatedAt: now.toUtc().toIso8601String(),
-                    syncStatus: 'pending',
-                  ));
-                }
-
-                // Mark parent QT as INVOICED
-                final qtJson = qt.toCloudJson();
-                qtJson['status'] = 'INVOICED';
-                qtJson['updatedAt'] = now.toUtc().toIso8601String();
-                await db.upsertErpDocument(
-                  ErpDocumentModel.fromCloudJson(qtJson, syncStatus: 'pending'),
-                );
-                CloudSyncService.instance.syncNow();
-                if (ctx.mounted) Navigator.pop(ctx, true);
-              },
-              child: const Text('สร้างใบวางบิลทุกงวด'),
-            ),
-          ],
         ),
       ),
     );
@@ -665,77 +810,90 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
   }
 
   Future<void> _convertDocument(ErpDocumentModel src, String targetType) async {
-    final db = AppDatabase.instance;
-    final now = DateTime.now();
-    final newNum = await _nextLocalDocNumber(targetType);
-    final newDoc = ErpDocumentModel(
-      id: db.generateLocalId('doc'),
-      docType: targetType,
-      docNumber: newNum,
-      status: targetType == 'RC' ? 'PAID' : 'PENDING',
-      issueDate: DateFormat('yyyy-MM-dd').format(now),
-      referenceNo: src.docNumber,
-      parentDocId: src.id,
-      rootQtId: src.rootQtId ?? (src.docType == 'QT' ? src.id : null),
-      projectId: src.projectId,
-      contactId: src.contactId,
-      customerName: src.customerName,
-      customerTaxId: src.customerTaxId,
-      customerBranch: src.customerBranch,
-      customerAddress: src.customerAddress,
-      customerPhone: src.customerPhone,
-      projectName: src.projectName,
-      installmentNo: src.installmentNo,
-      installmentTotal: src.installmentTotal,
-      installmentLabel: src.installmentLabel,
-      installmentPercent: src.installmentPercent,
-      vatMode: src.vatMode,
-      vatRate: src.vatRate,
-      discountType: src.discountType,
-      discountValue: src.discountValue,
-      discountAmount: src.discountAmount,
-      subtotal: src.subtotal,
-      priceBeforeVat: src.priceBeforeVat,
-      vatAmount: src.vatAmount,
-      grandTotal: src.grandTotal,
-      whtEnabled: src.whtEnabled,
-      whtRate: src.whtRate,
-      whtAmount: src.whtAmount,
-      netPayable: src.netPayable,
-      paidAmount: targetType == 'RC' ? src.netPayable : 0,
-      bahtText: src.bahtText,
-      notes: src.notes,
-      paymentTerms: src.paymentTerms,
-      internalRemark: src.internalRemark,
-      showStamp: src.showStamp,
-      items: src.items,
-      updatedAt: now.toUtc().toIso8601String(),
-      syncStatus: 'pending',
-    );
-    await db.upsertErpDocument(newDoc);
-
-    // Update source status cleanly
-    final srcJson = src.toCloudJson();
-    if (src.docType == 'QT') {
-      srcJson['status'] = 'INVOICED';
-    } else if (targetType == 'RC') {
-      srcJson['status'] = 'PAID';
-      srcJson['paidAmount'] = src.netPayable;
-    }
-    srcJson['updatedAt'] = now.toUtc().toIso8601String();
-    await db.upsertErpDocument(
-      ErpDocumentModel.fromCloudJson(srcJson, syncStatus: 'pending'),
-    );
-    CloudSyncService.instance.syncNow();
-    await _load();
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('แปลงเอกสารเป็น $newNum เรียบร้อย')),
+    if (!_canOffice || _busy || src.status == 'CANCELLED') return;
+    setState(() => _busy = true);
+    try {
+      final db = AppDatabase.instance;
+      final now = DateTime.now();
+      final newNum = await _nextLocalDocNumber(targetType);
+      final newDoc = ErpDocumentModel(
+        id: db.generateLocalId('doc'),
+        docType: targetType,
+        docNumber: newNum,
+        status: targetType == 'RC' ? 'COMPLETED' : 'PENDING',
+        issueDate: DateFormat('yyyy-MM-dd').format(now),
+        referenceNo: src.docNumber,
+        parentDocId: src.id,
+        rootQtId: src.rootQtId ?? (src.docType == 'QT' ? src.id : null),
+        projectId: src.projectId,
+        contactId: src.contactId,
+        customerName: src.customerName,
+        customerTaxId: src.customerTaxId,
+        customerBranch: src.customerBranch,
+        customerAddress: src.customerAddress,
+        customerPhone: src.customerPhone,
+        projectName: src.projectName,
+        installmentNo: src.installmentNo,
+        installmentTotal: src.installmentTotal,
+        installmentLabel: src.installmentLabel,
+        installmentPercent: src.installmentPercent,
+        vatMode: src.vatMode,
+        vatRate: src.vatRate,
+        discountType: src.discountType,
+        discountValue: src.discountValue,
+        discountAmount: src.discountAmount,
+        subtotal: src.subtotal,
+        priceBeforeVat: src.priceBeforeVat,
+        vatAmount: src.vatAmount,
+        grandTotal: src.grandTotal,
+        whtEnabled: src.whtEnabled,
+        whtRate: src.whtRate,
+        whtAmount: src.whtAmount,
+        netPayable: src.netPayable,
+        paidAmount: targetType == 'RC' ? src.grandTotal : 0,
+        bahtText: src.bahtText,
+        notes: src.notes,
+        paymentTerms: src.paymentTerms,
+        internalRemark: src.internalRemark,
+        showStamp: src.showStamp,
+        items: src.items,
+        updatedAt: now.toUtc().toIso8601String(),
+        syncStatus: 'pending',
       );
+      await db.upsertErpDocument(newDoc);
+
+      // Update source status cleanly (aligned with Web convert/route.ts)
+      final srcJson = src.toCloudJson();
+      if (targetType == 'RC') {
+        srcJson['status'] = 'COMPLETED';
+        srcJson['paidAmount'] = math.max(src.paidAmount, src.grandTotal);
+      } else if (src.docType == 'QT' || src.docType == 'BL') {
+        srcJson['status'] = 'COMPLETED';
+      }
+      srcJson['updatedAt'] = now.toUtc().toIso8601String();
+      await db.upsertErpDocument(
+        ErpDocumentModel.fromCloudJson(srcJson, syncStatus: 'pending'),
+      );
+      CloudSyncService.instance.syncNow();
+      await _load();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('แปลงเอกสารเป็น $newNum เรียบร้อย')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('แปลงเอกสารไม่สำเร็จ: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
   Future<void> _recordPaymentDialog(ErpDocumentModel doc) async {
+    if (!_canOffice || _busy || doc.status == 'CANCELLED') return;
     final ok = await showDialog<bool>(
       context: context,
       builder: (_) => _ErpRecordPaymentDialog(doc: doc),
@@ -744,6 +902,7 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
   }
 
   Future<void> _shareDocPdf(ErpDocumentModel doc, String copyMode) async {
+    if (!_canOffice) return;
     final shop = await AppDatabase.instance.getShopInfo();
     final bytes = await ErpDocumentPdfGenerator.build(
       doc: doc,
@@ -755,10 +914,33 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final screenTitle = widget.poOnly ? 'ใบสั่งซื้อ (PO)' : 'เอกสารขาย (QT/BL/TIV/RC)';
+    if (!_sessionLoaded) {
+      return Scaffold(
+        appBar: AppBar(title: Text(screenTitle)),
+        body: const Center(
+          child: Text(
+            'กำลังตรวจสอบสิทธิ์...',
+            style: TextStyle(color: ToolkitColors.slateMuted),
+          ),
+        ),
+      );
+    }
+    if (!_canOffice) {
+      return Scaffold(
+        appBar: AppBar(title: Text(screenTitle)),
+        body: _buildOfficeAccessDeniedCard(
+          title: 'จำกัดสิทธิ์การเข้าถึงเอกสารบัญชี',
+          message:
+              'เมนูเอกสารขายและใบสั่งซื้อสงวนสิทธิ์เฉพาะบัญชีสำนักงาน (OFFICE) หรือเจ้าของกิจการ (OWNER) เท่านั้น',
+        ),
+      );
+    }
+
     return Scaffold(
-      appBar: AppBar(title: Text(widget.poOnly ? 'ใบสั่งซื้อ (PO)' : 'เอกสารขาย (QT/BL/TIV/RC)')),
+      appBar: AppBar(title: Text(screenTitle)),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _openDocFormSheet(),
+        onPressed: _busy ? null : () => _openDocFormSheet(),
         backgroundColor: ToolkitColors.royalBlue,
         foregroundColor: Colors.white,
         icon: const Icon(Icons.add_rounded),
@@ -796,6 +978,8 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
                     separatorBuilder: (_, _) => const SizedBox(height: 8),
                     itemBuilder: (_, idx) {
                       final d = _docs[idx];
+                      final isCancelled = d.status == 'CANCELLED';
+                      final isSettled = d.status == 'PAID' || d.status == 'COMPLETED';
                       return Container(
                         padding: const EdgeInsets.all(14),
                         decoration: BoxDecoration(
@@ -807,19 +991,28 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                Text(
-                                  d.docNumber,
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                    color: ToolkitColors.royalBlue,
-                                    fontSize: 14,
+                                Expanded(
+                                  child: Text(
+                                    d.docNumber,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      color: ToolkitColors.royalBlue,
+                                      fontSize: 14,
+                                    ),
                                   ),
                                 ),
-                                Text(
-                                  '฿${_moneyFmt.format(d.grandTotal)}',
-                                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+                                const SizedBox(width: 8),
+                                Flexible(
+                                  flex: 0,
+                                  child: Text(
+                                    '฿${_moneyFmt.format(d.grandTotal)}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+                                  ),
                                 ),
                               ],
                             ),
@@ -836,51 +1029,53 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
                               alignment: WrapAlignment.end,
                               children: [
                                 OutlinedButton.icon(
-                                  onPressed: () => _openDocFormSheet(existing: d),
+                                  onPressed: _busy ? null : () => _openDocFormSheet(existing: d),
                                   icon: const Icon(Icons.edit_outlined, size: 15),
                                   label: const Text('แก้ไข', style: TextStyle(fontSize: 11.5)),
                                 ),
-                                if (d.docType == 'PO' && d.status != 'CANCELLED')
+                                if (d.docType == 'PO' && !isCancelled)
                                   OutlinedButton.icon(
                                     key: ValueKey('po_receive_stock_${d.id}'),
                                     style: OutlinedButton.styleFrom(
                                       foregroundColor: const Color(0xFF047857),
                                       side: const BorderSide(color: Color(0xFF6EE7B7)),
                                     ),
-                                    onPressed: () async {
-                                      await openPoStockReceiveSheet(context, d);
-                                      await _load();
-                                    },
+                                    onPressed: _busy
+                                        ? null
+                                        : () async {
+                                            await openPoStockReceiveSheet(context, d);
+                                            await _load();
+                                          },
                                     icon: const Icon(Icons.move_to_inbox_rounded, size: 15),
                                     label: const Text('รับเข้าสต็อก', style: TextStyle(fontSize: 11.5)),
                                   ),
-                                if (d.docType == 'QT')
+                                if (d.docType == 'QT' && !isCancelled)
                                   OutlinedButton.icon(
-                                    onPressed: () => _openSplitInstallmentsSheet(d),
+                                    onPressed: _busy ? null : () => _openSplitInstallmentsSheet(d),
                                     icon: const Icon(Icons.call_split_rounded, size: 15),
                                     label: const Text('แบ่งงวด', style: TextStyle(fontSize: 11.5)),
                                   ),
-                                if (d.docType == 'QT')
+                                if (d.docType == 'QT' && !isCancelled)
                                   OutlinedButton.icon(
-                                    onPressed: () => _convertDocument(d, 'BL'),
+                                    onPressed: _busy ? null : () => _convertDocument(d, 'BL'),
                                     icon: const Icon(Icons.arrow_forward_rounded, size: 15),
                                     label: const Text('→ BL', style: TextStyle(fontSize: 11.5)),
                                   ),
-                                if (d.docType == 'BL')
+                                if (d.docType == 'BL' && !isCancelled)
                                   OutlinedButton.icon(
-                                    onPressed: () => _convertDocument(d, 'TIV'),
+                                    onPressed: _busy ? null : () => _convertDocument(d, 'TIV'),
                                     icon: const Icon(Icons.arrow_forward_rounded, size: 15),
                                     label: const Text('→ ใบกำกับ', style: TextStyle(fontSize: 11.5)),
                                   ),
-                                if (d.docType == 'BL' || d.docType == 'TIV')
+                                if ((d.docType == 'BL' || d.docType == 'TIV') && !isCancelled)
                                   OutlinedButton.icon(
-                                    onPressed: () => _convertDocument(d, 'RC'),
+                                    onPressed: _busy ? null : () => _convertDocument(d, 'RC'),
                                     icon: const Icon(Icons.receipt_outlined, size: 15),
                                     label: const Text('→ ใบเสร็จ', style: TextStyle(fontSize: 11.5)),
                                   ),
-                                if ((d.docType == 'BL' || d.docType == 'TIV') && d.status != 'PAID')
+                                if ((d.docType == 'BL' || d.docType == 'TIV') && !isCancelled && !isSettled)
                                   OutlinedButton.icon(
-                                    onPressed: () => _recordPaymentDialog(d),
+                                    onPressed: _busy ? null : () => _recordPaymentDialog(d),
                                     icon: const Icon(Icons.payments_outlined, size: 15),
                                     label: const Text('รับเงิน', style: TextStyle(fontSize: 11.5)),
                                   ),
@@ -921,6 +1116,11 @@ class ErpContactsScreen extends StatefulWidget {
 
 class _ErpContactsScreenState extends State<ErpContactsScreen> {
   List<ErpContactModel> _contacts = [];
+  CloudSession? _session;
+  bool _sessionLoaded = false;
+
+  bool get _canOffice =>
+      _sessionLoaded && (_session == null || _session!.canAccessOffice);
 
   @override
   void initState() {
@@ -929,11 +1129,28 @@ class _ErpContactsScreenState extends State<ErpContactsScreen> {
   }
 
   Future<void> _load() async {
-    final list = await AppDatabase.instance.listErpContacts();
-    if (mounted) setState(() => _contacts = list);
+    try {
+      final db = AppDatabase.instance;
+      final results = await Future.wait<Object?>([
+        db.getCloudSession(),
+        db.listErpContacts(),
+      ]);
+      if (!mounted) return;
+      final session = results[0] as CloudSession?;
+      final canOffice = session == null || session.canAccessOffice;
+      final list = canOffice
+          ? results[1] as List<ErpContactModel>
+          : const <ErpContactModel>[];
+      setState(() {
+        _session = session;
+        _sessionLoaded = true;
+        _contacts = list;
+      });
+    } catch (_) {}
   }
 
   Future<void> _addContact() async {
+    if (!_canOffice) return;
     final ok = await showDialog<bool>(
       context: context,
       builder: (_) => const _ErpAddContactDialog(),
@@ -943,6 +1160,28 @@ class _ErpContactsScreenState extends State<ErpContactsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (!_sessionLoaded) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('ฐานข้อมูลลูกค้า / คู่ค้า')),
+        body: const Center(
+          child: Text(
+            'กำลังตรวจสอบสิทธิ์...',
+            style: TextStyle(color: ToolkitColors.slateMuted),
+          ),
+        ),
+      );
+    }
+    if (!_canOffice) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('ฐานข้อมูลลูกค้า / คู่ค้า')),
+        body: _buildOfficeAccessDeniedCard(
+          title: 'จำกัดสิทธิ์การเข้าถึงข้อมูลลูกค้า',
+          message:
+              'เมนูฐานข้อมูลลูกค้า/คู่ค้า สงวนสิทธิ์เฉพาะบัญชีสำนักงาน (OFFICE) หรือเจ้าของกิจการ (OWNER) เท่านั้น',
+        ),
+      );
+    }
+
     return Scaffold(
       appBar: AppBar(title: const Text('ฐานข้อมูลลูกค้า / คู่ค้า')),
       floatingActionButton: FloatingActionButton.extended(
@@ -1020,10 +1259,18 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
   late bool _showStamp;
   late bool _autoSaveContact;
   String? _contactId;
+  String? _pickedContactName;
+  late String _customerBranch;
   int? _selectedProjectId;
   late List<_EditableDocLine> _lines;
   String? _errorText;
   bool _saving = false;
+
+  double _parseLineQty(String raw) =>
+      (_parseNum(raw) ?? 0.0).clamp(0.0, double.infinity);
+
+  double _parseLinePrice(String raw) =>
+      (_parseNum(raw) ?? 0.0).clamp(0.0, double.infinity);
 
   @override
   void initState() {
@@ -1056,6 +1303,10 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
     _showStamp = ex?.showStamp ?? true;
     _autoSaveContact = ex == null;
     _contactId = ex?.contactId;
+    _pickedContactName = ex?.contactId != null ? ex?.customerName : null;
+    _customerBranch = (ex?.customerBranch ?? '').trim().isNotEmpty
+        ? ex!.customerBranch.trim()
+        : 'สำนักงานใหญ่';
 
     _lines = ex != null && ex.items.isNotEmpty
         ? ex.items
@@ -1235,6 +1486,7 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
   }
 
   Future<void> _save() async {
+    if (_saving) return;
     final cleanCustomer = _customerCtrl.text.trim();
     final validLines = _lines.where((l) => l.descCtrl.text.trim().isNotEmpty).toList();
     if (cleanCustomer.isEmpty) {
@@ -1252,116 +1504,136 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
       _saving = true;
     });
 
-    final ex = widget.existing;
-    final db = AppDatabase.instance;
-    final calcInputs = validLines
-        .map((l) => (
-              quantity: _parseNum(l.qtyCtrl.text) ?? 1.0,
-              unitPrice: _parseNum(l.priceCtrl.text) ?? 0.0,
-              discount: l.discount,
-            ))
-        .toList();
-    final effectiveDiscount = (_parseNum(_discountCtrl.text) ?? 0.0).clamp(0.0, double.infinity);
-    _discountValue = effectiveDiscount;
-    final totals = ErpCalc.calculateDocumentTotals(
-      items: calcInputs,
-      vatMode: _vatMode,
-      vatRate: _vatRate,
-      discountType: _discountType,
-      discountValue: effectiveDiscount,
-      whtEnabled: _whtEnabled,
-      whtRate: _whtRate,
-    );
-    final now = DateTime.now();
-    final isoDate = ex?.issueDate ?? DateFormat('yyyy-MM-dd').format(now);
-    final docNumber = ex?.docNumber ?? await widget.nextDocNumber(_docType);
-
-    String? resolvedContactId = _contactId;
-    if (_autoSaveContact && ex == null) {
-      final dup = widget.contacts.any(
-        (c) => c.name.trim().toLowerCase() == cleanCustomer.toLowerCase(),
+    try {
+      final ex = widget.existing;
+      final db = AppDatabase.instance;
+      final calcInputs = validLines
+          .map((l) => (
+                quantity: _parseLineQty(l.qtyCtrl.text),
+                unitPrice: _parseLinePrice(l.priceCtrl.text),
+                discount: l.discount,
+              ))
+          .toList();
+      final effectiveDiscount = (_parseNum(_discountCtrl.text) ?? 0.0).clamp(0.0, double.infinity);
+      _discountValue = effectiveDiscount;
+      final totals = ErpCalc.calculateDocumentTotals(
+        items: calcInputs,
+        vatMode: _vatMode,
+        vatRate: _vatRate,
+        discountType: _discountType,
+        discountValue: effectiveDiscount,
+        whtEnabled: _whtEnabled,
+        whtRate: _whtRate,
       );
-      if (!dup) {
-        final newCid = db.generateLocalId('cnt');
-        resolvedContactId ??= newCid;
-        await db.upsertErpContact(ErpContactModel(
-          id: newCid,
-          contactType: widget.poOnly ? 'VENDOR' : 'CUSTOMER',
-          name: cleanCustomer,
-          taxId: _taxCtrl.text.trim(),
-          address: _addrCtrl.text.trim(),
-          phone: _phoneCtrl.text.trim(),
-          updatedAt: now.toUtc().toIso8601String(),
-          syncStatus: 'pending',
-        ));
+      final now = DateTime.now();
+      final isoDate = ex?.issueDate ?? DateFormat('yyyy-MM-dd').format(now);
+      final docNumber = ex?.docNumber ?? await widget.nextDocNumber(_docType);
+
+      String? resolvedProjectId = ex?.projectId;
+      if (_selectedProjectId != null) {
+        resolvedProjectId =
+            await db.getProjectCloudId(_selectedProjectId!) ?? resolvedProjectId;
+      }
+
+      String? resolvedContactId = _contactId;
+      if (_autoSaveContact && ex == null) {
+        final dup = widget.contacts.any(
+          (c) => c.name.trim().toLowerCase() == cleanCustomer.toLowerCase(),
+        );
+        if (!dup) {
+          final newCid = db.generateLocalId('cnt');
+          resolvedContactId ??= newCid;
+          await db.upsertErpContact(ErpContactModel(
+            id: newCid,
+            contactType: widget.poOnly ? 'VENDOR' : 'CUSTOMER',
+            name: cleanCustomer,
+            branchName: _customerBranch,
+            taxId: _taxCtrl.text.trim(),
+            address: _addrCtrl.text.trim(),
+            phone: _phoneCtrl.text.trim(),
+            updatedAt: now.toUtc().toIso8601String(),
+            syncStatus: 'pending',
+          ));
+        }
+      }
+
+      final isNewStandaloneRc = ex == null && _docType == 'RC';
+
+      final doc = ErpDocumentModel(
+        id: ex?.id ?? db.generateLocalId('doc'),
+        docType: _docType,
+        docNumber: docNumber,
+        status: ex?.status ?? (isNewStandaloneRc ? 'COMPLETED' : 'PENDING'),
+        issueDate: isoDate,
+        dueDate: ex?.dueDate ?? '',
+        referenceNo: ex?.referenceNo ?? '',
+        parentDocId: ex?.parentDocId,
+        rootQtId: ex?.rootQtId,
+        projectId: resolvedProjectId,
+        contactId: resolvedContactId,
+        customerName: cleanCustomer,
+        customerTaxId: _taxCtrl.text.trim(),
+        customerBranch: _customerBranch,
+        customerAddress: _addrCtrl.text.trim(),
+        customerPhone: _phoneCtrl.text.trim(),
+        projectName: _projectNameCtrl.text.trim(),
+        installmentNo: ex?.installmentNo,
+        installmentTotal: ex?.installmentTotal,
+        installmentLabel: ex?.installmentLabel ?? '',
+        installmentPercent: ex?.installmentPercent,
+        vatMode: _vatMode,
+        vatRate: _vatRate,
+        discountType: _discountType,
+        discountValue: _discountValue,
+        discountAmount: totals.discountAmount,
+        subtotal: totals.subtotal,
+        priceBeforeVat: totals.priceBeforeVat,
+        vatAmount: totals.vatAmount,
+        grandTotal: totals.grandTotal,
+        whtEnabled: _whtEnabled,
+        whtRate: _whtRate,
+        whtAmount: totals.whtAmount,
+        netPayable: totals.netPayable,
+        paidAmount: ex?.paidAmount ?? (isNewStandaloneRc ? totals.grandTotal : 0.0),
+        bahtText: totals.bahtText,
+        notes: _notesCtrl.text.trim(),
+        paymentTerms: ex?.paymentTerms ?? '',
+        internalRemark: ex?.internalRemark ?? '',
+        showStamp: _showStamp,
+        items: List.generate(
+          validLines.length,
+          (i) => ErpDocLineModel(
+            itemCode: validLines[i].itemCode.isNotEmpty
+                ? validLines[i].itemCode
+                : (i + 1).toString().padLeft(2, '0'),
+            description: validLines[i].descCtrl.text.trim(),
+            subText: validLines[i].subText,
+            imageUrl: validLines[i].imageUrl,
+            quantity: calcInputs[i].quantity,
+            unit: validLines[i].unitCtrl.text.trim().isNotEmpty
+                ? validLines[i].unitCtrl.text.trim()
+                : 'ชุด',
+            unitPrice: calcInputs[i].unitPrice,
+            discount: validLines[i].discount,
+            lineTotal: totals.itemTotals[i],
+          ),
+        ),
+        updatedAt: now.toUtc().toIso8601String(),
+        syncStatus: 'pending',
+      );
+      await db.upsertErpDocument(doc);
+      CloudSyncService.instance.syncNow();
+      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+        Navigator.pop(context, true);
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _errorText = 'บันทึกเอกสารไม่สำเร็จ: $e';
+        });
       }
     }
-
-    final doc = ErpDocumentModel(
-      id: ex?.id ?? db.generateLocalId('doc'),
-      docType: _docType,
-      docNumber: docNumber,
-      status: ex?.status ?? 'PENDING',
-      issueDate: isoDate,
-      dueDate: ex?.dueDate ?? '',
-      referenceNo: ex?.referenceNo ?? '',
-      parentDocId: ex?.parentDocId,
-      rootQtId: ex?.rootQtId,
-      projectId: ex?.projectId,
-      contactId: resolvedContactId,
-      customerName: cleanCustomer,
-      customerTaxId: _taxCtrl.text.trim(),
-      customerBranch: ex?.customerBranch ?? 'สำนักงานใหญ่',
-      customerAddress: _addrCtrl.text.trim(),
-      customerPhone: _phoneCtrl.text.trim(),
-      projectName: _projectNameCtrl.text.trim(),
-      installmentNo: ex?.installmentNo,
-      installmentTotal: ex?.installmentTotal,
-      installmentLabel: ex?.installmentLabel ?? '',
-      installmentPercent: ex?.installmentPercent,
-      vatMode: _vatMode,
-      vatRate: _vatRate,
-      discountType: _discountType,
-      discountValue: _discountValue,
-      discountAmount: totals.discountAmount,
-      subtotal: totals.subtotal,
-      priceBeforeVat: totals.priceBeforeVat,
-      vatAmount: totals.vatAmount,
-      grandTotal: totals.grandTotal,
-      whtEnabled: _whtEnabled,
-      whtRate: _whtRate,
-      whtAmount: totals.whtAmount,
-      netPayable: totals.netPayable,
-      paidAmount: ex?.paidAmount ?? 0,
-      bahtText: totals.bahtText,
-      notes: _notesCtrl.text.trim(),
-      paymentTerms: ex?.paymentTerms ?? '',
-      internalRemark: ex?.internalRemark ?? '',
-      showStamp: _showStamp,
-      items: List.generate(
-        validLines.length,
-        (i) => ErpDocLineModel(
-          itemCode: validLines[i].itemCode.isNotEmpty
-              ? validLines[i].itemCode
-              : (i + 1).toString().padLeft(2, '0'),
-          description: validLines[i].descCtrl.text.trim(),
-          subText: validLines[i].subText,
-          imageUrl: validLines[i].imageUrl,
-          quantity: calcInputs[i].quantity,
-          unit: validLines[i].unitCtrl.text.trim().isNotEmpty
-              ? validLines[i].unitCtrl.text.trim()
-              : 'ชุด',
-          unitPrice: calcInputs[i].unitPrice,
-          discount: validLines[i].discount,
-          lineTotal: totals.itemTotals[i],
-        ),
-      ),
-      updatedAt: now.toUtc().toIso8601String(),
-      syncStatus: 'pending',
-    );
-    await db.upsertErpDocument(doc);
-    CloudSyncService.instance.syncNow();
-    if (mounted) Navigator.pop(context, true);
   }
 
   Widget _buildFlowTotalsCard(ErpDocTotals previewTotals) {
@@ -1834,8 +2106,8 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
     final previewTotals = ErpCalc.calculateDocumentTotals(
       items: _lines
           .map((l) => (
-                quantity: _parseNum(l.qtyCtrl.text) ?? 0.0,
-                unitPrice: _parseNum(l.priceCtrl.text) ?? 0.0,
+                quantity: _parseLineQty(l.qtyCtrl.text),
+                unitPrice: _parseLinePrice(l.priceCtrl.text),
                 discount: l.discount,
               ))
           .toList(),
@@ -1847,13 +2119,15 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
       whtRate: _whtRate,
     );
 
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        16,
-        16,
-        16,
-        MediaQuery.of(context).viewInsets.bottom + 20,
-      ),
+    return PopScope(
+      canPop: !_saving,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          16,
+          16,
+          16,
+          MediaQuery.of(context).viewInsets.bottom + 20,
+        ),
       child: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1946,10 +2220,20 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
                   ),
                 ],
                 onChanged: (cid) {
-                  if (cid == null) return;
+                  if (cid == null) {
+                    setState(() {
+                      _contactId = null;
+                      _pickedContactName = null;
+                    });
+                    return;
+                  }
                   final c = widget.contacts.firstWhere((e) => e.id == cid);
                   setState(() {
                     _contactId = c.id;
+                    _pickedContactName = c.name;
+                    _customerBranch = c.branchName.trim().isNotEmpty
+                        ? c.branchName.trim()
+                        : 'สำนักงานใหญ่';
                     _customerCtrl.text = c.name;
                     _taxCtrl.text = c.taxId;
                     _addrCtrl.text = c.address;
@@ -1963,6 +2247,17 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
 
             TextField(
               controller: _customerCtrl,
+              onChanged: (val) {
+                if (_contactId != null &&
+                    _pickedContactName != null &&
+                    val.trim() != _pickedContactName!.trim()) {
+                  setState(() {
+                    _contactId = null;
+                    _pickedContactName = null;
+                    _customerBranch = 'สำนักงานใหญ่';
+                  });
+                }
+              },
               decoration: InputDecoration(
                 labelText: widget.poOnly ? 'ชื่อผู้ขาย / ผู้รับเหมา *' : 'ชื่อลูกค้า / บริษัท *',
                 border: const OutlineInputBorder(),
@@ -2203,6 +2498,7 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
           ],
         ),
       ),
+      ),
     );
   }
 }
@@ -2223,7 +2519,7 @@ class _ErpRecordPaymentDialogState extends State<_ErpRecordPaymentDialog> {
   @override
   void initState() {
     super.initState();
-    final remaining = (widget.doc.netPayable - widget.doc.paidAmount).clamp(0.0, double.infinity);
+    final remaining = (widget.doc.grandTotal - widget.doc.paidAmount).clamp(0.0, double.infinity);
     _amtCtrl = TextEditingController(text: remaining.toStringAsFixed(2));
   }
 
@@ -2236,61 +2532,86 @@ class _ErpRecordPaymentDialogState extends State<_ErpRecordPaymentDialog> {
   @override
   Widget build(BuildContext context) {
     final doc = widget.doc;
-    return AlertDialog(
-      title: Text('บันทึกรับเงิน (${doc.docNumber})'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('ยอดสุทธิ: ฿${_moneyFmt.format(doc.netPayable)} • รับแล้ว: ฿${_moneyFmt.format(doc.paidAmount)}'),
-          const SizedBox(height: 10),
-          TextField(
-            controller: _amtCtrl,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: const InputDecoration(
-              labelText: 'ยอดเงินที่รับครั้งนี้ (บาท)',
-              border: OutlineInputBorder(),
-            ),
-          ),
-          if (_errorText != null) ...[
-            const SizedBox(height: 8),
+    return PopScope(
+      canPop: !_saving,
+      child: AlertDialog(
+        title: Text('บันทึกรับเงิน (${doc.docNumber})'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
             Text(
-              _errorText!,
-              style: const TextStyle(color: Color(0xFFB91C1C), fontSize: 12.5, fontWeight: FontWeight.w600),
+              doc.whtEnabled && doc.whtAmount > 0
+                  ? 'ยอดรวมเอกสาร: ฿${_moneyFmt.format(doc.grandTotal)} (หัก ณ ที่จ่าย ฿${_moneyFmt.format(doc.whtAmount)} • สุทธิ ฿${_moneyFmt.format(doc.netPayable)})\nรับแล้ว: ฿${_moneyFmt.format(doc.paidAmount)}'
+                  : 'ยอดรวมเอกสาร: ฿${_moneyFmt.format(doc.grandTotal)} • รับแล้ว: ฿${_moneyFmt.format(doc.paidAmount)}',
             ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _amtCtrl,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(
+                labelText: 'ยอดเงินที่รับครั้งนี้ (บาท)',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            if (_errorText != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _errorText!,
+                style: const TextStyle(color: Color(0xFFB91C1C), fontSize: 12.5, fontWeight: FontWeight.w600),
+              ),
+            ],
           ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: _saving ? null : () => Navigator.pop(context, false),
+            child: const Text('ยกเลิก'),
+          ),
+          ElevatedButton(
+            onPressed: _saving
+                ? null
+                : () async {
+                    if (doc.status == 'CANCELLED') {
+                      setState(() => _errorText = 'ไม่สามารถบันทึกรับเงินสำหรับเอกสารที่ถูกยกเลิกแล้วได้');
+                      return;
+                    }
+                    final amt = _parseNum(_amtCtrl.text) ?? 0.0;
+                    if (amt <= 0) {
+                      setState(() => _errorText = 'กรุณากรอกยอดเงินที่มากกว่า 0');
+                      return;
+                    }
+                    setState(() {
+                      _errorText = null;
+                      _saving = true;
+                    });
+                    try {
+                      final newPaid = ErpCalc.round2(doc.paidAmount + amt);
+                      final newStatus = newPaid >= doc.grandTotal - 0.01 ? 'COMPLETED' : 'PARTIAL';
+                      final json = doc.toCloudJson();
+                      json['paidAmount'] = newPaid;
+                      json['status'] = newStatus;
+                      json['updatedAt'] = DateTime.now().toUtc().toIso8601String();
+                      await AppDatabase.instance.upsertErpDocument(
+                        ErpDocumentModel.fromCloudJson(json, syncStatus: 'pending'),
+                      );
+                      CloudSyncService.instance.syncNow();
+                      if (context.mounted && ModalRoute.of(context)?.isCurrent == true) {
+                        Navigator.pop(context, true);
+                      }
+                    } catch (e) {
+                      if (mounted) {
+                        setState(() {
+                          _saving = false;
+                          _errorText = 'บันทึกรับเงินไม่สำเร็จ: $e';
+                        });
+                      }
+                    }
+                  },
+            child: const Text('บันทึกรับเงิน'),
+          ),
         ],
       ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('ยกเลิก')),
-        ElevatedButton(
-          onPressed: _saving
-              ? null
-              : () async {
-                  final amt = _parseNum(_amtCtrl.text) ?? 0.0;
-                  if (amt <= 0) {
-                    setState(() => _errorText = 'กรุณากรอกยอดเงินที่มากกว่า 0');
-                    return;
-                  }
-                  setState(() {
-                    _errorText = null;
-                    _saving = true;
-                  });
-                  final newPaid = ErpCalc.round2(doc.paidAmount + amt);
-                  final newStatus = newPaid + 0.01 >= doc.netPayable ? 'PAID' : 'PARTIAL';
-                  final json = doc.toCloudJson();
-                  json['paidAmount'] = newPaid;
-                  json['status'] = newStatus;
-                  json['updatedAt'] = DateTime.now().toUtc().toIso8601String();
-                  await AppDatabase.instance.upsertErpDocument(
-                    ErpDocumentModel.fromCloudJson(json, syncStatus: 'pending'),
-                  );
-                  CloudSyncService.instance.syncNow();
-                  if (context.mounted) Navigator.pop(context, true);
-                },
-          child: const Text('บันทึกรับเงิน'),
-        ),
-      ],
     );
   }
 }
@@ -2323,68 +2644,85 @@ class _ErpAddContactDialogState extends State<_ErpAddContactDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('เพิ่มลูกค้า / คู่ค้า'),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            DropdownButtonFormField<String>(
-              initialValue: _contactTypes.contains(_type) ? _type : 'CUSTOMER',
-              isExpanded: true,
-              decoration: const InputDecoration(labelText: 'ประเภทผู้ติดต่อ'),
-              items: const [
-                DropdownMenuItem(value: 'CUSTOMER', child: Text('ลูกค้า', overflow: TextOverflow.ellipsis)),
-                DropdownMenuItem(value: 'VENDOR', child: Text('คู่ค้า / ผู้รับเหมา', overflow: TextOverflow.ellipsis)),
-                DropdownMenuItem(value: 'BOTH', child: Text('ทั้งสองอย่าง', overflow: TextOverflow.ellipsis)),
-              ],
-              onChanged: (v) => setState(() => _type = v ?? 'CUSTOMER'),
-            ),
-            TextField(controller: _nameCtrl, decoration: const InputDecoration(labelText: 'ชื่อ-นามสกุล / บริษัท *')),
-            TextField(controller: _taxCtrl, decoration: const InputDecoration(labelText: 'เลขผู้เสียภาษี')),
-            TextField(controller: _phoneCtrl, decoration: const InputDecoration(labelText: 'เบอร์โทร')),
-            TextField(controller: _addrCtrl, decoration: const InputDecoration(labelText: 'ที่อยู่')),
-            if (_errorText != null) ...[
-              const SizedBox(height: 8),
-              Text(
-                _errorText!,
-                style: const TextStyle(color: Color(0xFFB91C1C), fontSize: 12.5, fontWeight: FontWeight.w600),
+    return PopScope(
+      canPop: !_saving,
+      child: AlertDialog(
+        title: const Text('เพิ่มลูกค้า / คู่ค้า'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              DropdownButtonFormField<String>(
+                initialValue: _contactTypes.contains(_type) ? _type : 'CUSTOMER',
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'ประเภทผู้ติดต่อ'),
+                items: const [
+                  DropdownMenuItem(value: 'CUSTOMER', child: Text('ลูกค้า', overflow: TextOverflow.ellipsis)),
+                  DropdownMenuItem(value: 'VENDOR', child: Text('คู่ค้า / ผู้รับเหมา', overflow: TextOverflow.ellipsis)),
+                  DropdownMenuItem(value: 'BOTH', child: Text('ทั้งสองอย่าง', overflow: TextOverflow.ellipsis)),
+                ],
+                onChanged: (v) => setState(() => _type = v ?? 'CUSTOMER'),
               ),
+              TextField(controller: _nameCtrl, decoration: const InputDecoration(labelText: 'ชื่อ-นามสกุล / บริษัท *')),
+              TextField(controller: _taxCtrl, decoration: const InputDecoration(labelText: 'เลขผู้เสียภาษี')),
+              TextField(controller: _phoneCtrl, decoration: const InputDecoration(labelText: 'เบอร์โทร')),
+              TextField(controller: _addrCtrl, decoration: const InputDecoration(labelText: 'ที่อยู่')),
+              if (_errorText != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  _errorText!,
+                  style: const TextStyle(color: Color(0xFFB91C1C), fontSize: 12.5, fontWeight: FontWeight.w600),
+                ),
+              ],
             ],
-          ],
+          ),
         ),
+        actions: [
+          TextButton(
+            onPressed: _saving ? null : () => Navigator.pop(context, false),
+            child: const Text('ยกเลิก'),
+          ),
+          ElevatedButton(
+            onPressed: _saving
+                ? null
+                : () async {
+                    if (_nameCtrl.text.trim().isEmpty) {
+                      setState(() => _errorText = 'กรุณากรอกชื่อลูกค้า / คู่ค้า');
+                      return;
+                    }
+                    setState(() {
+                      _errorText = null;
+                      _saving = true;
+                    });
+                    try {
+                      await AppDatabase.instance.upsertErpContact(ErpContactModel(
+                        id: AppDatabase.instance.generateLocalId('cnt'),
+                        contactType: _type,
+                        name: _nameCtrl.text.trim(),
+                        taxId: _taxCtrl.text.trim(),
+                        phone: _phoneCtrl.text.trim(),
+                        address: _addrCtrl.text.trim(),
+                        updatedAt: DateTime.now().toUtc().toIso8601String(),
+                        syncStatus: 'pending',
+                      ));
+                      CloudSyncService.instance.syncNow();
+                      if (context.mounted && ModalRoute.of(context)?.isCurrent == true) {
+                        Navigator.pop(context, true);
+                      }
+                    } catch (e) {
+                      if (mounted) {
+                        setState(() {
+                          _saving = false;
+                          _errorText = 'บันทึกรายชื่อไม่สำเร็จ: $e';
+                        });
+                      }
+                    }
+                  },
+            child: const Text('บันทึก'),
+          ),
+        ],
       ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('ยกเลิก')),
-        ElevatedButton(
-          onPressed: _saving
-              ? null
-              : () async {
-                  if (_nameCtrl.text.trim().isEmpty) {
-                    setState(() => _errorText = 'กรุณากรอกชื่อลูกค้า / คู่ค้า');
-                    return;
-                  }
-                  setState(() {
-                    _errorText = null;
-                    _saving = true;
-                  });
-                  await AppDatabase.instance.upsertErpContact(ErpContactModel(
-                    id: AppDatabase.instance.generateLocalId('cnt'),
-                    contactType: _type,
-                    name: _nameCtrl.text.trim(),
-                    taxId: _taxCtrl.text.trim(),
-                    phone: _phoneCtrl.text.trim(),
-                    address: _addrCtrl.text.trim(),
-                    updatedAt: DateTime.now().toUtc().toIso8601String(),
-                    syncStatus: 'pending',
-                  ));
-                  CloudSyncService.instance.syncNow();
-                  if (context.mounted) Navigator.pop(context, true);
-                },
-          child: const Text('บันทึก'),
-        ),
-      ],
     );
   }
 }

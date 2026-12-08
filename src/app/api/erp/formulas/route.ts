@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { logAudit, requireApiAuth } from "@/lib/auth";
+import { mapPrismaErrorResponse, parseJsonBody } from "@/lib/erp-api-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -58,14 +59,19 @@ export async function POST(request: Request) {
   const auth = await requireApiAuth(request, ["OWNER", "OFFICE"]);
   if (auth.error) return auth.error;
 
+  const parsed = await parseJsonBody(request);
+  if (parsed.error) return parsed.error;
+  const body = parsed.body;
+
   try {
-    const body = await request.json();
     let formulaCount = 0;
     let systemCount = 0;
     let priceCount = 0;
 
     if (Array.isArray(body.formulaOverrides)) {
-      for (const f of body.formulaOverrides) {
+      for (const raw of body.formulaOverrides) {
+        if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+        const f = raw as Record<string, unknown>;
         if (!f.patternId) continue;
         const deletedAt = f.deleted ? new Date() : null;
         await prisma.erpFormulaOverride.upsert({
@@ -87,7 +93,9 @@ export async function POST(request: Request) {
     }
 
     if (Array.isArray(body.customSystems)) {
-      for (const s of body.customSystems) {
+      for (const raw of body.customSystems) {
+        if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+        const s = raw as Record<string, unknown>;
         if (!s.id) continue;
         const deletedAt = s.deleted ? new Date() : null;
         const formulaJson = typeof s.formulaJson === "string" ? s.formulaJson : JSON.stringify(s.formulaJson ?? {});
@@ -138,7 +146,9 @@ export async function POST(request: Request) {
     }
 
     if (Array.isArray(body.priceOverrides)) {
-      for (const p of body.priceOverrides) {
+      for (const raw of body.priceOverrides) {
+        if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+        const p = raw as Record<string, unknown>;
         if (!p.key || !p.kind) continue;
         const deletedAt = p.deleted ? new Date() : null;
         await prisma.erpPriceOverride.upsert({
@@ -173,6 +183,8 @@ export async function POST(request: Request) {
       saved: { formulaCount, systemCount, priceCount },
     });
   } catch (err) {
+    const mapped = mapPrismaErrorResponse(err);
+    if (mapped) return mapped;
     console.error("[api/erp/formulas] POST error:", err);
     return NextResponse.json({ error: "บันทึกสูตรขึ้นคลาวด์ไม่สำเร็จ" }, { status: 500 });
   }

@@ -46,12 +46,14 @@ class ProjectPdfGenerator {
     ProjectPdfOptions options, {
     PricingSummary? pricingSummary,
     List<OrmPriceSku>? ormCatalog,
+    bool? useItemOwnMaterialSpecs,
     DateTime? printedAt,
     String? testFontsDir,
   }) async {
     final fonts = await PdfFonts.load(testFontsDir: testFontsDir);
     final now = printedAt ?? DateTime.now();
     final doc = pw.Document(theme: fonts.theme);
+    String cleanText(String s) => fonts.sanitize(s);
 
     const navy = PdfColor.fromInt(0xFF1E3A8A);
     const blue = PdfColor.fromInt(0xFF2563EB);
@@ -67,6 +69,7 @@ class ProjectPdfGenerator {
             ? pricingSummary.lines.map((l) => l.group).toList()
             : BinPacker.packProjectItems(
                 project.items,
+                separateByItemMaterialSpec: useItemOwnMaterialSpecs ?? true,
                 catalog: effectiveCatalog,
               );
     final specBanner = pricingSummary != null
@@ -151,10 +154,15 @@ class ProjectPdfGenerator {
           child: pw.Row(
             mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
             children: [
-              pw.Text(
-                'เอกสารโครงการ Toolkit · ${project.name}',
-                style: const pw.TextStyle(fontSize: 8.5, color: mutedText),
+              pw.Expanded(
+                child: pw.Text(
+                  cleanText('เอกสารโครงการ Toolkit · ${project.name}'),
+                  maxLines: 1,
+                  overflow: pw.TextOverflow.clip,
+                  style: const pw.TextStyle(fontSize: 8.5, color: mutedText),
+                ),
               ),
+              pw.SizedBox(width: 8),
               pw.Text(
                 'หน้า ${ctx.pageNumber} / ${ctx.pagesCount}',
                 style: const pw.TextStyle(fontSize: 8.5, color: mutedText),
@@ -168,6 +176,7 @@ class ProjectPdfGenerator {
     // -------------------------------------------------------------------------
     doc.addPage(
       pw.MultiPage(
+        maxPages: 200,
         pageFormat: PdfPageFormat.a4,
         margin: const pw.EdgeInsets.fromLTRB(28, 28, 28, 32),
         footer: buildFooter,
@@ -186,8 +195,14 @@ class ProjectPdfGenerator {
             ),
           );
           w.add(pw.SizedBox(height: 8));
+          final noteLines = PdfFonts.splitLinesForMultiPage(
+            project.note.trim(),
+            supportedRunes: fonts.supportedRunes,
+            maxCharsPerChunk: 420,
+          );
           w.add(
             pw.Container(
+              width: double.infinity,
               padding: const pw.EdgeInsets.all(12),
               decoration: pw.BoxDecoration(
                 color: lightBg,
@@ -198,18 +213,12 @@ class ProjectPdfGenerator {
                 crossAxisAlignment: pw.CrossAxisAlignment.start,
                 children: [
                   pw.Text(
-                    'ชื่อโครงการ: ${project.name}',
+                    cleanText('ชื่อโครงการ: ${project.name}'),
+                    maxLines: 4,
+                    overflow: pw.TextOverflow.clip,
                     style: pw.TextStyle(
                         fontSize: 12, fontWeight: pw.FontWeight.bold),
                   ),
-                  if (project.note.trim().isNotEmpty)
-                    pw.Padding(
-                      padding: const pw.EdgeInsets.only(top: 3),
-                      child: pw.Text(
-                        'โน้ตเพิ่มเติม: ${project.note}',
-                        style: const pw.TextStyle(fontSize: 9.5),
-                      ),
-                    ),
                   pw.SizedBox(height: 4),
                   pw.Text(
                     'จำนวนรายการในแฟ้มงาน: ${project.items.length} รายการ (รวม $totalUnits ชุด) · วันที่พิมพ์: ${DateFormat('dd/MM/yyyy HH:mm').format(now)}',
@@ -219,6 +228,41 @@ class ProjectPdfGenerator {
               ),
             ),
           );
+          if (noteLines.isNotEmpty) {
+            w.add(pw.SizedBox(height: 6));
+            for (int ni = 0; ni < noteLines.length; ni++) {
+              final isFirst = ni == 0;
+              final isLast = ni == noteLines.length - 1;
+              w.add(
+                pw.Container(
+                  width: double.infinity,
+                  padding: pw.EdgeInsets.fromLTRB(
+                    10,
+                    isFirst ? 6 : 1.5,
+                    10,
+                    isLast ? 6 : 1.5,
+                  ),
+                  decoration: pw.BoxDecoration(
+                    color: lightBg,
+                    border: pw.Border(
+                      top: isFirst
+                          ? const pw.BorderSide(color: borderGray, width: 0.6)
+                          : pw.BorderSide.none,
+                      left: const pw.BorderSide(color: borderGray, width: 0.6),
+                      right: const pw.BorderSide(color: borderGray, width: 0.6),
+                      bottom: isLast
+                          ? const pw.BorderSide(color: borderGray, width: 0.6)
+                          : pw.BorderSide.none,
+                    ),
+                  ),
+                  child: pw.Text(
+                    isFirst ? 'โน้ตเพิ่มเติม: ${noteLines[ni]}' : noteLines[ni],
+                    style: const pw.TextStyle(fontSize: 9.5),
+                  ),
+                ),
+              );
+            }
+          }
           w.add(pw.SizedBox(height: 10));
 
           // TOC Box
@@ -445,17 +489,23 @@ class ProjectPdfGenerator {
     if (options.includeBarOpt) {
       doc.addPage(
         pw.MultiPage(
+          maxPages: 200,
           pageFormat: PdfPageFormat.a4.landscape,
           margin: const pw.EdgeInsets.fromLTRB(28, 24, 28, 28),
           footer: buildFooter,
           build: (ctx) {
             final w = <pw.Widget>[];
+            final allConfirmedBars =
+                packedGroups.expand((g) => g.confirmedBars).toList();
+            final trimMm = allConfirmedBars.isNotEmpty
+                ? allConfirmedBars.first.endTrimAllowanceMm
+                : BinPacker.endTrimAllowanceMm;
             w.add(_secTitle(
                 '3. ใบคำนวณบริหารเส้น (จัดท่อนรวมข้ามรายการทั้งโครงการ)', navy));
             w.add(pw.SizedBox(height: 4));
             w.add(
               pw.Text(
-                'กันระยะปลายเส้น 100 mm ตามระบบจัดท่อน · เศษคงเหลือแสดงจากช่วงใช้งาน · ป้าย [01], [02] อ้างอิงลำดับรายการในโครงการ',
+                'กันระยะปลายเส้น $trimMm mm ตามระบบจัดท่อน · เศษคงเหลือแสดงจากช่วงใช้งาน · ป้าย [01], [02] อ้างอิงลำดับรายการในโครงการ',
                 style: const pw.TextStyle(fontSize: 8.5, color: mutedText),
               ),
             );
@@ -494,16 +544,20 @@ class ProjectPdfGenerator {
                   ],
                   data: List.generate(packedGroups.length, (i) {
                     final g = packedGroups[i];
-                    final nameLabel = formatGroupPartLabel(i, g);
+                    final nameLabel = cleanText(formatGroupPartLabel(i, g));
+                    final displayRemnantMm = g.confirmedBars.fold<double>(
+                      0.0,
+                      (sum, b) => sum + (b.remnantMm > 0 ? b.remnantMm : 0.0),
+                    );
                     return [
-                      g.brand,
-                      g.code,
+                      cleanText(g.brand),
+                      cleanText(g.code),
                       nameLabel,
                       '${g.stockLengthMm} mm',
                       '${g.confirmedBars.length} เส้น',
                       '${g.estimatedBars} เส้น',
                       '${g.totalBars} เส้น',
-                      '${FormulaEvaluator.formatMm(g.totalRemnantMm)} mm',
+                      '${FormulaEvaluator.formatMm(displayRemnantMm)} mm',
                     ];
                   }),
                 ),
@@ -560,6 +614,7 @@ class ProjectPdfGenerator {
     if (options.includeBom) {
       doc.addPage(
         pw.MultiPage(
+          maxPages: 200,
           pageFormat: PdfPageFormat.a4,
           margin: const pw.EdgeInsets.fromLTRB(28, 28, 28, 32),
           footer: buildFooter,
@@ -797,20 +852,63 @@ class ProjectPdfGenerator {
               return null;
             }
             final excludedGlassTags = <String>[];
+            final nonExcludedGlassCount = project.items
+                .where((p) {
+                  final gs = QuotationSpecFormatter.detectItemGlassSpec(p);
+                  return gs.glassType != 'ไม่รวมกระจก' &&
+                      p.selectedOptions['pricing_include_glass'] != 'false';
+                })
+                .expand((p) => p.evaluatedSets)
+                .expand((s) => s.glasses)
+                .length;
+            var glassOverrodeItemSpec = useItemOwnMaterialSpecs == false;
+            bool isItemGlassIncludedInPricing(SavedProjectItem it) {
+              if (!showGlassPrices) return false;
+              final itemGlasses =
+                  it.evaluatedSets.expand((s) => s.glasses).toList();
+              if (itemGlasses.isEmpty) return false;
+              for (final g in itemGlasses) {
+                if (pricingSummary.glassLines
+                    .any((gl) => identical(gl.item, g))) {
+                  return true;
+                }
+              }
+              return pricingSummary.glassLines.length > nonExcludedGlassCount;
+            }
             for (int idx = 0; idx < project.items.length; idx++) {
               final it = project.items[idx];
               final tag = '[${it.displayOrderTag(idx + 1)}]';
               final gSpec = QuotationSpecFormatter.detectItemGlassSpec(it);
-              if (gSpec.glassType == 'ไม่รวมกระจก' ||
-                  it.selectedOptions['pricing_include_glass'] == 'false') {
+              final itemOwnExcludesGlass = gSpec.glassType == 'ไม่รวมกระจก' ||
+                  it.selectedOptions['pricing_include_glass'] == 'false';
+              final bool excludeGlassForItem;
+              if (!itemOwnExcludesGlass) {
+                excludeGlassForItem = false;
+              } else if (useItemOwnMaterialSpecs == false) {
+                excludeGlassForItem = false;
+              } else if (useItemOwnMaterialSpecs == true) {
+                excludeGlassForItem = true;
+              } else if (isItemGlassIncludedInPricing(it)) {
+                excludeGlassForItem = false;
+                glassOverrodeItemSpec = true;
+              } else {
+                excludeGlassForItem = true;
+              }
+              if (excludeGlassForItem) {
                 excludedGlassTags.add(tag);
                 continue;
               }
               String itemGlassDesc = '';
-              if (gSpec.glassType != 'ไม่ระบุ' &&
+              final useGlobalGlassLabel =
+                  useItemOwnMaterialSpecs == false || itemOwnExcludesGlass;
+              if (!useGlobalGlassLabel &&
+                  gSpec.glassType != 'ไม่ระบุ' &&
+                  gSpec.glassType != 'ไม่รวมกระจก' &&
                   gSpec.glassThickness != 'ไม่ระบุ') {
                 itemGlassDesc = '${gSpec.glassType} ${gSpec.glassThickness}';
-              } else if (gSpec.glassType != 'ไม่ระบุ') {
+              } else if (!useGlobalGlassLabel &&
+                  gSpec.glassType != 'ไม่ระบุ' &&
+                  gSpec.glassType != 'ไม่รวมกระจก') {
                 itemGlassDesc = gSpec.glassType;
               } else if (showGlassPrices &&
                   pricingSummary.selectedGlassKey.trim().isNotEmpty) {
@@ -821,13 +919,14 @@ class ProjectPdfGenerator {
               for (final s in it.evaluatedSets) {
                 for (final g in s.glasses) {
                   final gLine = matchGlassLine(g);
-                  final glassNameWithSpec = (itemGlassDesc.isNotEmpty &&
-                          !g.name.contains(itemGlassDesc))
-                      ? '${g.name} ($itemGlassDesc)'
-                      : g.name;
+                  final glassNameWithSpec = cleanText(
+                    (itemGlassDesc.isNotEmpty && !g.name.contains(itemGlassDesc))
+                        ? '${g.name} ($itemGlassDesc)'
+                        : g.name,
+                  );
                   if (showGlassPrices) {
                     glassRows.add([
-                      tag,
+                      cleanText(tag),
                       glassNameWithSpec,
                       g.siteCut
                           ? 'วัดตัดหน้างาน'
@@ -843,7 +942,7 @@ class ProjectPdfGenerator {
                     ]);
                   } else {
                     glassRows.add([
-                      tag,
+                      cleanText(tag),
                       glassNameWithSpec,
                       g.siteCut
                           ? 'วัดตัดหน้างาน'
@@ -949,40 +1048,88 @@ class ProjectPdfGenerator {
               ),
             );
             w.add(pw.SizedBox(height: 4));
+            final showHwPrices = showPrices && pricingSummary.includeHardware;
+            void mergeHardwareInto(
+              Map<String, AggregatedHardwareItem> target,
+              AggregatedHardwareItem h,
+            ) {
+              final k = '${h.code}|${h.name}|${h.unitOrNote}';
+              final prev = target[k];
+              if (prev == null) {
+                target[k] = h;
+              } else if (prev.decimalQty != null || h.decimalQty != null) {
+                final prevQty = prev.effectiveQty ?? 0.0;
+                final nextQty = h.effectiveQty ?? 0.0;
+                final sum = ((prevQty + nextQty) * 100.0).round() / 100.0;
+                target[k] = AggregatedHardwareItem(
+                  code: h.code,
+                  name: h.name,
+                  decimalQty: sum,
+                  unitOrNote: h.unitOrNote,
+                );
+              } else if (prev.numericQty != null && h.numericQty != null) {
+                target[k] = AggregatedHardwareItem(
+                  code: h.code,
+                  name: h.name,
+                  numericQty: prev.numericQty! + h.numericQty!,
+                  unitOrNote: h.unitOrNote,
+                );
+              } else if (prev.numericQty == null && h.numericQty != null) {
+                target[k] = h;
+              }
+            }
+
+            bool includeItemExcludedHw;
+            if (useItemOwnMaterialSpecs == false) {
+              includeItemExcludedHw = true;
+            } else if (useItemOwnMaterialSpecs == true) {
+              includeItemExcludedHw = false;
+            } else if (showHwPrices && pricingSummary.hardwareLines.isNotEmpty) {
+              final nonExclHw = <String, AggregatedHardwareItem>{};
+              for (final it in project.items) {
+                if (it.selectedOptions['pricing_include_hw'] == 'false') {
+                  continue;
+                }
+                for (final h in it.hardware) {
+                  mergeHardwareInto(nonExclHw, h);
+                }
+              }
+              var pricingIncludesExtraHw = glassOverrodeItemSpec;
+              if (!pricingIncludesExtraHw) {
+                for (final hl in pricingSummary.hardwareLines) {
+                  final hk =
+                      '${hl.item.code}|${hl.item.name}|${hl.item.unitOrNote}';
+                  final base = nonExclHw[hk];
+                  if (base == null) {
+                    pricingIncludesExtraHw = true;
+                    break;
+                  }
+                  final pricedQty = hl.item.effectiveQty ?? 0.0;
+                  final baseQty = base.effectiveQty ?? 0.0;
+                  if (pricedQty > baseQty + 1e-6) {
+                    pricingIncludesExtraHw = true;
+                    break;
+                  }
+                }
+              }
+              includeItemExcludedHw = pricingIncludesExtraHw;
+            } else {
+              includeItemExcludedHw = false;
+            }
+
             final hwMap = <String, AggregatedHardwareItem>{};
             final excludedHwTags = <String>[];
             for (int idx = 0; idx < project.items.length; idx++) {
               final it = project.items[idx];
-              if (it.selectedOptions['pricing_include_hw'] == 'false') {
+              if (!includeItemExcludedHw &&
+                  it.selectedOptions['pricing_include_hw'] == 'false') {
                 excludedHwTags.add('[${it.displayOrderTag(idx + 1)}]');
                 continue;
               }
               for (final h in it.hardware) {
-                final k = '${h.code}|${h.name}|${h.unitOrNote}';
-                final prev = hwMap[k];
-                if (prev == null) {
-                  hwMap[k] = h;
-                } else if (prev.decimalQty != null && h.decimalQty != null) {
-                  final sum =
-                      ((prev.decimalQty! + h.decimalQty!) * 100.0).round() /
-                          100.0;
-                  hwMap[k] = AggregatedHardwareItem(
-                    code: h.code,
-                    name: h.name,
-                    decimalQty: sum,
-                    unitOrNote: h.unitOrNote,
-                  );
-                } else if (prev.numericQty != null && h.numericQty != null) {
-                  hwMap[k] = AggregatedHardwareItem(
-                    code: h.code,
-                    name: h.name,
-                    numericQty: prev.numericQty! + h.numericQty!,
-                    unitOrNote: h.unitOrNote,
-                  );
-                }
+                mergeHardwareInto(hwMap, h);
               }
             }
-            final showHwPrices = showPrices && pricingSummary.includeHardware;
             if (hwMap.isEmpty) {
               w.add(
                 pw.Text(

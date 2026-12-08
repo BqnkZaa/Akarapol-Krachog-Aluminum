@@ -55,11 +55,14 @@ export default function PrintPayslipPage() {
   const [viewMode, setViewMode] = useState<"SLIPS" | "SUMMARY">("SLIPS");
 
   useEffect(() => {
-    setLoadError("");
-    fetch(`/api/erp/payroll/runs/${runId}`)
+    let active = true;
+    const ac = new AbortController();
+    fetch(`/api/erp/payroll/runs/${runId}`, { signal: ac.signal })
       .then(async (r) => {
+        if (!active) return;
         if (!r.ok) {
           const d = await r.json().catch(() => ({}));
+          if (!active) return;
           setLoadError(
             d.error ||
               (r.status === 403
@@ -69,11 +72,20 @@ export default function PrintPayslipPage() {
           return;
         }
         const d = await r.json();
+        if (!active) return;
+        setLoadError("");
         if (d?.run) setRun(d.run);
         if (d?.company?.nameTh) setCompanyName(d.company.nameTh);
         if (d?.company?.ssoRatePercent !== undefined) setSsoRate(d.company.ssoRatePercent);
       })
-      .catch(() => setLoadError("ไม่สามารถโหลดสลิปค่าจ้างได้ กรุณาลองใหม่"));
+      .catch((err) => {
+        if (!active || err?.name === "AbortError") return;
+        setLoadError("ไม่สามารถโหลดสลิปค่าจ้างได้ กรุณาลองใหม่");
+      });
+    return () => {
+      active = false;
+      ac.abort();
+    };
   }, [runId]);
 
   if (loadError) {
@@ -286,7 +298,7 @@ export default function PrintPayslipPage() {
             </thead>
             <tbody>
               {run.items.map((it) => (
-                <tr key={it.id}>
+                <tr key={it.id} className="break-inside-avoid">
                   <td className="p-1.5 border border-slate-200 font-mono">{it.empCode}</td>
                   <td className="p-1.5 border border-slate-200">
                     {it.employeeName} {it.nickname ? `(${it.nickname})` : ""}
@@ -303,7 +315,7 @@ export default function PrintPayslipPage() {
                   <td className="p-1.5 border border-slate-200 text-right font-mono font-bold">{formatMoney(it.netPay)}</td>
                 </tr>
               ))}
-              <tr className="bg-slate-100 font-bold">
+              <tr className="bg-slate-100 font-bold break-inside-avoid">
                 <td colSpan={4} className="p-2 border border-slate-300 text-right">
                   รวมทั้งสิ้น ({run.items.length} คน)
                 </td>

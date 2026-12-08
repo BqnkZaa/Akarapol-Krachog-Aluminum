@@ -1,6 +1,4 @@
-import 'dart:io';
 import 'dart:typed_data';
-import 'package:flutter/services.dart' show rootBundle;
 import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -14,28 +12,10 @@ class ErpDocumentPdfGenerator {
   ErpDocumentPdfGenerator._();
 
   static final _money = NumberFormat('#,##0.00');
+  static const _defaultCompanyTh = 'บริษัท อัครพลกระจกอลูมิเนียม จำกัด';
 
-  static Future<pw.MemoryImage?> _loadPatternImage(String rawPath) async {
-    var clean = rawPath.trim();
-    if (clean.isEmpty) return null;
-    if (clean.startsWith('/assets/')) {
-      clean = clean.substring(1);
-    }
-    try {
-      // 1. Direct filesystem file (custom user upload or headless test CWD)
-      final file = File(clean);
-      if (file.existsSync()) {
-        return pw.MemoryImage(file.readAsBytesSync());
-      }
-      // 2. Flutter bundled asset (Android / iOS / widget tests)
-      if (clean.startsWith('assets/')) {
-        final bd = await rootBundle.load(clean);
-        return pw.MemoryImage(bd.buffer.asUint8List());
-      }
-    } catch (_) {
-      return null;
-    }
-    return null;
+  static Future<pw.MemoryImage?> _loadPatternImage(String rawPath) {
+    return PdfFonts.loadSafeImage(rawPath);
   }
 
   static String _fmtNum(double v) {
@@ -102,9 +82,10 @@ class ErpDocumentPdfGenerator {
     for (final isOriginal in pagesToBuild) {
       pdf.addPage(
         pw.MultiPage(
+          maxPages: 200,
           pageFormat: PdfPageFormat.a4,
           margin: const pw.EdgeInsets.all(26),
-          build: (_) => _buildSheet(doc, shop, isOriginal, lineImages),
+          build: (_) => _buildSheet(doc, shop, isOriginal, lineImages, fonts),
         ),
       );
     }
@@ -117,22 +98,102 @@ class ErpDocumentPdfGenerator {
     ShopInfo shop,
     bool isOriginal,
     List<pw.MemoryImage?> lineImages,
+    PdfFontBundle fonts,
   ) {
+    String cleanText(String s) => fonts.sanitize(s);
     final showImageCol = lineImages.any((img) => img != null);
+    final hasLineDiscount = doc.items.any((it) => it.discount > 0);
     final meta = _metaFor(doc.docType);
-    final shopName = shop.shopName.trim().isNotEmpty
-        ? shop.shopName.trim()
-        : 'บริษัท อัครพลกระจกอลูมิเนียม จำกัด';
-    final shopAddr = shop.address.trim().isNotEmpty
-        ? shop.address.trim()
-        : '43/19 หมู่ 3 ตำบลบึงกาสาม อำเภอหนองเสือ จังหวัดปทุมธานี 12170';
-    final shopTax = shop.taxId.trim().isNotEmpty ? shop.taxId.trim() : '0135565024403';
-    final bahtText = doc.bahtText.trim().isNotEmpty
-        ? doc.bahtText.trim()
-        : ThaiBahtText.convert(doc.grandTotal);
+    final rawShopName = shop.shopName.trim();
+    final isDefaultCompany =
+        rawShopName.isEmpty || rawShopName == _defaultCompanyTh;
+    final shopName = cleanText(
+      rawShopName.isNotEmpty ? rawShopName : _defaultCompanyTh,
+    );
+    final shopAddr = cleanText(
+      shop.address.trim().isNotEmpty
+          ? shop.address.trim()
+          : '43/19 หมู่ 3 ตำบลบึงกาสาม อำเภอหนองเสือ จังหวัดปทุมธานี 12170',
+    );
+    final shopTax = cleanText(
+      shop.taxId.trim().isNotEmpty ? shop.taxId.trim() : '0135565024403',
+    );
+    final shopPhone = cleanText(shop.phone.trim());
+    final bahtText = cleanText(
+      doc.bahtText.trim().isNotEmpty
+          ? doc.bahtText.trim()
+          : ThaiBahtText.convert(doc.grandTotal),
+    );
     final afterDiscount = doc.subtotal > 0
         ? ErpCalc.round2((doc.subtotal - doc.discountAmount).clamp(0.0, double.infinity))
         : doc.priceBeforeVat;
+
+    final addrLines = PdfFonts.splitLinesForMultiPage(
+      doc.customerAddress.trim(),
+      supportedRunes: fonts.supportedRunes,
+      maxCharsPerChunk: 160,
+    );
+    const maxInlineAddrLines = 5;
+    final inlineAddr = addrLines.take(maxInlineAddrLines).join('\n');
+    final overflowAddrLines = addrLines.length > maxInlineAddrLines
+        ? addrLines.sublist(maxInlineAddrLines)
+        : const <String>[];
+
+    final customerBranch = cleanText(doc.customerBranch.trim());
+    final customerTaxId = cleanText(doc.customerTaxId.trim());
+    final taxAndBranch =
+        'เลขผู้เสียภาษี: ${customerTaxId.isEmpty ? '-' : customerTaxId}'
+        '${customerBranch.isNotEmpty ? ' ($customerBranch)' : ''}';
+
+    final paymentTermLines = PdfFonts.splitLinesForMultiPage(
+      doc.paymentTerms.trim(),
+      supportedRunes: fonts.supportedRunes,
+      maxCharsPerChunk: 420,
+    );
+    final noteLines = PdfFonts.splitLinesForMultiPage(
+      doc.notes.trim(),
+      supportedRunes: fonts.supportedRunes,
+      maxCharsPerChunk: 420,
+    );
+
+    final Map<int, pw.TableColumnWidth> tableColWidths;
+    if (showImageCol && hasLineDiscount) {
+      tableColWidths = const {
+        0: pw.FixedColumnWidth(22),
+        1: pw.FixedColumnWidth(52),
+        2: pw.FlexColumnWidth(3.6),
+        3: pw.FixedColumnWidth(50),
+        4: pw.FixedColumnWidth(64),
+        5: pw.FixedColumnWidth(66),
+        6: pw.FixedColumnWidth(74),
+      };
+    } else if (showImageCol) {
+      tableColWidths = const {
+        0: pw.FixedColumnWidth(24),
+        1: pw.FixedColumnWidth(54),
+        2: pw.FlexColumnWidth(4.0),
+        3: pw.FixedColumnWidth(54),
+        4: pw.FixedColumnWidth(68),
+        5: pw.FixedColumnWidth(74),
+      };
+    } else if (hasLineDiscount) {
+      tableColWidths = const {
+        0: pw.FixedColumnWidth(24),
+        1: pw.FlexColumnWidth(4.0),
+        2: pw.FixedColumnWidth(54),
+        3: pw.FixedColumnWidth(68),
+        4: pw.FixedColumnWidth(68),
+        5: pw.FixedColumnWidth(76),
+      };
+    } else {
+      tableColWidths = const {
+        0: pw.FixedColumnWidth(26),
+        1: pw.FlexColumnWidth(4.5),
+        2: pw.FixedColumnWidth(58),
+        3: pw.FixedColumnWidth(72),
+        4: pw.FixedColumnWidth(78),
+      };
+    }
 
     return [
         // Header row
@@ -149,15 +210,28 @@ class ErpDocumentPdfGenerator {
                 child: pw.Column(
                   crossAxisAlignment: pw.CrossAxisAlignment.start,
                   children: [
-                    pw.Text(shopName, style: pw.TextStyle(fontSize: 13.5, fontWeight: pw.FontWeight.bold)),
                     pw.Text(
-                      'AKARAPOL KRACHOG ALUMINUM CO., LTD.',
-                      style: const pw.TextStyle(fontSize: 9.5, color: PdfColors.grey700),
+                      shopName,
+                      maxLines: 3,
+                      overflow: pw.TextOverflow.clip,
+                      style: pw.TextStyle(fontSize: 13.5, fontWeight: pw.FontWeight.bold),
                     ),
+                    if (isDefaultCompany)
+                      pw.Text(
+                        'AKARAPOL KRACHOG ALUMINUM CO., LTD.',
+                        style: const pw.TextStyle(fontSize: 9.5, color: PdfColors.grey700),
+                      ),
                     pw.SizedBox(height: 2),
-                    pw.Text(shopAddr, style: const pw.TextStyle(fontSize: 9.5)),
                     pw.Text(
-                      'เลขประจำตัวผู้เสียภาษี $shopTax (สำนักงานใหญ่)${shop.phone.isNotEmpty ? ' • โทร. ${shop.phone}' : ''}',
+                      shopAddr,
+                      maxLines: 5,
+                      overflow: pw.TextOverflow.clip,
+                      style: const pw.TextStyle(fontSize: 9.5),
+                    ),
+                    pw.Text(
+                      'เลขประจำตัวผู้เสียภาษี $shopTax (สำนักงานใหญ่)${shopPhone.isNotEmpty ? ' • โทร. $shopPhone' : ''}',
+                      maxLines: 2,
+                      overflow: pw.TextOverflow.clip,
                       style: const pw.TextStyle(fontSize: 9.5),
                     ),
                   ],
@@ -217,15 +291,32 @@ class ErpDocumentPdfGenerator {
                       doc.docType == 'PO' ? 'ผู้ขาย / Vendor' : 'ลูกค้า / Customer',
                       style: pw.TextStyle(fontSize: 8.5, fontWeight: pw.FontWeight.bold, color: PdfColors.grey600),
                     ),
-                    pw.Text(doc.customerName, style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold)),
-                    if (doc.customerAddress.isNotEmpty)
-                      pw.Text(doc.customerAddress, style: const pw.TextStyle(fontSize: 9.5)),
                     pw.Text(
-                      'เลขผู้เสียภาษี: ${doc.customerTaxId.isEmpty ? '-' : doc.customerTaxId} (${doc.customerBranch})',
+                      cleanText(doc.customerName),
+                      maxLines: 3,
+                      overflow: pw.TextOverflow.clip,
+                      style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold),
+                    ),
+                    if (inlineAddr.isNotEmpty)
+                      pw.Text(
+                        inlineAddr,
+                        maxLines: maxInlineAddrLines,
+                        overflow: pw.TextOverflow.clip,
+                        style: const pw.TextStyle(fontSize: 9.5),
+                      ),
+                    pw.Text(
+                      taxAndBranch,
+                      maxLines: 2,
+                      overflow: pw.TextOverflow.clip,
                       style: const pw.TextStyle(fontSize: 9.5),
                     ),
-                    if (doc.customerPhone.isNotEmpty)
-                      pw.Text('โทร: ${doc.customerPhone}', style: const pw.TextStyle(fontSize: 9.5)),
+                    if (doc.customerPhone.trim().isNotEmpty)
+                      pw.Text(
+                        'โทร: ${cleanText(doc.customerPhone.trim())}',
+                        maxLines: 2,
+                        overflow: pw.TextOverflow.clip,
+                        style: const pw.TextStyle(fontSize: 9.5),
+                      ),
                   ],
                 ),
               ),
@@ -242,17 +333,19 @@ class ErpDocumentPdfGenerator {
                 child: pw.Column(
                   crossAxisAlignment: pw.CrossAxisAlignment.stretch,
                   children: [
-                    _kv('เลขที่ / No.:', doc.docNumber, boldVal: true),
+                    _kv('เลขที่ / No.:', cleanText(doc.docNumber), boldVal: true),
                     _kv('วันที่ / Date:', ErpCalc.formatThaiDate(doc.issueDate)),
                     if (doc.dueDate.isNotEmpty) _kv('ครบกำหนด:', ErpCalc.formatThaiDate(doc.dueDate)),
-                    if (doc.referenceNo.isNotEmpty) _kv('อ้างอิง:', doc.referenceNo),
-                    if (doc.projectName.isNotEmpty) _kv('โครงการ:', doc.projectName),
+                    if (doc.referenceNo.isNotEmpty) _kv('อ้างอิง:', cleanText(doc.referenceNo)),
+                    if (doc.projectName.isNotEmpty) _kv('โครงการ:', cleanText(doc.projectName), maxLines: 4),
                     if (doc.installmentLabel.isNotEmpty)
                       pw.Padding(
                         padding: const pw.EdgeInsets.only(top: 3),
                         child: pw.Text(
-                          doc.installmentLabel,
+                          cleanText(doc.installmentLabel),
                           textAlign: pw.TextAlign.right,
+                          maxLines: 2,
+                          overflow: pw.TextOverflow.clip,
                           style: pw.TextStyle(fontSize: 9.5, fontWeight: pw.FontWeight.bold, color: meta.accent),
                         ),
                       ),
@@ -262,28 +355,24 @@ class ErpDocumentPdfGenerator {
             ),
           ],
         ),
+        if (overflowAddrLines.isNotEmpty) ...[
+          pw.SizedBox(height: 4),
+          for (int ai = 0; ai < overflowAddrLines.length; ai++)
+            pw.Padding(
+              padding: const pw.EdgeInsets.only(bottom: 1.5),
+              child: pw.Text(
+                ai == 0 ? 'ที่อยู่ (ต่อ): ${overflowAddrLines[ai]}' : overflowAddrLines[ai],
+                style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey700),
+              ),
+            ),
+        ],
         pw.SizedBox(height: 10),
 
         // Items table
         pw.Table(
           border: pw.TableBorder.all(color: PdfColors.grey300, width: 0.6),
           defaultVerticalAlignment: pw.TableCellVerticalAlignment.middle,
-          columnWidths: showImageCol
-              ? const {
-                  0: pw.FixedColumnWidth(24),
-                  1: pw.FixedColumnWidth(54),
-                  2: pw.FlexColumnWidth(4.0),
-                  3: pw.FixedColumnWidth(54),
-                  4: pw.FixedColumnWidth(68),
-                  5: pw.FixedColumnWidth(74),
-                }
-              : const {
-                  0: pw.FixedColumnWidth(26),
-                  1: pw.FlexColumnWidth(4.5),
-                  2: pw.FixedColumnWidth(58),
-                  3: pw.FixedColumnWidth(72),
-                  4: pw.FixedColumnWidth(78),
-                },
+          columnWidths: tableColWidths,
           children: [
             pw.TableRow(
               repeat: true,
@@ -294,6 +383,7 @@ class ErpDocumentPdfGenerator {
                 _th('รายละเอียด / Description'),
                 _th('จำนวน', align: pw.TextAlign.right),
                 _th('ราคา/หน่วย', align: pw.TextAlign.right),
+                if (hasLineDiscount) _th('ส่วนลด', align: pw.TextAlign.right),
                 _th('จำนวนเงิน', align: pw.TextAlign.right),
               ],
             ),
@@ -301,11 +391,11 @@ class ErpDocumentPdfGenerator {
               final idx = entry.key;
               final it = entry.value;
               final img = idx < lineImages.length ? lineImages[idx] : null;
-              final subLines = it.subText
-                  .split('\n')
-                  .map((s) => s.trim())
-                  .where((s) => s.isNotEmpty)
-                  .toList();
+              final subLines = PdfFonts.splitLinesForMultiPage(
+                it.subText,
+                supportedRunes: fonts.supportedRunes,
+                maxCharsPerChunk: 220,
+              ).map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
               return pw.TableRow(
                 decoration: idx.isOdd ? const pw.BoxDecoration(color: PdfColors.grey100) : null,
                 children: [
@@ -343,7 +433,7 @@ class ErpDocumentPdfGenerator {
                       crossAxisAlignment: pw.CrossAxisAlignment.start,
                       children: [
                         pw.Text(
-                          it.description,
+                          cleanText(it.description),
                           style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold),
                         ),
                         ...subLines.map(
@@ -361,8 +451,14 @@ class ErpDocumentPdfGenerator {
                       ],
                     ),
                   ),
-                  _td('${_fmtNum(it.quantity)} ${it.unit}', align: pw.TextAlign.right),
+                  _td('${_fmtNum(it.quantity)} ${cleanText(it.unit)}', align: pw.TextAlign.right),
                   _td(_money.format(it.unitPrice), align: pw.TextAlign.right),
+                  if (hasLineDiscount)
+                    _td(
+                      it.discount > 0 ? '-${_money.format(it.discount)}' : '-',
+                      align: pw.TextAlign.right,
+                      color: it.discount > 0 ? PdfColors.red800 : PdfColors.grey600,
+                    ),
                   _td(_money.format(it.lineTotal), align: pw.TextAlign.right, bold: true),
                 ],
               );
@@ -371,36 +467,24 @@ class ErpDocumentPdfGenerator {
         ),
         pw.SizedBox(height: 10),
 
-        // Totals Row
+        // Totals Row (compact only: baht-text box + totals card; notes/terms
+        // render below as top-level MultiPage children so long text never crashes)
         pw.Row(
           crossAxisAlignment: pw.CrossAxisAlignment.start,
           children: [
             pw.Expanded(
               flex: 6,
-              child: pw.Column(
-                crossAxisAlignment: pw.CrossAxisAlignment.stretch,
-                children: [
-                  pw.Container(
-                    padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                    decoration: pw.BoxDecoration(
-                      color: PdfColors.grey200,
-                      borderRadius: pw.BorderRadius.circular(4),
-                    ),
-                    child: pw.Text(
-                      '( $bahtText )',
-                      textAlign: pw.TextAlign.center,
-                      style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold),
-                    ),
-                  ),
-                  if (doc.paymentTerms.isNotEmpty) ...[
-                    pw.SizedBox(height: 6),
-                    pw.Text('เงื่อนไขชำระเงิน: ${doc.paymentTerms}', style: const pw.TextStyle(fontSize: 9.5)),
-                  ],
-                  if (doc.notes.isNotEmpty) ...[
-                    pw.SizedBox(height: 3),
-                    pw.Text('หมายเหตุ: ${doc.notes}', style: const pw.TextStyle(fontSize: 9.5, color: PdfColors.grey700)),
-                  ],
-                ],
+              child: pw.Container(
+                padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                decoration: pw.BoxDecoration(
+                  color: PdfColors.grey200,
+                  borderRadius: pw.BorderRadius.circular(4),
+                ),
+                child: pw.Text(
+                  '( $bahtText )',
+                  textAlign: pw.TextAlign.center,
+                  style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold),
+                ),
               ),
             ),
             pw.SizedBox(width: 10),
@@ -450,6 +534,28 @@ class ErpDocumentPdfGenerator {
             ),
           ],
         ),
+        if (paymentTermLines.isNotEmpty) ...[
+          pw.SizedBox(height: 8),
+          for (int pi = 0; pi < paymentTermLines.length; pi++)
+            pw.Padding(
+              padding: const pw.EdgeInsets.only(bottom: 1.5),
+              child: pw.Text(
+                pi == 0 ? 'เงื่อนไขชำระเงิน: ${paymentTermLines[pi]}' : paymentTermLines[pi],
+                style: const pw.TextStyle(fontSize: 9.5),
+              ),
+            ),
+        ],
+        if (noteLines.isNotEmpty) ...[
+          pw.SizedBox(height: paymentTermLines.isNotEmpty ? 4 : 8),
+          for (int ni = 0; ni < noteLines.length; ni++)
+            pw.Padding(
+              padding: const pw.EdgeInsets.only(bottom: 1.5),
+              child: pw.Text(
+                ni == 0 ? 'หมายเหตุ: ${noteLines[ni]}' : noteLines[ni],
+                style: const pw.TextStyle(fontSize: 9.5, color: PdfColors.grey700),
+              ),
+            ),
+        ],
         pw.SizedBox(height: 24),
 
         // Signature Block
@@ -470,16 +576,19 @@ class ErpDocumentPdfGenerator {
     ];
   }
 
-  static pw.Widget _kv(String k, String v, {bool boldVal = false}) => pw.Padding(
+  static pw.Widget _kv(String k, String v, {bool boldVal = false, int maxLines = 2}) => pw.Padding(
         padding: const pw.EdgeInsets.symmetric(vertical: 1),
         child: pw.Row(
           mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
           children: [
             pw.Text(k, style: const pw.TextStyle(fontSize: 9.5, color: PdfColors.grey700)),
+            pw.SizedBox(width: 4),
             pw.Flexible(
               child: pw.Text(
                 v,
                 textAlign: pw.TextAlign.right,
+                maxLines: maxLines,
+                overflow: pw.TextOverflow.clip,
                 style: pw.TextStyle(
                   fontSize: 9.5,
                   fontWeight: boldVal ? pw.FontWeight.bold : pw.FontWeight.normal,
@@ -499,7 +608,12 @@ class ErpDocumentPdfGenerator {
         ),
       );
 
-  static pw.Widget _td(String text, {pw.TextAlign align = pw.TextAlign.left, bool bold = false}) =>
+  static pw.Widget _td(
+    String text, {
+    pw.TextAlign align = pw.TextAlign.left,
+    bool bold = false,
+    PdfColor? color,
+  }) =>
       pw.Padding(
         padding: const pw.EdgeInsets.all(5),
         child: pw.Text(
@@ -508,6 +622,7 @@ class ErpDocumentPdfGenerator {
           style: pw.TextStyle(
             fontSize: 9.5,
             fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal,
+            color: color,
           ),
         ),
       );

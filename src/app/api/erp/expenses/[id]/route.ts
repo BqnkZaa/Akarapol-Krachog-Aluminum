@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { logAudit, requireApiAuth } from "@/lib/auth";
 import { calculateExpenseTotals, parseFiniteNumber } from "@/lib/erp-calc";
+import { mapPrismaErrorResponse, parseJsonBody } from "@/lib/erp-api-helpers";
 
 export async function PATCH(
   request: Request,
@@ -11,8 +12,11 @@ export async function PATCH(
   if (auth.error) return auth.error;
 
   const { id } = await context.params;
+  const parsed = await parseJsonBody(request);
+  if (parsed.error) return parsed.error;
+  const body = parsed.body;
+
   try {
-    const body = await request.json();
     const existing = await prisma.erpExpense.findFirst({ where: { id, deletedAt: null } });
     if (!existing) {
       return NextResponse.json({ error: "ไม่พบรายการค่าใช้จ่าย" }, { status: 404 });
@@ -63,6 +67,11 @@ export async function PATCH(
     await logAudit(auth.user.id, "UPDATE_EXPENSE", "EXPENSE", id);
     return NextResponse.json({ expense });
   } catch (err) {
+    const mapped = mapPrismaErrorResponse(err, {
+      p2025: "ไม่พบรายการค่าใช้จ่าย",
+      p2003: "ข้อมูลอ้างอิงไม่ถูกต้อง",
+    });
+    if (mapped) return mapped;
     console.error("[api/erp/expenses/[id]] PATCH error:", err);
     return NextResponse.json({ error: "แก้ไขค่าใช้จ่ายไม่สำเร็จ" }, { status: 500 });
   }
@@ -76,10 +85,13 @@ export async function DELETE(
   if (auth.error) return auth.error;
 
   const { id } = await context.params;
-  await prisma.erpExpense.updateMany({
-    where: { id },
+  const deleted = await prisma.erpExpense.updateMany({
+    where: { id, deletedAt: null },
     data: { deletedAt: new Date(), status: "CANCELLED" },
   });
+  if (deleted.count === 0) {
+    return NextResponse.json({ error: "ไม่พบรายการค่าใช้จ่าย" }, { status: 404 });
+  }
   await logAudit(auth.user.id, "DELETE_EXPENSE", "EXPENSE", id);
   return NextResponse.json({ ok: true });
 }

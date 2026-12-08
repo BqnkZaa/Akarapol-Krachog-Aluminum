@@ -1091,6 +1091,13 @@ class SavedProject {
   final int? id;
   final String name;
   final String note;
+  final String customerName;
+  final String customerPhone;
+  final String customerAddress;
+  final String? customerContactId;
+  final String status;
+  final bool vatEnabled;
+  final String costSummaryJson;
   final DateTime createdAt;
   final DateTime updatedAt;
   final List<SavedProjectItem> items;
@@ -1099,6 +1106,13 @@ class SavedProject {
     this.id,
     required this.name,
     this.note = '',
+    this.customerName = '',
+    this.customerPhone = '',
+    this.customerAddress = '',
+    this.customerContactId,
+    this.status = 'DRAFT',
+    this.vatEnabled = true,
+    this.costSummaryJson = '{}',
     required this.createdAt,
     required this.updatedAt,
     this.items = const [],
@@ -1621,6 +1635,36 @@ class ProjectPricingConfig {
     this.laborMode = LaborCostMode.perSqM,
     this.laborRate = 0.0,
   });
+
+  ProjectPricingConfig copyWith({
+    String? modeName,
+    double? wastePercent,
+    bool? useItemOwnMaterialSpecs,
+    String? selectedThickness,
+    String? selectedColor,
+    bool? includeGlass,
+    String? selectedGlassKey,
+    bool? includeHardware,
+    double? profitPercent,
+    ProfitBaseMode? profitBaseMode,
+    LaborCostMode? laborMode,
+    double? laborRate,
+  }) =>
+      ProjectPricingConfig(
+        modeName: modeName ?? this.modeName,
+        wastePercent: wastePercent ?? this.wastePercent,
+        useItemOwnMaterialSpecs:
+            useItemOwnMaterialSpecs ?? this.useItemOwnMaterialSpecs,
+        selectedThickness: selectedThickness ?? this.selectedThickness,
+        selectedColor: selectedColor ?? this.selectedColor,
+        includeGlass: includeGlass ?? this.includeGlass,
+        selectedGlassKey: selectedGlassKey ?? this.selectedGlassKey,
+        includeHardware: includeHardware ?? this.includeHardware,
+        profitPercent: profitPercent ?? this.profitPercent,
+        profitBaseMode: profitBaseMode ?? this.profitBaseMode,
+        laborMode: laborMode ?? this.laborMode,
+        laborRate: laborRate ?? this.laborRate,
+      );
 
   Map<String, dynamic> toJson() => {
         'modeName': modeName,

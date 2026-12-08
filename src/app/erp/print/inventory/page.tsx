@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Printer, ArrowLeft } from "lucide-react";
 import { formatMoney, formatThaiDate } from "@/lib/erp-calc";
+import { todayBangkokIso } from "@/lib/bangkok-date";
 import { InventoryItemDto } from "@/components/erp/InventoryModals";
 
 export default function PrintInventoryCountSheetPage() {
@@ -12,20 +13,50 @@ export default function PrintInventoryCountSheetPage() {
   const [filter, setFilter] = useState<"ALL" | "IN_STOCK" | "LOW">("ALL");
   const [brand, setBrand] = useState("ALL");
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
   const [canSeeCost, setCanSeeCost] = useState(false);
 
   useEffect(() => {
+    let active = true;
+    const ac = new AbortController();
     Promise.all([
-      fetch("/api/erp/inventory").then((r) => (r.ok ? r.json() : null)),
-      fetch("/api/erp/company").then((r) => (r.ok ? r.json() : null)),
-    ]).then(([inv, comp]) => {
-      if (inv?.items) {
-        setItems(inv.items);
-        setCanSeeCost(Boolean(inv.canSeeCost));
-      }
-      if (comp?.company?.nameTh) setCompanyName(comp.company.nameTh);
-      setLoading(false);
-    });
+      fetch("/api/erp/inventory", { signal: ac.signal }),
+      fetch("/api/erp/company", { signal: ac.signal }),
+    ])
+      .then(async ([invRes, compRes]) => {
+        if (!active) return;
+        if (!invRes.ok) {
+          const d = await invRes.json().catch(() => ({}));
+          if (!active) return;
+          setLoadError(
+            d.error ||
+              (invRes.status === 403
+                ? "บัญชีนี้ไม่มีสิทธิ์เข้าถึงข้อมูลคลังสต็อก"
+                : "ไม่สามารถโหลดรายการสต็อกได้")
+          );
+          setLoading(false);
+          return;
+        }
+        const inv = await invRes.json();
+        const comp = compRes.ok ? await compRes.json().catch(() => null) : null;
+        if (!active) return;
+        setLoadError("");
+        if (inv?.items) {
+          setItems(inv.items);
+          setCanSeeCost(Boolean(inv.canSeeCost));
+        }
+        if (comp?.company?.nameTh) setCompanyName(comp.company.nameTh);
+        setLoading(false);
+      })
+      .catch((err) => {
+        if (!active || err?.name === "AbortError") return;
+        setLoadError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์เพื่อโหลดรายการสต็อกได้ กรุณาลองใหม่");
+        setLoading(false);
+      });
+    return () => {
+      active = false;
+      ac.abort();
+    };
   }, []);
 
   const brands = Array.from(new Set(items.map((x) => x.brand || "OTHER"))).sort();
@@ -36,13 +67,32 @@ export default function PrintInventoryCountSheetPage() {
     return true;
   });
 
-  const now = new Date();
-  const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(
-    now.getDate()
-  ).padStart(2, "0")}`;
+  const todayIso = todayBangkokIso();
+
+  if (loadError) {
+    return (
+      <div className="min-h-screen bg-slate-100 flex items-center justify-center p-6">
+        <div className="bg-white rounded-2xl border border-slate-200 p-8 max-w-md w-full text-center space-y-4">
+          <p className="text-sm font-bold text-red-700">{loadError}</p>
+          <Link
+            href="/erp/inventory"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            กลับคลังสต็อก
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-slate-100 py-6 print:bg-white print:py-0">
+      <style>{`
+        @media print {
+          @page { size: A4; margin: 10mm; }
+        }
+      `}</style>
       {/* Screen Toolbar */}
       <div className="max-w-[210mm] mx-auto mb-4 px-4 flex flex-wrap items-center justify-between gap-2 print:hidden">
         <Link

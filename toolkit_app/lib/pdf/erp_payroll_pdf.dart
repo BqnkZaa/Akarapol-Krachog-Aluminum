@@ -11,6 +11,28 @@ class ErpPayrollPdfGenerator {
 
   static final _money = NumberFormat('#,##0.00');
 
+  static String _fmtQty(double v) {
+    if ((v - v.roundToDouble()).abs() < 1e-6) return v.round().toString();
+    final s = v.toStringAsFixed(2);
+    if (s.endsWith('00')) return s.substring(0, s.length - 3);
+    if (s.endsWith('0')) return s.substring(0, s.length - 1);
+    return s;
+  }
+
+  static String _ssoLabel(ErpPayrollItemModel it) {
+    if (!it.ssoEnabled && it.ssoEmployee <= 0) {
+      return 'ประกันสังคม (ไม่หัก)';
+    }
+    if (it.ssoManualOverride) {
+      return 'ประกันสังคม';
+    }
+    final expected5Pct = ErpCalc.round2(it.basePay * 0.05);
+    if (it.basePay > 0 && (it.ssoEmployee - expected5Pct).abs() <= 0.02) {
+      return 'ประกันสังคม (5%)';
+    }
+    return 'ประกันสังคม';
+  }
+
   static Future<Uint8List> buildPayslips({
     required ErpPayrollRunModel run,
     String companyName = 'บริษัท อัครพลกระจกอลูมิเนียม จำกัด',
@@ -18,6 +40,7 @@ class ErpPayrollPdfGenerator {
   }) async {
     final fonts = await PdfFonts.load(testFontsDir: testFontsDir);
     final pdf = pw.Document(theme: fonts.theme);
+    final safeCompany = fonts.sanitize(companyName);
 
     // 2 payslips per A4 page
     for (int i = 0; i < run.items.length; i += 2) {
@@ -29,7 +52,7 @@ class ErpPayrollPdfGenerator {
           build: (_) => pw.Column(
             children: [
               for (int j = 0; j < slice.length; j++) ...[
-                _slipCard(run, slice[j], companyName),
+                _slipCard(run, slice[j], safeCompany, fonts),
                 if (j == 0 && slice.length > 1) ...[
                   pw.SizedBox(height: 16),
                   pw.Divider(color: PdfColors.grey400, borderStyle: pw.BorderStyle.dashed),
@@ -54,10 +77,25 @@ class ErpPayrollPdfGenerator {
     return pdf.save();
   }
 
-  static pw.Widget _slipCard(ErpPayrollRunModel run, ErpPayrollItemModel it, String companyName) {
+  static pw.Widget _slipCard(
+    ErpPayrollRunModel run,
+    ErpPayrollItemModel it,
+    String companyName,
+    PdfFontBundle fonts,
+  ) {
+    String cleanText(String s) => fonts.sanitize(s);
     final accent = PdfColor.fromHex('#1E3A8A');
     final totalDeduct = ErpCalc.round2(
       it.advanceDeduct + it.absenceDeduct + it.otherDeduct + it.ssoEmployee,
+    );
+    final workUnit = it.wageType == 'DAILY' ? 'วัน' : 'งวด';
+    final empLabel = cleanText(
+      '${it.empCode}  ${it.employeeName}${it.nickname.trim().isNotEmpty ? ' (${it.nickname.trim()})' : ''}',
+    );
+    final payLabel = cleanText(
+      it.paymentMethod == 'TRANSFER'
+          ? 'โอน: ${it.bankName} ${it.bankAccountNo}'.trim()
+          : 'รับเงินสด',
     );
 
     return pw.Container(
@@ -70,22 +108,34 @@ class ErpPayrollPdfGenerator {
         crossAxisAlignment: pw.CrossAxisAlignment.stretch,
         children: [
           pw.Row(
+            crossAxisAlignment: pw.CrossAxisAlignment.start,
             mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
             children: [
-              pw.Column(
-                crossAxisAlignment: pw.CrossAxisAlignment.start,
-                children: [
-                  pw.Text(companyName, style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold)),
-                  pw.Text(
-                    'ใบแจ้งยอดจ่ายค่าจ้าง / PAYSLIP • ${ErpCalc.formatThaiDate(run.periodStart)} – ${ErpCalc.formatThaiDate(run.periodEnd)}',
-                    style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey700),
-                  ),
-                ],
+              pw.Expanded(
+                child: pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                  children: [
+                    pw.Text(
+                      companyName,
+                      maxLines: 2,
+                      overflow: pw.TextOverflow.clip,
+                      style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold),
+                    ),
+                    pw.Text(
+                      'ใบแจ้งยอดจ่ายค่าจ้าง / PAYSLIP • ${ErpCalc.formatThaiDate(run.periodStart)} – ${ErpCalc.formatThaiDate(run.periodEnd)}',
+                      style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey700),
+                    ),
+                  ],
+                ),
               ),
+              pw.SizedBox(width: 8),
               pw.Column(
                 crossAxisAlignment: pw.CrossAxisAlignment.end,
                 children: [
-                  pw.Text(run.runCode, style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold, color: accent)),
+                  pw.Text(
+                    cleanText(run.runCode),
+                    style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold, color: accent),
+                  ),
                   pw.Text('วันจ่าย: ${ErpCalc.formatThaiDate(run.payDate)}', style: const pw.TextStyle(fontSize: 9)),
                 ],
               ),
@@ -96,17 +146,28 @@ class ErpPayrollPdfGenerator {
             padding: const pw.EdgeInsets.all(7),
             color: PdfColors.grey100,
             child: pw.Row(
+              crossAxisAlignment: pw.CrossAxisAlignment.start,
               mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
               children: [
-                pw.Text(
-                  '${it.empCode}  ${it.employeeName}${it.nickname.isNotEmpty ? ' (${it.nickname})' : ''}',
-                  style: pw.TextStyle(fontSize: 10.5, fontWeight: pw.FontWeight.bold),
+                pw.Expanded(
+                  flex: 3,
+                  child: pw.Text(
+                    empLabel,
+                    maxLines: 2,
+                    overflow: pw.TextOverflow.clip,
+                    style: pw.TextStyle(fontSize: 10.5, fontWeight: pw.FontWeight.bold),
+                  ),
                 ),
-                pw.Text(
-                  it.paymentMethod == 'TRANSFER'
-                      ? 'โอน: ${it.bankName} ${it.bankAccountNo}'
-                      : 'รับเงินสด',
-                  style: const pw.TextStyle(fontSize: 9.5),
+                pw.SizedBox(width: 8),
+                pw.Flexible(
+                  flex: 2,
+                  child: pw.Text(
+                    payLabel,
+                    textAlign: pw.TextAlign.right,
+                    maxLines: 2,
+                    overflow: pw.TextOverflow.clip,
+                    style: const pw.TextStyle(fontSize: 9.5),
+                  ),
                 ),
               ],
             ),
@@ -120,7 +181,10 @@ class ErpPayrollPdfGenerator {
                   crossAxisAlignment: pw.CrossAxisAlignment.stretch,
                   children: [
                     pw.Text('รายการรับ (Earnings)', style: pw.TextStyle(fontSize: 9.5, fontWeight: pw.FontWeight.bold, color: PdfColors.green800)),
-                    _line('ค่าจ้าง (${it.workDays} × ${_money.format(it.wageRate)})', _money.format(it.basePay)),
+                    _line(
+                      'ค่าจ้าง (${_fmtQty(it.workDays)} $workUnit × ${_money.format(it.wageRate)})',
+                      _money.format(it.basePay),
+                    ),
                     if (it.otAmount > 0) _line('ค่าล่วงเวลา (OT)', _money.format(it.otAmount)),
                     if (it.allowanceAmount > 0) _line('เบี้ยเลี้ยง', _money.format(it.allowanceAmount)),
                     if (it.otherAddAmount > 0) _line('เงินเพิ่มอื่นๆ', _money.format(it.otherAddAmount)),
@@ -138,7 +202,7 @@ class ErpPayrollPdfGenerator {
                     if (it.advanceDeduct > 0) _line('เบิกล่วงหน้า', _money.format(it.advanceDeduct)),
                     if (it.absenceDeduct > 0) _line('หักขาด/สาย', _money.format(it.absenceDeduct)),
                     if (it.otherDeduct > 0) _line('หักอื่นๆ', _money.format(it.otherDeduct)),
-                    _line('ประกันสังคม (5%)', _money.format(it.ssoEmployee)),
+                    _line(_ssoLabel(it), _money.format(it.ssoEmployee)),
                     pw.Divider(height: 8, color: PdfColors.grey300),
                     _line('รวมรายการหัก', _money.format(totalDeduct), bold: true),
                   ],
@@ -153,7 +217,13 @@ class ErpPayrollPdfGenerator {
             child: pw.Row(
               mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
               children: [
-                pw.Text('ยอดรับสุทธิ (Net Pay)', style: pw.TextStyle(color: PdfColors.white, fontSize: 10.5, fontWeight: pw.FontWeight.bold)),
+                pw.Expanded(
+                  child: pw.Text(
+                    'ยอดรับสุทธิ (Net Pay)',
+                    style: pw.TextStyle(color: PdfColors.white, fontSize: 10.5, fontWeight: pw.FontWeight.bold),
+                  ),
+                ),
+                pw.SizedBox(width: 8),
                 pw.Text('฿${_money.format(it.netPay)}', style: pw.TextStyle(color: PdfColors.white, fontSize: 12, fontWeight: pw.FontWeight.bold)),
               ],
             ),
@@ -166,9 +236,16 @@ class ErpPayrollPdfGenerator {
   static pw.Widget _line(String k, String v, {bool bold = false}) => pw.Padding(
         padding: const pw.EdgeInsets.symmetric(vertical: 1.5),
         child: pw.Row(
+          crossAxisAlignment: pw.CrossAxisAlignment.start,
           mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
           children: [
-            pw.Text(k, style: pw.TextStyle(fontSize: 9.5, fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal)),
+            pw.Expanded(
+              child: pw.Text(
+                k,
+                style: pw.TextStyle(fontSize: 9.5, fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal),
+              ),
+            ),
+            pw.SizedBox(width: 6),
             pw.Text(v, style: pw.TextStyle(fontSize: 9.5, fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal)),
           ],
         ),

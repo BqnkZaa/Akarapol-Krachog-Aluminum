@@ -1,8 +1,10 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { logAudit, requireApiAuth } from "@/lib/auth";
+import { todayBangkokIso } from "@/lib/bangkok-date";
 import { calculateExpenseTotals, parseFiniteNumber } from "@/lib/erp-calc";
 import { nextDocNumber } from "@/lib/erp-sequence";
+import { mapPrismaErrorResponse, parseJsonBody } from "@/lib/erp-api-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -44,11 +46,15 @@ export async function POST(request: Request) {
   const auth = await requireApiAuth(request, ["OWNER", "OFFICE"]);
   if (auth.error) return auth.error;
 
+  const parsed = await parseJsonBody(request);
+  if (parsed.error) return parsed.error;
+  const body = parsed.body;
+
   try {
-    const body = await request.json();
     const vendorName = String(body.vendorName ?? "").trim();
     const description = String(body.description ?? "").trim();
-    const expenseDate = String(body.expenseDate ?? new Date().toISOString().slice(0, 10));
+    const rawDate = typeof body.expenseDate === "string" ? body.expenseDate.trim() : "";
+    const expenseDate = rawDate || todayBangkokIso();
 
     if (!vendorName || !description) {
       return NextResponse.json({ error: "กรุณาระบุชื่อผู้รับเงินและรายละเอียดค่าใช้จ่าย" }, { status: 400 });
@@ -64,41 +70,47 @@ export async function POST(request: Request) {
       whtRate,
     });
 
-    const expNumber = await nextDocNumber("EXP", expenseDate);
-
-    const expense = await prisma.erpExpense.create({
-      data: {
-        expNumber,
-        expenseDate,
-        vendorContactId: body.vendorContactId ? String(body.vendorContactId) : null,
-        vendorName,
-        vendorTaxId: String(body.vendorTaxId ?? "").trim(),
-        vendorAddress: String(body.vendorAddress ?? "").trim(),
-        category: String(body.category ?? "ค่าวัสดุอุปกรณ์ (อลูมิเนียม/กระจก/ฮาร์ดแวร์)"),
-        description,
-        referenceNo: String(body.referenceNo ?? "").trim(),
-        vatMode,
-        vatRate,
-        amountBeforeVat: calc.amountBeforeVat,
-        vatAmount: calc.vatAmount,
-        totalAmount: calc.totalAmount,
-        whtRate,
-        whtAmount: calc.whtAmount,
-        netPaid: calc.netPaid,
-        paymentMethod: String(body.paymentMethod ?? "TRANSFER"),
-        status: String(body.status ?? "PAID"),
-        note: String(body.note ?? ""),
-        createdById: auth.user.id,
-      },
+    const expense = await prisma.$transaction(async (tx) => {
+      const expNumber = await nextDocNumber("EXP", expenseDate, tx);
+      return tx.erpExpense.create({
+        data: {
+          expNumber,
+          expenseDate,
+          vendorContactId: body.vendorContactId ? String(body.vendorContactId) : null,
+          vendorName,
+          vendorTaxId: String(body.vendorTaxId ?? "").trim(),
+          vendorAddress: String(body.vendorAddress ?? "").trim(),
+          category: String(body.category ?? "ค่าวัสดุอุปกรณ์ (อลูมิเนียม/กระจก/ฮาร์ดแวร์)"),
+          description,
+          referenceNo: String(body.referenceNo ?? "").trim(),
+          vatMode,
+          vatRate,
+          amountBeforeVat: calc.amountBeforeVat,
+          vatAmount: calc.vatAmount,
+          totalAmount: calc.totalAmount,
+          whtRate,
+          whtAmount: calc.whtAmount,
+          netPaid: calc.netPaid,
+          paymentMethod: String(body.paymentMethod ?? "TRANSFER"),
+          status: String(body.status ?? "PAID"),
+          note: String(body.note ?? ""),
+          createdById: auth.user.id,
+        },
+      });
     });
 
     await logAudit(auth.user.id, "CREATE_EXPENSE", "EXPENSE", expense.id, {
-      expNumber,
+      expNumber: expense.expNumber,
       totalAmount: calc.totalAmount,
     });
 
     return NextResponse.json({ expense }, { status: 201 });
   } catch (err) {
+    const mapped = mapPrismaErrorResponse(err, {
+      p2002: "เลขที่เอกสารค่าใช้จ่ายนี้มีอยู่ในระบบแล้ว",
+      p2003: "ข้อมูลอ้างอิงคู่ค้าไม่ถูกต้อง",
+    });
+    if (mapped) return mapped;
     console.error("[api/erp/expenses] POST error:", err);
     return NextResponse.json({ error: "บันทึกค่าใช้จ่ายไม่สำเร็จ" }, { status: 500 });
   }

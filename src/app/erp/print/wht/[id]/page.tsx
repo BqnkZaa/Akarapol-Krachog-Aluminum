@@ -93,7 +93,7 @@ function Wht50TawiSheet({
   ];
 
   return (
-    <div className="wht-sheet bg-white text-slate-900 w-[210mm] min-h-[297mm] mx-auto p-[12mm] shadow-lg print:shadow-none text-[11.5px] leading-snug space-y-3">
+    <div className="wht-sheet bg-white text-slate-900 w-[210mm] min-h-[297mm] print:w-auto print:min-h-[275mm] mx-auto p-[12mm] print:p-0 shadow-lg print:shadow-none print:m-0 text-[11.5px] leading-snug space-y-3">
       <div className="flex items-start justify-between border-b-2 border-slate-900 pb-2">
         <div className="text-[10.5px]">
           <p className="font-bold text-slate-900">
@@ -234,7 +234,7 @@ function Wht50TawiSheet({
       </div>
 
       {/* Box 5: Certification & Signature */}
-      <div className="border border-slate-800 rounded p-4 grid grid-cols-12 gap-4 items-end">
+      <div className="border border-slate-800 rounded p-4 grid grid-cols-12 gap-4 items-end break-inside-avoid">
         <div className="col-span-6 text-[10px] text-slate-600 space-y-1">
           <p className="font-bold text-slate-800">คำเตือน:</p>
           <p>
@@ -272,11 +272,14 @@ export default function PrintWht50TawiPage() {
   const [printMode, setPrintMode] = useState<"BOTH" | "ONE">("BOTH");
 
   useEffect(() => {
-    setLoadError("");
-    fetch(`/api/erp/wht/${id}`)
+    let active = true;
+    const ac = new AbortController();
+    fetch(`/api/erp/wht/${id}`, { signal: ac.signal })
       .then(async (r) => {
+        if (!active) return;
         if (!r.ok) {
           const d = await r.json().catch(() => ({}));
+          if (!active) return;
           setLoadError(
             d.error ||
               (r.status === 403
@@ -286,10 +289,19 @@ export default function PrintWht50TawiPage() {
           return;
         }
         const d = await r.json();
+        if (!active) return;
+        setLoadError("");
         if (d?.cert) setCert(d.cert);
         if (d?.company) setCompany(d.company);
       })
-      .catch(() => setLoadError("ไม่สามารถโหลดแบบฟอร์ม 50 ทวิได้ กรุณาลองใหม่"));
+      .catch((err) => {
+        if (!active || err?.name === "AbortError") return;
+        setLoadError("ไม่สามารถโหลดแบบฟอร์ม 50 ทวิได้ กรุณาลองใหม่");
+      });
+    return () => {
+      active = false;
+      ac.abort();
+    };
   }, [id]);
 
   if (loadError) {
@@ -317,7 +329,7 @@ export default function PrintWht50TawiPage() {
     <div className="min-h-screen bg-slate-200 py-6 print:bg-white print:py-0">
       <style>{`
         @media print {
-          @page { size: A4; margin: 0; }
+          @page { size: A4; margin: 10mm; }
           .wht-sheet { page-break-after: always; }
           .wht-sheet:last-child { page-break-after: auto; }
         }

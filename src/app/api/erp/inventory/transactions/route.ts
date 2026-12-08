@@ -8,6 +8,7 @@ import {
   normalizeStockRefType,
   StockTxnType,
 } from "@/lib/erp-inventory";
+import { parseJsonBody } from "@/lib/erp-api-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -105,13 +106,18 @@ export async function POST(request: Request) {
   if (auth.error) return auth.error;
 
   const isStaff = auth.user.role === "STAFF";
+  const parsed = await parseJsonBody(request);
+  if (parsed.error) return parsed.error;
+  const body = parsed.body;
 
   try {
-    const body = await request.json();
     const isBatch = Array.isArray(body?.entries);
     const rawEntries: Record<string, unknown>[] = isBatch
-      ? (body.entries as Record<string, unknown>[])
-      : [body as Record<string, unknown>];
+      ? (body.entries as unknown[]).filter(
+          (e): e is Record<string, unknown> =>
+            Boolean(e) && typeof e === "object" && !Array.isArray(e)
+        )
+      : [body];
 
     if (rawEntries.length === 0) {
       return NextResponse.json(
@@ -162,9 +168,15 @@ export async function POST(request: Request) {
             ? String(entry.transactedAt ?? body.transactedAt).trim()
             : undefined;
 
-        const currentItem = await tx.erpInventoryItem.findFirst({
-          where: { id: itemId, deletedAt: null },
-        });
+        const lockedItems = await tx.$queryRaw<
+          Array<{ id: string; qtyOnHand: number }>
+        >`
+          SELECT id, "qtyOnHand"
+          FROM "erp_inventory_items"
+          WHERE id = ${itemId} AND "deletedAt" IS NULL
+          FOR UPDATE
+        `;
+        const currentItem = lockedItems[0];
         if (!currentItem) {
           throw new ApiHttpError(404, `ไม่พบรายการอุปกรณ์ในคลัง (${itemId})`);
         }

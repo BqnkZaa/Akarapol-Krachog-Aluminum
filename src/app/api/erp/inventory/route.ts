@@ -12,6 +12,7 @@ import {
   todayIsoDate,
 } from "@/lib/erp-inventory";
 import { normalizeWebImageUrl } from "@/lib/pattern-image-map";
+import { parseJsonBody } from "@/lib/erp-api-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -185,8 +186,11 @@ export async function POST(request: Request) {
   const auth = await requireApiAuth(request, ["OWNER", "OFFICE"]);
   if (auth.error) return auth.error;
 
+  const parsed = await parseJsonBody(request);
+  if (parsed.error) return parsed.error;
+  const body = parsed.body;
+
   try {
-    const body = await request.json();
     const name = String(body.name ?? "").trim();
     if (!name) {
       return NextResponse.json({ error: "กรุณาระบุชื่อรายการอุปกรณ์" }, { status: 400 });

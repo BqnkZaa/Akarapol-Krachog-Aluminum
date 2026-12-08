@@ -2,6 +2,11 @@ import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { logAudit, requireApiAuth } from "@/lib/auth";
 import { parseFiniteNumber, round2, thaiBahtText } from "@/lib/erp-calc";
+import {
+  mapPrismaErrorResponse,
+  parseJsonBody,
+  sanitizeCompanyForRole,
+} from "@/lib/erp-api-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -20,7 +25,7 @@ export async function GET(
     return NextResponse.json({ error: "ไม่พบหนังสือรับรอง 50 ทวิ" }, { status: 404 });
   }
   const company = await prisma.erpCompanyProfile.findUnique({ where: { id: "default" } });
-  return NextResponse.json({ cert, company });
+  return NextResponse.json({ cert, company: sanitizeCompanyForRole(company, auth.user.role) });
 }
 
 export async function PATCH(
@@ -31,6 +36,10 @@ export async function PATCH(
   if (auth.error) return auth.error;
 
   const { id } = await context.params;
+  const parsed = await parseJsonBody(request);
+  if (parsed.error) return parsed.error;
+  const body = parsed.body;
+
   try {
     const existing = await prisma.erpWhtCertificate.findFirst({
       where: { id, deletedAt: null },
@@ -39,7 +48,6 @@ export async function PATCH(
       return NextResponse.json({ error: "ไม่พบหนังสือรับรอง 50 ทวิ" }, { status: 404 });
     }
 
-    const body = await request.json();
     const amountPaid =
       body.amountPaid !== undefined
         ? round2(Math.max(0, parseFiniteNumber(body.amountPaid, existing.amountPaid)))
@@ -54,14 +62,21 @@ export async function PATCH(
       typeof body.whtAmount !== "boolean" &&
       (typeof body.whtAmount !== "string" || body.whtAmount.trim() !== "") &&
       Number.isFinite(Number(body.whtAmount));
+    const baseOrRateChanged =
+      Math.abs(amountPaid - existing.amountPaid) > 0.0001 ||
+      Math.abs(whtRate - existing.whtRate) > 0.0001;
+    // Preserve custom whtAmount (e.g. gross-up PAY_ALWAYS) on metadata-only edits
     const whtAmount = hasExplicitWhtAmount
       ? round2(Math.max(0, Number(body.whtAmount)))
-      : round2(amountPaid * (whtRate / 100));
+      : baseOrRateChanged
+      ? round2(amountPaid * (whtRate / 100))
+      : existing.whtAmount;
 
     const cert = await prisma.erpWhtCertificate.update({
       where: { id },
       data: {
-        ...(body.formType && ["PND3", "PND53", "PND1A"].includes(body.formType)
+        ...(typeof body.formType === "string" &&
+        ["PND3", "PND53", "PND1A"].includes(body.formType)
           ? { formType: body.formType }
           : {}),
         ...(body.bookNo !== undefined && { bookNo: String(body.bookNo).trim() }),
@@ -71,8 +86,11 @@ export async function PATCH(
         ...(body.payeeAddress !== undefined && { payeeAddress: String(body.payeeAddress).trim() }),
         ...(body.paymentDate !== undefined && { paymentDate: String(body.paymentDate) }),
         ...(body.incomeTypeCode !== undefined && { incomeTypeCode: String(body.incomeTypeCode) }),
-        ...(body.incomeDescription !== undefined && { incomeDescription: String(body.incomeDescription) }),
-        ...(body.payerCondition && ["WITHHOLD", "PAY_ALWAYS", "PAY_ONCE"].includes(body.payerCondition)
+        ...(body.incomeDescription !== undefined && {
+          incomeDescription: String(body.incomeDescription),
+        }),
+        ...(typeof body.payerCondition === "string" &&
+        ["WITHHOLD", "PAY_ALWAYS", "PAY_ONCE"].includes(body.payerCondition)
           ? { payerCondition: body.payerCondition }
           : {}),
         ...(body.note !== undefined && { note: String(body.note) }),
@@ -86,6 +104,11 @@ export async function PATCH(
     await logAudit(auth.user.id, "UPDATE_WHT_50TAWI", "WHT", id, { whtAmount });
     return NextResponse.json({ cert });
   } catch (err) {
+    const mapped = mapPrismaErrorResponse(err, {
+      p2025: "ไม่พบหนังสือรับรอง 50 ทวิ",
+      p2003: "ข้อมูลอ้างอิงไม่ถูกต้อง",
+    });
+    if (mapped) return mapped;
     console.error("[api/erp/wht/[id]] PATCH error:", err);
     return NextResponse.json({ error: "แก้ไขหนังสือรับรอง 50 ทวิไม่สำเร็จ" }, { status: 500 });
   }
@@ -99,10 +122,13 @@ export async function DELETE(
   if (auth.error) return auth.error;
 
   const { id } = await context.params;
-  await prisma.erpWhtCertificate.updateMany({
-    where: { id },
+  const deleted = await prisma.erpWhtCertificate.updateMany({
+    where: { id, deletedAt: null },
     data: { deletedAt: new Date(), status: "CANCELLED" },
   });
+  if (deleted.count === 0) {
+    return NextResponse.json({ error: "ไม่พบหนังสือรับรอง 50 ทวิ" }, { status: 404 });
+  }
   await logAudit(auth.user.id, "DELETE_WHT_50TAWI", "WHT", id);
   return NextResponse.json({ ok: true });
 }

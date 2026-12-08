@@ -1,6 +1,4 @@
-import 'dart:io';
 import 'dart:typed_data';
-import 'package:flutter/services.dart' show rootBundle;
 import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -15,24 +13,8 @@ class QuotationPdfGenerator {
 
   static String formatMoney(double v) => _moneyFmt.format(v);
 
-  static Future<pw.MemoryImage?> _loadPatternImage(String rawPath) async {
-    final clean = rawPath.trim();
-    if (clean.isEmpty) return null;
-    try {
-      // 1. Direct filesystem file (custom user upload or headless test CWD)
-      final file = File(clean);
-      if (file.existsSync()) {
-        return pw.MemoryImage(file.readAsBytesSync());
-      }
-      // 2. Flutter bundled asset (Android / iOS / Web / widget tests)
-      if (clean.startsWith('assets/')) {
-        final bd = await rootBundle.load(clean);
-        return pw.MemoryImage(bd.buffer.asUint8List());
-      }
-    } catch (_) {
-      return null;
-    }
-    return null;
+  static Future<pw.MemoryImage?> _loadPatternImage(String rawPath) {
+    return PdfFonts.loadSafeImage(rawPath);
   }
 
   static Future<Uint8List> generate({
@@ -42,6 +24,7 @@ class QuotationPdfGenerator {
   }) async {
     final fonts = await PdfFonts.load(testFontsDir: testFontsDir);
     final doc = pw.Document(theme: fonts.theme);
+    String cleanText(String s) => fonts.sanitize(s);
 
     const navy = PdfColor.fromInt(0xFF1E293B);
     const slateBg = PdfColor.fromInt(0xFFF1F5F9);
@@ -50,14 +33,7 @@ class QuotationPdfGenerator {
 
     pw.MemoryImage? logoImage;
     if (shopInfo.logoPath != null && shopInfo.logoPath!.trim().isNotEmpty) {
-      final f = File(shopInfo.logoPath!);
-      if (f.existsSync()) {
-        try {
-          logoImage = pw.MemoryImage(f.readAsBytesSync());
-        } catch (_) {
-          logoImage = null;
-        }
-      }
+      logoImage = await PdfFonts.loadSafeImage(shopInfo.logoPath!);
     }
 
     // Preload unique pattern diagram images for quotation line rows
@@ -81,6 +57,7 @@ class QuotationPdfGenerator {
 
     doc.addPage(
       pw.MultiPage(
+        maxPages: 200,
         pageFormat: PdfPageFormat.a4,
         margin: const pw.EdgeInsets.fromLTRB(30, 28, 30, 32),
         footer: (ctx) => pw.Container(
@@ -91,10 +68,15 @@ class QuotationPdfGenerator {
           child: pw.Row(
             mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
             children: [
-              pw.Text(
-                '${quotation.qtNumber} · ${quotation.revisionTag}',
-                style: const pw.TextStyle(fontSize: 8.5, color: muted),
+              pw.Expanded(
+                child: pw.Text(
+                  cleanText('${quotation.qtNumber} · ${quotation.revisionTag}'),
+                  maxLines: 1,
+                  overflow: pw.TextOverflow.clip,
+                  style: const pw.TextStyle(fontSize: 8.5, color: muted),
+                ),
               ),
+              pw.SizedBox(width: 8),
               pw.Text(
                 'หน้า ${ctx.pageNumber} / ${ctx.pagesCount}',
                 style: const pw.TextStyle(fontSize: 8.5, color: muted),
@@ -129,9 +111,11 @@ class QuotationPdfGenerator {
                           crossAxisAlignment: pw.CrossAxisAlignment.start,
                           children: [
                             pw.Text(
-                              shopInfo.shopName.isEmpty
+                              cleanText(shopInfo.shopName.isEmpty
                                   ? 'ชื่อร้าน / บริษัท'
-                                  : shopInfo.shopName,
+                                  : shopInfo.shopName),
+                              maxLines: 3,
+                              overflow: pw.TextOverflow.clip,
                               style: pw.TextStyle(
                                 fontSize: 13.5,
                                 fontWeight: pw.FontWeight.bold,
@@ -142,7 +126,9 @@ class QuotationPdfGenerator {
                               pw.Padding(
                                 padding: const pw.EdgeInsets.only(top: 2),
                                 child: pw.Text(
-                                  shopInfo.address.trim(),
+                                  cleanText(shopInfo.address.trim()),
+                                  maxLines: 5,
+                                  overflow: pw.TextOverflow.clip,
                                   style: const pw.TextStyle(
                                       fontSize: 9, color: muted),
                                 ),
@@ -152,12 +138,14 @@ class QuotationPdfGenerator {
                               pw.Padding(
                                 padding: const pw.EdgeInsets.only(top: 2),
                                 child: pw.Text(
-                                  [
+                                  cleanText([
                                     if (shopInfo.phone.trim().isNotEmpty)
                                       'โทร: ${shopInfo.phone.trim()}',
                                     if (shopInfo.email.trim().isNotEmpty)
                                       'อีเมล: ${shopInfo.email.trim()}',
-                                  ].join('   '),
+                                  ].join('   ')),
+                                  maxLines: 3,
+                                  overflow: pw.TextOverflow.clip,
                                   style: const pw.TextStyle(
                                       fontSize: 9, color: muted),
                                 ),
@@ -166,7 +154,9 @@ class QuotationPdfGenerator {
                               pw.Padding(
                                 padding: const pw.EdgeInsets.only(top: 2),
                                 child: pw.Text(
-                                  'เลขประจำตัวผู้เสียภาษี: ${shopInfo.taxId.trim()}',
+                                  cleanText('เลขประจำตัวผู้เสียภาษี: ${shopInfo.taxId.trim()}'),
+                                  maxLines: 2,
+                                  overflow: pw.TextOverflow.clip,
                                   style: const pw.TextStyle(
                                       fontSize: 9, color: muted),
                                 ),
@@ -191,9 +181,11 @@ class QuotationPdfGenerator {
                       crossAxisAlignment: pw.CrossAxisAlignment.start,
                       children: [
                         pw.Text(
-                          quotation.docTitle.isEmpty
+                          cleanText(quotation.docTitle.isEmpty
                               ? 'ใบเสนอราคา'
-                              : quotation.docTitle,
+                              : quotation.docTitle),
+                          maxLines: 2,
+                          overflow: pw.TextOverflow.clip,
                           style: pw.TextStyle(
                             fontSize: 14,
                             fontWeight: pw.FontWeight.bold,
@@ -201,9 +193,9 @@ class QuotationPdfGenerator {
                           ),
                         ),
                         pw.SizedBox(height: 4),
-                        _kvRow('เลขที่เอกสาร:', quotation.qtNumber),
-                        _kvRow('วันที่ออก:', quotation.issueDate),
-                        _kvRow('ยืนราคาถึง:', quotation.validUntil),
+                        _kvRow('เลขที่เอกสาร:', cleanText(quotation.qtNumber)),
+                        _kvRow('วันที่ออก:', cleanText(quotation.issueDate)),
+                        _kvRow('ยืนราคาถึง:', cleanText(quotation.validUntil)),
                       ],
                     ),
                   ),
@@ -238,15 +230,21 @@ class QuotationPdfGenerator {
                         ),
                         pw.SizedBox(height: 3),
                         pw.Text(
-                          'ชื่อลูกค้า: ${quotation.customerName.isEmpty ? "-" : quotation.customerName}',
+                          cleanText('ชื่อลูกค้า: ${quotation.customerName.isEmpty ? "-" : quotation.customerName}'),
+                          maxLines: 3,
+                          overflow: pw.TextOverflow.clip,
                           style: const pw.TextStyle(fontSize: 9),
                         ),
                         pw.Text(
-                          'ที่อยู่: ${quotation.customerAddress.isEmpty ? "-" : quotation.customerAddress}',
+                          cleanText('ที่อยู่: ${quotation.customerAddress.isEmpty ? "-" : quotation.customerAddress}'),
+                          maxLines: 5,
+                          overflow: pw.TextOverflow.clip,
                           style: const pw.TextStyle(fontSize: 9),
                         ),
                         pw.Text(
-                          'ข้อมูลติดต่อ: ${quotation.customerContact.isEmpty ? "-" : quotation.customerContact}',
+                          cleanText('ข้อมูลติดต่อ: ${quotation.customerContact.isEmpty ? "-" : quotation.customerContact}'),
+                          maxLines: 3,
+                          overflow: pw.TextOverflow.clip,
                           style: const pw.TextStyle(fontSize: 9),
                         ),
                       ],
@@ -274,15 +272,21 @@ class QuotationPdfGenerator {
                         ),
                         pw.SizedBox(height: 3),
                         pw.Text(
-                          'โครงการ: ${quotation.projectName.isEmpty ? "-" : quotation.projectName}',
+                          cleanText('โครงการ: ${quotation.projectName.isEmpty ? "-" : quotation.projectName}'),
+                          maxLines: 3,
+                          overflow: pw.TextOverflow.clip,
                           style: const pw.TextStyle(fontSize: 9),
                         ),
                         pw.Text(
-                          'สถานที่ติดตั้ง: ${quotation.projectLocation.isEmpty ? "-" : quotation.projectLocation}',
+                          cleanText('สถานที่ติดตั้ง: ${quotation.projectLocation.isEmpty ? "-" : quotation.projectLocation}'),
+                          maxLines: 5,
+                          overflow: pw.TextOverflow.clip,
                           style: const pw.TextStyle(fontSize: 9),
                         ),
                         pw.Text(
-                          'ผู้เสนอราคา: ${shopInfo.proposerName.isEmpty ? "-" : shopInfo.proposerName}',
+                          cleanText('ผู้เสนอราคา: ${shopInfo.proposerName.isEmpty ? "-" : shopInfo.proposerName}'),
+                          maxLines: 3,
+                          overflow: pw.TextOverflow.clip,
                           style: const pw.TextStyle(fontSize: 9),
                         ),
                       ],
@@ -320,11 +324,11 @@ class QuotationPdfGenerator {
           }
 
           pw.Widget descriptionCell(QuotationLineEntry ln) {
-            final subLines = ln.subtitle
-                .split('\n')
-                .map((s) => s.trim())
-                .where((s) => s.isNotEmpty)
-                .toList();
+            final subLines = PdfFonts.splitLinesForMultiPage(
+              ln.subtitle,
+              supportedRunes: fonts.supportedRunes,
+              maxCharsPerChunk: 220,
+            ).map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
             return pw.Container(
               padding:
                   const pw.EdgeInsets.symmetric(horizontal: 7, vertical: 6),
@@ -333,7 +337,7 @@ class QuotationPdfGenerator {
                 crossAxisAlignment: pw.CrossAxisAlignment.start,
                 children: [
                   pw.Text(
-                    ln.label,
+                    cleanText(ln.label),
                     style: pw.TextStyle(
                       fontSize: 9.2,
                       fontWeight: pw.FontWeight.bold,
@@ -405,6 +409,7 @@ class QuotationPdfGenerator {
                       },
                 children: [
                   pw.TableRow(
+                    repeat: true,
                     decoration: const pw.BoxDecoration(color: slateBg),
                     children: [
                       cellBox(headerText('ลำดับ')),
@@ -497,6 +502,7 @@ class QuotationPdfGenerator {
                       },
                 children: [
                   pw.TableRow(
+                    repeat: true,
                     decoration: const pw.BoxDecoration(color: slateBg),
                     children: [
                       cellBox(headerText('ลำดับ')),
@@ -656,58 +662,107 @@ class QuotationPdfGenerator {
           );
           w.add(pw.SizedBox(height: 12));
 
-          // 5. เงื่อนไขและหมายเหตุ
-          final condLines = <String>[
-            if (quotation.paymentTerms.trim().isNotEmpty)
-              'เงื่อนไขการชำระเงิน: ${quotation.paymentTerms.trim()}',
-            if (quotation.leadTime.trim().isNotEmpty)
-              'ระยะเวลาดำเนินงาน: ${quotation.leadTime.trim()}',
-            if (quotation.warranty.trim().isNotEmpty)
-              'การรับประกัน: ${quotation.warranty.trim()}',
-            if (quotation.remarks.trim().isNotEmpty)
-              'หมายเหตุเพิ่มเติม: ${quotation.remarks.trim()}',
-          ];
+          // 5. เงื่อนไขและหมายเหตุ (top-level per-line widgets so MultiPage
+          // cleanly spans arbitrarily long multi-line remarks without hanging)
+          final condLineItems = <String>[];
+          void addConditionField(String prefix, String raw) {
+            final trimmed = raw.trim();
+            if (trimmed.isEmpty) return;
+            final split = PdfFonts.splitLinesForMultiPage(
+              trimmed,
+              supportedRunes: fonts.supportedRunes,
+              maxCharsPerChunk: 420,
+            );
+            if (split.isEmpty) return;
+            condLineItems.add('$prefix${split.first}');
+            for (int i = 1; i < split.length; i++) {
+              condLineItems.add(split[i]);
+            }
+          }
+
+          addConditionField('เงื่อนไขการชำระเงิน: ', quotation.paymentTerms);
+          addConditionField('ระยะเวลาดำเนินงาน: ', quotation.leadTime);
+          addConditionField('การรับประกัน: ', quotation.warranty);
+          addConditionField('หมายเหตุเพิ่มเติม: ', quotation.remarks);
+
           w.add(
             pw.Container(
               width: double.infinity,
-              padding: const pw.EdgeInsets.all(9),
-              decoration: pw.BoxDecoration(
-                border: pw.Border.all(color: borderGray, width: 0.6),
-                borderRadius: pw.BorderRadius.circular(5),
+              padding: const pw.EdgeInsets.fromLTRB(9, 7, 9, 5),
+              decoration: const pw.BoxDecoration(
+                color: slateBg,
+                border: pw.Border(
+                  top: pw.BorderSide(color: borderGray, width: 0.6),
+                  left: pw.BorderSide(color: borderGray, width: 0.6),
+                  right: pw.BorderSide(color: borderGray, width: 0.6),
+                ),
               ),
-              child: pw.Column(
-                crossAxisAlignment: pw.CrossAxisAlignment.start,
-                children: [
-                  pw.Text(
-                    'เงื่อนไขและหมายเหตุ',
-                    style: pw.TextStyle(
-                      fontSize: 9.5,
-                      fontWeight: pw.FontWeight.bold,
-                      color: navy,
-                    ),
-                  ),
-                  pw.SizedBox(height: 3),
-                  if (condLines.isEmpty)
-                    pw.Text('-',
-                        style: const pw.TextStyle(fontSize: 8.5, color: muted))
-                  else
-                    ...condLines.map(
-                      (c) => pw.Padding(
-                        padding: const pw.EdgeInsets.only(bottom: 2),
-                        child: pw.Text(c,
-                            style: const pw.TextStyle(fontSize: 8.5)),
-                      ),
-                    ),
-                ],
+              child: pw.Text(
+                'เงื่อนไขและหมายเหตุ',
+                style: pw.TextStyle(
+                  fontSize: 9.5,
+                  fontWeight: pw.FontWeight.bold,
+                  color: navy,
+                ),
               ),
             ),
           );
+          if (condLineItems.isEmpty) {
+            w.add(
+              pw.Container(
+                width: double.infinity,
+                padding: const pw.EdgeInsets.fromLTRB(9, 4, 9, 7),
+                decoration: const pw.BoxDecoration(
+                  border: pw.Border(
+                    left: pw.BorderSide(color: borderGray, width: 0.6),
+                    right: pw.BorderSide(color: borderGray, width: 0.6),
+                    bottom: pw.BorderSide(color: borderGray, width: 0.6),
+                  ),
+                ),
+                child: pw.Text(
+                  '-',
+                  style: const pw.TextStyle(fontSize: 8.5, color: muted),
+                ),
+              ),
+            );
+          } else {
+            for (int ci = 0; ci < condLineItems.length; ci++) {
+              final isLast = ci == condLineItems.length - 1;
+              w.add(
+                pw.Container(
+                  width: double.infinity,
+                  padding: pw.EdgeInsets.fromLTRB(
+                    9,
+                    ci == 0 ? 4 : 1.5,
+                    9,
+                    isLast ? 7 : 1.5,
+                  ),
+                  decoration: pw.BoxDecoration(
+                    border: pw.Border(
+                      left: const pw.BorderSide(color: borderGray, width: 0.6),
+                      right: const pw.BorderSide(color: borderGray, width: 0.6),
+                      bottom: isLast
+                          ? const pw.BorderSide(color: borderGray, width: 0.6)
+                          : pw.BorderSide.none,
+                    ),
+                  ),
+                  child: pw.Text(
+                    condLineItems[ci],
+                    style: const pw.TextStyle(fontSize: 8.5),
+                  ),
+                ),
+              );
+            }
+          }
           w.add(pw.SizedBox(height: 28));
 
           // 6. Dual Signature Block
-          final proposerLabel = shopInfo.proposerName.trim().isNotEmpty
-              ? shopInfo.proposerName.trim()
-              : shopInfo.shopName.trim();
+          final proposerLabel = cleanText(
+            shopInfo.proposerName.trim().isNotEmpty
+                ? shopInfo.proposerName.trim()
+                : shopInfo.shopName.trim(),
+          );
+          final customerSigLabel = cleanText(quotation.customerName.trim());
           w.add(
             pw.Row(
               mainAxisAlignment: pw.MainAxisAlignment.spaceAround,
@@ -718,9 +773,9 @@ class QuotationPdfGenerator {
                 ),
                 _signatureBox(
                   roleTitle: 'ผู้อนุมัติ / ผู้ว่าจ้าง',
-                  personName: quotation.customerName.trim().isEmpty
+                  personName: customerSigLabel.isEmpty
                       ? '........................'
-                      : quotation.customerName.trim(),
+                      : customerSigLabel,
                 ),
               ],
             ),

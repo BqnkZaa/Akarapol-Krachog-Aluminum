@@ -9,6 +9,11 @@ import {
 } from "@/lib/erp-calc";
 import { normalizeWebImageUrl, resolveWebPatternImage } from "@/lib/pattern-image-map";
 import { extractProjectHardwareBom } from "@/lib/erp-inventory";
+import {
+  mapPrismaErrorResponse,
+  parseJsonBody,
+  sanitizeItemsJsonForStaff,
+} from "@/lib/erp-api-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -109,11 +114,12 @@ export async function GET(
     itemsJson: stripFullItemFromItemsJson(project.itemsJson),
   };
 
-  // P0-4 RBAC: Strip all financial/cost/profit/sales data for STAFF role
+  // P0-4 RBAC: Strip all financial/cost/profit/sales data for STAFF role (including per-opening itemsJson keys)
   if (auth.user.role === "STAFF") {
     return NextResponse.json({
       project: {
         ...lightProject,
+        itemsJson: sanitizeItemsJsonForStaff(lightProject.itemsJson),
         materialCost: 0,
         glassCost: 0,
         hardwareCost: 0,
@@ -141,8 +147,11 @@ export async function PATCH(
   if (auth.error) return auth.error;
 
   const { id } = await context.params;
+  const parsed = await parseJsonBody(request);
+  if (parsed.error) return parsed.error;
+  const body = parsed.body;
+
   try {
-    const body = await request.json();
     const existing = await prisma.erpSyncProject.findFirst({ where: { id, deletedAt: null } });
     if (!existing) {
       return NextResponse.json({ error: "ไม่พบโปรเจกต์นี้" }, { status: 404 });
@@ -166,7 +175,7 @@ export async function PATCH(
         : existing.laborCost;
     const profitPercent =
       body.profitPercent !== undefined
-        ? parseFiniteNumber(body.profitPercent, existing.profitPercent)
+        ? round2(Math.max(0, parseFiniteNumber(body.profitPercent, existing.profitPercent)))
         : existing.profitPercent;
     const vatEnabled = body.vatEnabled !== undefined ? Boolean(body.vatEnabled) : existing.vatEnabled;
 
@@ -187,12 +196,17 @@ export async function PATCH(
       body.pricingConfigJson !== undefined || hasExplicitProfitBaseMode;
 
     const baseCost = round2(materialCost + glassCost + hardwareCost);
-    const computedSelling = computeProjectSellingSubtotal({
-      baseCost,
-      laborCost,
-      profitPercent,
-      profitBaseMode,
-    });
+    const computedSelling = round2(
+      Math.max(
+        0,
+        computeProjectSellingSubtotal({
+          baseCost,
+          laborCost,
+          profitPercent,
+          profitBaseMode,
+        })
+      )
+    );
     const hasOverrideSelling =
       body.overrideSellingSubtotal !== undefined &&
       body.overrideSellingSubtotal !== null &&
@@ -203,7 +217,9 @@ export async function PATCH(
     const sellingSubtotal = hasOverrideSelling
       ? round2(Math.max(0, Number(body.overrideSellingSubtotal)))
       : computedSelling;
-    const grandTotal = vatEnabled ? round2(sellingSubtotal * 1.07) : sellingSubtotal;
+    const grandTotal = vatEnabled
+      ? round2(Math.max(0, sellingSubtotal * 1.07))
+      : sellingSubtotal;
 
     const project = await prisma.erpSyncProject.update({
       where: { id },
@@ -249,6 +265,8 @@ export async function PATCH(
       },
     });
   } catch (err) {
+    const mapped = mapPrismaErrorResponse(err, { p2025: "ไม่พบโปรเจกต์นี้" });
+    if (mapped) return mapped;
     console.error("[api/erp/projects/[id]] PATCH error:", err);
     return NextResponse.json({ error: "บันทึกข้อมูลโปรเจกต์ไม่สำเร็จ" }, { status: 500 });
   }
@@ -262,10 +280,13 @@ export async function DELETE(
   if (auth.error) return auth.error;
 
   const { id } = await context.params;
-  await prisma.erpSyncProject.updateMany({
-    where: { id },
+  const deleted = await prisma.erpSyncProject.updateMany({
+    where: { id, deletedAt: null },
     data: { deletedAt: new Date() },
   });
+  if (deleted.count === 0) {
+    return NextResponse.json({ error: "ไม่พบโปรเจกต์นี้" }, { status: 404 });
+  }
   await logAudit(auth.user.id, "DELETE_PROJECT", "PROJECT", id);
   return NextResponse.json({ ok: true });
 }

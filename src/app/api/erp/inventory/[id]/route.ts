@@ -8,6 +8,7 @@ import {
   suggestedReorderQty,
 } from "@/lib/erp-inventory";
 import { normalizeWebImageUrl } from "@/lib/pattern-image-map";
+import { mapPrismaErrorResponse, parseJsonBody } from "@/lib/erp-api-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -77,6 +78,9 @@ export async function PATCH(
   if (auth.error) return auth.error;
 
   const { id } = await context.params;
+  const parsed = await parseJsonBody(request);
+  if (parsed.error) return parsed.error;
+  const body = parsed.body;
 
   try {
     const existing = await prisma.erpInventoryItem.findFirst({
@@ -86,7 +90,6 @@ export async function PATCH(
       return NextResponse.json({ error: "ไม่พบรายการอุปกรณ์นี้ในคลัง" }, { status: 404 });
     }
 
-    const body = await request.json();
     const updateData: Record<string, unknown> = {};
 
     if (body.skuCode !== undefined) {
@@ -180,6 +183,11 @@ export async function PATCH(
     if (isPrismaUniqueError(err)) {
       return NextResponse.json({ error: "รหัสอุปกรณ์นี้มีอยู่ในระบบแล้ว" }, { status: 409 });
     }
+    const mapped = mapPrismaErrorResponse(err, {
+      p2025: "ไม่พบรายการอุปกรณ์นี้ในคลัง",
+      p2002: "รหัสอุปกรณ์นี้มีอยู่ในระบบแล้ว",
+    });
+    if (mapped) return mapped;
     console.error("[api/erp/inventory/[id]] PATCH error:", err);
     return NextResponse.json({ error: "แก้ไขข้อมูลอุปกรณ์ไม่สำเร็จ" }, { status: 500 });
   }

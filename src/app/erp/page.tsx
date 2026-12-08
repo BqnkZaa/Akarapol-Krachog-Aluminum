@@ -23,13 +23,13 @@ import {
   AlertTriangle,
 } from "lucide-react";
 import { ensureHardwareInventorySeeded, isLowStockItem } from "@/lib/erp-inventory";
+import { currentBangkokYearMonth } from "@/lib/bangkok-date";
 
 export const dynamic = "force-dynamic";
 
 export default async function ErpDashboardPage() {
   const user = await getCurrentUser();
-  const now = new Date();
-  const monthPrefix = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  const { ym: monthPrefix } = currentBangkokYearMonth();
 
   const canOffice = user?.role === "OWNER" || user?.role === "OFFICE";
   const canPayroll = user?.role === "OWNER" || (user?.role === "OFFICE" && user?.canViewPayroll);
@@ -197,7 +197,7 @@ export default async function ErpDashboardPage() {
           </div>
           <p className="mt-2 text-2xl font-bold text-slate-900">{projects.length} งานล่าสุด</p>
           <Link href="/erp/projects" className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline">
-            เปิดดูและทำราคา <ArrowRight className="w-3.5 h-3.5" />
+            {canOffice ? "เปิดดูและทำราคา" : "ดูแบบถอด / เบิกสต็อก"} <ArrowRight className="w-3.5 h-3.5" />
           </Link>
         </div>
 
@@ -306,7 +306,7 @@ export default async function ErpDashboardPage() {
                   <div className="min-w-0">
                     <p className="font-semibold text-sm text-slate-900 truncate">{p.name}</p>
                     <p className="text-xs text-slate-500 truncate">
-                      {p.customerName || "ยังไม่ระบุลูกค้า"} · อัปเดต {p.updatedAt.toLocaleDateString("th-TH")}
+                      {p.customerName || "ยังไม่ระบุลูกค้า"} · อัปเดต {p.updatedAt.toLocaleDateString("th-TH", { timeZone: "Asia/Bangkok" })}
                     </p>
                   </div>
                   <div className="text-right shrink-0">

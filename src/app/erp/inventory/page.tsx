@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -24,6 +24,7 @@ import {
   MapPin,
 } from "lucide-react";
 import { formatMoney, formatThaiDate, getLastDayOfMonth, round2 } from "@/lib/erp-calc";
+import { currentBangkokYearMonth, todayBangkokIso } from "@/lib/bangkok-date";
 import {
   InventoryItemDto,
   PoReceiveStockModal,
@@ -83,18 +84,10 @@ const REF_TYPE_LABEL: Record<string, string> = {
   COUNT: "ตรวจนับสต็อก",
 };
 
-function todayLocalIso(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
-    d.getDate()
-  ).padStart(2, "0")}`;
-}
-
 export default function ErpInventoryPage() {
   const router = useRouter();
-  const now = new Date();
-  const ym = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
-  const lastDay = String(getLastDayOfMonth(now.getFullYear(), now.getMonth() + 1)).padStart(2, "0");
+  const { year, month, ym } = currentBangkokYearMonth();
+  const lastDay = String(getLastDayOfMonth(year, month)).padStart(2, "0");
 
   const [tab, setTab] = useState<"STOCK" | "LOW" | "LEDGER">("STOCK");
   const [items, setItems] = useState<InventoryItemDto[]>([]);
@@ -140,7 +133,7 @@ export default function ErpInventoryPage() {
   const [moveTargetQty, setMoveTargetQty] = useState(0);
   const [moveUnitCost, setMoveUnitCost] = useState(0);
   const [moveUpdateCost, setMoveUpdateCost] = useState(false);
-  const [moveDate, setMoveDate] = useState(todayLocalIso);
+  const [moveDate, setMoveDate] = useState(todayBangkokIso);
   const [moveNote, setMoveNote] = useState("");
   const [moveBusy, setMoveBusy] = useState(false);
 
@@ -165,10 +158,13 @@ export default function ErpInventoryPage() {
     item: InventoryItemDto;
     txns: StockTxnDto[];
     loading: boolean;
+    error?: string;
   } | null>(null);
 
   const [toast, setToast] = useState("");
   const [error, setError] = useState("");
+  const ledgerSeqRef = useRef(0);
+  const ledgerAbortRef = useRef<AbortController | null>(null);
 
   function notify(msg: string) {
     setToast(msg);
@@ -176,38 +172,81 @@ export default function ErpInventoryPage() {
   }
 
   async function loadInventory() {
-    const res = await fetch("/api/erp/inventory");
-    if (res.ok) {
-      const d = await res.json();
-      setItems(d.items || []);
-      if (d.stats) setStats(d.stats);
-      setBrands(d.brands || []);
-      setSubCategories(d.subCategories || []);
-      setCanSeeCost(Boolean(d.canSeeCost));
+    try {
+      const res = await fetch("/api/erp/inventory");
+      if (res.ok) {
+        const d = await res.json();
+        setItems(d.items || []);
+        if (d.stats) setStats(d.stats);
+        setBrands(d.brands || []);
+        setSubCategories(d.subCategories || []);
+        setCanSeeCost(Boolean(d.canSeeCost));
+      } else {
+        const d = await res.json().catch(() => ({}));
+        setError(d.error || "โหลดข้อมูลคลังสต็อกไม่สำเร็จ");
+      }
+    } catch {
+      setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   }
 
   async function loadLedger(f = ledgerFrom, t = ledgerTo, tp = ledgerType, q = ledgerQ) {
+    if (ledgerAbortRef.current) ledgerAbortRef.current.abort();
+    const ac = new AbortController();
+    ledgerAbortRef.current = ac;
+    const seq = ++ledgerSeqRef.current;
+
+    setLedgerLoading(true);
     const params = new URLSearchParams();
     if (f) params.set("from", f);
     if (t) params.set("to", t);
     if (tp && tp !== "ALL") params.set("txnType", tp);
     if (q.trim()) params.set("q", q.trim());
     params.set("limit", "300");
-    const res = await fetch(`/api/erp/inventory/transactions?${params.toString()}`);
-    if (res.ok) {
-      const d = await res.json();
-      setTxns(d.transactions || []);
+
+    try {
+      const res = await fetch(`/api/erp/inventory/transactions?${params.toString()}`, {
+        signal: ac.signal,
+      });
+      if (seq !== ledgerSeqRef.current) return;
+      if (res.ok) {
+        const d = await res.json();
+        if (seq !== ledgerSeqRef.current) return;
+        setTxns(d.transactions || []);
+      } else {
+        const d = await res.json().catch(() => ({}));
+        if (seq !== ledgerSeqRef.current) return;
+        setError(d.error || "โหลดประวัติ Stock Card ไม่สำเร็จ");
+      }
+    } catch (err) {
+      if ((err as { name?: string })?.name === "AbortError") return;
+      if (seq !== ledgerSeqRef.current) return;
+      setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์เพื่อโหลดประวัติ Stock Card ได้");
+    } finally {
+      if (seq === ledgerSeqRef.current) setLedgerLoading(false);
     }
-    setLedgerLoading(false);
+  }
+
+  function openLedgerTab() {
+    setTab("LEDGER");
+    void loadLedger();
   }
 
   useEffect(() => {
     let active = true;
     fetch("/api/erp/inventory")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
+      .then(async (r) => {
+        if (!active) return;
+        if (!r.ok) {
+          const d = await r.json().catch(() => ({}));
+          if (!active) return;
+          setError(d.error || "โหลดข้อมูลคลังสต็อกไม่สำเร็จ");
+          setLoading(false);
+          return;
+        }
+        const d = await r.json();
         if (!active) return;
         if (d) {
           setItems(d.items || []);
@@ -219,37 +258,16 @@ export default function ErpInventoryPage() {
         setLoading(false);
       })
       .catch(() => {
-        if (active) setLoading(false);
+        if (active) {
+          setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+          setLoading(false);
+        }
       });
     return () => {
       active = false;
+      if (ledgerAbortRef.current) ledgerAbortRef.current.abort();
     };
   }, []);
-
-  useEffect(() => {
-    if (tab !== "LEDGER") return;
-    let active = true;
-    const params = new URLSearchParams();
-    if (ledgerFrom) params.set("from", ledgerFrom);
-    if (ledgerTo) params.set("to", ledgerTo);
-    if (ledgerType && ledgerType !== "ALL") params.set("txnType", ledgerType);
-    if (ledgerQ.trim()) params.set("q", ledgerQ.trim());
-    params.set("limit", "300");
-    fetch(`/api/erp/inventory/transactions?${params.toString()}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        if (!active) return;
-        if (d) setTxns(d.transactions || []);
-        setLedgerLoading(false);
-      })
-      .catch(() => {
-        if (active) setLedgerLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab]);
 
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -284,7 +302,7 @@ export default function ErpInventoryPage() {
     setMoveTargetQty(item.qtyOnHand);
     setMoveUnitCost(item.unitCost);
     setMoveUpdateCost(false);
-    setMoveDate(todayLocalIso());
+    setMoveDate(todayBangkokIso());
     setMoveNote("");
   }
 
@@ -293,42 +311,47 @@ export default function ErpInventoryPage() {
     if (!moveModal || moveBusy) return;
     setMoveBusy(true);
     setError("");
-    const body =
-      moveModal.txnType === "ADJUST"
-        ? {
-            itemId: moveModal.item.id,
-            txnType: "ADJUST",
-            targetQty: moveTargetQty,
-            refType: "COUNT",
-            transactedAt: moveDate,
-            note: moveNote.trim() || "ตรวจนับปรับยอดสต็อก",
-          }
-        : {
-            itemId: moveModal.item.id,
-            txnType: moveModal.txnType,
-            qty: Math.abs(moveQty),
-            unitCost: moveUnitCost,
-            updateUnitCost: moveModal.txnType === "IN" && moveUpdateCost,
-            refType: "MANUAL",
-            transactedAt: moveDate,
-            note: moveNote.trim(),
-          };
-    const res = await fetch("/api/erp/inventory/transactions", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    const d = await res.json().catch(() => ({}));
-    setMoveBusy(false);
-    if (!res.ok) {
-      setError(d.error || "บันทึกความเคลื่อนไหวสต็อกไม่สำเร็จ");
-      return;
+    try {
+      const body =
+        moveModal.txnType === "ADJUST"
+          ? {
+              itemId: moveModal.item.id,
+              txnType: "ADJUST",
+              targetQty: moveTargetQty,
+              refType: "COUNT",
+              transactedAt: moveDate,
+              note: moveNote.trim() || "ตรวจนับปรับยอดสต็อก",
+            }
+          : {
+              itemId: moveModal.item.id,
+              txnType: moveModal.txnType,
+              qty: Math.abs(moveQty),
+              unitCost: moveUnitCost,
+              updateUnitCost: moveModal.txnType === "IN" && moveUpdateCost,
+              refType: "MANUAL",
+              transactedAt: moveDate,
+              note: moveNote.trim(),
+            };
+      const res = await fetch("/api/erp/inventory/transactions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(d.error || "บันทึกความเคลื่อนไหวสต็อกไม่สำเร็จ");
+        return;
+      }
+      const label = TXN_TYPE_BADGE[moveModal.txnType]?.label || moveModal.txnType;
+      setMoveModal(null);
+      notify(`${label} "${moveModal.item.skuCode} ${moveModal.item.name}" เรียบร้อยแล้ว`);
+      await loadInventory();
+      if (tab === "LEDGER") await loadLedger();
+    } catch {
+      setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+    } finally {
+      setMoveBusy(false);
     }
-    const label = TXN_TYPE_BADGE[moveModal.txnType]?.label || moveModal.txnType;
-    setMoveModal(null);
-    notify(`${label} "${moveModal.item.skuCode} ${moveModal.item.name}" เรียบร้อยแล้ว`);
-    await loadInventory();
-    if (tab === "LEDGER") await loadLedger();
   }
 
   function openCreateSku() {
@@ -368,64 +391,88 @@ export default function ErpInventoryPage() {
     if (!skuModal || skuBusy) return;
     setSkuBusy(true);
     setError("");
-    const isEdit = skuModal.mode === "EDIT" && skuModal.item;
-    const url = isEdit ? `/api/erp/inventory/${skuModal.item!.id}` : "/api/erp/inventory";
-    const method = isEdit ? "PATCH" : "POST";
-    const res = await fetch(url, {
-      method,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        skuCode: skuCode.trim(),
-        name: skuName.trim(),
-        brand: skuBrand.trim() || "OTHER",
-        subCategory: skuSubCat.trim() || "ทั่วไป",
-        colorNote: skuColor.trim(),
-        unit: skuUnit.trim() || "ชิ้น",
-        unitCost: skuCost,
-        minStock: skuMinStock,
-        location: skuLocation.trim(),
-        note: skuNote.trim(),
-        ...(!isEdit && skuInitialQty !== 0 ? { initialQty: skuInitialQty } : {}),
-      }),
-    });
-    const d = await res.json().catch(() => ({}));
-    setSkuBusy(false);
-    if (!res.ok) {
-      setError(d.error || "บันทึกข้อมูลอุปกรณ์ไม่สำเร็จ");
-      return;
+    try {
+      const isEdit = skuModal.mode === "EDIT" && skuModal.item;
+      const url = isEdit ? `/api/erp/inventory/${skuModal.item!.id}` : "/api/erp/inventory";
+      const method = isEdit ? "PATCH" : "POST";
+      const res = await fetch(url, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          skuCode: skuCode.trim(),
+          name: skuName.trim(),
+          brand: skuBrand.trim() || "OTHER",
+          subCategory: skuSubCat.trim() || "ทั่วไป",
+          colorNote: skuColor.trim(),
+          unit: skuUnit.trim() || "ชิ้น",
+          unitCost: skuCost,
+          minStock: skuMinStock,
+          location: skuLocation.trim(),
+          note: skuNote.trim(),
+          ...(!isEdit && skuInitialQty !== 0 ? { initialQty: skuInitialQty } : {}),
+        }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(d.error || "บันทึกข้อมูลอุปกรณ์ไม่สำเร็จ");
+        return;
+      }
+      setSkuModal(null);
+      notify(isEdit ? "บันทึกการแก้ไขข้อมูลอุปกรณ์แล้ว" : "เพิ่มรายการอุปกรณ์ใหม่เข้าคลังเรียบร้อยแล้ว");
+      await loadInventory();
+    } catch {
+      setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+    } finally {
+      setSkuBusy(false);
     }
-    setSkuModal(null);
-    notify(isEdit ? "บันทึกการแก้ไขข้อมูลอุปกรณ์แล้ว" : "เพิ่มรายการอุปกรณ์ใหม่เข้าคลังเรียบร้อยแล้ว");
-    await loadInventory();
   }
 
   async function handleDeleteSku(item: InventoryItemDto) {
+    if (skuBusy) return;
     if (!confirm(`ยืนยันลบอุปกรณ์ ${item.skuCode} — ${item.name} ออกจากคลัง?`)) return;
+    setSkuBusy(true);
     setError("");
-    const res = await fetch(`/api/erp/inventory/${item.id}`, { method: "DELETE" });
-    const d = await res.json().catch(() => ({}));
-    if (res.ok) {
-      setSkuModal(null);
-      notify(`ลบอุปกรณ์ ${item.skuCode} แล้ว`);
-      await loadInventory();
-    } else {
-      setError(d.error || "ลบรายการอุปกรณ์ไม่สำเร็จ");
+    try {
+      const res = await fetch(`/api/erp/inventory/${item.id}`, { method: "DELETE" });
+      const d = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setSkuModal(null);
+        notify(`ลบอุปกรณ์ ${item.skuCode} แล้ว`);
+        await loadInventory();
+      } else {
+        setError(d.error || "ลบรายการอุปกรณ์ไม่สำเร็จ");
+      }
+    } catch {
+      setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+    } finally {
+      setSkuBusy(false);
     }
   }
 
   async function openStockCard(item: InventoryItemDto) {
     setCardDrawer({ item, txns: [], loading: true });
-    const res = await fetch(`/api/erp/inventory/${item.id}`);
-    if (res.ok) {
-      const d = await res.json();
+    try {
+      const res = await fetch(`/api/erp/inventory/${item.id}`);
+      if (res.ok) {
+        const d = await res.json();
+        setCardDrawer((prev) =>
+          prev && prev.item.id === item.id
+            ? { item: d.item || item, txns: d.transactions || [], loading: false }
+            : prev
+        );
+      } else {
+        const d = await res.json().catch(() => ({}));
+        setCardDrawer((prev) =>
+          prev && prev.item.id === item.id
+            ? { ...prev, loading: false, error: d.error || "โหลดประวัติ Stock Card ไม่สำเร็จ" }
+            : prev
+        );
+      }
+    } catch {
       setCardDrawer((prev) =>
         prev && prev.item.id === item.id
-          ? { item: d.item || item, txns: d.transactions || [], loading: false }
+          ? { ...prev, loading: false, error: "ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่" }
           : prev
-      );
-    } else {
-      setCardDrawer((prev) =>
-        prev && prev.item.id === item.id ? { ...prev, loading: false } : prev
       );
     }
   }
@@ -570,14 +617,16 @@ export default function ErpInventoryPage() {
           </p>
           <p className="mt-1 text-xs text-slate-600">
             {stats.lowStockCount > 0
-              ? "คลิกเพื่อรวมรายการออกใบสั่งซื้อ PO ทันที"
+              ? canSeeCost
+                ? "คลิกเพื่อรวมรายการออกใบสั่งซื้อ PO ทันที"
+                : "คลิกเพื่อดูรายการอุปกรณ์ใกล้หมด / ติดลบ"
               : "ยังไม่มีรายการต่ำกว่าจุดสั่งซื้อ (Min Stock)"}
           </p>
         </button>
 
         <button
           type="button"
-          onClick={() => setTab("LEDGER")}
+          onClick={openLedgerTab}
           className="text-left bg-white rounded-2xl border border-slate-200 hover:bg-slate-50 p-4 shadow-xs transition-colors"
         >
           <div className="flex items-center justify-between">
@@ -588,7 +637,9 @@ export default function ErpInventoryPage() {
             {stats.monthTxnCount} รายการ
           </p>
           <p className="mt-1 text-xs text-slate-500">
-            ดูประวัติรับเข้า–เบิกออกย้อนหลัง & ส่งออก Excel
+            {canSeeCost
+              ? "ดูประวัติรับเข้า–เบิกออกย้อนหลัง & ส่งออก Excel"
+              : "ดูประวัติรับเข้า–เบิกออกย้อนหลัง"}
           </p>
         </button>
       </div>
@@ -625,7 +676,7 @@ export default function ErpInventoryPage() {
           </button>
           <button
             type="button"
-            onClick={() => setTab("LEDGER")}
+            onClick={openLedgerTab}
             className={`px-4 py-2 rounded-lg transition-colors ${
               tab === "LEDGER" ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100"
             }`}
@@ -634,7 +685,7 @@ export default function ErpInventoryPage() {
           </button>
         </div>
 
-        {canSeeCost && tab === "STOCK" && selectedIds.size > 0 && (
+        {canSeeCost && (tab === "STOCK" || tab === "LOW") && selectedIds.size > 0 && (
           <div className="flex items-center gap-2 bg-blue-50 border border-blue-200 px-3 py-1.5 rounded-xl">
             <span className="text-xs font-semibold text-blue-900">
               เลือก {selectedIds.size} รายการ
@@ -1071,12 +1122,18 @@ export default function ErpInventoryPage() {
                             {REF_TYPE_LABEL[tx.refType] || tx.refType}
                           </p>
                           {tx.refType === "PO" && tx.refId ? (
-                            <Link
-                              href={`/erp/sales/${tx.refId}`}
-                              className="font-semibold text-blue-700 hover:underline"
-                            >
-                              {tx.refNumber || "เปิดใบ PO"}
-                            </Link>
+                            canSeeCost ? (
+                              <Link
+                                href={`/erp/sales/${tx.refId}`}
+                                className="font-semibold text-blue-700 hover:underline"
+                              >
+                                {tx.refNumber || "เปิดใบ PO"}
+                              </Link>
+                            ) : (
+                              <span className="font-semibold text-slate-700">
+                                {tx.refNumber || "ใบสั่งซื้อ PO"}
+                              </span>
+                            )
                           ) : tx.refType === "PROJECT" && tx.refId ? (
                             <Link
                               href={`/erp/projects/${tx.refId}`}
@@ -1126,7 +1183,10 @@ export default function ErpInventoryPage() {
               </div>
               <button
                 type="button"
-                onClick={() => setMoveModal(null)}
+                onClick={() => {
+                  setMoveModal(null);
+                  setError("");
+                }}
                 className="p-1 rounded-lg text-slate-400 hover:text-slate-700"
               >
                 <X className="w-5 h-5" />
@@ -1244,7 +1304,10 @@ export default function ErpInventoryPage() {
             <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() => setMoveModal(null)}
+                onClick={() => {
+                  setMoveModal(null);
+                  setError("");
+                }}
                 className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-200"
               >
                 ยกเลิก
@@ -1276,7 +1339,10 @@ export default function ErpInventoryPage() {
               </h3>
               <button
                 type="button"
-                onClick={() => setSkuModal(null)}
+                onClick={() => {
+                  setSkuModal(null);
+                  setError("");
+                }}
                 className="p-1 rounded-lg text-slate-400 hover:text-slate-700"
               >
                 <X className="w-5 h-5" />
@@ -1434,7 +1500,10 @@ export default function ErpInventoryPage() {
               <div className="flex gap-2">
                 <button
                   type="button"
-                  onClick={() => setSkuModal(null)}
+                  onClick={() => {
+                    setSkuModal(null);
+                    setError("");
+                  }}
                   className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-200"
                 >
                   ยกเลิก
@@ -1558,6 +1627,8 @@ export default function ErpInventoryPage() {
               </p>
               {cardDrawer.loading ? (
                 <p className="py-10 text-center text-xs text-slate-400">กำลังโหลด...</p>
+              ) : cardDrawer.error ? (
+                <p className="py-10 text-center text-xs font-semibold text-red-600">{cardDrawer.error}</p>
               ) : cardDrawer.txns.length === 0 ? (
                 <p className="py-10 text-center text-xs text-slate-400">
                   ยังไม่มีประวัติการรับเข้า–เบิกออกสำหรับรายการนี้

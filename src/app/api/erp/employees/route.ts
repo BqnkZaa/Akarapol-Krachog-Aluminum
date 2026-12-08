@@ -1,6 +1,12 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { logAudit, requirePayrollApiAuth } from "@/lib/auth";
+import { parseFiniteNumber, round2 } from "@/lib/erp-calc";
+import {
+  ApiHttpError,
+  mapPrismaErrorResponse,
+  parseJsonBody,
+} from "@/lib/erp-api-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -26,49 +32,77 @@ export async function POST(request: Request) {
   const auth = await requirePayrollApiAuth(request);
   if (auth.error) return auth.error;
 
-  try {
-    const body = await request.json();
+  const parsed = await parseJsonBody(request);
+  if (parsed.error) return parsed.error;
+  const body = parsed.body;
 
-    // Support bulk array creation (e.g. CSV import)
+  try {
+    // Support bulk array creation (e.g. CSV import) — never resurrect/hijack soft-deleted employees
     if (Array.isArray(body.employees)) {
       let createdCount = 0;
-      for (const item of body.employees) {
+      for (const raw of body.employees) {
+        if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+        const item = raw as Record<string, unknown>;
         const empCode = String(item.empCode ?? "").trim();
         const fullName = String(item.fullName ?? "").trim();
         if (!empCode || !fullName) continue;
-        await prisma.erpEmployee.upsert({
-          where: { empCode },
-          create: {
-            empCode,
-            fullName,
-            nickname: String(item.nickname ?? "").trim(),
-            idCardNo: String(item.idCardNo ?? "").trim(),
-            department: String(item.department ?? "ประกอบติดตั้ง").trim(),
-            position: String(item.position ?? "ช่างอลูมิเนียม").trim(),
-            phone: String(item.phone ?? "").trim(),
-            wageType: item.wageType === "MONTHLY" ? "MONTHLY" : "DAILY",
-            baseWageRate: Number(item.baseWageRate) || 500,
-            paymentMethod: item.paymentMethod === "CASH" ? "CASH" : "TRANSFER",
-            bankName: String(item.bankName ?? "").trim(),
-            bankAccountNo: String(item.bankAccountNo ?? "").trim(),
-            ssoEnabled: item.ssoEnabled !== false,
-            isActive: true,
-            startDate: String(item.startDate ?? "").trim(),
-            note: String(item.note ?? "").trim(),
-            deletedAt: null,
-          },
-          update: {
-            fullName,
-            nickname: String(item.nickname ?? "").trim(),
-            department: String(item.department ?? "ประกอบติดตั้ง").trim(),
-            wageType: item.wageType === "MONTHLY" ? "MONTHLY" : "DAILY",
-            baseWageRate: Number(item.baseWageRate) || 500,
-            paymentMethod: item.paymentMethod === "CASH" ? "CASH" : "TRANSFER",
-            bankName: String(item.bankName ?? "").trim(),
-            bankAccountNo: String(item.bankAccountNo ?? "").trim(),
-            ssoEnabled: item.ssoEnabled !== false,
-            deletedAt: null,
-          },
+
+        const baseWageRate = round2(Math.max(0, parseFiniteNumber(item.baseWageRate, 500)));
+
+        await prisma.$transaction(async (tx) => {
+          const existing = await tx.erpEmployee.findUnique({
+            where: { empCode },
+            select: { id: true, empCode: true, deletedAt: true },
+          });
+
+          if (existing && !existing.deletedAt) {
+            await tx.erpEmployee.update({
+              where: { id: existing.id },
+              data: {
+                fullName,
+                nickname: String(item.nickname ?? "").trim(),
+                department: String(item.department ?? "ประกอบติดตั้ง").trim(),
+                wageType: item.wageType === "MONTHLY" ? "MONTHLY" : "DAILY",
+                baseWageRate,
+                paymentMethod: item.paymentMethod === "CASH" ? "CASH" : "TRANSFER",
+                bankName: String(item.bankName ?? "").trim(),
+                bankAccountNo: String(item.bankAccountNo ?? "").trim(),
+                ssoEnabled: item.ssoEnabled !== false,
+              },
+            });
+            return;
+          }
+
+          // If a legacy soft-deleted employee still occupies empCode, free its code first
+          // so the new hire gets a fresh row and never inherits ex-employee payroll history.
+          if (existing && existing.deletedAt) {
+            const freed = `${existing.empCode}__DEL_${Date.now().toString(36).toUpperCase()}_${createdCount}`;
+            await tx.erpEmployee.update({
+              where: { id: existing.id },
+              data: { empCode: freed },
+            });
+          }
+
+          await tx.erpEmployee.create({
+            data: {
+              empCode,
+              fullName,
+              nickname: String(item.nickname ?? "").trim(),
+              idCardNo: String(item.idCardNo ?? "").trim(),
+              department: String(item.department ?? "ประกอบติดตั้ง").trim(),
+              position: String(item.position ?? "ช่างอลูมิเนียม").trim(),
+              phone: String(item.phone ?? "").trim(),
+              wageType: item.wageType === "MONTHLY" ? "MONTHLY" : "DAILY",
+              baseWageRate,
+              paymentMethod: item.paymentMethod === "CASH" ? "CASH" : "TRANSFER",
+              bankName: String(item.bankName ?? "").trim(),
+              bankAccountNo: String(item.bankAccountNo ?? "").trim(),
+              ssoEnabled: item.ssoEnabled !== false,
+              isActive: true,
+              startDate: String(item.startDate ?? "").trim(),
+              note: String(item.note ?? "").trim(),
+            },
+          });
         });
         createdCount++;
       }
@@ -82,57 +116,58 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "กรุณาระบุรหัสพนักงานและชื่อ-นามสกุล" }, { status: 400 });
     }
 
-    const exists = await prisma.erpEmployee.findUnique({ where: { empCode } });
-    if (exists && !exists.deletedAt) {
-      return NextResponse.json({ error: `รหัสพนักงาน ${empCode} มีอยู่ในระบบแล้ว` }, { status: 409 });
-    }
+    const baseWageRate = round2(Math.max(0, parseFiniteNumber(body.baseWageRate, 500)));
 
-    const employee = exists
-      ? await prisma.erpEmployee.update({
+    const employee = await prisma.$transaction(async (tx) => {
+      const exists = await tx.erpEmployee.findUnique({
+        where: { empCode },
+        select: { id: true, empCode: true, deletedAt: true },
+      });
+      if (exists && !exists.deletedAt) {
+        throw new ApiHttpError(409, `รหัสพนักงาน ${empCode} มีอยู่ในระบบแล้ว`);
+      }
+
+      // Free legacy soft-deleted row's empCode instead of overwriting/resurrecting ex-employee history
+      if (exists && exists.deletedAt) {
+        const freed = `${exists.empCode}__DEL_${Date.now().toString(36).toUpperCase()}`;
+        await tx.erpEmployee.update({
           where: { id: exists.id },
-          data: {
-            fullName,
-            nickname: String(body.nickname ?? "").trim(),
-            idCardNo: String(body.idCardNo ?? "").trim(),
-            department: String(body.department ?? "ประกอบติดตั้ง").trim(),
-            position: String(body.position ?? "ช่างอลูมิเนียม").trim(),
-            phone: String(body.phone ?? "").trim(),
-            wageType: body.wageType === "MONTHLY" ? "MONTHLY" : "DAILY",
-            baseWageRate: Number(body.baseWageRate) || 500,
-            paymentMethod: body.paymentMethod === "CASH" ? "CASH" : "TRANSFER",
-            bankName: String(body.bankName ?? "").trim(),
-            bankAccountNo: String(body.bankAccountNo ?? "").trim(),
-            ssoEnabled: body.ssoEnabled !== false,
-            isActive: body.isActive !== false,
-            startDate: String(body.startDate ?? "").trim(),
-            note: String(body.note ?? "").trim(),
-            deletedAt: null,
-          },
-        })
-      : await prisma.erpEmployee.create({
-          data: {
-            empCode,
-            fullName,
-            nickname: String(body.nickname ?? "").trim(),
-            idCardNo: String(body.idCardNo ?? "").trim(),
-            department: String(body.department ?? "ประกอบติดตั้ง").trim(),
-            position: String(body.position ?? "ช่างอลูมิเนียม").trim(),
-            phone: String(body.phone ?? "").trim(),
-            wageType: body.wageType === "MONTHLY" ? "MONTHLY" : "DAILY",
-            baseWageRate: Number(body.baseWageRate) || 500,
-            paymentMethod: body.paymentMethod === "CASH" ? "CASH" : "TRANSFER",
-            bankName: String(body.bankName ?? "").trim(),
-            bankAccountNo: String(body.bankAccountNo ?? "").trim(),
-            ssoEnabled: body.ssoEnabled !== false,
-            isActive: body.isActive !== false,
-            startDate: String(body.startDate ?? "").trim(),
-            note: String(body.note ?? "").trim(),
-          },
+          data: { empCode: freed },
         });
+      }
+
+      return tx.erpEmployee.create({
+        data: {
+          empCode,
+          fullName,
+          nickname: String(body.nickname ?? "").trim(),
+          idCardNo: String(body.idCardNo ?? "").trim(),
+          department: String(body.department ?? "ประกอบติดตั้ง").trim(),
+          position: String(body.position ?? "ช่างอลูมิเนียม").trim(),
+          phone: String(body.phone ?? "").trim(),
+          wageType: body.wageType === "MONTHLY" ? "MONTHLY" : "DAILY",
+          baseWageRate,
+          paymentMethod: body.paymentMethod === "CASH" ? "CASH" : "TRANSFER",
+          bankName: String(body.bankName ?? "").trim(),
+          bankAccountNo: String(body.bankAccountNo ?? "").trim(),
+          ssoEnabled: body.ssoEnabled !== false,
+          isActive: body.isActive !== false,
+          startDate: String(body.startDate ?? "").trim(),
+          note: String(body.note ?? "").trim(),
+        },
+      });
+    });
 
     await logAudit(auth.user.id, "CREATE_EMPLOYEE", "EMPLOYEE", employee.id, { empCode, fullName });
     return NextResponse.json({ employee }, { status: 201 });
   } catch (err) {
+    if (err instanceof ApiHttpError) {
+      return NextResponse.json({ error: err.message }, { status: err.status });
+    }
+    const mapped = mapPrismaErrorResponse(err, {
+      p2002: "รหัสพนักงานนี้มีอยู่ในระบบแล้ว",
+    });
+    if (mapped) return mapped;
     console.error("[api/erp/employees] POST error:", err);
     return NextResponse.json({ error: "บันทึกข้อมูลช่างไม่สำเร็จ" }, { status: 500 });
   }
