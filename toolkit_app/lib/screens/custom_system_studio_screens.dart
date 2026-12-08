@@ -962,6 +962,14 @@ class _CustomSystemListScreenState extends State<CustomSystemListScreen> {
                                   }
                                   await AppDatabase.instance
                                       .deleteCustomProfileSystem(sys.id);
+                                  if (SeedRepository.instance
+                                          .getFormulaOverride(sys.id) !=
+                                      null) {
+                                    await AppDatabase.instance
+                                        .deleteFormulaOverride(sys.id);
+                                    await SeedRepository.instance
+                                        .reloadFormulaOverrides();
+                                  }
                                   await _reload();
                                   if (context.mounted) {
                                     showToolkitSnackBar(
@@ -1407,6 +1415,7 @@ class _EditableCutRow {
   String angle;
   final TextEditingController initPriceCtrl;
   bool userEditedInitPrice = false;
+  bool showQtyFormula;
   String? imagePath;
 
   _EditableCutRow({
@@ -1425,6 +1434,7 @@ class _EditableCutRow {
         formulaCtrl = TextEditingController(text: formula),
         qtyCtrl = TextEditingController(text: qty.toString()),
         qtyFormulaCtrl = TextEditingController(text: qtyFormula ?? ''),
+        showQtyFormula = qtyFormula != null && qtyFormula.trim().isNotEmpty,
         stockMmCtrl = TextEditingController(text: stockMm.toString()),
         initPriceCtrl = TextEditingController(text: initPrice);
 
@@ -1443,6 +1453,7 @@ class _EditableGlassRow {
   final TextEditingController nameCtrl;
   final TextEditingController qtyCtrl;
   final TextEditingController qtyFormulaCtrl;
+  bool showQtyFormula;
   bool siteCut;
   final TextEditingController wFormulaCtrl;
   final TextEditingController hFormulaCtrl;
@@ -1457,6 +1468,7 @@ class _EditableGlassRow {
   })  : nameCtrl = TextEditingController(text: name),
         qtyCtrl = TextEditingController(text: qty.toString()),
         qtyFormulaCtrl = TextEditingController(text: qtyFormula ?? ''),
+        showQtyFormula = qtyFormula != null && qtyFormula.trim().isNotEmpty,
         wFormulaCtrl = TextEditingController(text: wFormula),
         hFormulaCtrl = TextEditingController(text: hFormula);
 
@@ -2531,6 +2543,10 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
 
       await AppDatabase.instance.upsertCustomProfileSystem(savedSys);
       await SeedRepository.instance.reloadCustomSystems();
+      if (SeedRepository.instance.getFormulaOverride(_systemId) != null) {
+        await AppDatabase.instance.deleteFormulaOverride(_systemId);
+        await SeedRepository.instance.reloadFormulaOverrides();
+      }
 
       if (!mounted) return;
       showToolkitSnackBar(
@@ -3499,7 +3515,7 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
             : 'ตรวจสอบตัวแปรในสูตร');
     final previewOk =
         isExplicitSite || (!evalRes.isSiteMeasured && evalRes.valueMm != null);
-    final showDynamicQty = _dimMode == 'WH_LIGHTS' || rawQtyFormula.isNotEmpty;
+    final showDynamicQty = _dimMode == 'WH_LIGHTS' || row.showQtyFormula;
 
     return Column(
       key: ObjectKey(row),
@@ -3884,7 +3900,7 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
     final preview = row.siteCut
         ? 'วัดตัดหน้างาน$qtyTag'
         : '${FormulaEvaluator.formatMm(gw)} × ${FormulaEvaluator.formatMm(gh)} มม.$qtyTag';
-    final showDynamicQty = _dimMode == 'WH_LIGHTS' || rawQtyFormula.isNotEmpty;
+    final showDynamicQty = _dimMode == 'WH_LIGHTS' || row.showQtyFormula;
 
     return Column(
       key: ObjectKey(row),
@@ -4416,6 +4432,15 @@ class _FormulaOverrideEditorScreenState
       'H_t': (h - h1).clamp(0.0, h).toDouble(),
       'W_f': w * 0.35,
       'N': (widget.pattern.foldingTotalPanels ?? 2).toDouble(),
+      'DripLen': w,
+      'SL': 1000.0,
+      'NL': 1.0,
+      'SR': 1000.0,
+      'NR': 1.0,
+      'TH': 450.0,
+      'NT': 1.0,
+      'W_ALL': w + 2000.0,
+      'H_ALL': h + 450.0,
     };
   }
 
@@ -5140,15 +5165,19 @@ class _FormulaOverrideEditorScreenState
                   border: OutlineInputBorder(),
                 ),
                 onChanged: (_) {
-                  if (row.qtyFormulaCtrl.text.trim().isNotEmpty) {
-                    setState(() => row.qtyFormulaCtrl.clear());
+                  if (row.showQtyFormula ||
+                      row.qtyFormulaCtrl.text.trim().isNotEmpty) {
+                    setState(() {
+                      row.qtyFormulaCtrl.clear();
+                      row.showQtyFormula = false;
+                    });
                   }
                 },
               ),
             ),
           ],
         ),
-        if (row.qtyFormulaCtrl.text.trim().isNotEmpty) ...[
+        if (row.showQtyFormula) ...[
           const SizedBox(height: 6),
           TextField(
             key: ValueKey('override_cut_qty_formula_$idx'),
@@ -5160,7 +5189,10 @@ class _FormulaOverrideEditorScreenState
               border: const OutlineInputBorder(),
               suffixIcon: IconButton(
                 tooltip: 'ล้างสูตรเพื่อใช้ค่าจำนวนคงที่',
-                onPressed: () => setState(() => row.qtyFormulaCtrl.clear()),
+                onPressed: () => setState(() {
+                  row.qtyFormulaCtrl.clear();
+                  row.showQtyFormula = false;
+                }),
                 icon: const Icon(Icons.close_rounded, size: 18),
               ),
             ),
@@ -5210,8 +5242,12 @@ class _FormulaOverrideEditorScreenState
                   border: OutlineInputBorder(),
                 ),
                 onChanged: (_) {
-                  if (row.qtyFormulaCtrl.text.trim().isNotEmpty) {
-                    setState(() => row.qtyFormulaCtrl.clear());
+                  if (row.showQtyFormula ||
+                      row.qtyFormulaCtrl.text.trim().isNotEmpty) {
+                    setState(() {
+                      row.qtyFormulaCtrl.clear();
+                      row.showQtyFormula = false;
+                    });
                   }
                 },
               ),
@@ -5230,7 +5266,7 @@ class _FormulaOverrideEditorScreenState
             ),
           ],
         ),
-        if (row.qtyFormulaCtrl.text.trim().isNotEmpty) ...[
+        if (row.showQtyFormula) ...[
           const SizedBox(height: 6),
           TextField(
             key: ValueKey('override_glass_qty_formula_$idx'),
@@ -5241,7 +5277,10 @@ class _FormulaOverrideEditorScreenState
               border: const OutlineInputBorder(),
               suffixIcon: IconButton(
                 tooltip: 'ล้างสูตรเพื่อใช้จำนวนแผ่นคงที่',
-                onPressed: () => setState(() => row.qtyFormulaCtrl.clear()),
+                onPressed: () => setState(() {
+                  row.qtyFormulaCtrl.clear();
+                  row.showQtyFormula = false;
+                }),
                 icon: const Icon(Icons.close_rounded, size: 18),
               ),
             ),

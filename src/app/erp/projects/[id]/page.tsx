@@ -531,7 +531,9 @@ export default function ProjectPricingDetailPage() {
                 />
               </div>
               <div className="sm:col-span-2">
-                <label className="block text-xs font-semibold text-slate-500 mb-1">ที่อยู่ลูกค้า (ใช้เมื่อแปลงเป็นใบเสนอราคา)</label>
+                <label className="block text-xs font-semibold text-slate-500 mb-1">
+                  {canOffice ? "ที่อยู่ลูกค้า (ใช้เมื่อแปลงเป็นใบเสนอราคา)" : "ที่อยู่ลูกค้า"}
+                </label>
                 <input
                   value={project.customerAddress}
                   readOnly={!canOffice}

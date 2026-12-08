@@ -246,7 +246,7 @@ function validatePayload(payload: TemplatePayload): string | null {
       if (!g.heightFormula?.trim()) return `${prefix}: Height formula is required.`;
       if (g.panelCount < 1) return `${prefix}: Panel count must be at least 1.`;
       if (!g.glassType?.trim()) return `${prefix}: Glass type label is required.`;
-      if (g.pricePerSqM < 0) return `${prefix}: Price per m² cannot be negative.`;
+      if (g.pricePerSqM < 0) return `${prefix}: Price per sq.ft cannot be negative.`;
 
       const wCheck = validateFormula(g.widthFormula.trim());
       if (!wCheck.valid) return `${prefix} width formula error: ${wCheck.error}`;

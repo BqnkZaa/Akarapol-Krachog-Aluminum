@@ -3271,6 +3271,7 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
           globalAluColor: _globalAluColor,
           globalGlassType: _globalGlassType,
           globalGlassThickness: _globalGlassThick,
+          customGlassNote: _customGlassNoteCtrl.text,
         ),
         sizeText: QuotationSpecFormatter.formatQuotationSize(it),
         qty: it.totalUnits,

@@ -195,15 +195,25 @@ export async function PATCH(
           let finalUpdated = updated;
           if (updated.status !== existing.status) {
             if (updated.status !== "CANCELLED" && existing.docType === "QT") {
-              await syncParentQtStatus({ rootQtId: id, parentDocId: null }, tx);
-              const refreshed = await tx.erpDocument.findUnique({
-                where: { id },
-                include: {
-                  items: { orderBy: { sortOrder: "asc" } },
-                  payments: { orderBy: { paymentDate: "asc" } },
+              const activeQtChildren = await tx.erpDocument.count({
+                where: {
+                  deletedAt: null,
+                  status: { not: "CANCELLED" },
+                  OR: [{ rootQtId: id }, { parentDocId: id }],
+                  docType: { in: ["BL", "TIV", "RC"] },
                 },
               });
-              if (refreshed) finalUpdated = refreshed;
+              if (activeQtChildren > 0) {
+                await syncParentQtStatus({ rootQtId: id, parentDocId: null }, tx);
+                const refreshed = await tx.erpDocument.findUnique({
+                  where: { id },
+                  include: {
+                    items: { orderBy: { sortOrder: "asc" } },
+                    payments: { orderBy: { paymentDate: "asc" } },
+                  },
+                });
+                if (refreshed) finalUpdated = refreshed;
+              }
             } else if (
               updated.status !== "CANCELLED" &&
               (existing.docType === "BL" || existing.docType === "INV")
@@ -366,15 +376,25 @@ export async function PATCH(
         let finalUpdated = updated;
         if (updated.status !== existing.status) {
           if (updated.status !== "CANCELLED" && existing.docType === "QT") {
-            await syncParentQtStatus({ rootQtId: id, parentDocId: null }, tx);
-            const refreshed = await tx.erpDocument.findUnique({
-              where: { id },
-              include: {
-                items: { orderBy: { sortOrder: "asc" } },
-                payments: { orderBy: { paymentDate: "asc" } },
+            const activeQtChildren = await tx.erpDocument.count({
+              where: {
+                deletedAt: null,
+                status: { not: "CANCELLED" },
+                OR: [{ rootQtId: id }, { parentDocId: id }],
+                docType: { in: ["BL", "TIV", "RC"] },
               },
             });
-            if (refreshed) finalUpdated = refreshed;
+            if (activeQtChildren > 0) {
+              await syncParentQtStatus({ rootQtId: id, parentDocId: null }, tx);
+              const refreshed = await tx.erpDocument.findUnique({
+                where: { id },
+                include: {
+                  items: { orderBy: { sortOrder: "asc" } },
+                  payments: { orderBy: { paymentDate: "asc" } },
+                },
+              });
+              if (refreshed) finalUpdated = refreshed;
+            }
           } else if (
             updated.status !== "CANCELLED" &&
             (existing.docType === "BL" || existing.docType === "INV")

@@ -845,8 +845,39 @@ class _ResultScreenState extends State<ResultScreen>
         );
       }
 
+      var outForPdf = _outputWithSelectedPricingSpecs();
+      if (pdfPricing != null &&
+          pdfPricing.includeGlass &&
+          selGlassKey.trim().isNotEmpty) {
+        final pdfOpts = Map<String, String>.from(outForPdf.selectedOptions);
+        pdfOpts['pricing_include_glass'] = 'true';
+        pdfOpts['pricing_glass_key'] = selGlassKey.trim();
+        final parsedGlass = QuotationSpecFormatter.parseGlassRateKey(selGlassKey);
+        if (parsedGlass.glassType != 'ไม่ระบุ') {
+          pdfOpts['spec_glass_type'] = parsedGlass.glassType;
+        } else {
+          pdfOpts.remove('spec_glass_type');
+        }
+        if (parsedGlass.glassThickness != 'ไม่ระบุ') {
+          pdfOpts['spec_glass_thick'] = parsedGlass.glassThickness;
+        } else {
+          pdfOpts.remove('spec_glass_thick');
+        }
+        outForPdf = CalculationOutput(
+          brandTitle: outForPdf.brandTitle,
+          priceBrandKey: outForPdf.priceBrandKey,
+          systemTitle: outForPdf.systemTitle,
+          patternId: outForPdf.patternId,
+          patternTitle: outForPdf.patternTitle,
+          selectedOptions: pdfOpts,
+          sets: outForPdf.sets,
+          barGroups: outForPdf.barGroups,
+          hardware: outForPdf.hardware,
+        );
+      }
+
       final bytes = await SingleCutPdfGenerator.generate(
-        _outputWithSelectedPricingSpecs(),
+        outForPdf,
         pricingSummary: pdfPricing,
       );
       if (!mounted) return;

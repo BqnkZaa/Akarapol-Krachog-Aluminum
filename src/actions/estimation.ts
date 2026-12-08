@@ -774,9 +774,12 @@ export async function getEstimationProjectById(
       barLengthMm:      cr.barLengthMm,
       barsRequired:     cr.barsRequired,
       barUnitCost:      cr.barUnitCost,
-      materialLineCost: project.aluminumPricingMode === "EXACT_USAGE"
-        ? (cr.totalUsedMm / cr.barLengthMm) * cr.barUnitCost
-        : cr.barsRequired * cr.barUnitCost,
+      materialLineCost:
+        project.aluminumPricingMode === "EXACT_USAGE" &&
+        cr.totalUsedMm > 0 &&
+        cr.barLengthMm > 0
+          ? (cr.totalUsedMm / cr.barLengthMm) * cr.barUnitCost
+          : cr.barsRequired * cr.barUnitCost,
       totalUsedMm:      cr.totalUsedMm,
       totalWasteMm:     cr.totalWasteMm,
       wastePercent:     cr.wastePercent,

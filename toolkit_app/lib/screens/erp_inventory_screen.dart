@@ -503,6 +503,7 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
   bool _sessionFailed = false;
   String? _loadError;
   List<ErpInventoryItemModel> _items = [];
+  Map<String, ErpInventoryItemModel> _allItemsById = const {};
   List<ErpStockTxnModel> _txns = [];
   bool _loading = true;
   bool _syncing = false;
@@ -573,6 +574,7 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
     bool nextSessionExpired = false;
     bool nextSessionFailed = false;
     List<ErpInventoryItemModel> nextItems = _items;
+    Map<String, ErpInventoryItemModel> nextAllItemsById = _allItemsById;
     List<ErpStockTxnModel> nextTxns = _txns;
     String? nextError;
     try {
@@ -587,6 +589,7 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
         nextSessionExpired = false;
         nextSessionFailed = true;
         nextItems = const [];
+        nextAllItemsById = const {};
         nextTxns = const [];
         nextError = 'ตรวจสอบสิทธิ์การเข้าถึงไม่สำเร็จ: $e';
       }
@@ -594,10 +597,12 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
       if (!nextSessionFailed) {
         try {
           final results = await Future.wait<Object?>([
-            db.listErpInventoryItems(),
+            db.listErpInventoryItems(includeDeleted: true),
             db.listErpStockTransactions(limit: 300),
           ]);
-          nextItems = results[0] as List<ErpInventoryItemModel>;
+          final allItems = results[0] as List<ErpInventoryItemModel>;
+          nextItems = allItems.where((i) => i.deletedAt == null).toList();
+          nextAllItemsById = {for (final i in allItems) i.id: i};
           nextTxns = results[1] as List<ErpStockTxnModel>;
         } catch (e) {
           nextError = 'โหลดข้อมูลคลังสต็อกไม่สำเร็จ: $e';
@@ -614,6 +619,7 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
           _loading = false;
           if (nextError == null || nextSessionFailed) {
             _items = nextItems;
+            _allItemsById = nextAllItemsById;
             _txns = nextTxns;
           }
         });
@@ -673,7 +679,7 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
 
   List<ErpStockTxnModel> get _filteredTxns {
     final q = _ledgerSearchCtrl.text.trim().toLowerCase();
-    final itemMap = {for (final i in _items) i.id: i};
+    final itemMap = _allItemsById;
     return _txns.where((t) {
       if (_ledgerTypeFilter != 'ALL' && t.txnType != _ledgerTypeFilter) {
         return false;
@@ -963,8 +969,8 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
     }
 
     if (action == 'csv_ledger') {
-      final itemMap = {for (final i in _items) i.id: i};
-      final csv = buildStockLedgerCsv(_txns, itemMap, canSeeCost: canOfficeNow);
+      final csv =
+          buildStockLedgerCsv(_txns, _allItemsById, canSeeCost: canOfficeNow);
       await Clipboard.setData(ClipboardData(text: csv));
       if (!mounted) return;
       showToolkitSnackBar(
@@ -1469,101 +1475,116 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
     const statuses = ['ทั้งหมด', 'มีของ', 'ใกล้หมด', 'เป็น 0', 'ติดลบ'];
     final filtered = _filteredItems;
 
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-          child: TextField(
-            key: const ValueKey('inv_search_field'),
-            controller: _searchCtrl,
-            onChanged: (_) => setState(() {}),
-            decoration: InputDecoration(
-              hintText: 'ค้นหารหัส SKU, ชื่ออุปกรณ์, ตำแหน่งเก็บ...',
-              hintStyle: const TextStyle(fontSize: 12.5),
-              prefixIcon: const Icon(Icons.search_rounded, size: 20),
-              suffixIcon: _searchCtrl.text.isNotEmpty
-                  ? IconButton(
-                      icon: const Icon(Icons.clear_rounded, size: 18),
-                      onPressed: () {
-                        _searchCtrl.clear();
-                        setState(() {});
-                      },
-                    )
-                  : null,
-              isDense: true,
-              filled: true,
-              fillColor: Colors.white,
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 12,
-                vertical: 10,
-              ),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(10),
-                borderSide: const BorderSide(color: ToolkitColors.cardBorder),
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(10),
-                borderSide: const BorderSide(color: ToolkitColors.cardBorder),
-              ),
-            ),
-          ),
-        ),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
-          child: Row(
-            children: brands.map((b) {
-              final sel = _brandFilter == b;
-              return Padding(
-                padding: const EdgeInsets.only(right: 6),
-                child: ChoiceChip(
-                  label: Text(b, style: const TextStyle(fontSize: 11.5)),
-                  selected: sel,
-                  visualDensity: VisualDensity.compact,
-                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  onSelected: (_) => setState(() => _brandFilter = b),
-                ),
-              );
-            }).toList(),
-          ),
-        ),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.fromLTRB(12, 2, 12, 6),
-          child: Row(
-            children: statuses.map((s) {
-              final sel = _statusFilter == s;
-              return Padding(
-                padding: const EdgeInsets.only(right: 6),
-                child: FilterChip(
-                  label: Text(s, style: const TextStyle(fontSize: 11.5)),
-                  selected: sel,
-                  visualDensity: VisualDensity.compact,
-                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  onSelected: (_) => setState(() => _statusFilter = s),
-                ),
-              );
-            }).toList(),
-          ),
-        ),
-        Expanded(
-          child: filtered.isEmpty
-              ? const Center(
-                  child: Padding(
-                    padding: EdgeInsets.all(24),
-                    child: Text(
-                      'ไม่พบรายการอุปกรณ์ตามเงื่อนไขที่เลือก',
-                      style: TextStyle(color: ToolkitColors.slateMuted),
+    return CustomScrollView(
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      slivers: [
+        SliverToBoxAdapter(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+                child: TextField(
+                  key: const ValueKey('inv_search_field'),
+                  controller: _searchCtrl,
+                  onChanged: (_) => setState(() {}),
+                  decoration: InputDecoration(
+                    hintText: 'ค้นหารหัส SKU, ชื่ออุปกรณ์, ตำแหน่งเก็บ...',
+                    hintStyle: const TextStyle(fontSize: 12.5),
+                    prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                    suffixIcon: _searchCtrl.text.isNotEmpty
+                        ? IconButton(
+                            icon: const Icon(Icons.clear_rounded, size: 18),
+                            onPressed: () {
+                              _searchCtrl.clear();
+                              setState(() {});
+                            },
+                          )
+                        : null,
+                    isDense: true,
+                    filled: true,
+                    fillColor: Colors.white,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide:
+                          const BorderSide(color: ToolkitColors.cardBorder),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide:
+                          const BorderSide(color: ToolkitColors.cardBorder),
                     ),
                   ),
-                )
-              : ListView.separated(
-                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
-                  itemCount: filtered.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 8),
-                  itemBuilder: (_, idx) => _buildItemCard(filtered[idx]),
                 ),
+              ),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+                child: Row(
+                  children: brands.map((b) {
+                    final sel = _brandFilter == b;
+                    return Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: ChoiceChip(
+                        label: Text(b, style: const TextStyle(fontSize: 11.5)),
+                        selected: sel,
+                        visualDensity: VisualDensity.compact,
+                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        onSelected: (_) => setState(() => _brandFilter = b),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.fromLTRB(12, 2, 12, 6),
+                child: Row(
+                  children: statuses.map((s) {
+                    final sel = _statusFilter == s;
+                    return Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: FilterChip(
+                        label: Text(s, style: const TextStyle(fontSize: 11.5)),
+                        selected: sel,
+                        visualDensity: VisualDensity.compact,
+                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        onSelected: (_) => setState(() => _statusFilter = s),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ),
+            ],
+          ),
         ),
+        if (filtered.isEmpty)
+          const SliverFillRemaining(
+            hasScrollBody: false,
+            child: Center(
+              child: Padding(
+                padding: EdgeInsets.all(24),
+                child: Text(
+                  'ไม่พบรายการอุปกรณ์ตามเงื่อนไขที่เลือก',
+                  style: TextStyle(color: ToolkitColors.slateMuted),
+                ),
+              ),
+            ),
+          )
+        else
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
+            sliver: SliverList.separated(
+              itemCount: filtered.length,
+              separatorBuilder: (_, _) => const SizedBox(height: 8),
+              itemBuilder: (_, idx) => _buildItemCard(filtered[idx]),
+            ),
+          ),
       ],
     );
   }
@@ -1571,12 +1592,12 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
   Widget _buildLowStockTab() {
     final lowItems = _lowStockItems;
     if (lowItems.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
+      return const Center(
+        child: SingleChildScrollView(
+          padding: EdgeInsets.all(24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
-            children: const [
+            children: [
               Icon(
                 Icons.check_circle_outline_rounded,
                 size: 48,
@@ -1603,39 +1624,47 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
       );
     }
 
-    return Column(
-      children: [
+    return CustomScrollView(
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      slivers: [
         if (_canOffice)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
-            child: SizedBox(
-              width: double.infinity,
-              child: FilledButton.icon(
-                key: const ValueKey('inv_btn_low_stock_po'),
-                style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xFFD97706),
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+              child: SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  key: const ValueKey('inv_btn_low_stock_po'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFFD97706),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 12,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
                   ),
-                ),
-                onPressed: _creatingPo ? null : _createLowStockPo,
-                icon: const Icon(Icons.shopping_cart_checkout_rounded, size: 20),
-                label: Text(
-                  _creatingPo
-                      ? 'กำลังสร้างใบสั่งซื้อ (PO)...'
-                      : 'ออกใบสั่งซื้อ (PO) ของใกล้หมด (${lowItems.length} รายการ)',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                  onPressed: _creatingPo ? null : _createLowStockPo,
+                  icon: const Icon(Icons.shopping_cart_checkout_rounded,
+                      size: 20),
+                  label: Text(
+                    _creatingPo
+                        ? 'กำลังสร้างใบสั่งซื้อ (PO)...'
+                        : 'ออกใบสั่งซื้อ (PO) ของใกล้หมด (${lowItems.length} รายการ)',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        fontWeight: FontWeight.w700, fontSize: 13),
+                  ),
                 ),
               ),
             ),
           ),
-        Expanded(
-          child: ListView.separated(
-            padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
+          sliver: SliverList.separated(
             itemCount: lowItems.length,
             separatorBuilder: (_, _) => const SizedBox(height: 8),
             itemBuilder: (_, idx) =>
@@ -1647,7 +1676,7 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
   }
 
   Widget _buildStockCardTab() {
-    final itemMap = {for (final i in _items) i.id: i};
+    final itemMap = _allItemsById;
     final txns = _filteredTxns;
     const typeFilters = [
       ('ALL', 'ทั้งหมด'),
@@ -1657,67 +1686,86 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
       ('RETURN', 'คืนคลัง'),
     ];
 
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-          child: TextField(
-            controller: _ledgerSearchCtrl,
-            onChanged: (_) => setState(() {}),
-            decoration: InputDecoration(
-              hintText: 'ค้นหาเลขที่ STK, รหัส SKU, โปรเจกต์, หมายเหตุ...',
-              hintStyle: const TextStyle(fontSize: 12.5),
-              prefixIcon: const Icon(Icons.search_rounded, size: 20),
-              isDense: true,
-              filled: true,
-              fillColor: Colors.white,
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 12,
-                vertical: 10,
+    return CustomScrollView(
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      slivers: [
+        SliverToBoxAdapter(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+                child: TextField(
+                  controller: _ledgerSearchCtrl,
+                  onChanged: (_) => setState(() {}),
+                  decoration: InputDecoration(
+                    hintText: 'ค้นหาเลขที่ STK, รหัส SKU, โปรเจกต์, หมายเหตุ...',
+                    hintStyle: const TextStyle(fontSize: 12.5),
+                    prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                    isDense: true,
+                    filled: true,
+                    fillColor: Colors.white,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide:
+                          const BorderSide(color: ToolkitColors.cardBorder),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide:
+                          const BorderSide(color: ToolkitColors.cardBorder),
+                    ),
+                  ),
+                ),
               ),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(10),
-                borderSide: const BorderSide(color: ToolkitColors.cardBorder),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.fromLTRB(12, 2, 12, 6),
+                child: Row(
+                  children: typeFilters.map((entry) {
+                    final sel = _ledgerTypeFilter == entry.$1;
+                    return Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: ChoiceChip(
+                        label: Text(entry.$2,
+                            style: const TextStyle(fontSize: 11.5)),
+                        selected: sel,
+                        visualDensity: VisualDensity.compact,
+                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        onSelected: (_) =>
+                            setState(() => _ledgerTypeFilter = entry.$1),
+                      ),
+                    );
+                  }).toList(),
+                ),
               ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(10),
-                borderSide: const BorderSide(color: ToolkitColors.cardBorder),
+            ],
+          ),
+        ),
+        if (txns.isEmpty)
+          const SliverFillRemaining(
+            hasScrollBody: false,
+            child: Center(
+              child: Padding(
+                padding: EdgeInsets.all(16),
+                child: Text(
+                  'ยังไม่มีประวัติความเคลื่อนไหวสต็อก',
+                  style: TextStyle(color: ToolkitColors.slateMuted),
+                ),
               ),
             ),
-          ),
-        ),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.fromLTRB(12, 2, 12, 6),
-          child: Row(
-            children: typeFilters.map((entry) {
-              final sel = _ledgerTypeFilter == entry.$1;
-              return Padding(
-                padding: const EdgeInsets.only(right: 6),
-                child: ChoiceChip(
-                  label: Text(entry.$2, style: const TextStyle(fontSize: 11.5)),
-                  selected: sel,
-                  visualDensity: VisualDensity.compact,
-                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  onSelected: (_) => setState(() => _ledgerTypeFilter = entry.$1),
-                ),
-              );
-            }).toList(),
-          ),
-        ),
-        Expanded(
-          child: txns.isEmpty
-              ? const Center(
-                  child: Text(
-                    'ยังไม่มีประวัติความเคลื่อนไหวสต็อก',
-                    style: TextStyle(color: ToolkitColors.slateMuted),
-                  ),
-                )
-              : ListView.separated(
-                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
-                  itemCount: txns.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 8),
-                  itemBuilder: (_, idx) {
+          )
+        else
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
+            sliver: SliverList.separated(
+              itemCount: txns.length,
+              separatorBuilder: (_, _) => const SizedBox(height: 8),
+              itemBuilder: (_, idx) {
                     final t = txns[idx];
                     final it = itemMap[t.itemId];
                     final c = _txnTypeColor(t.txnType);
@@ -4066,11 +4114,11 @@ class _PoStockReceiveSheetState extends State<_PoStockReceiveSheet> {
           unitCost: unitCost,
           updateUnitCost: updateUnitCost && unitCost > 0,
           refType: 'PO',
-          refId: widget.po.id,
-          refNumber: widget.po.docNumber,
+          refId: freshPo.id,
+          refNumber: freshPo.docNumber,
           note: customNote.isNotEmpty
               ? customNote
-              : 'รับสินค้าเข้าคลังจาก ${widget.po.docNumber}',
+              : 'รับสินค้าเข้าคลังจาก ${freshPo.docNumber}',
           actorName: actorName,
           transactedAt: _todayIsoDate(),
         );
@@ -4095,7 +4143,7 @@ class _PoStockReceiveSheetState extends State<_PoStockReceiveSheet> {
       if (ScaffoldMessenger.maybeOf(context) != null) {
         showToolkitSnackBar(
           context,
-          'รับเข้าสต็อกจาก ${widget.po.docNumber} เรียบร้อย ($count รายการ)',
+          'รับเข้าสต็อกจาก ${freshPo.docNumber} เรียบร้อย ($count รายการ)',
         );
       }
       if (ModalRoute.of(context)?.isCurrent == true) {
@@ -4501,48 +4549,60 @@ class _InventorySearchPickerSheetState
           it.brand.toLowerCase().contains(q);
     }).toList();
 
+    final media = MediaQuery.of(context);
+    final kbInset = media.viewInsets.bottom;
+    final availH = math.max(0.0, media.size.height - media.padding.top - kbInset);
+    final sheetH = kbInset > 0
+        ? availH * 0.94
+        : math.min(availH, media.size.height * 0.78);
+
     return Padding(
-      padding: EdgeInsets.fromLTRB(
-        16,
-        12,
-        16,
-        16 + MediaQuery.of(context).viewInsets.bottom,
-      ),
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.of(context).size.height * 0.78,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              children: [
-                const Expanded(
-                  child: Text(
-                    'เลือกอุปกรณ์จากคลัง',
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
-                  ),
+      padding: EdgeInsets.only(bottom: kbInset),
+      child: SizedBox(
+        height: sheetH,
+        child: CustomScrollView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          slivers: [
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      children: [
+                        const Expanded(
+                          child: Text(
+                            'เลือกอุปกรณ์จากคลัง',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.close_rounded),
+                          onPressed: () => Navigator.pop(context),
+                        ),
+                      ],
+                    ),
+                    TextField(
+                      controller: _qCtrl,
+                      onChanged: (_) => setState(() {}),
+                      decoration: const InputDecoration(
+                        hintText: 'ค้นหารหัส SKU หรือชื่ออุปกรณ์...',
+                        prefixIcon: Icon(Icons.search_rounded, size: 20),
+                        isDense: true,
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  ],
                 ),
-                IconButton(
-                  icon: const Icon(Icons.close_rounded),
-                  onPressed: () => Navigator.pop(context),
-                ),
-              ],
-            ),
-            TextField(
-              controller: _qCtrl,
-              onChanged: (_) => setState(() {}),
-              decoration: const InputDecoration(
-                hintText: 'ค้นหารหัส SKU หรือชื่ออุปกรณ์...',
-                prefixIcon: Icon(Icons.search_rounded, size: 20),
-                isDense: true,
-                border: OutlineInputBorder(),
               ),
             ),
-            const SizedBox(height: 8),
-            Flexible(
-              child: ListView.separated(
-                shrinkWrap: true,
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              sliver: SliverList.separated(
                 itemCount: filtered.length,
                 separatorBuilder: (_, _) => const SizedBox(height: 6),
                 itemBuilder: (_, idx) {
@@ -4558,7 +4618,10 @@ class _InventorySearchPickerSheetState
                       '${it.skuCode} · ${it.name}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                     subtitle: Text(
                       '${it.brand} · คงเหลือ ${_fmtStockQty(it.qtyOnHand)} ${it.unit}',

@@ -621,9 +621,10 @@ class SingleCutPdfGenerator {
           widgets.add(pw.SizedBox(height: 12));
 
           // 4. อุปกรณ์
-          final excludeHw = out.selectedOptions['pricing_include_hw'] == 'false';
           final showHwPrices =
               pricingSummary != null && pricingSummary.includeHardware;
+          final excludeHw = !showHwPrices &&
+              out.selectedOptions['pricing_include_hw'] == 'false';
           widgets.add(_sectionHeader('อุปกรณ์', navy));
           widgets.add(pw.SizedBox(height: 4));
           if (excludeHw) {

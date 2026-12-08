@@ -55,21 +55,17 @@ export default function ViewQuotationModal({ isOpen, onClose, quotationId }: Vie
 
   if (data) {
     const calculatedMaterialCostExact = (data.cuttingResults && data.cuttingResults.length > 0)
-      ? (data.isManualOverride
-          ? data.materialCost
-          : data.cuttingResults.reduce((sum: number, cr: any) => {
-              const usedMm = cr.totalUsedMm !== undefined ? cr.totalUsedMm : 0;
-              if (usedMm > 0 && cr.barLengthMm > 0) {
-                return sum + (usedMm / cr.barLengthMm * cr.barUnitCost);
-              }
-              return sum + (cr.barsRequired * cr.barUnitCost);
-            }, 0))
+      ? data.cuttingResults.reduce((sum: number, cr: any) => {
+          const usedMm = cr.totalUsedMm !== undefined ? cr.totalUsedMm : 0;
+          if (usedMm > 0 && cr.barLengthMm > 0) {
+            return sum + (usedMm / cr.barLengthMm * cr.barUnitCost);
+          }
+          return sum + (cr.barsRequired * cr.barUnitCost);
+        }, 0)
       : (data.materialCostExact !== undefined ? data.materialCostExact : data.materialCost);
 
     const calculatedMaterialCostFullLength = (data.cuttingResults && data.cuttingResults.length > 0)
-      ? (data.isManualOverride
-          ? data.materialCost
-          : data.cuttingResults.reduce((sum: number, cr: any) => sum + (cr.barsRequired * cr.barUnitCost), 0))
+      ? data.cuttingResults.reduce((sum: number, cr: any) => sum + (cr.barsRequired * cr.barUnitCost), 0)
       : (data.materialCostFullLength !== undefined ? data.materialCostFullLength : data.materialCost);
 
     currentMaterialCost = viewPricingMode === "EXACT_USAGE" ? calculatedMaterialCostExact : calculatedMaterialCostFullLength;
@@ -291,7 +287,7 @@ export default function ViewQuotationModal({ isOpen, onClose, quotationId }: Vie
                               </div>
                               <div className="h-7 bg-gray-100 rounded-lg overflow-hidden flex border border-gray-200 w-full relative">
                                 {bar.cuts.map((cut: any, idx: number) => {
-                                  const pct = (cut.lengthMm / cr.barLengthMm) * 100;
+                                  const pct = cr.barLengthMm > 0 ? Math.min(100, Math.max(0, (cut.lengthMm / cr.barLengthMm) * 100)) : 0;
                                   const colors = ['bg-blue-500', 'bg-emerald-500', 'bg-purple-500', 'bg-orange-500', 'bg-pink-500', 'bg-indigo-500'];
                                   const colorClass = colors[cut.label.length % colors.length];
 
@@ -306,9 +302,9 @@ export default function ViewQuotationModal({ isOpen, onClose, quotationId }: Vie
                                     </div>
                                   );
                                 })}
-                                {bar.wasteMm > 0 && (
+                                {bar.wasteMm > 0 && cr.barLengthMm > 0 && (
                                   <div
-                                    style={{ width: `${(bar.wasteMm / cr.barLengthMm) * 100}%` }}
+                                    style={{ width: `${Math.min(100, Math.max(0, (bar.wasteMm / cr.barLengthMm) * 100))}%` }}
                                     className="bg-stripes h-full opacity-35"
                                   />
                                 )}

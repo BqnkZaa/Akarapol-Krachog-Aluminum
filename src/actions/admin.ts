@@ -393,7 +393,7 @@ export async function createGlass(payload: CreateGlassPayload): Promise<AdminAct
   try {
     if (!payload.name?.trim()) return { success: false, error: "กรุณากรอกชื่อกระจก" };
     if (!payload.category?.trim()) return { success: false, error: "กรุณาเลือกหมวดหมู่กระจก" };
-    if (payload.pricePerSqM < 0) return { success: false, error: "ราคาต่อตารางเมตรต้องไม่ติดลบ" };
+    if (payload.pricePerSqM < 0) return { success: false, error: "ราคาต่อตารางฟุตต้องไม่ติดลบ" };
 
     // Duplicate name check
     const existing = await prisma.glass.findUnique({
@@ -431,7 +431,7 @@ export async function updateGlass(payload: UpdateGlassPayload): Promise<AdminAct
     if (!payload.id) return { success: false, error: "ไม่พบ ID ของกระจก" };
     if (!payload.name?.trim()) return { success: false, error: "กรุณากรอกชื่อกระจก" };
     if (!payload.category?.trim()) return { success: false, error: "กรุณาเลือกหมวดหมู่กระจก" };
-    if (payload.pricePerSqM < 0) return { success: false, error: "ราคาต่อตารางเมตรต้องไม่ติดลบ" };
+    if (payload.pricePerSqM < 0) return { success: false, error: "ราคาต่อตารางฟุตต้องไม่ติดลบ" };
 
     // Check for duplicate name (excluding self)
     const existing = await prisma.glass.findUnique({

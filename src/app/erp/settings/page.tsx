@@ -705,7 +705,7 @@ export default function ErpSettingsPage() {
                 className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm"
               />
               <p className="text-[11px] text-slate-400 mt-1">
-                ครึ่งเดือนจะหักสูงสุด {Math.max(0, company.ssoMonthlyCap) / 2} บาท/งวด
+                ระบบคำนวณสะสมทั้งเดือน (หักรวมทุกรอบจ่ายในเดือนเดียวกันไม่เกิน {Math.max(0, company.ssoMonthlyCap)} บาท/เดือน)
               </p>
             </div>
             <div>

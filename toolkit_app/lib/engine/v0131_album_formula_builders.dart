@@ -812,6 +812,7 @@ class V0131AlbumFormulaBuilders {
     final spec = key.split(':').length > 1 ? key.split(':')[1] : 's4_top2';
     final fm = opts['frame_mode'] ?? 'plain';
     final isBox = fm == 'box_frame';
+    final isSmoothBox = fm == 'smooth_box';
     final fTop = isBox ? 'เฟรมบนติดกล่อง' : 'เฟรมบนไม่ติดกล่อง';
     final fBot = isBox ? 'เฟรมล่างติดกล่อง' : 'เฟรมล่างไม่ติดกล่อง';
     final fSide = isBox ? 'เฟรมข้างติดกล่อง' : 'เฟรมข้างไม่ติดกล่อง';
@@ -886,18 +887,64 @@ class V0131AlbumFormulaBuilders {
 
     final totalCols = slidePanels + extraUnion;
     final hasTop = topBays > 0;
-    final mainH = hasTop ? 'H1' : 'H';
+    final effW = isSmoothBox ? '(W - 90)' : 'W';
+    final mainH = hasTop
+        ? (isSmoothBox ? '(H1 - 91)' : 'H1')
+        : (isSmoothBox ? '(H - 91)' : 'H');
     final slideWExpr = extraUnion > 0
-        ? '(W * $slidePanels / $totalCols)'
-        : 'W';
-    final unionWExpr = '(W / $totalCols) - 45';
+        ? '($effW * $slidePanels / $totalCols)'
+        : effW;
+    final unionWExpr = '($effW / $totalCols) - 45';
     final sashW = '($slideWExpr - ${slidePanels * 48}) / $slidePanels';
     final sashH = '$mainH - 72';
     final topH = '(H - H1) - 45';
-    final topW =
-        topBays > 1 ? '(W - ${90 + (topBays - 1) * 45}) / $topBays' : 'W - 90';
+    final topW = topBays > 1
+        ? '($effW - ${90 + (topBays - 1) * 45}) / $topBays'
+        : '$effW - 90';
 
     final cuts = <CutPieceSpec>[
+      if (isSmoothBox) ...const [
+        CutPieceSpec(
+          section: 'วงกบกล่องเรียบ',
+          code: 'กล่องเรียบแนวตั้ง',
+          name: 'กล่องเรียบแนวตั้ง',
+          stockMm: 6400,
+          qty: 2,
+          qtyText: '2 ชิ้น',
+          angle: '90° / 90°',
+          formula: 'H',
+        ),
+        CutPieceSpec(
+          section: 'วงกบกล่องเรียบ',
+          code: 'กล่องเรียบแนวขวางบน',
+          name: 'กล่องเรียบแนวขวางบน',
+          stockMm: 6400,
+          qty: 1,
+          qtyText: '1 ชิ้น',
+          angle: '90° / 90°',
+          formula: 'W - 90',
+        ),
+        CutPieceSpec(
+          section: 'วงกบกล่องเรียบ',
+          code: 'กล่องเรียบแนวขวางล่าง',
+          name: 'กล่องเรียบแนวขวางล่าง',
+          stockMm: 6400,
+          qty: 1,
+          qtyText: '1 ชิ้น',
+          angle: '90° / 90°',
+          formula: 'W - 90',
+        ),
+        CutPieceSpec(
+          section: 'อุปกรณ์เสริม',
+          code: 'ฉากข้อต่อ',
+          name: 'ฉากข้อต่อ',
+          stockMm: 0,
+          qty: 4,
+          qtyText: '4 ชิ้น',
+          angle: '90° / 90°',
+          formula: '95 (ค่าคงที่)',
+        ),
+      ],
       CutPieceSpec(
         section: 'เฟรมบานเลื่อน',
         code: fTop,
@@ -1165,6 +1212,11 @@ class V0131AlbumFormulaBuilders {
           code: '',
           name: 'มือจับฝังล็อก',
           qtyText: '${movingSlide >= 2 ? 2 : 1} ชุด',
+        ),
+        HardwareItemSpec(
+          code: '',
+          name: 'ยางกันกระแทกบานเลื่อน',
+          qtyText: '${movingSlide >= 2 ? 2 : 1} ตัว',
         ),
         if (extraUnion > 0) ...[
           HardwareItemSpec(

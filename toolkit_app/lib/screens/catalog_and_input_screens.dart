@@ -2252,9 +2252,15 @@ class _SizeAndSpecInputScreenState extends State<SizeAndSpecInputScreen> {
     // Multi-Row Table (standardMultiRow, fujiFourRow, smartPlus90FourCol)
     final hasAuxCol = mode == InputTableMode.smartPlus90FourCol ||
         _pattern.auxType != AuxDimensionType.none;
-    final auxHeader = mode == InputTableMode.smartPlus90FourCol
-        ? 'สูง H1'
-        : 'H1 (มม.)';
+    final auxHeader = switch (_pattern.auxType) {
+      AuxDimensionType.sideFixWf => 'กว้าง W_f',
+      AuxDimensionType.secondWidthW2 => 'กว้าง W2',
+      AuxDimensionType.transomHeightHt => 'สูง H_t',
+      _ => mode == InputTableMode.smartPlus90FourCol ? 'สูง H1' : 'H1 (มม.)',
+    };
+    final wHeader = _pattern.auxType == AuxDimensionType.secondWidthW2
+        ? 'กว้าง W1'
+        : (_enableSupplementalLights ? 'กว้างบานหลัก W' : 'กว้าง W');
 
     return Container(
       padding: const EdgeInsets.all(15),
@@ -2328,10 +2334,7 @@ class _SizeAndSpecInputScreenState extends State<SizeAndSpecInputScreen> {
                       ),
                       Expanded(
                         flex: 3,
-                        child: _compactNumField(
-                          r.wCtrl,
-                          _enableSupplementalLights ? 'กว้างบานหลัก W' : 'กว้าง W',
-                        ),
+                        child: _compactNumField(r.wCtrl, wHeader),
                       ),
                       const SizedBox(width: 6),
                       Expanded(

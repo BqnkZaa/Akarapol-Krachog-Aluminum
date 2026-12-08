@@ -2117,7 +2117,9 @@ class CloudSyncService {
         activeSession = userUpdate.session;
 
         final pageConfirmedProjIds = _parseConfirmedProjectIds(decoded);
-        if (pageConfirmedProjIds != null) {
+        if (pageConfirmedProjIds != null &&
+            !userUpdate.permissionsChanged &&
+            !userUpdate.downgraded) {
           appliedProjectIds.addAll(pageConfirmedProjIds);
         }
         final pageRejectedProjIds =
@@ -2157,11 +2159,11 @@ class CloudSyncService {
         // (where Page 1's non-project ERP/inventory cache was just purged), restart
         // Phase 2 once from since=null so permitted tables repopulate cleanly right now.
         if (userUpdate.permissionsChanged || userUpdate.downgraded) {
+          appliedProjectIds.clear();
           final needsFullPullRestart =
               (effectiveSince != null && effectiveSince.isNotEmpty) || page > 1;
           if (needsFullPullRestart && !restartedPullAfterPermChange) {
             restartedPullAfterPermChange = true;
-            appliedProjectIds.clear();
             effectiveSince = null;
             pullCursor = null;
             snapshotAt = null;

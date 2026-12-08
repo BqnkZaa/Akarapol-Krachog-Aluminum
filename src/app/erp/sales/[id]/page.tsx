@@ -827,10 +827,31 @@ export default function SalesDocDetailPage() {
             r.docType === "RC"
         )
       : undefined;
-  const paymentLockedByChild = supersededByDoc ?? activeChildRc;
+  const hasActiveQtChild =
+    doc.docType === "QT" &&
+    related.some(
+      (r) =>
+        r.id !== doc.id &&
+        r.status !== "CANCELLED" &&
+        (r.docType === "BL" || r.docType === "TIV" || r.docType === "RC")
+    );
+  const canConvertQt =
+    doc.docType === "QT" &&
+    doc.status !== "CANCELLED" &&
+    doc.status !== "COMPLETED" &&
+    !hasActiveQtChild;
+  const activeChildQt =
+    doc.docType === "QT"
+      ? related.find(
+          (r) =>
+            r.id !== doc.id &&
+            r.status !== "CANCELLED" &&
+            (r.docType === "BL" || r.docType === "TIV" || r.docType === "RC")
+        )
+      : undefined;
+  const paymentLockedByChild = supersededByDoc ?? activeChildRc ?? activeChildQt;
   const hasRecordedPayments = doc.paidAmount > 0.01 || doc.payments.length > 0;
-  const canSplit =
-    doc.docType === "QT" && doc.status !== "CANCELLED" && doc.status !== "COMPLETED";
+  const canSplit = canConvertQt;
   const canPay =
     ["BL", "TIV", "INV"].includes(doc.docType) &&
     doc.status !== "CANCELLED" &&
@@ -946,24 +967,28 @@ export default function SalesDocDetailPage() {
                   แบ่งจ่าย / มัดจำหลายงวด
                 </button>
               )}
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => convertSingle("BL")}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold"
-              >
-                <ArrowRightCircle className="w-4 h-4" />
-                ออกใบวางบิล (BL)
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => convertSingle("TIV")}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold"
-              >
-                <ArrowRightCircle className="w-4 h-4" />
-                ออกใบกำกับภาษี (TIV)
-              </button>
+              {canConvertQt && (
+                <>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => convertSingle("BL")}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold"
+                  >
+                    <ArrowRightCircle className="w-4 h-4" />
+                    ออกใบวางบิล (BL)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => convertSingle("TIV")}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold"
+                  >
+                    <ArrowRightCircle className="w-4 h-4" />
+                    ออกใบกำกับภาษี (TIV)
+                  </button>
+                </>
+              )}
             </>
           )}
 

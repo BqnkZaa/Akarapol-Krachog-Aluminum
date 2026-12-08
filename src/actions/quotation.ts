@@ -174,7 +174,9 @@ export async function getQuotationById(id: string) {
       barsRequired: cr.barsRequired,
       barUnitCost: cr.barUnitCost,
       materialLineCost:
-        project.aluminumPricingMode === "EXACT_USAGE" && cr.barLengthMm > 0
+        project.aluminumPricingMode === "EXACT_USAGE" &&
+        cr.totalUsedMm > 0 &&
+        cr.barLengthMm > 0
           ? (cr.totalUsedMm / cr.barLengthMm) * cr.barUnitCost
           : cr.barsRequired * cr.barUnitCost,
       totalUsedMm: cr.totalUsedMm,
@@ -322,7 +324,7 @@ export async function getQuotationById(id: string) {
       for (const cr of project.cuttingResults) {
         const costFullLength = cr.barsRequired * cr.barUnitCost;
         const costExact =
-          cr.barLengthMm > 0
+          cr.totalUsedMm > 0 && cr.barLengthMm > 0
             ? (cr.totalUsedMm / cr.barLengthMm) * cr.barUnitCost
             : costFullLength;
         materialCostExact += costExact;
@@ -784,6 +786,9 @@ export async function updateQuotation(
         isManualOverride: true,
         accessories: payload.manualAccessories || [],
         glassDetail: payload.manualGlass || [],
+        ...(payload.overriddenGlassId
+          ? { overriddenGlassId: payload.overriddenGlassId }
+          : {}),
         userNotes: payload.notes || "",
       });
     } else if (payload.overriddenGlassId) {

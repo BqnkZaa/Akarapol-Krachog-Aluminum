@@ -206,7 +206,7 @@ function EditGlassModal({ glass, onClose }: { glass: GlassData; onClose: () => v
             </div>
             <div>
               <label className="block text-xs font-semibold text-gray-600 mb-1.5">
-                ราคา/ตร.ม. (฿) <span className="text-red-500">*</span>
+                ราคา/ตร.ฟุต (฿) <span className="text-red-500">*</span>
               </label>
               <div className="relative">
                 <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm">฿</span>

@@ -600,6 +600,9 @@ export async function POST(request: Request) {
       const syncedChildParentRefs: Array<{
         rootQtId: string | null;
         parentDocId: string | null;
+        selfDocId?: string;
+        selfDocType?: string;
+        fallbackParentDocId?: string | null;
       }> = [];
 
       for (const raw of mutations.documents) {
@@ -865,13 +868,29 @@ export async function POST(request: Request) {
 
                 const resolvedRootQt = rootQtId ?? existing?.rootQtId ?? null;
                 const resolvedParentDoc = parentDocId ?? existing?.parentDocId ?? null;
-                let parentSyncRef: { rootQtId: string | null; parentDocId: string | null } | null =
-                  null;
+                let parentSyncRef: {
+                  rootQtId: string | null;
+                  parentDocId: string | null;
+                  selfDocId?: string;
+                  selfDocType?: string;
+                  fallbackParentDocId?: string | null;
+                } | null = null;
                 if (incomingDeletedAt === null && effectiveStatus !== "CANCELLED") {
                   if (docType === "QT") {
-                    parentSyncRef = { rootQtId: id, parentDocId: null };
+                    parentSyncRef = {
+                      rootQtId: id,
+                      parentDocId: null,
+                      selfDocId: id,
+                      selfDocType: "QT",
+                    };
                   } else if (docType === "BL" || docType === "INV") {
-                    parentSyncRef = { rootQtId: resolvedRootQt, parentDocId: id };
+                    parentSyncRef = {
+                      rootQtId: resolvedRootQt,
+                      parentDocId: id,
+                      selfDocId: id,
+                      selfDocType: docType,
+                      fallbackParentDocId: resolvedParentDoc,
+                    };
                   } else {
                     parentSyncRef = { rootQtId: resolvedRootQt, parentDocId: resolvedParentDoc };
                   }
@@ -936,10 +955,46 @@ export async function POST(request: Request) {
       if (syncedChildParentRefs.length > 0) {
         const seenParentPairs = new Set<string>();
         for (const ref of syncedChildParentRefs) {
-          const pairKey = `${ref.parentDocId ?? ""}|${ref.rootQtId ?? ""}`;
-          if (pairKey === "|" || seenParentPairs.has(pairKey)) continue;
-          seenParentPairs.add(pairKey);
-          await syncParentQtStatus(ref);
+          if (ref.selfDocType === "QT" && ref.selfDocId) {
+            const activeQtChildren = await prisma.erpDocument.count({
+              where: {
+                deletedAt: null,
+                status: { not: "CANCELLED" },
+                OR: [{ rootQtId: ref.selfDocId }, { parentDocId: ref.selfDocId }],
+                docType: { in: ["BL", "TIV", "RC"] },
+              },
+            });
+            if (activeQtChildren === 0) continue;
+            const pairKey = `|${ref.selfDocId}`;
+            if (seenParentPairs.has(pairKey)) continue;
+            seenParentPairs.add(pairKey);
+            await syncParentQtStatus({ rootQtId: ref.selfDocId, parentDocId: null });
+          } else if (
+            (ref.selfDocType === "BL" || ref.selfDocType === "INV") &&
+            ref.selfDocId
+          ) {
+            const activeBlChildren = await prisma.erpDocument.count({
+              where: {
+                deletedAt: null,
+                status: { not: "CANCELLED" },
+                parentDocId: ref.selfDocId,
+                docType: { in: ["TIV", "RC"] },
+              },
+            });
+            const effectiveRef =
+              activeBlChildren > 0
+                ? { rootQtId: ref.rootQtId, parentDocId: ref.selfDocId }
+                : { rootQtId: ref.rootQtId, parentDocId: ref.fallbackParentDocId ?? null };
+            const pairKey = `${effectiveRef.parentDocId ?? ""}|${effectiveRef.rootQtId ?? ""}`;
+            if (pairKey === "|" || seenParentPairs.has(pairKey)) continue;
+            seenParentPairs.add(pairKey);
+            await syncParentQtStatus(effectiveRef);
+          } else {
+            const pairKey = `${ref.parentDocId ?? ""}|${ref.rootQtId ?? ""}`;
+            if (pairKey === "|" || seenParentPairs.has(pairKey)) continue;
+            seenParentPairs.add(pairKey);
+            await syncParentQtStatus(ref);
+          }
         }
       }
     }

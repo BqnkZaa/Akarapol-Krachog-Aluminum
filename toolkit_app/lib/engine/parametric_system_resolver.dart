@@ -890,6 +890,12 @@ class ParametricSystemResolver {
         cuts: cuts,
         hardware: hardware,
       );
+    } else if (key.startsWith('mkt_sld_ext:') ||
+        (key.startsWith('mkt_ext:') && !key.startsWith('mkt_ext:union_'))) {
+      _applyCat1MarketSlidingHardwareOptions(
+        opts: selectedOptions,
+        hardware: hardware,
+      );
     } else if (pattern.id.startsWith('c1_pat_union_')) {
       _applyCat1UnionModifiers(
         opts: selectedOptions,
@@ -923,6 +929,7 @@ class ParametricSystemResolver {
     } else if (pattern.id.startsWith('c2_alu_s') &&
         pattern.tableMode != InputTableMode.cornerW1W2) {
       _applyCat2AlumetSlidingModifiers(
+        pattern: pattern,
         opts: selectedOptions,
         cuts: cuts,
         hardware: hardware,
@@ -934,7 +941,8 @@ class ParametricSystemResolver {
         cuts: cuts,
         hardware: hardware,
       );
-    } else if (pattern.id.startsWith('c2_nex_win')) {
+    } else if (pattern.id.startsWith('c2_nex_win') ||
+        pattern.id.startsWith('c2_nex_combo_')) {
       _applyCat2AlumetNexCasementModifiers(
         opts: selectedOptions,
         cuts: cuts,
@@ -1288,7 +1296,6 @@ class ParametricSystemResolver {
   }) {
     final frameMode = opts['frame_mode'] ?? 'plain';
     final usageType = opts['usage_type'] ?? 'window';
-    final bumper = opts['bumper_rubber'] ?? 'round';
 
     // Adjust c1_pat_s2_alt when frame_mode == 'plain' (base was c1_s2_boxframe)
     if (patternId == 'c1_pat_s2_alt' && frameMode == 'plain') {
@@ -1476,6 +1483,16 @@ class ParametricSystemResolver {
           ..addAll(updated);
       }
     }
+
+    _applyCat1MarketSlidingHardwareOptions(opts: opts, hardware: hardware);
+  }
+
+  static void _applyCat1MarketSlidingHardwareOptions({
+    required Map<String, String> opts,
+    required List<HardwareItemSpec> hardware,
+  }) {
+    final usageType = opts['usage_type'] ?? 'window';
+    final bumper = opts['bumper_rubber'] ?? 'round';
 
     // Exterior door swaps 1 regular lock handle per set for keyed lock handle
     if (usageType == 'ext_door') {
@@ -1810,6 +1827,7 @@ class ParametricSystemResolver {
   }
 
   static void _applyCat2AlumetSlidingModifiers({
+    required PatternCardDef pattern,
     required Map<String, String> opts,
     required List<CutPieceSpec> cuts,
     required List<HardwareItemSpec> hardware,
@@ -1869,7 +1887,9 @@ class ParametricSystemResolver {
     }
 
     if (mosq == 'small_mkt') {
-      cuts.addAll(const [
+      final hasTransomH1 = pattern.auxType == AuxDimensionType.refHeightH1 ||
+          pattern.auxType == AuxDimensionType.transomHeightHt;
+      cuts.addAll([
         CutPieceSpec(
           section: 'มุ้งลวด',
           code: 'กรอบมุ้งตลาดเล็ก',
@@ -1878,9 +1898,9 @@ class ParametricSystemResolver {
           qty: 2,
           qtyText: '2 ชิ้น',
           angle: '45° / 45°',
-          formula: 'H - 62',
+          formula: hasTransomH1 ? 'H1 - 62' : 'H - 62',
         ),
-        CutPieceSpec(
+        const CutPieceSpec(
           section: 'มุ้งลวด',
           code: 'กรอบมุ้งตลาดเล็ก',
           name: 'กรอบมุ้งแนวนอน',
@@ -2119,10 +2139,8 @@ class ParametricSystemResolver {
   ) {
     for (int i = 0; i < cuts.length; i++) {
       final c = cuts[i];
-      if (c.formula == 'H - 36') {
-        cuts[i] = c.copyWith(formula: 'H1 - 36');
-      } else if (c.formula == 'H - 154') {
-        cuts[i] = c.copyWith(formula: 'H1 - 154');
+      if (c.code != '15131' && c.formula.startsWith('H - ')) {
+        cuts[i] = c.copyWith(formula: c.formula.replaceFirst('H - ', 'H1 - '));
       }
     }
     cuts.addAll(const [
@@ -2192,6 +2210,48 @@ class ParametricSystemResolver {
     required List<GlassPieceSpec> glasses,
     required SeedRepository seed,
   }) {
+    if (patternId == 'c3_fuji_w1_bot_card' ||
+        patternId == 'c3_fuji_w2_bot_card') {
+      for (int i = 0; i < cuts.length; i++) {
+        final c = cuts[i];
+        if (c.code == 'F7860' && c.formula == 'H - 37.5') {
+          cuts[i] = c.copyWith(formula: '(H - H1) - 37.5');
+        } else if (c.code == 'F7943' && c.formula == 'H - 24.5') {
+          cuts[i] = c.copyWith(formula: 'H1 - 24.5');
+        } else if (c.code == 'F7935' && c.formula == 'H - 184.5') {
+          cuts[i] = c.copyWith(formula: 'H1 - 184.5');
+        } else if (c.code == 'F7945' && c.formula == 'H - 41.5') {
+          cuts[i] = c.copyWith(formula: 'H1 - 41.5');
+        }
+      }
+      for (int i = 0; i < glasses.length; i++) {
+        final g = glasses[i];
+        if (g.hFormula == 'H - 171') {
+          glasses[i] = GlassPieceSpec(
+            name: g.name,
+            qty: g.qty,
+            qtyText: g.qtyText,
+            siteCut: g.siteCut,
+            wFormula: g.wFormula,
+            hFormula: 'H1 - 171',
+          );
+        }
+      }
+      if (!glasses.any((g) => g.name.contains('ช่องแสงล่าง'))) {
+        glasses.add(
+          const GlassPieceSpec(
+            name: 'กระจกช่องแสงล่าง',
+            qty: 1,
+            qtyText: '1 แผ่น',
+            siteCut: false,
+            wFormula: 'W - 104',
+            hFormula: '(H - H1) - 51',
+          ),
+        );
+      }
+      return;
+    }
+
     if (!patternId.startsWith('c3_fuji_s') && !patternId.contains('_int_card')) {
       return;
     }
@@ -2226,6 +2286,15 @@ class ParametricSystemResolver {
         cuts[i] = c;
       }
     }
+
+    // Remove legacy copy-paste duplicate F7919 miter row in c3_fuji_s2_f7981_2t
+    cuts.removeWhere(
+      (c) =>
+          c.code == 'F7919' &&
+          c.name == 'คิ้วกระจกแนวตั้ง' &&
+          c.angle == '45° / 45°' &&
+          c.formula.contains('W + 22'),
+    );
 
     // Multi-panel scaling for 3, 4, 5 panels
     int panels = 2;
@@ -2398,7 +2467,9 @@ class ParametricSystemResolver {
             qtyText: '$scaledQty ชิ้น',
             formula: c.formula.replaceAll('/ 2', '/ $panels'),
           );
-        } else if (c.section.contains('กรอบบาน') && c.formula.startsWith('H')) {
+        } else if ((c.section.contains('กรอบบาน') ||
+                c.section.contains('คิ้ว')) &&
+            c.formula.startsWith('H')) {
           final scaledQty = (c.qty * panels) ~/ 2;
           cuts[i] = c.copyWith(qty: scaledQty, qtyText: '$scaledQty ชิ้น');
         }

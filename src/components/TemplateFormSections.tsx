@@ -421,7 +421,7 @@ export function GlassSection({ rows, glassOptions, onChange, onAdd, onRemove, on
 
                 {/* Price per m² */}
                 <div>
-                  <label className="block text-xs font-semibold text-gray-600 mb-1">ราคาต่อตารางเมตร (฿) <span className="text-red-500">*</span></label>
+                  <label className="block text-xs font-semibold text-gray-600 mb-1">ราคาต่อตารางฟุต (฿/ตร.ฟุต) <span className="text-red-500">*</span></label>
                   <div className="relative">
                     <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm">฿</span>
                     <input type="number" min={0} step={0.01} value={row.pricePerSqM}

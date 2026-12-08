@@ -253,6 +253,22 @@ export async function DELETE(
               `เอกสารนี้ถูกออกใบเสร็จรับเงิน ${activeChildRc.docNumber} แล้ว กรุณายกเลิกใบเสร็จรับเงินก่อนลบรายการรับชำระ`
             );
           }
+        } else if (doc.docType === "QT") {
+          const activeQtChild = await tx.erpDocument.findFirst({
+            where: {
+              deletedAt: null,
+              status: { not: "CANCELLED" },
+              OR: [{ parentDocId: doc.id }, { rootQtId: doc.id }],
+              docType: { in: ["BL", "TIV", "RC"] },
+            },
+            select: { docNumber: true },
+          });
+          if (activeQtChild) {
+            throw new ApiHttpError(
+              409,
+              `ใบเสนอราคานี้มีเอกสารปลายทาง ${activeQtChild.docNumber} ที่ใช้งานอยู่ กรุณายกเลิก ${activeQtChild.docNumber} ก่อนลบรายการรับชำระ`
+            );
+          }
         }
 
         const deleted = await tx.erpDocumentPayment.deleteMany({
