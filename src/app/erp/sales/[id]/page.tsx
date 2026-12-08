@@ -835,11 +835,13 @@ export default function SalesDocDetailPage() {
         r.status !== "CANCELLED" &&
         (r.docType === "BL" || r.docType === "TIV" || r.docType === "RC")
     );
+  const hasRecordedPayments = doc.paidAmount > 0.01 || doc.payments.length > 0;
   const canConvertQt =
     doc.docType === "QT" &&
     doc.status !== "CANCELLED" &&
     doc.status !== "COMPLETED" &&
-    !hasActiveQtChild;
+    !hasActiveQtChild &&
+    !hasRecordedPayments;
   const activeChildQt =
     doc.docType === "QT"
       ? related.find(
@@ -850,13 +852,15 @@ export default function SalesDocDetailPage() {
         )
       : undefined;
   const paymentLockedByChild = supersededByDoc ?? activeChildRc ?? activeChildQt;
-  const hasRecordedPayments = doc.paidAmount > 0.01 || doc.payments.length > 0;
   const canSplit = canConvertQt;
   const canPay =
     ["BL", "TIV", "INV"].includes(doc.docType) &&
     doc.status !== "CANCELLED" &&
     doc.status !== "COMPLETED" &&
+    doc.grandTotal > 0.01 &&
+    round2(doc.grandTotal - doc.paidAmount) > 0.01 &&
     !paymentLockedByChild;
+  const hasInvalidInstallmentPct = installments.some((x) => !(Number(x.percent) > 0));
   const canPoReceive = doc.docType === "PO" && doc.status !== "CANCELLED";
   const printUrl = `/erp/print/document/${doc.id}`;
   const editUrl = `/erp/sales/${doc.id}/edit`;
@@ -992,9 +996,9 @@ export default function SalesDocDetailPage() {
             </>
           )}
 
-          {doc.docType === "BL" && doc.status !== "CANCELLED" && !supersededByDoc && (
+          {(doc.docType === "BL" || doc.docType === "INV") && doc.status !== "CANCELLED" && !supersededByDoc && (
             <>
-              {!hasRecordedPayments && (
+              {!hasRecordedPayments && doc.status !== "COMPLETED" && (
                 <button
                   type="button"
                   disabled={busy}
@@ -1200,10 +1204,13 @@ export default function SalesDocDetailPage() {
             <div className="flex items-center gap-3">
               <span
                 className={`text-xs font-bold ${
-                  Math.abs(sumSplitPct - 100) <= 0.05 ? "text-emerald-700" : "text-red-600"
+                  Math.abs(sumSplitPct - 100) <= 0.05 && !hasInvalidInstallmentPct
+                    ? "text-emerald-700"
+                    : "text-red-600"
                 }`}
               >
                 รวม {sumSplitPct}% / 100%
+                {hasInvalidInstallmentPct ? " (ทุกงวดต้อง > 0%)" : ""}
               </span>
               <button
                 type="button"
@@ -1214,7 +1221,7 @@ export default function SalesDocDetailPage() {
               </button>
               <button
                 type="submit"
-                disabled={busy || Math.abs(sumSplitPct - 100) > 0.05}
+                disabled={busy || Math.abs(sumSplitPct - 100) > 0.05 || hasInvalidInstallmentPct}
                 className="px-4 py-2 rounded-xl bg-indigo-700 hover:bg-indigo-800 disabled:opacity-50 text-white text-xs font-semibold"
               >
                 ยืนยันสร้างเอกสารแบ่งงวด

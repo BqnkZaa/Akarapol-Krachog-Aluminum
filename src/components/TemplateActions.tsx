@@ -35,7 +35,7 @@ export default function TemplateActions({ templateId, templateName, projectCount
       <button
         onClick={() => router.push(`/admin/templates/${templateId}/edit`)}
         disabled={isPending}
-        id={`edit-template-${templateId}`}
+        data-action-id={`edit-template-${templateId}`}
         title="แก้ไขรูปแบบงาน"
         className="inline-flex items-center gap-1 text-xs font-medium text-gray-500 hover:text-blue-600 hover:bg-blue-50 px-2 py-1.5 rounded-lg transition-colors disabled:opacity-40"
       >
@@ -45,7 +45,7 @@ export default function TemplateActions({ templateId, templateName, projectCount
       <button
         onClick={handleDelete}
         disabled={isPending}
-        id={`delete-template-${templateId}`}
+        data-action-id={`delete-template-${templateId}`}
         title="ลบรูปแบบงาน"
         className="inline-flex items-center gap-1 text-xs font-medium text-gray-500 hover:text-red-600 hover:bg-red-50 px-2 py-1.5 rounded-lg transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
       >

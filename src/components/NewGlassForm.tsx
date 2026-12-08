@@ -29,7 +29,7 @@ export default function NewGlassForm() {
     }
     const price = parseFloat(pricePerSqM);
     if (isNaN(price) || price < 0) {
-      setMessage({ type: "error", text: "กรุณากรอกราคาต่อตารางเมตรที่ถูกต้อง" });
+      setMessage({ type: "error", text: "กรุณากรอกราคาต่อตารางฟุตที่ถูกต้อง" });
       return;
     }
 

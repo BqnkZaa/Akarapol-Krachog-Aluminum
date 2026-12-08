@@ -192,10 +192,14 @@ class SingleCutPdfGenerator {
           // 1. รายการตัดอลูมิเนียม
           widgets.add(_sectionHeader('รายการตัดอลูมิเนียม', navy));
           for (final s in out.sets) {
-            final wStr = FormulaEvaluator.formatMm(s.sizeRow.widthMm);
+            final dualW = SizeRowInput.isAdditiveDualWidthPattern(out.patternId) &&
+                (s.sizeRow.auxMm ?? 0) > 0;
+            final wStr = dualW
+                ? '${FormulaEvaluator.formatMm(s.sizeRow.widthMm)}+${FormulaEvaluator.formatMm(s.sizeRow.auxMm!)}'
+                : FormulaEvaluator.formatMm(s.sizeRow.widthMm);
             final hStr = FormulaEvaluator.formatMm(s.sizeRow.heightMm);
             final headerLabel = s.sizeRow.hasSupplementalLights
-                ? 'ชุดที่ ${s.setIndex} — รวม ${FormulaEvaluator.formatMm(s.sizeRow.totalOverallWidthMm)} × ${FormulaEvaluator.formatMm(s.sizeRow.totalOverallHeightMm)} มม. (บานหลัก $wStr × $hStr + ${s.sizeRow.supplementalLightsSummary}) | จำนวน ${s.sizeRow.qty} ชุด'
+                ? 'ชุดที่ ${s.setIndex} — รวม ${FormulaEvaluator.formatMm(s.sizeRow.effectiveOverallWidthMmForPattern(out.patternId))} × ${FormulaEvaluator.formatMm(s.sizeRow.totalOverallHeightMm)} มม. (บานหลัก $wStr × $hStr + ${s.sizeRow.supplementalLightsSummary}) | จำนวน ${s.sizeRow.qty} ชุด'
                 : 'ชุดที่ ${s.setIndex} — $wStr × $hStr มม. | จำนวน ${s.sizeRow.qty} ชุด';
             widgets.add(
               pw.Padding(

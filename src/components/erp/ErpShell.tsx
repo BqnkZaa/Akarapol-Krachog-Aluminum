@@ -45,6 +45,7 @@ interface NavGroup {
   items: {
     href: string;
     label: string;
+    staffLabel?: string;
     icon: React.ElementType;
     exact?: boolean;
     roles?: ("OWNER" | "OFFICE" | "STAFF")[];
@@ -57,7 +58,7 @@ const NAV_GROUPS: NavGroup[] = [
     title: "ภาพรวม & งานหน้างาน",
     items: [
       { href: "/erp", label: "ภาพรวมกิจการ", icon: LayoutDashboard, exact: true },
-      { href: "/erp/projects", label: "โปรเจกต์ & ทำราคา", icon: FolderKanban },
+      { href: "/erp/projects", label: "โปรเจกต์ & ทำราคา", staffLabel: "โปรเจกต์หน้างาน", icon: FolderKanban },
       { href: "/erp/inventory", label: "คลังสต็อกอุปกรณ์ (258+)", icon: Boxes },
       { href: "/erp/prices", label: "ราคาวัสดุคลาวด์ (ซิงค์ APK)", icon: Tag, roles: ["OWNER", "OFFICE"] },
       { href: "/formula-studio", label: "ปรับสูตรตัด (Cloud Studio)", icon: Wrench, roles: ["OWNER", "OFFICE"] },
@@ -225,7 +226,9 @@ export default function ErpShell({
                       }`}
                     >
                       <Icon className="w-4 h-4 shrink-0" />
-                      <span className="truncate">{item.label}</span>
+                      <span className="truncate">
+                        {user.role === "STAFF" && item.staffLabel ? item.staffLabel : item.label}
+                      </span>
                     </Link>
                   );
                 })}

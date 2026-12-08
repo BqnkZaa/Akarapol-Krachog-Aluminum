@@ -51,7 +51,8 @@ async function getGlasses(page: number, query: string, category?: string) {
 
 export default async function GlassPage({ searchParams }: PageProps) {
   const params = await searchParams;
-  const page = Math.max(1, parseInt(params.page ?? "1", 10));
+  const parsedPage = Number.parseInt(params.page ?? "1", 10);
+  const page = Number.isFinite(parsedPage) && parsedPage > 0 ? parsedPage : 1;
   const query = params.q?.trim() ?? "";
   const category = params.category?.trim() ?? "";
 
@@ -167,7 +168,7 @@ export default async function GlassPage({ searchParams }: PageProps) {
                       ความหนา
                     </th>
                     <th className="text-left py-3 px-4 font-semibold text-gray-500 text-xs uppercase tracking-wide whitespace-nowrap">
-                      ราคา / ตร.ม.
+                      ราคา / ตร.ฟุต
                     </th>
                     <th className="text-left py-3 px-4 font-semibold text-gray-500 text-xs uppercase tracking-wide hidden lg:table-cell">
                       หมายเหตุ
@@ -217,7 +218,7 @@ export default async function GlassPage({ searchParams }: PageProps) {
                         <span className="font-semibold text-gray-900">
                           ฿{g.pricePerSqM.toLocaleString("th-TH", { minimumFractionDigits: 0, maximumFractionDigits: 2 })}
                         </span>
-                        <span className="text-xs text-gray-400 ml-1">/ตร.ม.</span>
+                        <span className="text-xs text-gray-400 ml-1">/ตร.ฟุต</span>
                       </td>
 
                       {/* Description */}

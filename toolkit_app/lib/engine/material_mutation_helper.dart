@@ -411,7 +411,9 @@ class MaterialMutationHelper {
       0.0,
       (s, r) =>
           s +
-          ((r.totalOverallWidthMm * r.totalOverallHeightMm) / 1000000.0) *
+          ((r.effectiveOverallWidthMmForPattern(item.patternId) *
+                  r.totalOverallHeightMm) /
+              1000000.0) *
               r.qty,
     );
 

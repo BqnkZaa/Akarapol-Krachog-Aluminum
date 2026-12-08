@@ -320,10 +320,13 @@ class QuotationSpecFormatter {
     if (c.isEmpty || c == 'ไม่ระบุ' || c == 'ตามรายการ') {
       return 'ตามรายการ';
     }
+    final isAlumetBrand =
+        brandKey == null || brandKey.trim().toUpperCase() == 'ALUMET';
     if (c.contains('MILL') || c.contains('ตัวดิบ')) {
-      return brandKey?.toUpperCase() == 'ALUMET' ? 'ตัวดิบ MILL' : 'ไม่ระบุ';
+      return isAlumetBrand ? 'ตัวดิบ MILL' : 'ตัวดิบ (MILL)';
     }
-    if (_alumetCodeRegex.hasMatch(c) || alumetColorChoices.contains(c)) {
+    if (isAlumetBrand &&
+        (_alumetCodeRegex.hasMatch(c) || alumetColorChoices.contains(c))) {
       return c;
     }
     if (c.contains('ซุปเปอร์แบล็ค') || c.contains('อบดำ') || c == 'สีดำ') {
@@ -333,7 +336,11 @@ class QuotationSpecFormatter {
       return 'สีขาวอบ';
     }
     if (c.contains('ชุบขาว')) return 'สีชุบขาว (NA)';
-    if (c.contains('เทาซาฮาร่า')) return 'สีเทาซาฮาร่า';
+    if (c.contains('เทาซาฮาร่า') ||
+        c.contains('เมทัลลิค') ||
+        c.contains('กาแล็คซี่')) {
+      return 'สีเทาซาฮาร่า';
+    }
     if (c.contains('ทรายซาฮาร่า') || c.contains('สีชา')) return 'สีชา';
     if (c.contains('แชมเปญเกรย์')) return 'สีแชมเปญเกรย์';
     if (c.contains('ลายไม้')) return 'ลายไม้';
@@ -594,16 +601,16 @@ class QuotationSpecFormatter {
   /// Formats clean quotation dimensions in millimeters (`1500 × 2000 มม.`).
   static String formatQuotationSize(SavedProjectItem item) {
     if (item.sizeRows.isEmpty) return '-';
-    final isCorner = item.patternId.contains('corner');
+    final isDualW = SizeRowInput.isAdditiveDualWidthPattern(item.patternId);
     if (item.sizeRows.length == 1) {
       final r = item.sizeRows.first;
-      final wPart = (isCorner && r.auxMm != null)
+      final wPart = (isDualW && (r.auxMm ?? 0) > 0)
           ? '${FormulaEvaluator.formatMm(r.widthMm)}+${FormulaEvaluator.formatMm(r.auxMm!)}'
           : FormulaEvaluator.formatMm(r.totalOverallWidthMm);
       return '$wPart × ${FormulaEvaluator.formatMm(r.totalOverallHeightMm)} มม.';
     }
     return item.sizeRows.map((r) {
-      final wPart = (isCorner && r.auxMm != null)
+      final wPart = (isDualW && (r.auxMm ?? 0) > 0)
           ? '${FormulaEvaluator.formatMm(r.widthMm)}+${FormulaEvaluator.formatMm(r.auxMm!)}'
           : FormulaEvaluator.formatMm(r.totalOverallWidthMm);
       return '$wPart × ${FormulaEvaluator.formatMm(r.totalOverallHeightMm)} มม. (${r.qty} ชุด)';

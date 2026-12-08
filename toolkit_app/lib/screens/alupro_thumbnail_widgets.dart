@@ -37,14 +37,18 @@ void showAluproImageZoomDialog(
     builder: (ctx) => Dialog(
       backgroundColor: Colors.white,
       surfaceTintColor: Colors.transparent,
-      insetPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 28),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 14, 12, 16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(ctx).height * 0.88,
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 12, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -89,9 +93,10 @@ void showAluproImageZoomDialog(
               ],
             ),
             const SizedBox(height: 10),
-            Container(
-              constraints: const BoxConstraints(minHeight: 210, maxHeight: 340),
-              decoration: BoxDecoration(
+            Flexible(
+              child: Container(
+                constraints: const BoxConstraints(maxHeight: 340),
+                decoration: BoxDecoration(
                 color: Colors.white,
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(color: ToolkitColors.cardBorder),
@@ -131,6 +136,7 @@ void showAluproImageZoomDialog(
                   ),
                 ),
               ),
+              ),
             ),
             const SizedBox(height: 10),
             const Row(
@@ -154,6 +160,7 @@ void showAluproImageZoomDialog(
               ],
             ),
           ],
+        ),
         ),
       ),
     ),

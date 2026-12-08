@@ -4,7 +4,7 @@ import { logAudit, requireApiAuth } from "@/lib/auth";
 import { calculateDocumentTotals, parseFiniteNumber, round2 } from "@/lib/erp-calc";
 import { syncParentQtStatus } from "@/lib/erp-doc-helpers";
 import { normalizeWebImageUrl } from "@/lib/pattern-image-map";
-import { mapPrismaErrorResponse, parseJsonBody } from "@/lib/erp-api-helpers";
+import { ApiHttpError, mapPrismaErrorResponse, parseJsonBody } from "@/lib/erp-api-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -308,6 +308,18 @@ export async function PATCH(
         let computedStatus = baseStatus;
         let resolvedPaidAmount = effectivePaid;
 
+        if (
+          existing.docType !== "RC" &&
+          baseStatus !== "CANCELLED" &&
+          effectivePaid > 0.01 &&
+          calc.grandTotal < effectivePaid - 0.01
+        ) {
+          throw new ApiHttpError(
+            409,
+            `ไม่สามารถแก้ไขยอดสุทธิ (${calc.grandTotal.toFixed(2)} บาท) ให้ต่ำกว่ายอดที่รับชำระแล้ว (${effectivePaid.toFixed(2)} บาท) กรุณาลบรายการรับชำระก่อนแก้ไขยอด`
+          );
+        }
+
         if (existing.docType === "RC") {
           if (baseStatus === "CANCELLED") {
             computedStatus = "CANCELLED";
@@ -447,6 +459,9 @@ export async function PATCH(
     await logAudit(auth.user.id, txResult.auditAction, "DOCUMENT", id, txResult.auditMeta);
     return NextResponse.json({ document: txResult.updated });
   } catch (err) {
+    if (err instanceof ApiHttpError) {
+      return NextResponse.json({ error: err.message }, { status: err.status });
+    }
     const mapped = mapPrismaErrorResponse(err, {
       p2025: "ไม่พบเอกสารนี้",
       p2002: "เลขที่เอกสารนี้มีอยู่ในระบบแล้ว",
@@ -488,6 +503,9 @@ export async function DELETE(
     await logAudit(auth.user.id, "DELETE_DOCUMENT", "DOCUMENT", id);
     return NextResponse.json({ ok: true });
   } catch (err) {
+    if (err instanceof ApiHttpError) {
+      return NextResponse.json({ error: err.message }, { status: err.status });
+    }
     const mapped = mapPrismaErrorResponse(err, { p2025: "ไม่พบเอกสารนี้" });
     if (mapped) return mapped;
     console.error("[api/erp/documents/[id]] DELETE error:", err);

@@ -975,14 +975,17 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
     setState(() => _pdfBusy = true);
     try {
       PricingSummary? projPricing;
+      bool useOwnSpecsForPdf = _useItemOwnSpecs;
       if (safeOpts.includePrices) {
         final costCtx = await _computeProjectQuotationCostContext(proj);
         projPricing = costCtx.summary;
+        useOwnSpecsForPdf = costCtx.useItemOwnMaterialSpecs;
       }
       final bytes = await ProjectPdfGenerator.generate(
         proj,
         safeOpts,
         pricingSummary: projPricing,
+        useItemOwnMaterialSpecs: useOwnSpecsForPdf,
       );
       if (!mounted) return;
       if (ModalRoute.of(context)?.isCurrent == true) {
@@ -1022,13 +1025,28 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
         ? <({String tag, EvaluatedGlassItem glass})>[]
         : [
             for (int idx = 0; idx < proj.items.length; idx++)
-              for (final s in proj.items[idx].evaluatedSets)
-                for (final g in s.glasses)
-                  (tag: proj.items[idx].displayOrderTag(idx + 1), glass: g),
+              if (!_useItemOwnSpecs ||
+                  (QuotationSpecFormatter.detectItemGlassSpec(proj.items[idx])
+                              .glassType !=
+                          'ไม่รวมกระจก' &&
+                      proj.items[idx].selectedOptions['pricing_include_glass']
+                              ?.trim() !=
+                          'false'))
+                for (final s in proj.items[idx].evaluatedSets)
+                  for (final g in s.glasses)
+                    (tag: proj.items[idx].displayOrderTag(idx + 1), glass: g),
           ];
     final projectHardware = proj == null
         ? <AggregatedHardwareItem>[]
-        : _ProjectPricingScreenState._mergeProjectHardware(proj.items);
+        : _ProjectPricingScreenState._mergeProjectHardware(
+            _useItemOwnSpecs
+                ? proj.items
+                    .where((it) =>
+                        it.selectedOptions['pricing_include_hw']?.trim() !=
+                        'false')
+                    .toList()
+                : proj.items,
+          );
 
     return Scaffold(
       appBar: AppBar(
@@ -2364,56 +2382,60 @@ class _ProjectPricingScreenState extends State<ProjectPricingScreen> {
     final suggestedPrice = _latestSummary?.suggestedSellingPrice ?? 0.0;
     final totalSets =
         _workingProject.items.fold<int>(0, (s, it) => s + it.totalUnits);
+    final kbOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
     return Scaffold(
       appBar: AppBar(title: Text('ทำราคาโปรเจกต์ · ${_workingProject.name}')),
-      body: Column(
-        children: [
-          // Quick Quantity Adjuster Bar before Quotation
-          if (_workingProject.items.isNotEmpty)
-            Container(
-              width: double.infinity,
-              decoration: const BoxDecoration(
-                color: Colors.white,
-                border:
-                    Border(bottom: BorderSide(color: ToolkitColors.cardBorder)),
-              ),
-              child: Column(
-                children: [
-                  InkWell(
-                    key: const ValueKey('proj_pricing_qty_toggle'),
-                    onTap: () => setState(() => _showQtyPanel = !_showQtyPanel),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 14, vertical: 9),
-                      child: Row(
-                        children: [
-                          const Icon(Icons.layers_outlined,
-                              size: 17, color: ToolkitColors.royalBlue),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              'รายการบาน ${_workingProject.items.length} รายการ · รวม $totalSets ชุด (แตะปรับจำนวนชุดก่อนทำใบเสนอราคา)',
-                              style: const TextStyle(
-                                fontSize: 12.2,
-                                fontWeight: FontWeight.w700,
-                                color: ToolkitColors.deepNavy,
-                              ),
-                            ),
-                          ),
-                          Icon(
-                            _showQtyPanel
-                                ? Icons.expand_less_rounded
-                                : Icons.expand_more_rounded,
-                            size: 20,
-                            color: ToolkitColors.royalBlue,
-                          ),
-                        ],
-                      ),
-                    ),
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          final qtyPanelMaxH = (constraints.maxHeight * 0.35).clamp(0.0, 200.0);
+          return Column(
+            children: [
+              // Quick Quantity Adjuster Bar before Quotation (hidden while keyboard is open to avoid landscape overflow)
+              if (_workingProject.items.isNotEmpty && !kbOpen)
+                Container(
+                  width: double.infinity,
+                  decoration: const BoxDecoration(
+                    color: Colors.white,
+                    border:
+                        Border(bottom: BorderSide(color: ToolkitColors.cardBorder)),
                   ),
-                  if (_showQtyPanel)
-                    Container(
-                      constraints: const BoxConstraints(maxHeight: 200),
+                  child: Column(
+                    children: [
+                      InkWell(
+                        key: const ValueKey('proj_pricing_qty_toggle'),
+                        onTap: () => setState(() => _showQtyPanel = !_showQtyPanel),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 9),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.layers_outlined,
+                                  size: 17, color: ToolkitColors.royalBlue),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  'รายการบาน ${_workingProject.items.length} รายการ · รวม $totalSets ชุด (แตะปรับจำนวนชุดก่อนทำใบเสนอราคา)',
+                                  style: const TextStyle(
+                                    fontSize: 12.2,
+                                    fontWeight: FontWeight.w700,
+                                    color: ToolkitColors.deepNavy,
+                                  ),
+                                ),
+                              ),
+                              Icon(
+                                _showQtyPanel
+                                    ? Icons.expand_less_rounded
+                                    : Icons.expand_more_rounded,
+                                size: 20,
+                                color: ToolkitColors.royalBlue,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      if (_showQtyPanel && qtyPanelMaxH >= 48)
+                        Container(
+                          constraints: BoxConstraints(maxHeight: qtyPanelMaxH),
                       color: ToolkitColors.bgScaffold,
                       child: ListView.separated(
                         shrinkWrap: true,
@@ -2542,7 +2564,8 @@ class _ProjectPricingScreenState extends State<ProjectPricingScreen> {
               },
             ),
           ),
-          Container(
+          if (!kbOpen)
+            Container(
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
             decoration: const BoxDecoration(
               color: Colors.white,
@@ -2578,6 +2601,8 @@ class _ProjectPricingScreenState extends State<ProjectPricingScreen> {
             ),
           ),
         ],
+      );
+        },
       ),
     );
   }

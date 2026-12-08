@@ -584,17 +584,25 @@ class _ResultScreenState extends State<ResultScreen>
         preferredThickness: _latestTab4Summary?.selectedThickness ??
             (preSpecThick.isNotEmpty ? preSpecThick : null),
       );
-      final explicitNoGlass =
-          (_workingOut.selectedOptions['pricing_include_glass']?.trim() ==
-                  'false') ||
-              (_workingOut.selectedOptions['spec_glass_type']?.trim() ==
-                  'ไม่รวมกระจก');
-      final effectiveIncludeGlass =
-          _latestTab4Summary?.includeGlass ?? !explicitNoGlass;
-      final explicitNoHw =
-          _workingOut.selectedOptions['pricing_include_hw']?.trim() == 'false';
-      final effectiveIncludeHw =
-          _latestTab4Summary?.includeHardware ?? !explicitNoHw;
+      final rawIncGlassOpt =
+          _workingOut.selectedOptions['pricing_include_glass']?.trim() ?? '';
+      final explicitNoGlass = rawIncGlassOpt == 'false' ||
+          (_workingOut.selectedOptions['spec_glass_type']?.trim() ==
+              'ไม่รวมกระจก');
+      final effectiveIncludeGlass = _latestTab4Summary?.includeGlass ??
+          (explicitNoGlass
+              ? false
+              : (rawIncGlassOpt == 'true'
+                  ? true
+                  : (shopDefaults.pricingIncludeGlass ?? true)));
+      final rawIncHwOpt =
+          _workingOut.selectedOptions['pricing_include_hw']?.trim() ?? '';
+      final effectiveIncludeHw = _latestTab4Summary?.includeHardware ??
+          (rawIncHwOpt == 'false'
+              ? false
+              : (rawIncHwOpt == 'true'
+                  ? true
+                  : (shopDefaults.pricingIncludeHw ?? true)));
       String selGlassKey =
           _latestTab4Summary?.selectedGlassKey.isNotEmpty == true
               ? _latestTab4Summary!.selectedGlassKey
@@ -816,7 +824,9 @@ class _ResultScreenState extends State<ResultScreen>
           0.0,
           (s, r) =>
               s +
-              ((r.totalOverallWidthMm * r.totalOverallHeightMm) / 1000000.0) *
+              ((r.effectiveOverallWidthMmForPattern(_workingOut.patternId) *
+                      r.totalOverallHeightMm) /
+                  1000000.0) *
                   r.qty,
         );
         final glassRate = mergedGlass
@@ -846,10 +856,14 @@ class _ResultScreenState extends State<ResultScreen>
       }
 
       var outForPdf = _outputWithSelectedPricingSpecs();
-      if (pdfPricing != null &&
+      final pdfOpts = Map<String, String>.from(outForPdf.selectedOptions);
+      bool pdfOptsChanged = false;
+      if (!effectiveIncludeGlass) {
+        pdfOpts['pricing_include_glass'] = 'false';
+        pdfOptsChanged = true;
+      } else if (pdfPricing != null &&
           pdfPricing.includeGlass &&
           selGlassKey.trim().isNotEmpty) {
-        final pdfOpts = Map<String, String>.from(outForPdf.selectedOptions);
         pdfOpts['pricing_include_glass'] = 'true';
         pdfOpts['pricing_glass_key'] = selGlassKey.trim();
         final parsedGlass = QuotationSpecFormatter.parseGlassRateKey(selGlassKey);
@@ -863,6 +877,13 @@ class _ResultScreenState extends State<ResultScreen>
         } else {
           pdfOpts.remove('spec_glass_thick');
         }
+        pdfOptsChanged = true;
+      }
+      if (!effectiveIncludeHw) {
+        pdfOpts['pricing_include_hw'] = 'false';
+        pdfOptsChanged = true;
+      }
+      if (pdfOptsChanged) {
         outForPdf = CalculationOutput(
           brandTitle: outForPdf.brandTitle,
           priceBrandKey: outForPdf.priceBrandKey,
@@ -1025,7 +1046,8 @@ class _ResultScreenState extends State<ResultScreen>
                       0.0,
                       (sum, s) =>
                           sum +
-                          ((s.sizeRow.totalOverallWidthMm *
+                          ((s.sizeRow.effectiveOverallWidthMmForPattern(
+                                      out.patternId) *
                                   s.sizeRow.totalOverallHeightMm) /
                               1000000.0) *
                               s.sizeRow.qty,
@@ -1034,14 +1056,16 @@ class _ResultScreenState extends State<ResultScreen>
                       0.0,
                       (sum, s) =>
                           sum +
-                          ((s.sizeRow.totalOverallWidthMm *
+                          ((s.sizeRow.effectiveOverallWidthMmForPattern(
+                                      out.patternId) *
                                   s.sizeRow.totalOverallHeightMm) /
                               1000000.0) *
                               s.sizeRow.qty *
                               0.88,
                     ),
                     hardware: out.hardware,
-                    initialSelectedOptions: out.selectedOptions,
+                    initialSelectedOptions:
+                        _outputWithSelectedPricingSpecs().selectedOptions,
                     onSummaryChanged: (s) {
                       _latestTab4Summary = s;
                     },
@@ -1065,8 +1089,9 @@ class _ResultScreenState extends State<ResultScreen>
             ),
           ),
 
-          // Persistent 3-Button Bottom Bar across ALL 4 tabs!
-          Container(
+          // Persistent 3-Button Bottom Bar across ALL 4 tabs (hidden while keyboard is open to avoid landscape overflow)
+          if (MediaQuery.viewInsetsOf(context).bottom <= 0)
+            Container(
             padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
             decoration: const BoxDecoration(
               color: Colors.white,
@@ -2140,7 +2165,10 @@ class PricingWorkspaceWidget extends StatefulWidget {
   State<PricingWorkspaceWidget> createState() => _PricingWorkspaceWidgetState();
 }
 
-class _PricingWorkspaceWidgetState extends State<PricingWorkspaceWidget> {
+class _PricingWorkspaceWidgetState extends State<PricingWorkspaceWidget>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
   PricingMode _mode = PricingMode.actualLength;
   double _wastePct = 20.0;
   late final TextEditingController _wasteCtrl;
@@ -3041,6 +3069,7 @@ class _PricingWorkspaceWidgetState extends State<PricingWorkspaceWidget> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     if (_isStaffLoggedIn()) {
       return _buildStaffRestrictedBody();
     }

@@ -449,6 +449,13 @@ export async function runParametricEstimation(
 
         const widthPerPanelMm  = Math.round(glassWResult.value);
         const heightPerPanelMm = Math.round(glassHResult.value);
+        if (widthPerPanelMm <= 0 || heightPerPanelMm <= 0) {
+          return {
+            success: false,
+            error: `ขนาดกระจก "${g.label}" คำนวณได้น้อยกว่าหรือเท่ากับ 0 มม. (${widthPerPanelMm} × ${heightPerPanelMm} มม.) กรุณาเพิ่มขนาดช่องเปิด`,
+            field: "glass",
+          };
+        }
 
         // Convert mm² → ft²: divide by 92903.04 (1 ft² = 304.8mm × 304.8mm)
         const MM2_PER_SQFT = 92903.04;
@@ -776,6 +783,7 @@ export async function getEstimationProjectById(
       barUnitCost:      cr.barUnitCost,
       materialLineCost:
         project.aluminumPricingMode === "EXACT_USAGE" &&
+        cr.barsRequired > 0 &&
         cr.totalUsedMm > 0 &&
         cr.barLengthMm > 0
           ? (cr.totalUsedMm / cr.barLengthMm) * cr.barUnitCost

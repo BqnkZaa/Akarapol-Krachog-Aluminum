@@ -103,7 +103,8 @@ async function getAccessories(page: number, query: string, series?: string) {
 
 export default async function AccessoriesPage({ searchParams }: PageProps) {
   const params = await searchParams;
-  const page = Math.max(1, parseInt(params.page ?? "1", 10));
+  const parsedPage = Number.parseInt(params.page ?? "1", 10);
+  const page = Number.isFinite(parsedPage) && parsedPage > 0 ? parsedPage : 1;
   const query = params.q?.trim() ?? "";
   const series = params.series?.trim() ?? "";
 

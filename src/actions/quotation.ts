@@ -175,6 +175,7 @@ export async function getQuotationById(id: string) {
       barUnitCost: cr.barUnitCost,
       materialLineCost:
         project.aluminumPricingMode === "EXACT_USAGE" &&
+        cr.barsRequired > 0 &&
         cr.totalUsedMm > 0 &&
         cr.barLengthMm > 0
           ? (cr.totalUsedMm / cr.barLengthMm) * cr.barUnitCost
@@ -291,8 +292,12 @@ export async function getQuotationById(id: string) {
             W1: project.w1 || 0,
             W2: project.w2 || project.widthMm,
           });
-          const widthPerPanelMm = glassWResult.ok ? Math.round(glassWResult.value) : 0;
-          const heightPerPanelMm = glassHResult.ok ? Math.round(glassHResult.value) : 0;
+          const widthPerPanelMm = glassWResult.ok
+            ? Math.max(0, Math.round(glassWResult.value))
+            : 0;
+          const heightPerPanelMm = glassHResult.ok
+            ? Math.max(0, Math.round(glassHResult.value))
+            : 0;
 
           const MM2_PER_SQFT = 92903.04;
           const areaSqFt = g.panelCount * (widthPerPanelMm * heightPerPanelMm) / MM2_PER_SQFT;
@@ -324,13 +329,13 @@ export async function getQuotationById(id: string) {
       for (const cr of project.cuttingResults) {
         const costFullLength = cr.barsRequired * cr.barUnitCost;
         const costExact =
-          cr.totalUsedMm > 0 && cr.barLengthMm > 0
+          cr.barsRequired > 0 && cr.totalUsedMm > 0 && cr.barLengthMm > 0
             ? (cr.totalUsedMm / cr.barLengthMm) * cr.barUnitCost
             : costFullLength;
         materialCostExact += costExact;
         materialCostFullLength += costFullLength;
       }
-    } else if (project.template) {
+    } else if (!isManualOverride && project.template) {
       try {
         // Resolve color variant prices
         const variantPriceMap = new Map<string, number>();
@@ -406,8 +411,12 @@ export async function getQuotationById(id: string) {
       accessories,
       isManualOverride,
       userNotes,
-      materialCostExact: materialCostExact || project.materialCost,
-      materialCostFullLength: materialCostFullLength || project.materialCost,
+      materialCostExact: isManualOverride
+        ? materialCostExact
+        : materialCostExact || project.materialCost,
+      materialCostFullLength: isManualOverride
+        ? materialCostFullLength
+        : materialCostFullLength || project.materialCost,
       overriddenGlassId,
     };
   } catch (error) {
@@ -528,7 +537,7 @@ export async function updateQuotation(
             : Number(mm.totalCutsMm) || 0;
         const costFullLength = mm.barsRequired * mm.barUnitCost;
         const costExact =
-          usedMm > 0 && safeBarLengthMm > 0
+          mm.barsRequired > 0 && usedMm > 0 && safeBarLengthMm > 0
             ? (usedMm / safeBarLengthMm) * mm.barUnitCost
             : costFullLength;
         mm.materialLineCost =
@@ -731,6 +740,13 @@ export async function updateQuotation(
 
           const widthPerPanelMm  = Math.round(glassWResult.value);
           const heightPerPanelMm = Math.round(glassHResult.value);
+          if (widthPerPanelMm <= 0 || heightPerPanelMm <= 0) {
+            return {
+              success: false,
+              error: `ขนาดกระจก "${g.label}" คำนวณได้น้อยกว่าหรือเท่ากับ 0 มม. (${widthPerPanelMm} × ${heightPerPanelMm} มม.) กรุณาเพิ่มขนาดช่องเปิด`,
+              field: "glass",
+            };
+          }
 
           const MM2_PER_SQFT = 92903.04;
           const areaSqFt = g.panelCount * (widthPerPanelMm * heightPerPanelMm) / MM2_PER_SQFT;

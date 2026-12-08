@@ -8,8 +8,23 @@ export default function HashRowHighlighter() {
       const hash = window.location.hash.replace("#", "");
       if (!hash) return;
 
-      const element = document.getElementById(hash);
+      const escaped = typeof CSS !== "undefined" && typeof CSS.escape === "function"
+        ? CSS.escape(hash)
+        : hash.replace(/[^a-zA-Z0-9_-]/g, "\\$&");
+      const candidates = Array.from(
+        document.querySelectorAll<HTMLElement>(
+          `[data-highlight-id="${escaped}"], [id="${escaped}"]`
+        )
+      );
+      const element =
+        candidates.find((el) => el.offsetParent !== null) ??
+        candidates[0] ??
+        document.getElementById(hash);
       if (!element) return;
+
+      if (element.id !== hash) {
+        element.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
 
       // Apply styling
       if (element.tagName === "TR") {

@@ -73,11 +73,13 @@ class V0131AlbumFormulaBuilders {
       final sashH = transRows > 0 ? 'H1 - 45' : 'H - 56';
       final sashW = cols > 1 ? '(W - ${56 + (cols - 1) * 44}) / $cols' : 'W - 56';
       final beadH = transRows > 0 ? 'H1 - 175' : 'H - 190';
-      final beadW =
-          cols > 1 ? '(W - ${190 * cols + (cols - 1) * 44}) / $cols' : 'W - 190';
+      final beadW = cols > 1
+          ? '(W - ${56 + 134 * cols + (cols - 1) * 44}) / $cols'
+          : 'W - 190';
       final glsH = transRows > 0 ? 'H1 - 182' : 'H - 196';
-      final glsW =
-          cols > 1 ? '(W - ${196 * cols + (cols - 1) * 44}) / $cols' : 'W - 196';
+      final glsW = cols > 1
+          ? '(W - ${56 + 140 * cols + (cols - 1) * 44}) / $cols'
+          : 'W - 196';
 
       final transH = tb == 'tb' ? '((H - H1) / 2) - 42' : '(H - H1) - 45';
       final transW =
@@ -811,10 +813,12 @@ class V0131AlbumFormulaBuilders {
   ) {
     final spec = key.split(':').length > 1 ? key.split(':')[1] : 's4_top2';
     final fm = opts['frame_mode'] ?? 'plain';
+    final usageType = opts['usage_type'] ?? 'window';
+    final isDoorUsage = usageType == 'door' || usageType == 'ext_door';
     final isBox = fm == 'box_frame';
     final isSmoothBox = fm == 'smooth_box';
     final fTop = isBox ? 'เฟรมบนติดกล่อง' : 'เฟรมบนไม่ติดกล่อง';
-    final fBot = isBox ? 'เฟรมล่างติดกล่อง' : 'เฟรมล่างไม่ติดกล่อง';
+    final fBot = (isBox && !isDoorUsage) ? 'เฟรมล่างติดกล่อง' : 'เฟรมล่างไม่ติดกล่อง';
     final fSide = isBox ? 'เฟรมข้างติดกล่อง' : 'เฟรมข้างไม่ติดกล่อง';
 
     int slidePanels = 4;
@@ -887,10 +891,17 @@ class V0131AlbumFormulaBuilders {
 
     final totalCols = slidePanels + extraUnion;
     final hasTop = topBays > 0;
-    final effW = isSmoothBox ? '(W - 90)' : 'W';
+    final effW = isSmoothBox
+        ? '(W - 90)'
+        : (isBox ? '(W - 64)' : 'W');
+    final boxHDed = isDoorUsage ? 30 : 70;
     final mainH = hasTop
-        ? (isSmoothBox ? '(H1 - 91)' : 'H1')
-        : (isSmoothBox ? '(H - 91)' : 'H');
+        ? (isSmoothBox
+            ? '(H1 - 45.5)'
+            : (isBox ? '(H1 - $boxHDed)' : 'H1'))
+        : (isSmoothBox
+            ? '(H - 91)'
+            : (isBox ? '(H - $boxHDed)' : 'H'));
     final slideWExpr = extraUnion > 0
         ? '($effW * $slidePanels / $totalCols)'
         : effW;
@@ -945,6 +956,17 @@ class V0131AlbumFormulaBuilders {
           formula: '95 (ค่าคงที่)',
         ),
       ],
+      if (isBox)
+        const CutPieceSpec(
+          section: 'อุปกรณ์เสริม',
+          code: 'ฉากข้อต่อ',
+          name: 'ฉากข้อต่อ',
+          stockMm: 6400,
+          qty: 2,
+          qtyText: '2 ชิ้น',
+          angle: '90° / 90°',
+          formula: '95 (ค่าคงที่)',
+        ),
       CutPieceSpec(
         section: 'เฟรมบานเลื่อน',
         code: fTop,
@@ -1112,15 +1134,17 @@ class V0131AlbumFormulaBuilders {
         ),
       ],
       if (hasTop) ...[
-        const CutPieceSpec(
+        CutPieceSpec(
           section: 'ช่องแสงบน',
           code: 'กล่องเรียบแนวขวางบน',
-          name: 'กล่องเรียบวงกบช่องแสงบน (บน-ล่าง)',
+          name: isSmoothBox
+              ? 'กล่องเรียบขวางแบ่งช่องแสงบน'
+              : 'กล่องเรียบวงกบช่องแสงบน (บน-ล่าง)',
           stockMm: 6400,
-          qty: 2,
-          qtyText: '2 ชิ้น',
+          qty: isSmoothBox ? 1 : 2,
+          qtyText: isSmoothBox ? '1 ชิ้น' : '2 ชิ้น',
           angle: '90° / 90°',
-          formula: 'W',
+          formula: isSmoothBox ? 'W - 90' : 'W',
         ),
         CutPieceSpec(
           section: 'ช่องแสงบน',

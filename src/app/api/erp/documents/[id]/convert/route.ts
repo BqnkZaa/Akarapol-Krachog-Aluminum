@@ -132,6 +132,18 @@ export async function POST(
               `ใบเสนอราคานี้มีเอกสารปลายทางที่ใช้งานอยู่แล้ว (${existingSplitChildren.docNumber}) กรุณายกเลิกฉบับเดิมก่อนแบ่งงวดใหม่`
             );
           }
+          const existingSplitPaid = round2(
+            Math.max(
+              source.paidAmount,
+              source.payments.reduce((acc, p) => acc + p.amount, 0)
+            )
+          );
+          if (source.payments.length > 0 || existingSplitPaid > 0.01) {
+            throw new ApiHttpError(
+              409,
+              `ใบเสนอราคานี้มีการรับชำระเงินแล้ว (${existingSplitPaid.toFixed(2)} บาท) ไม่สามารถแบ่งงวดใหม่ได้ กรุณาลบรายการรับชำระเดิมก่อนหรือออกใบเสร็จรับเงิน (RC) แทน`
+            );
+          }
 
         const rootQtId =
           source.rootQtId || (source.docType === "QT" ? source.id : source.parentDocId || source.id);
@@ -327,8 +339,10 @@ export async function POST(
             );
           }
           if (
-            (source.docType === "BL" || source.docType === "INV") &&
-            targetType === "TIV"
+            (source.docType === "QT" ||
+              source.docType === "BL" ||
+              source.docType === "INV") &&
+            (targetType === "BL" || targetType === "TIV")
           ) {
             const existingPaid = round2(
               Math.max(
@@ -339,7 +353,7 @@ export async function POST(
             if (source.payments.length > 0 || existingPaid > 0.01) {
               throw new ApiHttpError(
                 409,
-                `เอกสารนี้มีการรับชำระเงินแล้ว (${existingPaid.toFixed(2)} บาท) ไม่สามารถแปลงเป็นใบกำกับภาษีได้ กรุณารับชำระส่วนที่เหลือหรือออกใบเสร็จรับเงิน (RC) แทน`
+                `เอกสารนี้มีการรับชำระเงินแล้ว (${existingPaid.toFixed(2)} บาท) ไม่สามารถแปลงเป็น ${targetType} ได้ กรุณาลบรายการรับชำระเดิมก่อนหรือออกใบเสร็จรับเงิน (RC) แทน`
               );
             }
           }

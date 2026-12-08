@@ -57,7 +57,7 @@ export default function ViewQuotationModal({ isOpen, onClose, quotationId }: Vie
     const calculatedMaterialCostExact = (data.cuttingResults && data.cuttingResults.length > 0)
       ? data.cuttingResults.reduce((sum: number, cr: any) => {
           const usedMm = cr.totalUsedMm !== undefined ? cr.totalUsedMm : 0;
-          if (usedMm > 0 && cr.barLengthMm > 0) {
+          if (cr.barsRequired > 0 && usedMm > 0 && cr.barLengthMm > 0) {
             return sum + (usedMm / cr.barLengthMm * cr.barUnitCost);
           }
           return sum + (cr.barsRequired * cr.barUnitCost);
@@ -334,7 +334,7 @@ export default function ViewQuotationModal({ isOpen, onClose, quotationId }: Vie
                     <h3 className="font-bold text-gray-900 mb-4 pb-2 border-b border-gray-100 flex items-center gap-2">
                       <LayoutTemplate className="w-4 h-4 text-blue-500" /> รายละเอียดกระจก
                     </h3>
-                    <div className="space-y-4 max-h-[220px] overflow-y-auto pr-1 divide-y divide-gray-100">
+                    <div className="space-y-4 max-h-[220px] overflow-y-auto print:max-h-none print:overflow-visible pr-1 divide-y divide-gray-100">
                       {data.glassDetail.map((g: any, idx: number) => (
                         <div key={idx} className={idx > 0 ? "pt-3" : ""}>
                           <div className="flex justify-between items-start mb-1 text-sm font-semibold text-gray-800">
@@ -373,7 +373,7 @@ export default function ViewQuotationModal({ isOpen, onClose, quotationId }: Vie
                     <h3 className="font-bold text-gray-900 mb-4 pb-2 border-b border-gray-100 flex items-center gap-2">
                       <Box className="w-4 h-4 text-blue-500" /> อุปกรณ์เสริมติดตั้ง
                     </h3>
-                    <div className="space-y-3.5 max-h-[160px] overflow-y-auto pr-1">
+                    <div className="space-y-3.5 max-h-[160px] overflow-y-auto print:max-h-none print:overflow-visible pr-1">
                       {data.accessories.map((acc: any, idx: number) => (
                         <div key={idx} className="flex justify-between items-center text-xs text-gray-600">
                           <span>{acc.name}</span>

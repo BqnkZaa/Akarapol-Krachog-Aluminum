@@ -525,7 +525,10 @@ class ParametricSystemResolver {
           final vars = _buildVariables(pattern, r, null);
           final effW = pattern.tableMode == InputTableMode.cornerW1W2
               ? ((vars['W1'] ?? r.widthMm) + (vars['W2'] ?? 0.0))
-              : r.widthMm;
+              : (SizeRowInput.isAdditiveDualWidthPattern(pattern.id) &&
+                      (r.auxMm ?? 0) > 0
+                  ? (r.widthMm + r.auxMm!)
+                  : r.widthMm);
           final effH = hasTransomH1 ? (vars['H1'] ?? r.heightMm) : r.heightMm;
           areaSum += ((effW * effH) / 1000000.0) * (r.qty > 0 ? r.qty : 1);
         }
@@ -956,6 +959,11 @@ class ParametricSystemResolver {
                 : c)
             .toList();
       }
+    } else if (pattern.id == 'c2_sp_s2_sec_card') {
+      // Strip raw parser-note artifact row in ground-truth table c2_sp_s2_3t_sec
+      cuts.removeWhere(
+        (c) => c.code.contains('ต่อมุ้ง') && c.formula.startsWith('23'),
+      );
     } else if (pattern.id == 'c2_sp_case1_top_card' ||
         pattern.id == 'c2_sp_awn1_top_card') {
       _applyCat2SmartPlusTopTransom(cuts, glasses);
@@ -1843,19 +1851,30 @@ class ParametricSystemResolver {
         if (c.code == 'SS-X110') c = c.copyWith(code: 'SS-X101');
         if (c.code == 'SS-X109') c = c.copyWith(code: 'SS-X102');
         if (c.code == 'SS-X111') c = c.copyWith(code: 'SS-X103');
+        if (angle != '45') {
+          if (c.code == 'SS-0138') c = c.copyWith(code: 'SS-X209');
+          if (c.code == 'SS-X217') c = c.copyWith(code: 'SS-X210');
+        }
+      } else {
+        // Normalize extended Smart X 1.5mm base codes to 1.2mm when thickness == '1.2'
+        if (c.code == 'SS-X101') c = c.copyWith(code: 'SS-X110');
+        if (c.code == 'SS-X102') c = c.copyWith(code: 'SS-X109');
+        if (c.code == 'SS-X103') c = c.copyWith(code: 'SS-X111');
+        if (c.code == 'SS-X209') c = c.copyWith(code: 'SS-0138');
+        if (c.code == 'SS-X210') c = c.copyWith(code: 'SS-X217');
       }
       if (angle == '45') {
-        if (c.code == 'SS-0138') {
+        if (c.code == 'SS-0138' || c.code == 'SS-X209') {
           c = c.copyWith(
               section: 'กรอบบาน 45°', code: 'SS-X219', angle: '45° / 45°');
         } else if (c.code == 'SS-0139') {
           c = c.copyWith(code: 'SS-X216');
-        } else if (c.code == 'SS-X217') {
+        } else if (c.code == 'SS-X217' || c.code == 'SS-X210') {
           // 45° miter rail adds +131mm per sash width compared to 90° butt rail
           String newF = c.formula;
-          if (newF == '(W - 246) / 2') {
+          if (newF == '(W - 246) / 2' || newF == '(W - 168) / 2') {
             newF = '(W + 16) / 2';
-          } else if (newF == '(W - 436) / 4') {
+          } else if (newF == '(W - 436) / 4' || newF == '(W - 280) / 4') {
             newF = '(W + 88) / 4';
           } else if (newF.contains('/ 3')) {
             newF = newF.replaceFirstMapped(RegExp(r'W - (\d+)'), (m) {
@@ -1889,26 +1908,32 @@ class ParametricSystemResolver {
     if (mosq == 'small_mkt') {
       final hasTransomH1 = pattern.auxType == AuxDimensionType.refHeightH1 ||
           pattern.auxType == AuxDimensionType.transomHeightHt;
+      final is4Panel = pattern.id.contains('_s4');
+      final is3Panel = pattern.id.contains('_s3');
+      final mosqQty = is4Panel ? 4 : 2;
+      final mosqWFormula = is3Panel
+          ? '(W - 40) / 3'
+          : (is4Panel ? '(W - 50) / 2' : '(W - 40) / 2');
       cuts.addAll([
         CutPieceSpec(
           section: 'มุ้งลวด',
           code: 'กรอบมุ้งตลาดเล็ก',
           name: 'กรอบมุ้งแนวตั้ง',
           stockMm: 6400,
-          qty: 2,
-          qtyText: '2 ชิ้น',
+          qty: mosqQty,
+          qtyText: '$mosqQty ชิ้น',
           angle: '45° / 45°',
           formula: hasTransomH1 ? 'H1 - 62' : 'H - 62',
         ),
-        const CutPieceSpec(
+        CutPieceSpec(
           section: 'มุ้งลวด',
           code: 'กรอบมุ้งตลาดเล็ก',
           name: 'กรอบมุ้งแนวนอน',
           stockMm: 6400,
-          qty: 2,
-          qtyText: '2 ชิ้น',
+          qty: mosqQty,
+          qtyText: '$mosqQty ชิ้น',
           angle: '45° / 45°',
-          formula: '(W - 40) / 2',
+          formula: mosqWFormula,
         ),
       ]);
     }
@@ -2331,16 +2356,18 @@ class ParametricSystemResolver {
       }
     }
 
-    if (mosq && trackMode == '2t') {
-      // Only 2-track adds auxiliary mosquito sash; 3-track c3_fuji_s2_mosq keeps standard 9 profiles
-      cuts.addAll(const [
+    if (mosq) {
+      final mosqLeaves = panels >= 4 ? 2 : 1;
+      final mosqQty = 2 * mosqLeaves;
+      final mosqWFormula = panels == 3 ? '(W + 28) / 3' : '(W + 28) / 2';
+      cuts.addAll([
         CutPieceSpec(
           section: 'มุ้งลวด',
           code: 'F7982',
           name: 'กรอบมุ้งลวดแนวตั้ง',
           stockMm: 6400,
-          qty: 2,
-          qtyText: '2 ชิ้น',
+          qty: mosqQty,
+          qtyText: '$mosqQty ชิ้น',
           angle: '45° / 45°',
           formula: 'H - 74',
         ),
@@ -2349,10 +2376,10 @@ class ParametricSystemResolver {
           code: 'F7982',
           name: 'กรอบมุ้งลวดแนวนอน',
           stockMm: 6400,
-          qty: 2,
-          qtyText: '2 ชิ้น',
+          qty: mosqQty,
+          qtyText: '$mosqQty ชิ้น',
           angle: '45° / 45°',
-          formula: '(W + 28) / 2',
+          formula: mosqWFormula,
         ),
       ]);
     }
@@ -2400,6 +2427,35 @@ class ParametricSystemResolver {
         } else if ((c.code == '15141' || c.code == '15144') &&
             (sash == '15141' || sash == '15144')) {
           cuts[i] = c.copyWith(code: sash);
+        }
+      }
+    }
+
+    // Patch ground-truth Smart Plus Euro horizontal bead & vertical filler formula typos
+    if (patternId == 'c3_sp_win2_card' || patternId == 'c3_sp_door2_card') {
+      for (int i = 0; i < cuts.length; i++) {
+        final c = cuts[i];
+        if (patternId == 'c3_sp_win2_card' &&
+            c.code == '15115' &&
+            c.formula == 'W - 160') {
+          cuts[i] = c.copyWith(formula: '(W - 355) / 2');
+        } else if (patternId == 'c3_sp_door2_card' &&
+            c.code == '15145' &&
+            c.formula == 'W - 160') {
+          cuts[i] = c.copyWith(formula: '(W - 286) / 2');
+        }
+      }
+    } else if (patternId == 'c3_sp_s4_4t_card' ||
+        patternId == 'c3_sp_s4_2t_card' ||
+        patternId == 'c3_sp_s3_3t_euro_card' ||
+        patternId == 'c3_sp_s2_3t_sec_card') {
+      for (int i = 0; i < cuts.length; i++) {
+        final c = cuts[i];
+        if (c.formula == 'W - 86' &&
+            (c.code == '15112' ||
+                c.code == '15183' ||
+                (c.code == '15150' && c.name.contains('ตบข้าง')))) {
+          cuts[i] = c.copyWith(formula: 'H - 86');
         }
       }
     }
@@ -6787,6 +6843,8 @@ class ParametricSystemResolver {
 
     // 2. Sliding Market Patterns (s3, s2_alt_top/bot, 1s1f_top/bot, s4_ctr_top/bot)
     final fm = opts['frame_mode'] ?? 'plain';
+    final usageType = opts['usage_type'] ?? 'window';
+    final isDoorUsage = usageType == 'door' || usageType == 'ext_door';
     final hasTransom = variant.endsWith('_top') || variant.endsWith('_bot');
     final isTop = variant.endsWith('_top');
     final isS3 = variant == 's3';
@@ -6794,13 +6852,13 @@ class ParametricSystemResolver {
     final isS4 = variant.startsWith('s4_ctr');
 
     final slideH = hasTransom ? 'H1' : 'H';
-    final frameSideDed = fm == 'smooth_box' ? 91 : 0;
+    final frameSideDed = fm == 'smooth_box' ? (hasTransom ? 45.5 : 91.0) : 0.0;
     final frameTopDed = fm == 'box_frame'
         ? 77
         : (fm == 'smooth_box' ? 103 : 13);
     final stileDed = fm == 'box_frame'
-        ? 90
-        : (fm == 'smooth_box' ? 111 : 20);
+        ? (isDoorUsage ? 50.0 : 90.0)
+        : (fm == 'smooth_box' ? (hasTransom ? 65.5 : 111.0) : 20.0);
     final sashWDed = fm == 'box_frame'
         ? (isS4 ? 330 : (isS3 ? 275 : 217))
         : (fm == 'smooth_box'
@@ -6837,8 +6895,8 @@ class ParametricSystemResolver {
         ),
         CutPieceSpec(
           section: 'เฟรมและวงกบ',
-          code: 'เฟรมล่างติดกล่อง',
-          name: 'เฟรมล่างติดกล่อง',
+          code: isDoorUsage ? 'เฟรมล่างไม่ติดกล่อง' : 'เฟรมล่างติดกล่อง',
+          name: isDoorUsage ? 'เฟรมล่างไม่ติดกล่อง (ประตู)' : 'เฟรมล่างติดกล่อง',
           stockMm: 6400,
           qty: 1,
           qtyText: '1 ชิ้น',
@@ -7002,8 +7060,9 @@ class ParametricSystemResolver {
 
     if (hasTransom) {
       final tLabel = isTop ? 'ช่องแสงบน' : 'ช่องแสงล่าง';
+      final isSmoothTransom = fm == 'smooth_box';
       cuts.addAll([
-        if (fm != 'smooth_box')
+        if (!isSmoothTransom)
           CutPieceSpec(
             section: tLabel,
             code: 'กล่องเรียบแนวตั้ง',
@@ -7019,8 +7078,8 @@ class ParametricSystemResolver {
           code: isTop ? 'กล่องเรียบแนวขวางบน' : 'กล่องเรียบแนวขวางล่าง',
           name: 'ขวางกั้น$tLabel (กล่องเรียบ)',
           stockMm: 6400,
-          qty: 2,
-          qtyText: '2 ชิ้น',
+          qty: isSmoothTransom ? 1 : 2,
+          qtyText: isSmoothTransom ? '1 ชิ้น' : '2 ชิ้น',
           angle: '90° / 90°',
           formula: 'W - 90',
         ),
@@ -7032,7 +7091,7 @@ class ParametricSystemResolver {
           qty: 2,
           qtyText: '2 ชิ้น',
           angle: '90° / 90°',
-          formula: 'H - H1 - 90',
+          formula: isSmoothTransom ? 'H - H1 - 45' : 'H - H1 - 90',
         ),
         CutPieceSpec(
           section: tLabel,
@@ -7052,7 +7111,7 @@ class ParametricSystemResolver {
           qtyText: '1 แผ่น',
           siteCut: false,
           wFormula: 'W - 96',
-          hFormula: 'H - H1 - 96',
+          hFormula: isSmoothTransom ? 'H - H1 - 51' : 'H - H1 - 96',
         ),
       );
     }

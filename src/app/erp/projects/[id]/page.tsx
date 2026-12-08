@@ -572,7 +572,9 @@ export default function ProjectPricingDetailPage() {
             </div>
             {items.length === 0 ? (
               <div className="p-8 text-center text-sm text-slate-500">
-                ยังไม่มีรายการถอดแบบในโปรเจกต์นี้ (สามารถกรอกต้นทุนด้านขวาหรือถอดแบบจากแอป Android แล้วซิงค์เข้ามา)
+                {canOffice
+                  ? "ยังไม่มีรายการถอดแบบในโปรเจกต์นี้ (สามารถกรอกต้นทุนด้านขวาหรือถอดแบบจากแอป Android แล้วซิงค์เข้ามา)"
+                  : "ยังไม่มีรายการถอดแบบในโปรเจกต์นี้ (ถอดแบบจากแอป Android แล้วซิงค์เข้ามา)"}
               </div>
             ) : (
               <div className="divide-y divide-slate-100">

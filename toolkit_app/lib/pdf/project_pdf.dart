@@ -402,12 +402,18 @@ class ProjectPdfGenerator {
                 ),
               );
               for (final s in it.evaluatedSets) {
+                final dualW =
+                    SizeRowInput.isAdditiveDualWidthPattern(it.patternId) &&
+                        (s.sizeRow.auxMm ?? 0) > 0;
                 if (s.sizeRow.hasSupplementalLights ||
+                    dualW ||
                     it.evaluatedSets.length > 1) {
-                  final wMain = FormulaEvaluator.formatMm(s.sizeRow.widthMm);
+                  final wMain = dualW
+                      ? '${FormulaEvaluator.formatMm(s.sizeRow.widthMm)}+${FormulaEvaluator.formatMm(s.sizeRow.auxMm!)}'
+                      : FormulaEvaluator.formatMm(s.sizeRow.widthMm);
                   final hMain = FormulaEvaluator.formatMm(s.sizeRow.heightMm);
                   final setCaption = s.sizeRow.hasSupplementalLights
-                      ? 'ชุดที่ ${s.setIndex}: รวม ${FormulaEvaluator.formatMm(s.sizeRow.totalOverallWidthMm)} × ${FormulaEvaluator.formatMm(s.sizeRow.totalOverallHeightMm)} มม. (บานหลัก $wMain × $hMain + ${s.sizeRow.supplementalLightsSummary}) · ${s.sizeRow.qty} ชุด'
+                      ? 'ชุดที่ ${s.setIndex}: รวม ${FormulaEvaluator.formatMm(s.sizeRow.effectiveOverallWidthMmForPattern(it.patternId))} × ${FormulaEvaluator.formatMm(s.sizeRow.totalOverallHeightMm)} มม. (บานหลัก $wMain × $hMain + ${s.sizeRow.supplementalLightsSummary}) · ${s.sizeRow.qty} ชุด'
                       : 'ชุดที่ ${s.setIndex}: $wMain × $hMain มม. · ${s.sizeRow.qty} ชุด';
                   w.add(
                     pw.Padding(

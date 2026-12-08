@@ -15,7 +15,8 @@ interface PageProps {
 
 export default async function QuotationsPage({ searchParams }: PageProps) {
   const params = await searchParams;
-  const page = Math.max(1, parseInt(params.page ?? "1", 10));
+  const parsedPage = Number.parseInt(params.page ?? "1", 10);
+  const page = Number.isFinite(parsedPage) && parsedPage > 0 ? parsedPage : 1;
 
   const { items, total, totalPages } = await getQuotations(page);
 

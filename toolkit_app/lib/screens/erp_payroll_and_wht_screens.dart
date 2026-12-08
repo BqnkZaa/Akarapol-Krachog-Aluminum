@@ -74,52 +74,54 @@ Widget _buildAccessDeniedView({
   required String message,
 }) {
   return Center(
-    child: Padding(
-      padding: const EdgeInsets.all(20),
-      child: Container(
-        constraints: const BoxConstraints(maxWidth: 420),
+    child: SingleChildScrollView(
+      child: Padding(
         padding: const EdgeInsets.all(20),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: ToolkitColors.cardBorder),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: const Color(0xFFFEF3C7),
-                borderRadius: BorderRadius.circular(12),
+        child: Container(
+          constraints: const BoxConstraints(maxWidth: 420),
+          padding: const EdgeInsets.all(20),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: ToolkitColors.cardBorder),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFEF3C7),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Icon(
+                  Icons.lock_outline_rounded,
+                  color: Color(0xFFD97706),
+                  size: 28,
+                ),
               ),
-              child: const Icon(
-                Icons.lock_outline_rounded,
-                color: Color(0xFFD97706),
-                size: 28,
+              const SizedBox(height: 12),
+              Text(
+                title,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 15.5,
+                  color: ToolkitColors.slateDark,
+                ),
               ),
-            ),
-            const SizedBox(height: 12),
-            Text(
-              title,
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                fontWeight: FontWeight.w700,
-                fontSize: 15.5,
-                color: ToolkitColors.slateDark,
+              const SizedBox(height: 8),
+              Text(
+                message,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 13,
+                  height: 1.45,
+                  color: ToolkitColors.slateMuted,
+                ),
               ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              message,
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                fontSize: 13,
-                height: 1.45,
-                color: ToolkitColors.slateMuted,
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     ),
@@ -131,62 +133,64 @@ Widget _buildLoadErrorView({
   required VoidCallback onRetry,
 }) {
   return Center(
-    child: Padding(
-      padding: const EdgeInsets.all(20),
-      child: Container(
-        constraints: const BoxConstraints(maxWidth: 420),
+    child: SingleChildScrollView(
+      child: Padding(
         padding: const EdgeInsets.all(20),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: ToolkitColors.cardBorder),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: const Color(0xFFFEF2F2),
-                borderRadius: BorderRadius.circular(12),
+        child: Container(
+          constraints: const BoxConstraints(maxWidth: 420),
+          padding: const EdgeInsets.all(20),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: ToolkitColors.cardBorder),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFEF2F2),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Icon(
+                  Icons.error_outline_rounded,
+                  color: Color(0xFFDC2626),
+                  size: 28,
+                ),
               ),
-              child: const Icon(
-                Icons.error_outline_rounded,
-                color: Color(0xFFDC2626),
-                size: 28,
+              const SizedBox(height: 12),
+              const Text(
+                'ไม่สามารถโหลดข้อมูลได้',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 15.5,
+                  color: ToolkitColors.slateDark,
+                ),
               ),
-            ),
-            const SizedBox(height: 12),
-            const Text(
-              'ไม่สามารถโหลดข้อมูลได้',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontWeight: FontWeight.w700,
-                fontSize: 15.5,
-                color: ToolkitColors.slateDark,
+              const SizedBox(height: 8),
+              Text(
+                message,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 13,
+                  height: 1.45,
+                  color: ToolkitColors.slateMuted,
+                ),
               ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              message,
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                fontSize: 13,
-                height: 1.45,
-                color: ToolkitColors.slateMuted,
+              const SizedBox(height: 14),
+              FilledButton.icon(
+                onPressed: onRetry,
+                style: FilledButton.styleFrom(
+                  backgroundColor: ToolkitColors.royalBlue,
+                  foregroundColor: Colors.white,
+                ),
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                label: const Text('ลองใหม่'),
               ),
-            ),
-            const SizedBox(height: 14),
-            FilledButton.icon(
-              onPressed: onRetry,
-              style: FilledButton.styleFrom(
-                backgroundColor: ToolkitColors.royalBlue,
-                foregroundColor: Colors.white,
-              ),
-              icon: const Icon(Icons.refresh_rounded, size: 18),
-              label: const Text('ลองใหม่'),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     ),
@@ -1329,121 +1333,132 @@ class _ErpPayrollRunEditorScreenState extends State<ErpPayrollRunEditorScreen> {
           ),
         ),
       ),
-      body: Column(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(12),
-            color: const Color(0xFFF8FAFC),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(_run.title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-                const SizedBox(height: 8),
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      const Text('เติมวันรายวันทุกคน:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-                      const SizedBox(width: 6),
-                      for (final d in [12.0, 13.0, 14.0, 15.0])
-                        Padding(
-                          padding: const EdgeInsets.only(right: 6),
-                          child: ActionChip(
-                            label: Text('${d.toInt()} วัน', style: const TextStyle(fontSize: 11.5)),
-                            onPressed: () => _bulkFillDailyDays(d),
+      body: CustomScrollView(
+        slivers: [
+          SliverToBoxAdapter(
+            child: Container(
+              padding: const EdgeInsets.all(12),
+              color: const Color(0xFFF8FAFC),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(_run.title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                  const SizedBox(height: 8),
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        const Text('เติมวันรายวันทุกคน:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                        const SizedBox(width: 6),
+                        for (final d in [12.0, 13.0, 14.0, 15.0])
+                          Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: ActionChip(
+                              label: Text('${d.toInt()} วัน', style: const TextStyle(fontSize: 11.5)),
+                              onPressed: () => _bulkFillDailyDays(d),
+                            ),
                           ),
+                        ActionChip(
+                          avatar: const Icon(Icons.person_add_alt_1_outlined, size: 15),
+                          label: const Text('ดึงช่างใหม่', style: TextStyle(fontSize: 11.5)),
+                          onPressed: _syncNewEmployees,
                         ),
-                      ActionChip(
-                        avatar: const Icon(Icons.person_add_alt_1_outlined, size: 15),
-                        label: const Text('ดึงช่างใหม่', style: TextStyle(fontSize: 11.5)),
-                        onPressed: _syncNewEmployees,
-                      ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      const Text('สถานะรอบ:', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                      for (final st in ['DRAFT', 'APPROVED', 'PAID'])
+                        ChoiceChip(
+                          label: Text(
+                            st == 'DRAFT' ? 'ร่าง' : (st == 'APPROVED' ? 'อนุมัติแล้ว' : 'จ่ายเงินแล้ว'),
+                            style: const TextStyle(fontSize: 11.5),
+                          ),
+                          selected: _status == st,
+                          onSelected: _saving
+                              ? null
+                              : (_) => setState(() {
+                                    _status = st;
+                                    _hasLocalEdits = true;
+                                  }),
+                        ),
                     ],
                   ),
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    const Text('สถานะรอบ:', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
-                    for (final st in ['DRAFT', 'APPROVED', 'PAID'])
-                      ChoiceChip(
-                        label: Text(
-                          st == 'DRAFT' ? 'ร่าง' : (st == 'APPROVED' ? 'อนุมัติแล้ว' : 'จ่ายเงินแล้ว'),
-                          style: const TextStyle(fontSize: 11.5),
-                        ),
-                        selected: _status == st,
-                        onSelected: _saving
-                            ? null
-                            : (_) => setState(() {
-                                  _status = st;
-                                  _hasLocalEdits = true;
-                                }),
-                      ),
-                  ],
-                ),
-              ],
+                ],
+              ),
             ),
           ),
-          Expanded(
-            child: _items.isEmpty
-                ? const Center(child: Text('ไม่มีรายชื่อช่างในรอบนี้ — กด "ดึงช่างใหม่" ด้านบน'))
-                : ListView.separated(
-                    padding: const EdgeInsets.all(14),
-                    itemCount: _items.length,
-                    separatorBuilder: (_, _) => const SizedBox(height: 8),
-                    itemBuilder: (_, idx) {
-                      final it = _items[idx];
-                      return InkWell(
+          if (_items.isEmpty)
+            const SliverFillRemaining(
+              hasScrollBody: false,
+              child: Center(
+                child: Padding(
+                  padding: EdgeInsets.all(16),
+                  child: Text('ไม่มีรายชื่อช่างในรอบนี้ — กด "ดึงช่างใหม่" ด้านบน'),
+                ),
+              ),
+            )
+          else
+            SliverPadding(
+              padding: const EdgeInsets.all(14),
+              sliver: SliverList.separated(
+                itemCount: _items.length,
+                separatorBuilder: (_, _) => const SizedBox(height: 8),
+                itemBuilder: (_, idx) {
+                  final it = _items[idx];
+                  return InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: () => _editItemDialog(idx),
+                    child: Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
                         borderRadius: BorderRadius.circular(12),
-                        onTap: () => _editItemDialog(idx),
-                        child: Container(
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: ToolkitColors.cardBorder),
+                        border: Border.all(color: ToolkitColors.cardBorder),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '${it.empCode} ${it.employeeName}${it.nickname.isNotEmpty ? ' (${it.nickname})' : ''}',
+                                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                                ),
+                                Text(
+                                  '${it.workDays} ${it.wageType == 'DAILY' ? 'วัน' : 'เดือน'} × ฿${_money.format(it.wageRate)} • OT ฿${_money.format(it.otAmount)} • เบิกล่วงหน้า ฿${_money.format(it.advanceDeduct)} • ปกส. ฿${_money.format(it.ssoEmployee)}',
+                                  style: const TextStyle(fontSize: 11.5, color: ToolkitColors.slateMuted),
+                                ),
+                              ],
+                            ),
                           ),
-                          child: Row(
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.end,
                             children: [
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      '${it.empCode} ${it.employeeName}${it.nickname.isNotEmpty ? ' (${it.nickname})' : ''}',
-                                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
-                                    ),
-                                    Text(
-                                      '${it.workDays} ${it.wageType == 'DAILY' ? 'วัน' : 'เดือน'} × ฿${_money.format(it.wageRate)} • OT ฿${_money.format(it.otAmount)} • เบิกล่วงหน้า ฿${_money.format(it.advanceDeduct)} • ปกส. ฿${_money.format(it.ssoEmployee)}',
-                                      style: const TextStyle(fontSize: 11.5, color: ToolkitColors.slateMuted),
-                                    ),
-                                  ],
+                              Text(
+                                '฿${_money.format(it.netPay)}',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 14.5,
+                                  color: ToolkitColors.royalBlue,
                                 ),
                               ),
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.end,
-                                children: [
-                                  Text(
-                                    '฿${_money.format(it.netPay)}',
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                      fontSize: 14.5,
-                                      color: ToolkitColors.royalBlue,
-                                    ),
-                                  ),
-                                  const Text('แตะเพื่อแก้', style: TextStyle(fontSize: 10.5, color: ToolkitColors.slateMuted)),
-                                ],
-                              ),
+                              const Text('แตะเพื่อแก้', style: TextStyle(fontSize: 10.5, color: ToolkitColors.slateMuted)),
                             ],
                           ),
-                        ),
-                      );
-                    },
-                  ),
-          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
         ],
       ),
     );

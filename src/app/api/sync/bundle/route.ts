@@ -658,7 +658,8 @@ export async function POST(request: Request) {
             ? parsedRawStatus
             : "PENDING";
         const rawStatus = incomingDeletedAt !== null ? "CANCELLED" : normalizedRawStatus;
-        const isPayableNonRc = docType === "BL" || docType === "TIV" || docType === "INV";
+        const isPayableNonRc =
+          docType === "QT" || docType === "BL" || docType === "TIV" || docType === "INV";
         const parentDocId = d.parentDocId
           ? String(d.parentDocId)
           : d.sourceDocId
@@ -766,12 +767,17 @@ export async function POST(request: Request) {
                     effectiveStatus = "CANCELLED";
                     effectivePaid = existingPaySum;
                   }
-                } else if (
-                  incomingDeletedAt === null &&
-                  rawStatus !== "CANCELLED" &&
-                  existingPaySum > 0.005
-                ) {
-                  effectivePaid = Math.max(incomingPaid, existingPaySum);
+                } else if (incomingDeletedAt === null && rawStatus !== "CANCELLED") {
+                  const cappedIncomingPaid =
+                    calc.grandTotal > 0 ? Math.min(incomingPaid, calc.grandTotal) : 0;
+                  effectivePaid = Math.max(cappedIncomingPaid, existingPaySum);
+                  if (effectivePaid > 0.005) {
+                    effectiveStatus =
+                      effectivePaid >= calc.grandTotal - 0.01 ? "COMPLETED" : "PARTIAL";
+                  }
+                } else {
+                  effectiveStatus = "CANCELLED";
+                  effectivePaid = existingPaySum;
                 }
 
                 const docData = {

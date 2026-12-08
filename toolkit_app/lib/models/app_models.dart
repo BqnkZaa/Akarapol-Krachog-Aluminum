@@ -232,6 +232,29 @@ class SizeRowInput {
       (rightSideWidthMm ?? 0) > 0 ||
       (topTransomHeightMm ?? 0) > 0;
 
+  /// Patterns whose `auxMm` represents a second additive width (`W1 + W2` or `W + W_f`)
+  /// rather than a height (`H1`/`H_t`) or sub-width inside `W` (like Iconiq door `W_f`).
+  static bool isAdditiveDualWidthPattern(String patternId) {
+    final pid = patternId.trim();
+    return pid.contains('corner') ||
+        pid == 'c2_sch_200_011_card' ||
+        pid == 'c2_sch_200_012_card' ||
+        pid == 'c2_sch_250_004_card' ||
+        pid == 'c2_sch_260_cm_card' ||
+        pid == 'c2_sch_260_fm_card' ||
+        pid == 'c2_sch_260_nm_card';
+  }
+
+  /// Overall opening width in mm for [patternId], adding `auxMm` for dual-width
+  /// corner/L-shape/side-fix-outside-W patterns so opening area & pricing are accurate.
+  double effectiveOverallWidthMmForPattern(String patternId) {
+    final base = totalOverallWidthMm;
+    if (isAdditiveDualWidthPattern(patternId) && (auxMm ?? 0) > 0) {
+      return base + auxMm!;
+    }
+    return base;
+  }
+
   double get totalOverallWidthMm =>
       widthMm +
       ((leftSideWidthMm ?? 0) > 0 ? leftSideWidthMm! : 0.0) +
@@ -1004,15 +1027,22 @@ class SavedProjectItem {
         0.0,
         (s, r) =>
             s +
-            ((r.totalOverallWidthMm * r.totalOverallHeightMm) / 1000000.0) *
+            ((r.effectiveOverallWidthMmForPattern(patternId) *
+                    r.totalOverallHeightMm) /
+                1000000.0) *
                 r.qty,
       );
 
   String get sizeSummaryText => sizeRows.map((r) {
+        final dualW = SizeRowInput.isAdditiveDualWidthPattern(patternId) &&
+            (r.auxMm ?? 0) > 0;
+        final wMainStr = dualW
+            ? '${r.widthMm.toStringAsFixed(0)}+${r.auxMm!.toStringAsFixed(0)}'
+            : r.widthMm.toStringAsFixed(1);
         if (!r.hasSupplementalLights) {
-          return '${r.widthMm.toStringAsFixed(1)} × ${r.heightMm.toStringAsFixed(1)} (${r.qty})';
+          return '$wMainStr × ${r.heightMm.toStringAsFixed(1)} (${r.qty})';
         }
-        return '${r.totalOverallWidthMm.toStringAsFixed(1)} × ${r.totalOverallHeightMm.toStringAsFixed(1)} (${r.qty}) [บานหลัก ${r.widthMm.toStringAsFixed(0)}×${r.heightMm.toStringAsFixed(0)} + ${r.supplementalLightsSummary}]';
+        return '${r.effectiveOverallWidthMmForPattern(patternId).toStringAsFixed(1)} × ${r.totalOverallHeightMm.toStringAsFixed(1)} (${r.qty}) [บานหลัก $wMainStr×${r.heightMm.toStringAsFixed(0)} + ${r.supplementalLightsSummary}]';
       }).join(', ');
 
   SavedProjectItem copyWith({

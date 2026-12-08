@@ -1366,8 +1366,16 @@ class _SizeAndSpecInputScreenState extends State<SizeAndSpecInputScreen> {
           includePerItemOption: false,
           includeUnspecifiedOption: true,
         );
-        if (validColors.contains(savedColor)) {
-          _selectedOpts['spec_alu_color'] = savedColor;
+        final normalizedColor =
+            QuotationSpecFormatter.normalizePricingColorForQuotation(
+          savedColor,
+          brandKey: bKey,
+        );
+        final resolvedSpecColor = validColors.contains(savedColor)
+            ? savedColor
+            : (validColors.contains(normalizedColor) ? normalizedColor : null);
+        if (resolvedSpecColor != null) {
+          _selectedOpts['spec_alu_color'] = resolvedSpecColor;
           if (savedColor != 'ไม่ระบุ') {
             _selectedOpts['pricing_alu_color'] = savedColor;
           }
