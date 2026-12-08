@@ -290,7 +290,9 @@ export async function POST(
           where: {
             deletedAt: null,
             status: { not: "CANCELLED" },
-            parentDocId: source.id,
+            ...(source.docType === "QT"
+              ? { OR: [{ parentDocId: source.id }, { rootQtId: source.id }] }
+              : { parentDocId: source.id }),
             docType: { in: ["BL", "TIV", "RC"] },
           },
           select: { id: true, docType: true, docNumber: true },
@@ -427,9 +429,12 @@ export async function POST(
           }
         }
 
-        // Keep QT in PARTIAL until its child BL/TIV completes (matching syncParentQtStatus & Mode A split)
+        // Keep QT/BL/INV in PARTIAL until its child BL/TIV completes (matching syncParentQtStatus & Mode A split)
         const nextSourceStatus =
-          source.docType === "QT" && targetType !== "RC" ? "PARTIAL" : "COMPLETED";
+          (source.docType === "QT" || source.docType === "BL" || source.docType === "INV") &&
+          targetType !== "RC"
+            ? "PARTIAL"
+            : "COMPLETED";
 
         await tx.erpDocument.update({
           where: { id: source.id },

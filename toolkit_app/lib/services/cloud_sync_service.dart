@@ -864,7 +864,10 @@ class CloudSyncService {
     Set<String>? confirmedProjectIds,
     Set<String>? confirmedStockTxnIds,
     Set<String>? rejectedStockTxnIds,
+    Map<String, Set<String>>? skipForceDeltaIds,
   }) async {
+    Set<String> skipBucket(String key) => skipForceDeltaIds?[key] ?? const <String>{};
+
     if (chunk.pendingProjects.isNotEmpty) {
       bool anyProjectMarked = false;
       for (final p in chunk.pendingProjects) {
@@ -885,13 +888,37 @@ class CloudSyncService {
       }
     }
     if (session.canAccessOffice && chunk.formulaOverrides.isNotEmpty) {
-      await db.removeDirtyFormulaIdsIfUnchanged(chunk.formulaOverrides);
+      final skipFormulas = skipBucket('formulaOverrides');
+      final toClear = skipFormulas.isEmpty
+          ? chunk.formulaOverrides
+          : chunk.formulaOverrides
+              .where((m) => !skipFormulas.contains((m['patternId'] as String? ?? '').trim()))
+              .toList();
+      if (toClear.isNotEmpty) {
+        await db.removeDirtyFormulaIdsIfUnchanged(toClear);
+      }
     }
     if (session.canAccessOffice && chunk.customSystems.isNotEmpty) {
-      await db.removeDirtyCustomSystemIdsIfUnchanged(chunk.customSystems);
+      final skipSystems = skipBucket('customSystems');
+      final toClear = skipSystems.isEmpty
+          ? chunk.customSystems
+          : chunk.customSystems
+              .where((m) => !skipSystems.contains((m['id'] as String? ?? '').trim()))
+              .toList();
+      if (toClear.isNotEmpty) {
+        await db.removeDirtyCustomSystemIdsIfUnchanged(toClear);
+      }
     }
     if (session.canAccessOffice && chunk.priceOverrides.isNotEmpty) {
-      await db.removeDirtyPriceKeysIfUnchanged(chunk.priceOverrides);
+      final skipPrices = skipBucket('priceOverrides');
+      final toClear = skipPrices.isEmpty
+          ? chunk.priceOverrides
+          : chunk.priceOverrides
+              .where((m) => !skipPrices.contains((m['key'] as String? ?? '').trim()))
+              .toList();
+      if (toClear.isNotEmpty) {
+        await db.removeDirtyPriceKeysIfUnchanged(toClear);
+      }
     }
     if (session.canAccessOffice && chunk.companyProfileDiscounts != null) {
       final curDefs = await db.getShopSelectionDefaults();
@@ -900,25 +927,35 @@ class CloudSyncService {
       }
     }
     if (session.canAccessOffice) {
+      final skipContacts = skipBucket('contacts');
       for (final c in chunk.contacts) {
+        if (skipContacts.contains(c.id)) continue;
         await db.markErpRowSyncedIfUnchanged('erp_contacts', c.id, c.updatedAt);
       }
+      final skipDocs = skipBucket('documents');
       for (final d in chunk.documents) {
+        if (skipDocs.contains(d.id)) continue;
         await db.markErpRowSyncedIfUnchanged('erp_documents', d.id, d.updatedAt);
       }
+      final skipExps = skipBucket('expenses');
       for (final e in chunk.expenses) {
+        if (skipExps.contains(e.id)) continue;
         await db.markErpRowSyncedIfUnchanged('erp_expenses', e.id, e.updatedAt);
       }
+      final skipWhts = skipBucket('whtCerts');
       for (final w in chunk.whtCerts) {
+        if (skipWhts.contains(w.id)) continue;
         await db.markErpRowSyncedIfUnchanged('erp_wht_certs', w.id, w.updatedAt);
       }
+      final skipInv = skipBucket('inventoryItems');
       for (final inv in chunk.inventoryItems) {
+        if (skipInv.contains(inv.id)) continue;
         await db.markErpRowSyncedIfUnchanged('erp_inventory_items', inv.id, inv.updatedAt);
       }
     }
     for (final stk in chunk.stockTransactions) {
       if (rejectedStockTxnIds != null && rejectedStockTxnIds.contains(stk.id)) {
-        await db.deleteStockTransaction(stk.id);
+        await db.rollbackRejectedStockTransaction(stk.id);
         continue;
       }
       if (confirmedStockTxnIds != null && !confirmedStockTxnIds.contains(stk.id)) {
@@ -927,10 +964,14 @@ class CloudSyncService {
       await db.markStockTransactionSynced(stk.id);
     }
     if (session.canAccessPayroll) {
+      final skipEmps = skipBucket('employees');
       for (final e in chunk.employees) {
+        if (skipEmps.contains(e.id)) continue;
         await db.markErpRowSyncedIfUnchanged('erp_employees', e.id, e.updatedAt);
       }
+      final skipRuns = skipBucket('payrollRuns');
       for (final r in chunk.payrollRuns) {
+        if (skipRuns.contains(r.id)) continue;
         await db.markErpRowSyncedIfUnchanged('erp_payroll_runs', r.id, r.updatedAt);
       }
     }
@@ -1056,9 +1097,17 @@ class CloudSyncService {
     required bool canAccessOffice,
     DateTime? syncStartedAt,
     Set<String> forceOverwriteProjectIds = const {},
+    Map<String, String> pushedProjectUpdatedAt = const {},
+    Map<String, Set<String>> forceDeltaIds = const {},
+    Map<String, Map<String, String>> pushedEntityUpdatedAt = const {},
     required int syncGen,
   }) async {
     int pulled = 0;
+
+    bool shouldForceEntity(String bucket, String id) =>
+        forceDeltaIds[bucket]?.contains(id) == true;
+    String? pushedEntityUpd(String bucket, String id) =>
+        pushedEntityUpdatedAt[bucket]?[id];
 
     // Apply Cloud Projects
     for (final raw in (delta['projects'] as List<dynamic>? ?? const [])) {
@@ -1071,6 +1120,7 @@ class CloudSyncService {
         syncStartedAt: syncStartedAt,
         forceOverwrite:
             cloudId.isNotEmpty && forceOverwriteProjectIds.contains(cloudId),
+        pushedUpdatedAt: cloudId.isNotEmpty ? pushedProjectUpdatedAt[cloudId] : null,
       );
       pulled++;
     }
@@ -1083,10 +1133,16 @@ class CloudSyncService {
       if (patternId.isEmpty) continue;
       if (canAccessOffice && await db.isFormulaOverrideDirty(patternId)) {
         final localOv = await db.getFormulaOverride(patternId);
-        if (localOv == null ||
+        final localUpdIso = localOv?.updatedAt.toUtc().toIso8601String();
+        if (shouldForceEntity('formulaOverrides', patternId)) {
+          final pushedUpd = pushedEntityUpd('formulaOverrides', patternId);
+          if (pushedUpd != null && localUpdIso != null && localUpdIso != pushedUpd) {
+            continue;
+          }
+        } else if (localOv == null ||
             AppDatabase.shouldPreserveLocalPendingRow(
               localSyncStatus: 'pending',
-              localUpdatedAt: localOv.updatedAt.toUtc().toIso8601String(),
+              localUpdatedAt: localUpdIso,
               incomingUpdatedAt: (m['deletedAt'] ?? m['updatedAt'] ?? serverTime).toString(),
               syncStartedAt: syncStartedAt,
             )) {
@@ -1124,7 +1180,12 @@ class CloudSyncService {
       if (sysId.isEmpty) continue;
       if (canAccessOffice && await db.isCustomSystemDirty(sysId)) {
         final localUpd = await db.getCustomSystemUpdatedAt(sysId);
-        if (localUpd == null ||
+        if (shouldForceEntity('customSystems', sysId)) {
+          final pushedUpd = pushedEntityUpd('customSystems', sysId);
+          if (pushedUpd != null && localUpd != null && localUpd != pushedUpd) {
+            continue;
+          }
+        } else if (localUpd == null ||
             AppDatabase.shouldPreserveLocalPendingRow(
               localSyncStatus: 'pending',
               localUpdatedAt: localUpd,
@@ -1192,9 +1253,14 @@ class CloudSyncService {
       final kind = (m['kind'] as String? ?? 'PROFILE').toUpperCase();
       final rowUpd = m['updatedAt'] as String? ?? serverTime;
       if (key.isEmpty) continue;
-      if (await db.isPriceOverrideDirty(key)) {
+      if (canAccessOffice && await db.isPriceOverrideDirty(key)) {
         final localUpd = await db.getPriceOverrideUpdatedAt(key);
-        if (localUpd == null ||
+        if (shouldForceEntity('priceOverrides', key)) {
+          final pushedUpd = pushedEntityUpd('priceOverrides', key);
+          if (pushedUpd != null && localUpd != null && localUpd != pushedUpd) {
+            continue;
+          }
+        } else if (localUpd == null ||
             AppDatabase.shouldPreserveLocalPendingRow(
               localSyncStatus: 'pending',
               localUpdatedAt: localUpd,
@@ -1249,6 +1315,8 @@ class CloudSyncService {
         incomingUpdatedAt: model.updatedAt,
         dbMap: model.toMap(),
         syncStartedAt: syncStartedAt,
+        forceOverwrite: shouldForceEntity('contacts', model.id),
+        pushedUpdatedAt: pushedEntityUpd('contacts', model.id),
       );
       pulled++;
     }
@@ -1261,6 +1329,8 @@ class CloudSyncService {
         incomingUpdatedAt: model.updatedAt,
         dbMap: model.toDbMap(),
         syncStartedAt: syncStartedAt,
+        forceOverwrite: shouldForceEntity('documents', model.id),
+        pushedUpdatedAt: pushedEntityUpd('documents', model.id),
       );
       pulled++;
     }
@@ -1273,6 +1343,8 @@ class CloudSyncService {
         incomingUpdatedAt: model.updatedAt,
         dbMap: model.toDbMap(),
         syncStartedAt: syncStartedAt,
+        forceOverwrite: shouldForceEntity('employees', model.id),
+        pushedUpdatedAt: pushedEntityUpd('employees', model.id),
       );
       pulled++;
     }
@@ -1285,6 +1357,8 @@ class CloudSyncService {
         incomingUpdatedAt: model.updatedAt,
         dbMap: model.toDbMap(),
         syncStartedAt: syncStartedAt,
+        forceOverwrite: shouldForceEntity('payrollRuns', model.id),
+        pushedUpdatedAt: pushedEntityUpd('payrollRuns', model.id),
       );
       pulled++;
     }
@@ -1297,6 +1371,8 @@ class CloudSyncService {
         incomingUpdatedAt: model.updatedAt,
         dbMap: model.toDbMap(),
         syncStartedAt: syncStartedAt,
+        forceOverwrite: shouldForceEntity('expenses', model.id),
+        pushedUpdatedAt: pushedEntityUpd('expenses', model.id),
       );
       pulled++;
     }
@@ -1309,6 +1385,8 @@ class CloudSyncService {
         incomingUpdatedAt: model.updatedAt,
         dbMap: model.toDbMap(),
         syncStartedAt: syncStartedAt,
+        forceOverwrite: shouldForceEntity('whtCerts', model.id),
+        pushedUpdatedAt: pushedEntityUpd('whtCerts', model.id),
       );
       pulled++;
     }
@@ -1319,13 +1397,20 @@ class CloudSyncService {
         raw as Map<String, dynamic>,
         syncStatus: 'synced',
       );
-      await db.applyCloudErpRowIfNotNewerPending(
-        table: 'erp_inventory_items',
-        id: model.id,
-        incomingUpdatedAt: model.updatedAt,
-        dbMap: model.toDbMap(),
-        syncStartedAt: syncStartedAt,
-      );
+      if (!canAccessOffice) {
+        // STAFF cannot push inventory metadata/cost; always apply authoritative redacted server row
+        await db.upsertErpInventoryItem(model);
+      } else {
+        await db.applyCloudErpRowIfNotNewerPending(
+          table: 'erp_inventory_items',
+          id: model.id,
+          incomingUpdatedAt: model.updatedAt,
+          dbMap: model.toDbMap(),
+          syncStartedAt: syncStartedAt,
+          forceOverwrite: shouldForceEntity('inventoryItems', model.id),
+          pushedUpdatedAt: pushedEntityUpd('inventoryItems', model.id),
+        );
+      }
       pulled++;
     }
     for (final raw in (delta['stockTransactions'] as List<dynamic>? ?? const [])) {
@@ -1651,20 +1736,93 @@ class CloudSyncService {
       final rekeyedNumbers = <String, dynamic>{};
       String? effectiveSince = since;
 
-      void mergeChunkForceDelta(Map<String, dynamic> decodedChunk) {
+      // Snapshot exact pushed updatedAt timestamps so authoritative rollbacks
+      // never fail under device clock skew or monotonic project timestamps.
+      final pushedProjectUpdatedAt = <String, String>{};
+      final pushedEntityUpdatedAt = <String, Map<String, String>>{
+        'formulaOverrides': <String, String>{},
+        'customSystems': <String, String>{},
+        'priceOverrides': <String, String>{},
+        'contacts': <String, String>{},
+        'documents': <String, String>{},
+        'employees': <String, String>{},
+        'payrollRuns': <String, String>{},
+        'expenses': <String, String>{},
+        'whtCerts': <String, String>{},
+        'inventoryItems': <String, String>{},
+      };
+      for (final ch in pushChunks) {
+        for (final p in ch.pendingProjects) {
+          final cid = (p['cloudId'] as String? ?? '').trim();
+          final upd = (p['updatedAt'] as String? ?? '').trim();
+          if (cid.isNotEmpty && upd.isNotEmpty) {
+            pushedProjectUpdatedAt[cid] = upd;
+          }
+        }
+        for (final f in ch.formulaOverrides) {
+          final pid = (f['patternId'] as String? ?? '').trim();
+          final upd = (f['updatedAt'] as String? ?? '').trim();
+          if (pid.isNotEmpty && upd.isNotEmpty) {
+            pushedEntityUpdatedAt['formulaOverrides']![pid] = upd;
+          }
+        }
+        for (final s in ch.customSystems) {
+          final sid = (s['id'] as String? ?? '').trim();
+          final upd = (s['updatedAt'] as String? ?? '').trim();
+          if (sid.isNotEmpty && upd.isNotEmpty) {
+            pushedEntityUpdatedAt['customSystems']![sid] = upd;
+          }
+        }
+        for (final po in ch.priceOverrides) {
+          final pk = (po['key'] as String? ?? '').trim();
+          final upd = (po['updatedAt'] as String? ?? '').trim();
+          if (pk.isNotEmpty && upd.isNotEmpty) {
+            pushedEntityUpdatedAt['priceOverrides']![pk] = upd;
+          }
+        }
+        for (final c in ch.contacts) {
+          pushedEntityUpdatedAt['contacts']![c.id] = c.updatedAt;
+        }
+        for (final d in ch.documents) {
+          pushedEntityUpdatedAt['documents']![d.id] = d.updatedAt;
+        }
+        for (final e in ch.employees) {
+          pushedEntityUpdatedAt['employees']![e.id] = e.updatedAt;
+        }
+        for (final r in ch.payrollRuns) {
+          pushedEntityUpdatedAt['payrollRuns']![r.id] = r.updatedAt;
+        }
+        for (final e in ch.expenses) {
+          pushedEntityUpdatedAt['expenses']![e.id] = e.updatedAt;
+        }
+        for (final w in ch.whtCerts) {
+          pushedEntityUpdatedAt['whtCerts']![w.id] = w.updatedAt;
+        }
+        for (final inv in ch.inventoryItems) {
+          pushedEntityUpdatedAt['inventoryItems']![inv.id] = inv.updatedAt;
+        }
+      }
+
+      Map<String, Set<String>> parseChunkForceDelta(Map<String, dynamic> decodedChunk) {
+        final out = <String, Set<String>>{};
         final raw = decodedChunk['forceDeltaIds'];
-        if (raw is! Map) return;
+        if (raw is! Map) return out;
         for (final entry in raw.entries) {
           final k = entry.key.toString();
           final v = entry.value;
           if (v is List && v.isNotEmpty) {
-            final target = forceDeltaIds.putIfAbsent(k, () => <String>{});
+            final target = out.putIfAbsent(k, () => <String>{});
+            final mergedTarget = forceDeltaIds.putIfAbsent(k, () => <String>{});
             for (final item in v) {
               final s = item.toString().trim();
-              if (s.isNotEmpty) target.add(s);
+              if (s.isNotEmpty) {
+                target.add(s);
+                mergedTarget.add(s);
+              }
             }
           }
         }
+        return out;
       }
 
       // Fast single-roundtrip path when <= 1 small chunk (keeps 1 HTTP call for everyday syncs)
@@ -1732,7 +1890,7 @@ class CloudSyncService {
           if (chunkRejected != null) {
             rejectedProjectIds.addAll(chunkRejected);
           }
-          mergeChunkForceDelta(chunkDecoded);
+          final chunkForceDelta = parseChunkForceDelta(chunkDecoded);
           final chunkRekeyed = chunkDecoded['rekeyedNumbers'] as Map<String, dynamic>?;
           if (chunkRekeyed != null && chunkRekeyed.isNotEmpty) {
             rekeyedNumbers.addAll(chunkRekeyed);
@@ -1740,6 +1898,7 @@ class CloudSyncService {
 
           if (_sessionGeneration != syncGen) return _abortedSyncResult;
           // Checkpoint THIS chunk immediately in SQLite so retries skip already-uploaded data
+          // (keeping forceDeltaIds rows pending until Phase 2 pulls the authoritative server copy)
           await _markChunkSynced(
             db,
             activeSession,
@@ -1748,6 +1907,7 @@ class CloudSyncService {
             confirmedStockTxnIds: _parseConfirmedStockTxnIds(chunkDecoded),
             rejectedStockTxnIds:
                 _parseConfirmedIdSet(chunkDecoded, 'rejectedStockTxnIds'),
+            skipForceDeltaIds: chunkForceDelta,
           );
           if (_sessionGeneration != syncGen) return _abortedSyncResult;
 
@@ -1874,6 +2034,7 @@ class CloudSyncService {
           final snap = decoded['snapshotAt'] as String?;
           firstServerTime = (snap != null && snap.isNotEmpty) ? snap : respServerTime;
           snapshotAt = firstServerTime;
+          final pageForceDelta = parseChunkForceDelta(decoded);
 
           // Fast path: mark the single combined chunk as synced now that HTTP 200 returned
           if (useFastSingleRoundtrip) {
@@ -1886,6 +2047,7 @@ class CloudSyncService {
               confirmedStockTxnIds: _parseConfirmedStockTxnIds(decoded),
               rejectedStockTxnIds:
                   _parseConfirmedIdSet(decoded, 'rejectedStockTxnIds'),
+              skipForceDeltaIds: pageForceDelta,
             );
           }
         }
@@ -1937,6 +2099,9 @@ class CloudSyncService {
           canAccessOffice: activeSession.canAccessOffice,
           syncStartedAt: syncStartedAt,
           forceOverwriteProjectIds: rejectedProjectIds,
+          pushedProjectUpdatedAt: pushedProjectUpdatedAt,
+          forceDeltaIds: forceDeltaIds,
+          pushedEntityUpdatedAt: pushedEntityUpdatedAt,
           syncGen: syncGen,
         );
         if (_sessionGeneration != syncGen) return _abortedSyncResult;

@@ -619,6 +619,9 @@ class _ErpPayrollRunEditorScreenState extends State<ErpPayrollRunEditorScreen> {
   String? _loadError;
   bool _saving = false;
   bool _exportingPdf = false;
+  bool _itemsCleared = false;
+  bool _hasLocalEdits = false;
+  bool _syncingEmps = false;
   late CloudSyncState _lastSyncState;
 
   bool get _canPayroll =>
@@ -666,6 +669,7 @@ class _ErpPayrollRunEditorScreenState extends State<ErpPayrollRunEditorScreen> {
     bool nextSessionFailed = false;
     Map<String, double> nextPriorMap = _priorMonthlySso;
     bool clearSensitiveItems = false;
+    ErpPayrollRunModel? freshRunFromDb;
     String? nextError;
     try {
       final db = AppDatabase.instance;
@@ -698,9 +702,16 @@ class _ErpPayrollRunEditorScreenState extends State<ErpPayrollRunEditorScreen> {
         } else if (runsRes.error != null) {
           nextError = 'โหลดข้อมูลรอบค่าแรงไม่สำเร็จ: ${runsRes.error}';
         } else {
+          final allRuns = runsRes.value ?? const <ErpPayrollRunModel>[];
+          for (final r in allRuns) {
+            if (r.id == _run.id) {
+              freshRunFromDb = r;
+              break;
+            }
+          }
           nextPriorMap = _computePriorMonthlySso(
-            runsRes.value ?? const <ErpPayrollRunModel>[],
-            _run.periodEnd,
+            allRuns,
+            (freshRunFromDb ?? _run).periodEnd,
             excludeRunId: _run.id,
           );
         }
@@ -718,6 +729,14 @@ class _ErpPayrollRunEditorScreenState extends State<ErpPayrollRunEditorScreen> {
           _loadError = nextError;
           if (clearSensitiveItems) {
             _items = <ErpPayrollItemModel>[];
+            _itemsCleared = true;
+          } else if (nextError == null && (_itemsCleared || !_hasLocalEdits)) {
+            final restored = freshRunFromDb ?? widget.run;
+            _run = restored;
+            _status = restored.status;
+            _items = List<ErpPayrollItemModel>.from(restored.items);
+            _itemsCleared = false;
+            _hasLocalEdits = false;
           }
           if (nextError == null || nextSessionFailed || nextSessionExpired) {
             _priorMonthlySso = nextPriorMap;
@@ -799,6 +818,7 @@ class _ErpPayrollRunEditorScreenState extends State<ErpPayrollRunEditorScreen> {
   void _bulkFillDailyDays(double days) {
     if (!_canPayroll || _saving) return;
     setState(() {
+      _hasLocalEdits = true;
       _items = _items
           .map((it) => it.wageType == 'DAILY' ? _recalc(it, workDays: days) : it)
           .toList();
@@ -806,72 +826,113 @@ class _ErpPayrollRunEditorScreenState extends State<ErpPayrollRunEditorScreen> {
   }
 
   Future<void> _syncNewEmployees() async {
-    if (!_canPayroll || _saving) return;
-    final db = AppDatabase.instance;
-    final results = await Future.wait<Object?>([
-      db.listErpEmployees(),
-      db.listErpPayrollRuns(),
-    ]);
-    if (!mounted) return;
-    final allEmps = results[0] as List<ErpEmployeeModel>;
-    final allRuns = results[1] as List<ErpPayrollRunModel>;
-    _priorMonthlySso = _computePriorMonthlySso(
-      allRuns,
-      _run.periodEnd,
-      excludeRunId: _run.id,
-    );
-    final active = allEmps.where((e) {
-      if (!e.isActive) return false;
-      if (_run.paymentChannel != 'ALL' && e.paymentMethod != _run.paymentChannel) {
-        return false;
+    if (!_canPayroll || _saving || _syncingEmps) return;
+    setState(() => _syncingEmps = true);
+    try {
+      final db = AppDatabase.instance;
+      bool canPayrollNow = false;
+      try {
+        final access = await db.getCloudAccessState();
+        canPayrollNow = !access.expired &&
+            (access.session == null || access.session!.canAccessPayroll);
+      } catch (_) {
+        canPayrollNow = false;
       }
-      return true;
-    }).toList();
-    final existingIds = _items.map((e) => e.employeeId).toSet();
-    int added = 0;
-    for (final emp in active) {
-      if (existingIds.contains(emp.id)) continue;
-      final days = emp.wageType == 'MONTHLY'
-          ? (_run.cycleType == 'MONTHLY' ? 1.0 : 0.5)
-          : 13.0;
-      final remainingCap = _remainingMonthlySsoCap(_priorMonthlySso, emp.id);
-      final calc = ErpCalc.calculatePayrollItem(
-        workDays: days,
-        wageRate: emp.baseWageRate,
-        ssoEnabled: emp.ssoEnabled,
-        ssoCapForRun: remainingCap,
-      );
-      _items.add(ErpPayrollItemModel(
-        id: db.generateLocalId('pri'),
-        employeeId: emp.id,
-        empCode: emp.empCode,
-        employeeName: emp.fullName,
-        nickname: emp.nickname,
-        department: emp.department,
-        wageType: emp.wageType,
-        paymentMethod: emp.paymentMethod,
-        bankName: emp.bankName,
-        bankAccountNo: emp.bankAccountNo,
-        workDays: days,
-        wageRate: emp.baseWageRate,
-        basePay: calc.basePay,
-        ssoEnabled: emp.ssoEnabled,
-        ssoEmployee: calc.ssoEmployee,
-        ssoEmployer: calc.ssoEmployer,
-        grossPay: calc.grossPay,
-        netPay: calc.netPay,
-      ));
-      added++;
-    }
-    if (mounted) {
-      setState(() {});
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            added > 0 ? 'ดึงช่างเพิ่มใหม่เข้ารอบแล้ว $added คน' : 'รายชื่อช่างครบทุกคนแล้ว',
+      if (!mounted) return;
+      if (!canPayrollNow || !_canPayroll || _itemsCleared) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('เฉพาะเจ้าของกิจการหรือบัญชีที่ได้รับสิทธิ์ค่าแรงเท่านั้น'),
           ),
-        ),
+        );
+        return;
+      }
+      final results = await Future.wait<Object?>([
+        db.listErpEmployees(),
+        db.listErpPayrollRuns(),
+      ]);
+      if (!mounted) return;
+      // Re-verify live access after SQLite await so revocation mid-fetch never leaks rows
+      bool stillAllowed = false;
+      try {
+        final postAccess = await db.getCloudAccessState();
+        stillAllowed = !postAccess.expired &&
+            (postAccess.session == null || postAccess.session!.canAccessPayroll);
+      } catch (_) {
+        stillAllowed = false;
+      }
+      if (!mounted || !stillAllowed || !_canPayroll || _itemsCleared) return;
+
+      final allEmps = results[0] as List<ErpEmployeeModel>;
+      final allRuns = results[1] as List<ErpPayrollRunModel>;
+      _priorMonthlySso = _computePriorMonthlySso(
+        allRuns,
+        _run.periodEnd,
+        excludeRunId: _run.id,
       );
+      final active = allEmps.where((e) {
+        if (!e.isActive) return false;
+        if (_run.paymentChannel != 'ALL' && e.paymentMethod != _run.paymentChannel) {
+          return false;
+        }
+        return true;
+      }).toList();
+      final existingIds = _items.map((e) => e.employeeId).toSet();
+      int added = 0;
+      for (final emp in active) {
+        if (existingIds.contains(emp.id)) continue;
+        final days = emp.wageType == 'MONTHLY'
+            ? (_run.cycleType == 'MONTHLY' ? 1.0 : 0.5)
+            : 13.0;
+        final remainingCap = _remainingMonthlySsoCap(_priorMonthlySso, emp.id);
+        final calc = ErpCalc.calculatePayrollItem(
+          workDays: days,
+          wageRate: emp.baseWageRate,
+          ssoEnabled: emp.ssoEnabled,
+          ssoCapForRun: remainingCap,
+        );
+        _items.add(ErpPayrollItemModel(
+          id: db.generateLocalId('pri'),
+          employeeId: emp.id,
+          empCode: emp.empCode,
+          employeeName: emp.fullName,
+          nickname: emp.nickname,
+          department: emp.department,
+          wageType: emp.wageType,
+          paymentMethod: emp.paymentMethod,
+          bankName: emp.bankName,
+          bankAccountNo: emp.bankAccountNo,
+          workDays: days,
+          wageRate: emp.baseWageRate,
+          basePay: calc.basePay,
+          ssoEnabled: emp.ssoEnabled,
+          ssoEmployee: calc.ssoEmployee,
+          ssoEmployer: calc.ssoEmployer,
+          grossPay: calc.grossPay,
+          netPay: calc.netPay,
+        ));
+        added++;
+      }
+      if (mounted) {
+        setState(() {
+          if (added > 0) _hasLocalEdits = true;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              added > 0 ? 'ดึงช่างเพิ่มใหม่เข้ารอบแล้ว $added คน' : 'รายชื่อช่างครบทุกคนแล้ว',
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('ดึงรายชื่อช่างเพิ่มไม่สำเร็จ: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _syncingEmps = false);
     }
   }
 
@@ -893,6 +954,7 @@ class _ErpPayrollRunEditorScreenState extends State<ErpPayrollRunEditorScreen> {
     );
     if (res != null && mounted && idx < _items.length) {
       setState(() {
+        _hasLocalEdits = true;
         _items[idx] = _recalc(
           it,
           workDays: res.workDays,
@@ -956,6 +1018,7 @@ class _ErpPayrollRunEditorScreenState extends State<ErpPayrollRunEditorScreen> {
           _sessionExpired = preExpired;
           _sessionFailed = preFailed;
           _items = <ErpPayrollItemModel>[];
+          _itemsCleared = true;
           _priorMonthlySso = const <String, double>{};
           _saving = false;
         });
@@ -984,6 +1047,7 @@ class _ErpPayrollRunEditorScreenState extends State<ErpPayrollRunEditorScreen> {
           _sessionExpired = postExpired;
           _sessionFailed = postFailed;
           _items = <ErpPayrollItemModel>[];
+          _itemsCleared = true;
           _priorMonthlySso = const <String, double>{};
           _saving = false;
         });
@@ -1012,7 +1076,9 @@ class _ErpPayrollRunEditorScreenState extends State<ErpPayrollRunEditorScreen> {
           _run = reloaded;
           _status = reloaded.status;
           _items = List<ErpPayrollItemModel>.from(reloaded.items);
+          _itemsCleared = false;
         }
+        _hasLocalEdits = false;
         _saving = false;
       });
       ScaffoldMessenger.of(context).showSnackBar(
@@ -1057,6 +1123,7 @@ class _ErpPayrollRunEditorScreenState extends State<ErpPayrollRunEditorScreen> {
           _sessionExpired = liveExpired;
           _sessionFailed = liveFailed;
           _items = <ErpPayrollItemModel>[];
+          _itemsCleared = true;
           _priorMonthlySso = const <String, double>{};
         });
         return;
@@ -1237,7 +1304,12 @@ class _ErpPayrollRunEditorScreenState extends State<ErpPayrollRunEditorScreen> {
                           style: const TextStyle(fontSize: 11.5),
                         ),
                         selected: _status == st,
-                        onSelected: (_) => setState(() => _status = st),
+                        onSelected: _saving
+                            ? null
+                            : (_) => setState(() {
+                                  _status = st;
+                                  _hasLocalEdits = true;
+                                }),
                       ),
                   ],
                 ),
@@ -1795,11 +1867,15 @@ class _ErpEmployeeDialogState extends State<_ErpEmployeeDialog> {
                       return;
                     }
                     final parsedRate = _parseNum(_rateCtrl.text);
+                    final roundedRate =
+                        (parsedRate != null && parsedRate.isFinite)
+                            ? ErpCalc.round2(parsedRate)
+                            : 0.0;
                     if (parsedRate == null ||
                         !parsedRate.isFinite ||
-                        parsedRate <= 0 ||
+                        roundedRate < 0.01 ||
                         parsedRate > ErpCalc.maxSafeBaht) {
-                      setState(() => _errorText = 'กรุณากรอกอัตราค่าจ้างที่มากกว่า 0 และไม่เกินขอบเขต');
+                      setState(() => _errorText = 'กรุณากรอกอัตราค่าจ้างตั้งแต่ 0.01 บาทขึ้นไปและไม่เกินขอบเขต');
                       return;
                     }
                     setState(() {
@@ -2340,11 +2416,15 @@ class _ErpExpenseDialogState extends State<_ErpExpenseDialog> {
                       return;
                     }
                     final parsedAmt = _parseNum(_amountCtrl.text);
+                    final roundedAmt =
+                        (parsedAmt != null && parsedAmt.isFinite)
+                            ? ErpCalc.round2(parsedAmt)
+                            : 0.0;
                     if (parsedAmt == null ||
                         !parsedAmt.isFinite ||
-                        parsedAmt <= 0 ||
+                        roundedAmt < 0.01 ||
                         parsedAmt > ErpCalc.maxSafeBaht) {
-                      setState(() => _errorText = 'กรุณากรอกจำนวนเงินที่มากกว่า 0 และไม่เกินขอบเขต');
+                      setState(() => _errorText = 'กรุณากรอกจำนวนเงินตั้งแต่ 0.01 บาทขึ้นไปและไม่เกินขอบเขต');
                       return;
                     }
                     setState(() {
@@ -2557,11 +2637,15 @@ class _ErpWhtCertDialogState extends State<_ErpWhtCertDialog> {
                       return;
                     }
                     final parsedPaid = _parseNum(_amtCtrl.text);
+                    final roundedPaid =
+                        (parsedPaid != null && parsedPaid.isFinite)
+                            ? ErpCalc.round2(parsedPaid)
+                            : 0.0;
                     if (parsedPaid == null ||
                         !parsedPaid.isFinite ||
-                        parsedPaid <= 0 ||
+                        roundedPaid < 0.01 ||
                         parsedPaid > ErpCalc.maxSafeBaht) {
-                      setState(() => _errorText = 'กรุณากรอกจำนวนเงินที่จ่ายมากกว่า 0 และไม่เกินขอบเขต');
+                      setState(() => _errorText = 'กรุณากรอกจำนวนเงินที่จ่ายตั้งแต่ 0.01 บาทขึ้นไปและไม่เกินขอบเขต');
                       return;
                     }
                     final rawRate = _parseNum(_rateCtrl.text);
@@ -2588,9 +2672,22 @@ class _ErpWhtCertDialogState extends State<_ErpWhtCertDialog> {
                         return;
                       }
                       final now = DateTime.now();
-                      final paid = ErpCalc.round2(parsedPaid);
+                      final paid = roundedPaid;
                       final rate = ErpCalc.round2(rawRate.clamp(0.0, 100.0));
-                      final tax = ErpCalc.round2(paid * (rate / 100.0));
+                      final cond = ex?.payerCondition ?? 'WITHHOLD';
+                      final amountAndRateUnchanged = ex != null &&
+                          (paid - ex.amountPaid).abs() < 0.005 &&
+                          (rate - ex.whtRate).abs() < 0.005;
+                      final double tax;
+                      if (amountAndRateUnchanged &&
+                          ex.whtAmount.isFinite &&
+                          ex.whtAmount >= 0) {
+                        tax = ErpCalc.round2(ex.whtAmount);
+                      } else if (cond == 'PAY_ALWAYS' && rate > 0 && rate < 100) {
+                        tax = ErpCalc.round2(paid * (rate / (100.0 - rate)));
+                      } else {
+                        tax = ErpCalc.round2(paid * (rate / 100.0));
+                      }
                       String certNumber = ex?.certNumber ?? '';
                       if (certNumber.isEmpty) {
                         final allCerts = await db.listErpWhtCerts(includeDeleted: true);

@@ -203,6 +203,13 @@ export async function POST(request: Request) {
         );
       }
 
+      // Pre-acquire custom SKU advisory lock before any item/sequence locks if any line creates a SKU (prevents AB/BA 40P01 deadlocks)
+      if (validLines.some((l) => Boolean(l.createNew))) {
+        await tx.$executeRaw`
+          SELECT pg_advisory_xact_lock(hashtext('erp_custom_sku')::bigint)
+        `;
+      }
+
       // Pre-lock all distinct existing itemIds in deterministic ascending order to prevent 40P01 deadlocks
       const sortedItemIds = Array.from(
         new Set(

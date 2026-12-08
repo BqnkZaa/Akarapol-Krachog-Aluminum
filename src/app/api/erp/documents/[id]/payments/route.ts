@@ -81,11 +81,17 @@ export async function POST(
         });
         const alreadyPaid = round2(existingPayments.reduce((acc, p) => acc + p.amount, 0));
         const grandTotal = round2(parseFiniteNumber(doc.grandTotal, 0));
+        if (grandTotal <= 0) {
+          throw new ApiHttpError(
+            400,
+            "เอกสารมียอดสุทธิ 0.00 บาท ไม่สามารถบันทึกการรับชำระเงินได้"
+          );
+        }
         const remaining = round2(Math.max(0, grandTotal - alreadyPaid));
-        if (grandTotal > 0 && remaining <= 0.01) {
+        if (remaining <= 0.01) {
           throw new ApiHttpError(400, "เอกสารนี้ชำระเงินครบตามยอดสุทธิแล้ว");
         }
-        if (grandTotal > 0 && round2(alreadyPaid + amount) > grandTotal + 0.01) {
+        if (round2(alreadyPaid + amount) > grandTotal + 0.01) {
           throw new ApiHttpError(
             400,
             `ยอดรับชำระ (${amount.toFixed(2)}) เกินยอดค้างชำระคงเหลือ (${remaining.toFixed(2)})`

@@ -226,10 +226,13 @@ class _ProfileCatalogPickerBodyState extends State<_ProfileCatalogPickerBody> {
   final TextEditingController _searchCtrl = TextEditingController();
   String _selectedBrand = 'ทั้งหมด';
   String _query = '';
+  late CloudSyncState _lastSyncState;
 
   @override
   void initState() {
     super.initState();
+    _lastSyncState = CloudSyncService.instance.state.value;
+    CloudSyncService.instance.state.addListener(_onSyncStateChanged);
     _allOptions = buildCatalogProfileOptions(
       catalog: SeedRepository.instance.allCatalogPrices,
       customOverrides: widget.customOverrides,
@@ -251,8 +254,19 @@ class _ProfileCatalogPickerBodyState extends State<_ProfileCatalogPickerBody> {
     ];
   }
 
+  void _onSyncStateChanged() {
+    if (!mounted) return;
+    final next = CloudSyncService.instance.state.value;
+    final prev = _lastSyncState;
+    _lastSyncState = next;
+    if (CloudSyncService.didAuthOrSyncChange(prev, next)) {
+      setState(() {});
+    }
+  }
+
   @override
   void dispose() {
+    CloudSyncService.instance.state.removeListener(_onSyncStateChanged);
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -572,10 +586,13 @@ class _HardwareCatalogPickerBodyState
   String _query = '';
   String _brandFilter = 'ทั้งหมด'; // ทั้งหมด | ALUMET | VVP | RP
   String _subCatFilter = 'ทั้งหมด';
+  late CloudSyncState _lastSyncState;
 
   @override
   void initState() {
     super.initState();
+    _lastSyncState = CloudSyncService.instance.state.value;
+    CloudSyncService.instance.state.addListener(_onSyncStateChanged);
     _allHw = PricingEngine.mergeMaterialRates(
       SeedRepository.instance.visibleHardwareRates,
       widget.materialOverrides,
@@ -587,8 +604,19 @@ class _HardwareCatalogPickerBodyState
       });
   }
 
+  void _onSyncStateChanged() {
+    if (!mounted) return;
+    final next = CloudSyncService.instance.state.value;
+    final prev = _lastSyncState;
+    _lastSyncState = next;
+    if (CloudSyncService.didAuthOrSyncChange(prev, next)) {
+      setState(() {});
+    }
+  }
+
   @override
   void dispose() {
+    CloudSyncService.instance.state.removeListener(_onSyncStateChanged);
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -2154,12 +2182,25 @@ class _ProfileAutocompleteFieldsState extends State<ProfileAutocompleteFields> {
   final FocusNode _nameFocus = FocusNode();
   bool _dropdownOpen = false;
   String _activeQuery = '';
+  late CloudSyncState _lastSyncState;
 
   @override
   void initState() {
     super.initState();
+    _lastSyncState = CloudSyncService.instance.state.value;
+    CloudSyncService.instance.state.addListener(_onSyncStateChanged);
     _codeFocus.addListener(_onFocusChanged);
     _nameFocus.addListener(_onFocusChanged);
+  }
+
+  void _onSyncStateChanged() {
+    if (!mounted) return;
+    final next = CloudSyncService.instance.state.value;
+    final prev = _lastSyncState;
+    _lastSyncState = next;
+    if (CloudSyncService.didAuthOrSyncChange(prev, next)) {
+      setState(() {});
+    }
   }
 
   void _onFocusChanged() {
@@ -2179,6 +2220,7 @@ class _ProfileAutocompleteFieldsState extends State<ProfileAutocompleteFields> {
 
   @override
   void dispose() {
+    CloudSyncService.instance.state.removeListener(_onSyncStateChanged);
     _codeFocus.removeListener(_onFocusChanged);
     _nameFocus.removeListener(_onFocusChanged);
     _codeFocus.dispose();
@@ -2561,12 +2603,25 @@ class _HardwareAutocompleteFieldsState
   final FocusNode _nameFocus = FocusNode();
   bool _dropdownOpen = false;
   String _activeQuery = '';
+  late CloudSyncState _lastSyncState;
 
   @override
   void initState() {
     super.initState();
+    _lastSyncState = CloudSyncService.instance.state.value;
+    CloudSyncService.instance.state.addListener(_onSyncStateChanged);
     _codeFocus.addListener(_onFocusChanged);
     _nameFocus.addListener(_onFocusChanged);
+  }
+
+  void _onSyncStateChanged() {
+    if (!mounted) return;
+    final next = CloudSyncService.instance.state.value;
+    final prev = _lastSyncState;
+    _lastSyncState = next;
+    if (CloudSyncService.didAuthOrSyncChange(prev, next)) {
+      setState(() {});
+    }
   }
 
   void _onFocusChanged() {
@@ -2586,6 +2641,7 @@ class _HardwareAutocompleteFieldsState
 
   @override
   void dispose() {
+    CloudSyncService.instance.state.removeListener(_onSyncStateChanged);
     _codeFocus.removeListener(_onFocusChanged);
     _nameFocus.removeListener(_onFocusChanged);
     _codeFocus.dispose();

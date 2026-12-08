@@ -1232,6 +1232,7 @@ class _SizeAndSpecInputScreenState extends State<SizeAndSpecInputScreen> {
   final List<_MutableSizeRow> _rows = [];
   final TextEditingController _dripLenCtrl = TextEditingController();
   bool _enableSupplementalLights = false;
+  late CloudSyncState _lastSyncState;
 
   List<OptionGroupDef> get _effectiveOptionGroups =>
       CatalogDefinitions.effectiveOptionGroupsFor(_pattern);
@@ -1438,6 +1439,8 @@ class _SizeAndSpecInputScreenState extends State<SizeAndSpecInputScreen> {
   @override
   void initState() {
     super.initState();
+    _lastSyncState = CloudSyncService.instance.state.value;
+    CloudSyncService.instance.state.addListener(_onSyncStateChanged);
     _brandTitle = widget.brandTitle;
     _priceBrandKey = widget.priceBrandKey;
     _systemTitle = widget.systemTitle;
@@ -1531,8 +1534,19 @@ class _SizeAndSpecInputScreenState extends State<SizeAndSpecInputScreen> {
     );
   }
 
+  void _onSyncStateChanged() {
+    if (!mounted) return;
+    final next = CloudSyncService.instance.state.value;
+    final prev = _lastSyncState;
+    _lastSyncState = next;
+    if (CloudSyncService.didAuthOrSyncChange(prev, next)) {
+      setState(() {});
+    }
+  }
+
   @override
   void dispose() {
+    CloudSyncService.instance.state.removeListener(_onSyncStateChanged);
     for (final r in _rows) {
       r.dispose();
     }
@@ -1824,6 +1838,13 @@ class _SizeAndSpecInputScreenState extends State<SizeAndSpecInputScreen> {
                                         visualDensity: VisualDensity.compact,
                                       ),
                                       onPressed: () async {
+                                        if (_isStaffLoggedIn()) {
+                                          showToolkitSnackBar(
+                                            context,
+                                            'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น',
+                                          );
+                                          return;
+                                        }
                                         final changed =
                                             await Navigator.push<bool>(
                                           context,

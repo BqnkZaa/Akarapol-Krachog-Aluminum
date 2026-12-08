@@ -993,6 +993,7 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
               title: 'เอกสารโครงการ Toolkit',
               fileName: ProjectPdfGenerator.suggestedFileName(),
               pdfBytes: bytes,
+              containsPricing: projPricing != null,
             ),
           ),
         );

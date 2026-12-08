@@ -320,7 +320,7 @@ export default function ProjectPricingDetailPage() {
           customerPhone: project.customerPhone,
           customerAddress: project.customerAddress,
           customerContactId: project.customerContactId,
-          status: "PRICED",
+          status: project.status === "DRAFT" ? "PRICED" : project.status,
           materialCost: project.materialCost,
           glassCost: project.glassCost,
           hardwareCost: project.hardwareCost,
@@ -493,6 +493,14 @@ export default function ProjectPricingDetailPage() {
                     className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
                   >
                     <option value="">-- กรอกเอง / ไม่ผูกฐานข้อมูล --</option>
+                    {project.customerContactId &&
+                      !contacts.some((c) => c.id === project.customerContactId) && (
+                        <option value={project.customerContactId}>
+                          {project.customerName
+                            ? `${project.customerName} (ไม่มีในรายชื่อลูกค้า)`
+                            : `รหัสลูกค้าเดิม (${project.customerContactId})`}
+                        </option>
+                      )}
                     {contacts.map((c) => (
                       <option key={c.id} value={c.id}>
                         {c.name}

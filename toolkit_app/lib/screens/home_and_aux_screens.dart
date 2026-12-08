@@ -1408,35 +1408,42 @@ class _HardwareCatalogScreenState extends State<HardwareCatalogScreen> {
                                   ),
                                   if (!isStaff) ...[
                                     const SizedBox(width: 8),
-                                    Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.end,
-                                      children: [
-                                        Text(
-                                          '฿${_bahtFmt.format(item.effectivePrice)}',
-                                          style: const TextStyle(
-                                            fontSize: 14.5,
-                                            fontWeight: FontWeight.w800,
-                                            color: ToolkitColors.slateDark,
-                                          ),
-                                        ),
-                                        Text(
-                                          'ต่อ ${item.unit}',
-                                          style: const TextStyle(
-                                            fontSize: 11,
-                                            color: ToolkitColors.slateMuted,
-                                          ),
-                                        ),
-                                        if (item.customPrice != null)
-                                          const Text(
-                                            'ราคาแก้เอง',
-                                            style: TextStyle(
-                                              fontSize: 10,
-                                              fontWeight: FontWeight.w700,
-                                              color: ToolkitColors.vipGoldText,
+                                    ConstrainedBox(
+                                      constraints: const BoxConstraints(maxWidth: 132),
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.end,
+                                        children: [
+                                          Text(
+                                            '฿${_bahtFmt.format(item.effectivePrice)}',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontSize: 14.5,
+                                              fontWeight: FontWeight.w800,
+                                              color: ToolkitColors.slateDark,
                                             ),
                                           ),
-                                      ],
+                                          Text(
+                                            'ต่อ ${item.unit}',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontSize: 11,
+                                              color: ToolkitColors.slateMuted,
+                                            ),
+                                          ),
+                                          if (item.customPrice != null)
+                                            const Text(
+                                              'ราคาแก้เอง',
+                                              style: TextStyle(
+                                                fontSize: 10,
+                                                fontWeight: FontWeight.w700,
+                                                color: ToolkitColors.vipGoldText,
+                                              ),
+                                            ),
+                                        ],
+                                      ),
                                     ),
                                   ],
                                 ],
@@ -1585,9 +1592,9 @@ class _HardwarePriceEditDialogState extends State<_HardwarePriceEditDialog> {
                     final val = double.tryParse(
                       _ctrl.text.replaceAll(',', '').trim(),
                     );
-                    if (val == null || !val.isFinite || val <= 0) {
+                    if (val == null || !val.isFinite || val <= 0 || val > 1e12) {
                       setState(() {
-                        _errorText = 'กรุณากรอกราคาเป็นตัวเลขที่มากกว่า 0';
+                        _errorText = 'กรุณากรอกราคาเป็นตัวเลขที่มากกว่า 0 และไม่เกินขอบเขต';
                       });
                       return;
                     }

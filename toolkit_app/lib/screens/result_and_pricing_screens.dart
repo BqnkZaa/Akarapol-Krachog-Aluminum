@@ -831,6 +831,7 @@ class _ResultScreenState extends State<ResultScreen>
               title: 'Toolkit - ใบสั่งตัด',
               fileName: SingleCutPdfGenerator.suggestedFileName(),
               pdfBytes: bytes,
+              containsPricing: pdfPricing != null,
             ),
           ),
         );
@@ -4648,12 +4649,14 @@ class PdfPreviewAndShareScreen extends StatefulWidget {
   final String title;
   final String fileName;
   final Uint8List pdfBytes;
+  final bool containsPricing;
 
   const PdfPreviewAndShareScreen({
     super.key,
     required this.title,
     required this.fileName,
     required this.pdfBytes,
+    this.containsPricing = false,
   });
 
   @override
@@ -4663,9 +4666,39 @@ class PdfPreviewAndShareScreen extends StatefulWidget {
 
 class _PdfPreviewAndShareScreenState extends State<PdfPreviewAndShareScreen> {
   bool _busy = false;
+  late CloudSyncState _lastSyncState;
+
+  @override
+  void initState() {
+    super.initState();
+    _lastSyncState = CloudSyncService.instance.state.value;
+    CloudSyncService.instance.state.addListener(_onSyncStateChanged);
+  }
+
+  @override
+  void dispose() {
+    CloudSyncService.instance.state.removeListener(_onSyncStateChanged);
+    super.dispose();
+  }
+
+  void _onSyncStateChanged() {
+    if (!mounted) return;
+    final next = CloudSyncService.instance.state.value;
+    final prev = _lastSyncState;
+    _lastSyncState = next;
+    if (CloudSyncService.didAuthOrSyncChange(prev, next)) {
+      setState(() {});
+    }
+  }
+
+  bool get _isRestrictedNow => widget.containsPricing && _isStaffLoggedIn();
 
   Future<void> _share() async {
     if (_busy) return;
+    if (_isRestrictedNow) {
+      showToolkitSnackBar(context, 'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น');
+      return;
+    }
     setState(() => _busy = true);
     try {
       await Printing.sharePdf(
@@ -4683,6 +4716,10 @@ class _PdfPreviewAndShareScreenState extends State<PdfPreviewAndShareScreen> {
 
   Future<void> _print() async {
     if (_busy) return;
+    if (_isRestrictedNow) {
+      showToolkitSnackBar(context, 'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น');
+      return;
+    }
     setState(() => _busy = true);
     try {
       await Printing.layoutPdf(
@@ -4700,6 +4737,9 @@ class _PdfPreviewAndShareScreenState extends State<PdfPreviewAndShareScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (_isRestrictedNow) {
+      return _buildStaffRestrictedScaffold(context, widget.title);
+    }
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.title),
@@ -4799,6 +4839,13 @@ class _CustomPriceScreenState extends State<CustomPriceScreen>
     setState(() {
       _overrides = ov;
       _matOverrides = matOv;
+      final merged = _allMergedProfiles();
+      final validBrands = _availableBrands(merged);
+      final validColors = _availableColors(merged);
+      if (!validBrands.contains(_brandFilter)) _brandFilter = 'ทั้งหมด';
+      if (!validBrands.contains(_bulkBrand)) _bulkBrand = 'ทั้งหมด';
+      if (!validColors.contains(_colorFilter)) _colorFilter = 'ทั้งหมด';
+      if (!validColors.contains(_bulkColor)) _bulkColor = 'ทั้งหมด';
       _loading = false;
     });
   }
@@ -4833,8 +4880,10 @@ class _CustomPriceScreenState extends State<CustomPriceScreen>
       'ALUFRAME',
     ];
     for (final s in all) {
-      if (!base.contains(s.brand)) {
-        base.add(s.brand);
+      final b = s.brand.trim();
+      if (b.isEmpty || b == 'ทั้งหมด' || b == '__CUSTOM__') continue;
+      if (!base.contains(b)) {
+        base.add(b);
       }
     }
     return ['ทั้งหมด', ...base];
@@ -4843,7 +4892,9 @@ class _CustomPriceScreenState extends State<CustomPriceScreen>
   List<String> _availableColors(List<OrmPriceSku> all) {
     final cols = <String>{...PricingEngine.standardColors};
     for (final s in all) {
-      cols.add(s.color);
+      final c = s.color.trim();
+      if (c.isEmpty || c == 'ทั้งหมด') continue;
+      cols.add(c);
     }
     return ['ทั้งหมด', ...cols];
   }
@@ -7595,8 +7646,10 @@ class _AddCustomSkuDialogState extends State<_AddCustomSkuDialog> {
   @override
   void initState() {
     super.initState();
-    _cleanBrands =
-        widget.brandOptions.where((b) => b != 'ทั้งหมด').toList();
+    _cleanBrands = widget.brandOptions
+        .where((b) => b != 'ทั้งหมด' && b != '__CUSTOM__' && b.trim().isNotEmpty)
+        .toSet()
+        .toList();
     _brand = _cleanBrands.contains('ALUMET')
         ? 'ALUMET'
         : (_cleanBrands.isNotEmpty ? _cleanBrands.first : '__CUSTOM__');
@@ -7782,6 +7835,12 @@ class _AddCustomSkuDialogState extends State<_AddCustomSkuDialog> {
                   final stM = double.tryParse(_stockCtrl.text.trim());
                   if (effBrand.isEmpty || cd.isEmpty) {
                     setState(() => _errorMsg = 'กรุณากรอกแบรนด์และรหัสหน้าตัด');
+                    return;
+                  }
+                  if (effBrand == 'ทั้งหมด' || effBrand == '__CUSTOM__') {
+                    setState(
+                      () => _errorMsg = 'ไม่สามารถใช้ชื่อแบรนด์สงวน "$effBrand" ได้',
+                    );
                     return;
                   }
                   if (pr == null || !pr.isFinite || pr < 0 || pr > 1e12) {

@@ -980,7 +980,7 @@ class AppDatabase {
   }
 
   static bool _isValidOverridePrice(double price) =>
-      price.isFinite && price >= 0.0;
+      price.isFinite && price >= 0.0 && price <= 1e12;
 
   static CustomPriceOverride _sanitizeProfileOverride(CustomPriceOverride ov) =>
       CustomPriceOverride(
@@ -2258,12 +2258,62 @@ class AppDatabase {
     );
   }
 
+  /// Atomically deletes a rejected local pending stock transaction and reverses
+  /// its eager `qty_on_hand` mutation on `erp_inventory_items` so stock balances
+  /// never drift when a server rejects an offline stock movement.
+  Future<void> rollbackRejectedStockTransaction(String id) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      final rows = await txn.query(
+        'erp_stock_transactions',
+        where: 'id = ?',
+        whereArgs: [id],
+        limit: 1,
+      );
+      if (rows.isEmpty) return;
+      final stockTxn = ErpStockTxnModel.fromDbMap(rows.first);
+      await txn.delete(
+        'erp_stock_transactions',
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      if (stockTxn.syncStatus != 'synced' &&
+          stockTxn.itemId.isNotEmpty &&
+          stockTxn.qtyDelta.isFinite &&
+          stockTxn.qtyDelta != 0.0) {
+        final itemRows = await txn.query(
+          'erp_inventory_items',
+          where: 'id = ?',
+          whereArgs: [stockTxn.itemId],
+          limit: 1,
+        );
+        if (itemRows.isNotEmpty) {
+          final existing = ErpInventoryItemModel.fromDbMap(itemRows.first);
+          final rawNext = existing.qtyOnHand - stockTxn.qtyDelta;
+          final revertedQty = rawNext.isFinite
+              ? _roundStock2(rawNext)
+              : existing.qtyOnHand;
+          final reverted = existing.copyWith(
+            qtyOnHand: revertedQty == 0.0 ? 0.0 : revertedQty,
+          );
+          await txn.insert(
+            'erp_inventory_items',
+            reverted.toDbMap(),
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+        }
+      }
+    });
+  }
+
   Future<bool> applyCloudErpRowIfNotNewerPending({
     required String table,
     required String id,
     required String incomingUpdatedAt,
     required Map<String, dynamic> dbMap,
     DateTime? syncStartedAt,
+    bool forceOverwrite = false,
+    String? pushedUpdatedAt,
   }) async {
     final db = await database;
     final existing = await db.query(
@@ -2274,7 +2324,22 @@ class AppDatabase {
       limit: 1,
     );
     if (existing.isNotEmpty) {
-      if (shouldPreserveLocalPendingRow(
+      if (forceOverwrite) {
+        final localSyncStatus = existing.first['sync_status'] as String?;
+        final localUpdStr = existing.first['updated_at'] as String?;
+        if (localSyncStatus != null && localSyncStatus != 'synced') {
+          if (pushedUpdatedAt != null && pushedUpdatedAt.isNotEmpty) {
+            if (localUpdStr != pushedUpdatedAt) {
+              return false;
+            }
+          } else if (syncStartedAt != null) {
+            final localDt = DateTime.tryParse(localUpdStr ?? '')?.toUtc();
+            if (localDt != null && !localDt.isBefore(syncStartedAt.toUtc())) {
+              return false;
+            }
+          }
+        }
+      } else if (shouldPreserveLocalPendingRow(
         localSyncStatus: existing.first['sync_status'] as String?,
         localUpdatedAt: existing.first['updated_at'] as String?,
         incomingUpdatedAt: incomingUpdatedAt,
@@ -2367,6 +2432,7 @@ class AppDatabase {
     bool canAccessOffice = true,
     DateTime? syncStartedAt,
     bool forceOverwrite = false,
+    String? pushedUpdatedAt,
   }) async {
     final db = await database;
     final cloudId = proj['id'] as String? ?? '';
@@ -2377,17 +2443,23 @@ class AppDatabase {
 
     if (existing.isNotEmpty) {
       if (forceOverwrite) {
-        // Authoritative server rollback (e.g. rejected STAFF edit/delete):
-        // overwrite pre-sync rejected mutations, preserving only edits typed AFTER syncStartedAt.
+        // Authoritative server rollback (e.g. rejected STAFF edit/delete or LWW-stale):
+        // compare against exact pushedUpdatedAt when known so device clock skew or
+        // monotonic timestamps never falsely abort rollback; preserve only real edits
+        // made AFTER the pushed snapshot.
         final localSyncStatus = existing.first['sync_status'] as String?;
-        final localDt =
-            DateTime.tryParse((existing.first['updated_at'] as String?) ?? '')?.toUtc();
-        if (localSyncStatus != null &&
-            localSyncStatus != 'synced' &&
-            syncStartedAt != null &&
-            localDt != null &&
-            !localDt.isBefore(syncStartedAt.toUtc())) {
-          return;
+        final localUpdStr = existing.first['updated_at'] as String?;
+        if (localSyncStatus != null && localSyncStatus != 'synced') {
+          if (pushedUpdatedAt != null && pushedUpdatedAt.isNotEmpty) {
+            if (localUpdStr != pushedUpdatedAt) {
+              return;
+            }
+          } else if (syncStartedAt != null) {
+            final localDt = DateTime.tryParse(localUpdStr ?? '')?.toUtc();
+            if (localDt != null && !localDt.isBefore(syncStartedAt.toUtc())) {
+              return;
+            }
+          }
         }
       } else if (shouldPreserveLocalPendingRow(
         localSyncStatus: existing.first['sync_status'] as String?,

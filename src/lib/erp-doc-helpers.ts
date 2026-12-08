@@ -10,9 +10,11 @@ type DocHelperDbClient =
   | Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
 
 /**
- * Syncs parent Quotation (QT) status based on all active child BL/TIV/RC documents.
- * When all children have been deleted or cancelled, reverts a COMPLETED/PARTIAL QT
- * back to APPROVED (or keeps payment-driven status if direct payments exist on the QT).
+ * Syncs parent document chain status:
+ * 1. If [doc.parentDocId] points to an active intermediate BL/INV, updates it based on its
+ *    active child TIV/RC documents (reverting to payment-driven status when all children are
+ *    cancelled or deleted, so the BL can be re-converted or paid directly).
+ * 2. Syncs the root Quotation (QT) based on all active child BL/TIV/RC documents.
  */
 export async function syncParentQtStatus(
   doc: {
@@ -21,7 +23,69 @@ export async function syncParentQtStatus(
   },
   db: DocHelperDbClient = prisma
 ): Promise<void> {
-  const qtId = doc.rootQtId || doc.parentDocId;
+  let resolvedRootQtId = doc.rootQtId;
+
+  // Step 1: Sync intermediate parent BL / INV if present
+  if (doc.parentDocId) {
+    const parentBl = await db.erpDocument.findFirst({
+      where: {
+        id: doc.parentDocId,
+        docType: { in: ["BL", "INV"] },
+        deletedAt: null,
+      },
+      select: {
+        id: true,
+        status: true,
+        paidAmount: true,
+        grandTotal: true,
+        rootQtId: true,
+        parentDocId: true,
+      },
+    });
+    if (parentBl) {
+      if (!resolvedRootQtId) {
+        resolvedRootQtId = parentBl.rootQtId || parentBl.parentDocId;
+      }
+      if (parentBl.status !== "CANCELLED") {
+        const blChildren = await db.erpDocument.findMany({
+          where: {
+            deletedAt: null,
+            status: { not: "CANCELLED" },
+            parentDocId: parentBl.id,
+            docType: { in: ["TIV", "RC"] },
+          },
+          select: { status: true },
+        });
+
+        let nextBlStatus: string;
+        if (blChildren.length === 0) {
+          nextBlStatus =
+            parentBl.paidAmount > 0.001
+              ? parentBl.paidAmount >= parentBl.grandTotal - 0.01
+                ? "COMPLETED"
+                : "PARTIAL"
+              : "PENDING";
+        } else {
+          const allBlChildrenDone = blChildren.every((c) => c.status === "COMPLETED");
+          nextBlStatus =
+            allBlChildrenDone ||
+            (parentBl.paidAmount > 0.001 && parentBl.paidAmount >= parentBl.grandTotal - 0.01)
+              ? "COMPLETED"
+              : "PARTIAL";
+        }
+
+        if (parentBl.status !== nextBlStatus) {
+          await db.erpDocument.update({
+            where: { id: parentBl.id },
+            data: { status: nextBlStatus },
+          });
+        }
+      }
+    }
+  }
+
+  // Step 2: Sync root Quotation (QT)
+  const qtId = resolvedRootQtId || doc.parentDocId;
   if (!qtId) return;
 
   const parent = await db.erpDocument.findFirst({

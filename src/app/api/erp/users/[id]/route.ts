@@ -77,8 +77,16 @@ export async function PATCH(
         data.canViewPayroll = Boolean(body.canViewPayroll);
       }
 
-      if (body.isActive !== undefined && !isSelf) {
-        data.isActive = Boolean(body.isActive);
+      if (body.isActive !== undefined) {
+        if (isSelf && !Boolean(body.isActive)) {
+          return NextResponse.json(
+            { error: "ไม่สามารถปิดการใช้งานบัญชีที่กำลังใช้งานอยู่ได้" },
+            { status: 400 }
+          );
+        }
+        if (!isSelf) {
+          data.isActive = Boolean(body.isActive);
+        }
       }
     }
 

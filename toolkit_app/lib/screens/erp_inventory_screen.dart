@@ -456,6 +456,7 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
   bool _syncing = false;
   bool _creatingPo = false;
   bool _exportingPdf = false;
+  bool _openingSheet = false;
   late CloudSyncState _lastSyncState;
 
   String _brandFilter = 'ทั้งหมด';
@@ -697,58 +698,84 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
   }
 
   Future<void> _pickPoAndReceive() async {
-    if (_loading || _loadError != null || !_canOffice) return;
-    final allPos = await AppDatabase.instance.listErpDocuments(poOnly: true);
-    final pos = allPos.where((d) => d.status != 'CANCELLED').toList();
-    if (!mounted) return;
-    if (pos.isEmpty) {
-      showToolkitSnackBar(context, 'ยังไม่มีใบสั่งซื้อ (PO) ที่ใช้งานได้ — กดสร้าง PO ก่อนรับเข้าสต็อก');
-      return;
+    if (_loading || _loadError != null || !_canOffice || _openingSheet) return;
+    _openingSheet = true;
+    try {
+      bool canOfficeNow = false;
+      try {
+        final access = await AppDatabase.instance.getCloudAccessState();
+        canOfficeNow = !access.expired &&
+            (access.session == null || access.session!.canAccessOffice);
+      } catch (_) {
+        canOfficeNow = false;
+      }
+      if (!mounted) return;
+      if (!canOfficeNow) {
+        showToolkitSnackBar(
+          context,
+          'สิทธิ์เฉพาะบัญชีสำนักงาน (OFFICE) หรือเจ้าของกิจการ (OWNER) เท่านั้น',
+        );
+        return;
+      }
+      final allPos = await AppDatabase.instance.listErpDocuments(poOnly: true);
+      final pos = allPos.where((d) => d.status != 'CANCELLED').toList();
+      if (!mounted) return;
+      if (pos.isEmpty) {
+        showToolkitSnackBar(context, 'ยังไม่มีใบสั่งซื้อ (PO) ที่ใช้งานได้ — กดสร้าง PO ก่อนรับเข้าสต็อก');
+        return;
+      }
+      final picked = await showModalBottomSheet<ErpDocumentModel>(
+        context: context,
+        isScrollControlled: true,
+        useSafeArea: true,
+        builder: (ctx) => _SimplePickerSheet<ErpDocumentModel>(
+          title: 'เลือกใบสั่งซื้อ (PO) เพื่อรับเข้าสต็อก',
+          items: pos,
+          titleBuilder: (po) => '${po.docNumber} · ${po.customerName}',
+          subtitleBuilder: (po) =>
+              '${ErpCalc.formatThaiDate(po.issueDate)} · ${po.items.length} รายการ · ฿${_invMoneyFmt.format(po.grandTotal)}',
+          icon: Icons.shopping_cart_outlined,
+        ),
+      );
+      if (picked == null || !mounted) return;
+      await openPoStockReceiveSheet(context, picked);
+      await _reload();
+    } finally {
+      _openingSheet = false;
     }
-    final picked = await showModalBottomSheet<ErpDocumentModel>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (ctx) => _SimplePickerSheet<ErpDocumentModel>(
-        title: 'เลือกใบสั่งซื้อ (PO) เพื่อรับเข้าสต็อก',
-        items: pos,
-        titleBuilder: (po) => '${po.docNumber} · ${po.customerName}',
-        subtitleBuilder: (po) =>
-            '${ErpCalc.formatThaiDate(po.issueDate)} · ${po.items.length} รายการ · ฿${_invMoneyFmt.format(po.grandTotal)}',
-        icon: Icons.shopping_cart_outlined,
-      ),
-    );
-    if (picked == null || !mounted) return;
-    await openPoStockReceiveSheet(context, picked);
-    await _reload();
   }
 
   Future<void> _pickProjectAndIssue() async {
-    if (_loading || !_sessionLoaded || _sessionFailed || _loadError != null) {
+    if (_loading || !_sessionLoaded || _sessionFailed || _loadError != null || _openingSheet) {
       return;
     }
-    final projects = await AppDatabase.instance.listProjects();
-    if (!mounted) return;
-    if (projects.isEmpty) {
-      showToolkitSnackBar(context, 'ยังไม่มีโปรเจกต์ที่บันทึกไว้');
-      return;
+    _openingSheet = true;
+    try {
+      final projects = await AppDatabase.instance.listProjects();
+      if (!mounted) return;
+      if (projects.isEmpty) {
+        showToolkitSnackBar(context, 'ยังไม่มีโปรเจกต์ที่บันทึกไว้');
+        return;
+      }
+      final picked = await showModalBottomSheet<SavedProject>(
+        context: context,
+        isScrollControlled: true,
+        useSafeArea: true,
+        builder: (ctx) => _SimplePickerSheet<SavedProject>(
+          title: 'เลือกโปรเจกต์เพื่อเบิก / คืนอุปกรณ์',
+          items: projects,
+          titleBuilder: (p) => p.name,
+          subtitleBuilder: (p) =>
+              '${p.items.length} บาน · อัปเดต ${DateFormat('dd/MM/yyyy').format(p.updatedAt.toLocal())}',
+          icon: Icons.folder_outlined,
+        ),
+      );
+      if (picked == null || !mounted) return;
+      await openProjectStockIssueSheet(context, picked);
+      await _reload();
+    } finally {
+      _openingSheet = false;
     }
-    final picked = await showModalBottomSheet<SavedProject>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (ctx) => _SimplePickerSheet<SavedProject>(
-        title: 'เลือกโปรเจกต์เพื่อเบิก / คืนอุปกรณ์',
-        items: projects,
-        titleBuilder: (p) => p.name,
-        subtitleBuilder: (p) =>
-            '${p.items.length} บาน · อัปเดต ${DateFormat('dd/MM/yyyy').format(p.updatedAt.toLocal())}',
-        icon: Icons.folder_outlined,
-      ),
-    );
-    if (picked == null || !mounted) return;
-    await openProjectStockIssueSheet(context, picked);
-    await _reload();
   }
 
   Future<void> _createLowStockPo() async {
@@ -1991,7 +2018,7 @@ class _QuickStockMoveDialogState extends State<_QuickStockMoveDialog> {
     }
     final rawCostText = _costCtrl.text.trim();
     double? validatedCost;
-    if (widget.canOffice && rawCostText.isNotEmpty) {
+    if (widget.canOffice && _txnType == 'IN' && rawCostText.isNotEmpty) {
       final parsedCost = _parseStockNum(rawCostText);
       if (parsedCost == null ||
           !parsedCost.isFinite ||
@@ -2059,7 +2086,7 @@ class _QuickStockMoveDialogState extends State<_QuickStockMoveDialog> {
         itemId: widget.item.id,
         txnType: txnType,
         qtyDelta: delta,
-        unitCost: canOfficeNow ? validatedCost : null,
+        unitCost: (canOfficeNow && txnType == 'IN') ? validatedCost : null,
         updateUnitCost: canOfficeNow && txnType == 'IN' && updateUnitCost,
         refType: txnType == 'ADJUST' ? 'COUNT' : 'MANUAL',
         refNumber: refNum,

@@ -7,6 +7,7 @@ import {
   parseProfileDiscountsJson,
   round2,
 } from "@/lib/erp-calc";
+import { useErpUser } from "@/components/erp/ErpShell";
 
 const PROFILE_BRAND_LABELS: Record<string, { title: string; subtitle: string }> = {
   ALUMET: { title: "ALUMET (อลูเมท)", subtitle: "Smart X · NEX · ICONIQ · บานเฟี้ยม · ชุดตลาด" },
@@ -55,6 +56,7 @@ interface UserRow {
 }
 
 export default function ErpSettingsPage() {
+  const currentUser = useErpUser();
   const [tab, setTab] = useState<"company" | "users">("company");
   const [company, setCompany] = useState<CompanyProfile | null>(null);
   const [profileDiscounts, setProfileDiscounts] = useState<Record<string, number>>({});
@@ -942,16 +944,25 @@ export default function ErpSettingsPage() {
                       )}
                     </td>
                     <td className="px-4 py-3">
-                      <button
-                        type="button"
-                        disabled={userBusy}
-                        onClick={() => toggleUserField(u, { isActive: !u.isActive })}
-                        className={`text-xs px-2.5 py-1 rounded-full font-semibold disabled:opacity-50 ${
-                          u.isActive ? "bg-emerald-100 text-emerald-800" : "bg-red-100 text-red-700"
-                        }`}
-                      >
-                        {u.isActive ? "ใช้งานอยู่" : "ระงับสิทธิ์"}
-                      </button>
+                      {currentUser?.id === u.id ? (
+                        <span
+                          title="ไม่สามารถระงับสิทธิ์บัญชีที่กำลังใช้งานอยู่ได้"
+                          className="inline-block text-xs px-2.5 py-1 rounded-full font-semibold bg-emerald-100 text-emerald-800"
+                        >
+                          ใช้งานอยู่ (คุณ)
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={userBusy}
+                          onClick={() => toggleUserField(u, { isActive: !u.isActive })}
+                          className={`text-xs px-2.5 py-1 rounded-full font-semibold disabled:opacity-50 ${
+                            u.isActive ? "bg-emerald-100 text-emerald-800" : "bg-red-100 text-red-700"
+                          }`}
+                        >
+                          {u.isActive ? "ใช้งานอยู่" : "ระงับสิทธิ์"}
+                        </button>
+                      )}
                     </td>
                     <td className="px-4 py-3 text-right space-x-2 whitespace-nowrap">
                       {resetUserId === u.id ? (
@@ -994,7 +1005,12 @@ export default function ErpSettingsPage() {
                       )}
                       <button
                         type="button"
-                        disabled={userBusy}
+                        disabled={userBusy || currentUser?.id === u.id}
+                        title={
+                          currentUser?.id === u.id
+                            ? "ไม่สามารถลบบัญชีที่กำลังใช้งานอยู่ได้"
+                            : undefined
+                        }
                         onClick={() => deleteUser(u)}
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold text-red-700 bg-red-50 hover:bg-red-100 disabled:opacity-50"
                       >

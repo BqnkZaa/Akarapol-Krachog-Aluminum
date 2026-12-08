@@ -637,7 +637,22 @@ export async function POST(request: Request) {
 
         const incomingPaid = round2(Math.max(0, parseFiniteNumber(d.paidAmount, 0)));
         const incomingDeletedAt = parseIsoOrNull(d.deletedAt);
-        const rawStatus = String(d.status ?? "PENDING").trim().toUpperCase() || "PENDING";
+        const ALLOWED_SYNC_DOC_STATUSES = new Set([
+          "DRAFT",
+          "PENDING",
+          "APPROVED",
+          "PARTIAL",
+          "COMPLETED",
+          "CANCELLED",
+        ]);
+        const parsedRawStatus = String(d.status ?? "PENDING").trim().toUpperCase();
+        const normalizedRawStatus =
+          parsedRawStatus === "PAID"
+            ? "COMPLETED"
+            : ALLOWED_SYNC_DOC_STATUSES.has(parsedRawStatus)
+            ? parsedRawStatus
+            : "PENDING";
+        const rawStatus = incomingDeletedAt !== null ? "CANCELLED" : normalizedRawStatus;
         const isPayableNonRc = docType === "BL" || docType === "TIV" || docType === "INV";
         const parentDocId = d.parentDocId
           ? String(d.parentDocId)
@@ -724,21 +739,31 @@ export async function POST(request: Request) {
                     effectiveStatus = "COMPLETED";
                     effectivePaid = calc.grandTotal;
                   } else {
+                    effectiveStatus = "CANCELLED";
                     effectivePaid = 0;
                   }
                 } else if (isPayableNonRc) {
                   if (incomingDeletedAt === null && rawStatus !== "CANCELLED") {
-                    effectivePaid = Math.max(incomingPaid, existingPaySum);
-                    if (incomingPaid > existingPaySum + 0.005) {
-                      deltaPayAmount = round2(incomingPaid - existingPaySum);
+                    const cappedIncomingPaid =
+                      calc.grandTotal > 0 ? Math.min(incomingPaid, calc.grandTotal) : 0;
+                    effectivePaid = Math.max(cappedIncomingPaid, existingPaySum);
+                    if (cappedIncomingPaid > existingPaySum + 0.005) {
+                      deltaPayAmount = round2(cappedIncomingPaid - existingPaySum);
                     }
                     if (effectivePaid > 0.005) {
                       effectiveStatus =
                         effectivePaid >= calc.grandTotal - 0.01 ? "COMPLETED" : "PARTIAL";
                     }
                   } else {
+                    effectiveStatus = "CANCELLED";
                     effectivePaid = existingPaySum;
                   }
+                } else if (
+                  incomingDeletedAt === null &&
+                  rawStatus !== "CANCELLED" &&
+                  existingPaySum > 0.005
+                ) {
+                  effectivePaid = Math.max(incomingPaid, existingPaySum);
                 }
 
                 const docData = {
@@ -840,16 +865,13 @@ export async function POST(request: Request) {
                         parentDocId: parentDocId ?? existing?.parentDocId ?? null,
                       }
                     : null;
-                if (parentSyncRef && (parentSyncRef.rootQtId || parentSyncRef.parentDocId)) {
-                  await syncParentQtStatus(parentSyncRef, tx);
-                }
 
                 return {
                   skipped: false as const,
                   lwwStale: false as const,
                   reconciled:
                     Math.abs(effectivePaid - incomingPaid) > 0.005 ||
-                    effectiveStatus !== rawStatus ||
+                    effectiveStatus !== parsedRawStatus ||
                     deltaPayAmount > 0.005,
                   parentSyncRef,
                   rekeyedFrom,
@@ -885,22 +907,25 @@ export async function POST(request: Request) {
           (txOutcome.parentSyncRef.rootQtId || txOutcome.parentSyncRef.parentDocId)
         ) {
           syncedChildParentRefs.push(txOutcome.parentSyncRef);
-          const parentQtId =
-            txOutcome.parentSyncRef.rootQtId || txOutcome.parentSyncRef.parentDocId;
-          if (parentQtId && !reconciledDocIds.includes(parentQtId)) {
-            reconciledDocIds.push(parentQtId);
+          for (const pid of [
+            txOutcome.parentSyncRef.parentDocId,
+            txOutcome.parentSyncRef.rootQtId,
+          ]) {
+            if (pid && !reconciledDocIds.includes(pid)) {
+              reconciledDocIds.push(pid);
+            }
           }
         }
         appliedCounts.documents++;
       }
 
-      // Re-sync parent QT status after batch in case child doc arrived before its parent QT in mutations.documents
-      if (syncedChildParentRefs.length > 0 && mutations.documents.length > 1) {
-        const seenQtIds = new Set<string>();
+      // Sync parent BL/INV and root QT status AFTER child transactions commit (prevents 40P01 AB/BA deadlock with /convert)
+      if (syncedChildParentRefs.length > 0) {
+        const seenParentPairs = new Set<string>();
         for (const ref of syncedChildParentRefs) {
-          const qtId = ref.rootQtId || ref.parentDocId;
-          if (!qtId || seenQtIds.has(qtId)) continue;
-          seenQtIds.add(qtId);
+          const pairKey = `${ref.parentDocId ?? ""}|${ref.rootQtId ?? ""}`;
+          if (pairKey === "|" || seenParentPairs.has(pairKey)) continue;
+          seenParentPairs.add(pairKey);
           await syncParentQtStatus(ref);
         }
       }
@@ -1577,6 +1602,7 @@ export async function POST(request: Request) {
         const rawTxnType = String(t.txnType ?? "").trim().toUpperCase();
         if (!["IN", "OUT", "ADJUST", "RETURN"].includes(rawTxnType)) {
           if (!rejectedStockTxnIds.includes(id)) rejectedStockTxnIds.push(id);
+          if (!touchedInventoryItemIds.includes(itemId)) touchedInventoryItemIds.push(itemId);
           continue;
         }
         const txnType = normalizeStockTxnType(rawTxnType);
@@ -1584,12 +1610,14 @@ export async function POST(request: Request) {
         // RBAC: STAFF may only push OUT or RETURN movements
         if (!canOffice && txnType !== "OUT" && txnType !== "RETURN") {
           if (!rejectedStockTxnIds.includes(id)) rejectedStockTxnIds.push(id);
+          if (!touchedInventoryItemIds.includes(itemId)) touchedInventoryItemIds.push(itemId);
           continue;
         }
 
         const rawDelta = parseFiniteNumber(t.qtyDelta, Number.NaN);
         if (!Number.isFinite(rawDelta)) {
           if (!rejectedStockTxnIds.includes(id)) rejectedStockTxnIds.push(id);
+          if (!touchedInventoryItemIds.includes(itemId)) touchedInventoryItemIds.push(itemId);
           continue;
         }
         const qtyDelta =
@@ -1600,6 +1628,7 @@ export async function POST(request: Request) {
             : round2(rawDelta);
         if (qtyDelta === 0 && txnType !== "ADJUST") {
           if (!rejectedStockTxnIds.includes(id)) rejectedStockTxnIds.push(id);
+          if (!touchedInventoryItemIds.includes(itemId)) touchedInventoryItemIds.push(itemId);
           continue;
         }
 
@@ -1609,6 +1638,8 @@ export async function POST(request: Request) {
             ? round2(rawUnitCost)
             : undefined;
         const updateUnitCost = canOffice ? Boolean(t.updateUnitCost) : false;
+        const incomingTxnNumber =
+          typeof t.txnNumber === "string" ? t.txnNumber.trim() : "";
 
         for (let attempt = 0; attempt < 3; attempt++) {
           try {
@@ -1616,9 +1647,7 @@ export async function POST(request: Request) {
               applyStockMovementTx(tx, {
                 id,
                 txnNumber:
-                  attempt === 0 && typeof t.txnNumber === "string" && t.txnNumber.trim()
-                    ? t.txnNumber.trim()
-                    : undefined,
+                  attempt === 0 && incomingTxnNumber ? incomingTxnNumber : undefined,
                 itemId,
                 txnType,
                 qtyDelta,
@@ -1645,8 +1674,13 @@ export async function POST(request: Request) {
               if (!touchedInventoryItemIds.includes(itemId)) {
                 touchedInventoryItemIds.push(itemId);
               }
-              if (res.rekeyedFrom) {
-                rekeyedNumbers[res.rekeyedFrom] = res.transaction.txnNumber;
+              const effectiveRekeyedFrom =
+                res.rekeyedFrom ??
+                (incomingTxnNumber && res.transaction.txnNumber !== incomingTxnNumber
+                  ? incomingTxnNumber
+                  : null);
+              if (effectiveRekeyedFrom) {
+                rekeyedNumbers[effectiveRekeyedFrom] = res.transaction.txnNumber;
                 rekeyedStkIds.push(res.transaction.id);
               }
             }

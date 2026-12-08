@@ -476,6 +476,10 @@ class _CustomSystemListScreenState extends State<CustomSystemListScreen> {
       builder: (_) => _MoveCategoryDialog(sys: sys),
     );
     if (res == null || !mounted) return;
+    if (_isStaffLoggedIn()) {
+      showToolkitSnackBar(context, 'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น');
+      return;
+    }
 
     final selectedCatId = _normalizeCategoryId(res.selectedCatId);
     final selectedBrandId = res.selectedBrandId;
@@ -1330,6 +1334,14 @@ class _MoveCategoryDialogState extends State<_MoveCategoryDialog> {
         ),
         FilledButton(
           onPressed: () {
+            if (_isStaffLoggedIn()) {
+              showToolkitSnackBar(
+                context,
+                'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น',
+              );
+              Navigator.pop(context);
+              return;
+            }
             final targetSub = (_selectedSub == '__CUSTOM__'
                     ? _customSubCtrl.text.trim()
                     : _selectedSub.trim())
@@ -1626,170 +1638,191 @@ Future<_PatternCopyResult?> _showBulkCopyFromPatternDialog(
           return qTokens.every((tok) => hay.contains(tok));
         }).toList();
 
+        final mq = MediaQuery.of(ctx);
+        final availH = mq.size.height - mq.viewInsets.bottom - 40;
+        final useScrollLayout = availH < 440;
+
+        final resultsWidget = filtered.isEmpty
+            ? const Center(
+                child: Text(
+                  'ไม่พบรูปแบบที่ค้นหา',
+                  style: TextStyle(color: ToolkitColors.slateMuted),
+                ),
+              )
+            : ListView.separated(
+                itemCount: filtered.length,
+                separatorBuilder: (_, _) => const Divider(height: 1),
+                itemBuilder: (_, i) {
+                  final t = filtered[i];
+                  return ListTile(
+                    key: ValueKey('bulk_copy_pick_${t.pattern.id}_$i'),
+                    dense: true,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
+                    title: Text(
+                      t.pattern.title,
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    subtitle: Text(
+                      '${t.brandTitle} · ${t.systemTitle}',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: ToolkitColors.slateMuted,
+                      ),
+                    ),
+                    trailing: const Icon(
+                      Icons.copy_all_rounded,
+                      size: 19,
+                      color: ToolkitColors.royalBlue,
+                    ),
+                    onTap: () {
+                      picked = t;
+                      Navigator.pop(ctx);
+                    },
+                  );
+                },
+              );
+
+        final dialogChildren = <Widget>[
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  titleText,
+                  style: const TextStyle(
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w800,
+                    color: ToolkitColors.slateDark,
+                  ),
+                ),
+              ),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                onPressed: () => Navigator.pop(ctx),
+                icon: const Icon(Icons.close_rounded),
+              ),
+            ],
+          ),
+          Text(
+            subText,
+            style: const TextStyle(
+              fontSize: 12,
+              color: ToolkitColors.slateMuted,
+            ),
+          ),
+          const SizedBox(height: 8),
+          // Replace vs Append toggle
+          Row(
+            children: [
+              Expanded(
+                child: ChoiceChip(
+                  key: const ValueKey('copy_mode_replace'),
+                  visualDensity: VisualDensity.compact,
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  label: const Center(
+                    child: Text('แทนที่รายการเดิม',
+                        style: TextStyle(fontSize: 12)),
+                  ),
+                  selected: replaceExisting,
+                  selectedColor: ToolkitColors.softBlueBg,
+                  onSelected: (_) => setModal(() => replaceExisting = true),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: ChoiceChip(
+                  key: const ValueKey('copy_mode_append'),
+                  visualDensity: VisualDensity.compact,
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  label: const Center(
+                    child: Text('เพิ่มต่อท้ายรายการเดิม',
+                        style: TextStyle(fontSize: 12)),
+                  ),
+                  selected: !replaceExisting,
+                  selectedColor: ToolkitColors.softBlueBg,
+                  onSelected: (_) => setModal(() => replaceExisting = false),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            key: const ValueKey('bulk_copy_pattern_search'),
+            decoration: InputDecoration(
+              hintText:
+                  'ค้นหาชื่อรุ่น เช่น บานเลื่อน 2 บาน, บานเปิด, ไอคอนิค, Smart X...',
+              prefixIcon: const Icon(Icons.search_rounded),
+              isDense: true,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            onChanged: (v) => setModal(() => query = v),
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 34,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: orderedBrands.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 6),
+              itemBuilder: (_, i) {
+                final b = orderedBrands[i];
+                final sel = selectedBrand == b;
+                return ChoiceChip(
+                  visualDensity: VisualDensity.compact,
+                  label: Text(b, style: const TextStyle(fontSize: 11.5)),
+                  selected: sel,
+                  selectedColor: ToolkitColors.softBlueBg,
+                  onSelected: (_) => setModal(() => selectedBrand = b),
+                );
+              },
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'พบ ${filtered.length} รูปแบบ — แตะที่รุ่นเพื่อคัดลอกทันที',
+            style: const TextStyle(
+              fontSize: 11.5,
+              color: ToolkitColors.slateMuted,
+            ),
+          ),
+          const Divider(height: 10),
+          if (useScrollLayout)
+            SizedBox(height: 180, child: resultsWidget)
+          else
+            Expanded(child: resultsWidget),
+        ];
+
         return Dialog(
           backgroundColor: Colors.white,
           surfaceTintColor: Colors.transparent,
-          insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 20),
+          insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 560, maxHeight: 650),
+            constraints: BoxConstraints(
+              maxWidth: 560,
+              maxHeight: math.max(220.0, math.min(650.0, availH)),
+            ),
             child: Padding(
-              padding: const EdgeInsets.all(15),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          titleText,
-                          style: const TextStyle(
-                            fontSize: 15.5,
-                            fontWeight: FontWeight.w800,
-                            color: ToolkitColors.slateDark,
-                          ),
-                        ),
+              padding: const EdgeInsets.all(14),
+              child: useScrollLayout
+                  ? SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: dialogChildren,
                       ),
-                      IconButton(
-                        visualDensity: VisualDensity.compact,
-                        onPressed: () => Navigator.pop(ctx),
-                        icon: const Icon(Icons.close_rounded),
-                      ),
-                    ],
-                  ),
-                  Text(
-                    subText,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: ToolkitColors.slateMuted,
+                    )
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: dialogChildren,
                     ),
-                  ),
-                  const SizedBox(height: 10),
-                  // Replace vs Append toggle
-                  Row(
-                    children: [
-                      Expanded(
-                        child: ChoiceChip(
-                          key: const ValueKey('copy_mode_replace'),
-                          label: const Center(
-                            child: Text('แทนที่รายการเดิม',
-                                style: TextStyle(fontSize: 12)),
-                          ),
-                          selected: replaceExisting,
-                          selectedColor: ToolkitColors.softBlueBg,
-                          onSelected: (_) =>
-                              setModal(() => replaceExisting = true),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: ChoiceChip(
-                          key: const ValueKey('copy_mode_append'),
-                          label: const Center(
-                            child: Text('เพิ่มต่อท้ายรายการเดิม',
-                                style: TextStyle(fontSize: 12)),
-                          ),
-                          selected: !replaceExisting,
-                          selectedColor: ToolkitColors.softBlueBg,
-                          onSelected: (_) =>
-                              setModal(() => replaceExisting = false),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    key: const ValueKey('bulk_copy_pattern_search'),
-                    decoration: InputDecoration(
-                      hintText:
-                          'ค้นหาชื่อรุ่น เช่น บานเลื่อน 2 บาน, บานเปิด, ไอคอนิค, Smart X...',
-                      prefixIcon: const Icon(Icons.search_rounded),
-                      isDense: true,
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                    ),
-                    onChanged: (v) => setModal(() => query = v),
-                  ),
-                  const SizedBox(height: 8),
-                  SizedBox(
-                    height: 34,
-                    child: ListView.separated(
-                      scrollDirection: Axis.horizontal,
-                      itemCount: orderedBrands.length,
-                      separatorBuilder: (_, _) => const SizedBox(width: 6),
-                      itemBuilder: (_, i) {
-                        final b = orderedBrands[i];
-                        final sel = selectedBrand == b;
-                        return ChoiceChip(
-                          visualDensity: VisualDensity.compact,
-                          label: Text(b, style: const TextStyle(fontSize: 11.5)),
-                          selected: sel,
-                          selectedColor: ToolkitColors.softBlueBg,
-                          onSelected: (_) => setModal(() => selectedBrand = b),
-                        );
-                      },
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    'พบ ${filtered.length} รูปแบบ — แตะที่รุ่นเพื่อคัดลอกทันที',
-                    style: const TextStyle(
-                      fontSize: 11.5,
-                      color: ToolkitColors.slateMuted,
-                    ),
-                  ),
-                  const Divider(height: 10),
-                  Expanded(
-                    child: filtered.isEmpty
-                        ? const Center(
-                            child: Text(
-                              'ไม่พบรูปแบบที่ค้นหา',
-                              style: TextStyle(color: ToolkitColors.slateMuted),
-                            ),
-                          )
-                        : ListView.separated(
-                            itemCount: filtered.length,
-                            separatorBuilder: (_, _) => const Divider(height: 1),
-                            itemBuilder: (_, i) {
-                              final t = filtered[i];
-                              return ListTile(
-                                key: ValueKey(
-                                    'bulk_copy_pick_${t.pattern.id}_$i'),
-                                dense: true,
-                                contentPadding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
-                                  vertical: 2,
-                                ),
-                                title: Text(
-                                  t.pattern.title,
-                                  style: const TextStyle(
-                                    fontSize: 13.5,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                                subtitle: Text(
-                                  '${t.brandTitle} · ${t.systemTitle}',
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    color: ToolkitColors.slateMuted,
-                                  ),
-                                ),
-                                trailing: const Icon(
-                                  Icons.copy_all_rounded,
-                                  size: 19,
-                                  color: ToolkitColors.royalBlue,
-                                ),
-                                onTap: () {
-                                  picked = t;
-                                  Navigator.pop(ctx);
-                                },
-                              );
-                            },
-                          ),
-                  ),
-                ],
-              ),
             ),
           ),
         );
@@ -2236,11 +2269,15 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
 
     setState(() => _saving = true);
     try {
-      final rawBrandKey = _categoryId == 'cat1_market'
+      final candidateBrandKey = _categoryId == 'cat1_market'
           ? 'MARKET'
           : (_priceBrandKeyCtrl.text.trim().isEmpty
               ? 'CUSTOM'
               : _priceBrandKeyCtrl.text.trim().toUpperCase());
+      final rawBrandKey = (candidateBrandKey == 'ทั้งหมด' ||
+              candidateBrandKey == '__CUSTOM__')
+          ? 'CUSTOM'
+          : candidateBrandKey;
 
       final resolvedBrandId = _selectedBrandPreset != '__NEW__'
           ? _selectedBrandPreset
