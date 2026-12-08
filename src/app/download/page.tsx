@@ -48,7 +48,7 @@ async function loadApkMeta(): Promise<ApkMeta> {
   );
   try {
     const raw = await readFile(metaPath, "utf8");
-    return JSON.parse(raw) as ApkMeta;
+    return JSON.parse(raw.replace(/^\uFEFF/, "")) as ApkMeta;
   } catch {
     return {
       appName: "อัครพลกระจกอลูมิเนียม",
