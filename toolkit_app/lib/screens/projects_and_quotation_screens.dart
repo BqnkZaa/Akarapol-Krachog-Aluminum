@@ -172,11 +172,22 @@ Future<_ProjectQuotationCostContext> _computeProjectQuotationCostContext(
           ? projCfg.selectedColor
           : (itemColors.isNotEmpty ? itemColors.first : null));
 
-  final avail = PricingEngine.computeAvailability(
+  final availColor = PricingEngine.computeAvailability(
     barGroups: groups,
     ormCatalog: SeedRepository.instance.allCatalogPrices,
     customOverrides: ov,
     preferredColor: prefColor,
+  );
+  final selColor = PricingEngine.pickBestAvailableColor(
+    availColor.availableColors,
+    preferredColor: prefColor,
+  );
+  // Second pass with resolved catalog color so color-dependent thicknesses match accurately
+  final avail = PricingEngine.computeAvailability(
+    barGroups: groups,
+    ormCatalog: SeedRepository.instance.allCatalogPrices,
+    customOverrides: ov,
+    preferredColor: selColor,
   );
   final mode = (projCfg?.modeName ?? shopDef.pricingMode) == 'fullBars'
       ? PricingMode.fullBars
@@ -190,10 +201,6 @@ Future<_ProjectQuotationCostContext> _computeProjectQuotationCostContext(
   final selThick = PricingEngine.pickBestAvailableThickness(
     avail.availableThicknesses,
     preferredThickness: prefThick,
-  );
-  final selColor = PricingEngine.pickBestAvailableColor(
-    avail.availableColors,
-    preferredColor: prefColor,
   );
 
   final mergedGlass = PricingEngine.mergeMaterialRates(
@@ -540,11 +547,30 @@ class MyProjectsScreen extends StatefulWidget {
 class _MyProjectsScreenState extends State<MyProjectsScreen> {
   List<SavedProject> _projects = [];
   bool _loading = true;
+  late CloudSyncState _lastSyncState;
 
   @override
   void initState() {
     super.initState();
+    _lastSyncState = CloudSyncService.instance.state.value;
+    CloudSyncService.instance.state.addListener(_onSyncStateChanged);
     _reload();
+  }
+
+  @override
+  void dispose() {
+    CloudSyncService.instance.state.removeListener(_onSyncStateChanged);
+    super.dispose();
+  }
+
+  void _onSyncStateChanged() {
+    if (!mounted) return;
+    final next = CloudSyncService.instance.state.value;
+    final prev = _lastSyncState;
+    _lastSyncState = next;
+    if (CloudSyncService.didAuthOrSyncChange(prev, next)) {
+      _reload();
+    }
   }
 
   Future<void> _reload() async {
@@ -699,11 +725,30 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
   bool _useItemOwnSpecs = true;
   bool _loading = true;
   bool _pdfBusy = false;
+  late CloudSyncState _lastSyncState;
 
   @override
   void initState() {
     super.initState();
+    _lastSyncState = CloudSyncService.instance.state.value;
+    CloudSyncService.instance.state.addListener(_onSyncStateChanged);
     _reload();
+  }
+
+  @override
+  void dispose() {
+    CloudSyncService.instance.state.removeListener(_onSyncStateChanged);
+    super.dispose();
+  }
+
+  void _onSyncStateChanged() {
+    if (!mounted) return;
+    final next = CloudSyncService.instance.state.value;
+    final prev = _lastSyncState;
+    _lastSyncState = next;
+    if (CloudSyncService.didAuthOrSyncChange(prev, next)) {
+      _reload();
+    }
   }
 
   Future<void> _reload() async {
@@ -839,51 +884,53 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModal) => AlertDialog(
           title: const Text('เลือกหมวดเอกสารโครงการ PDF'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              CheckboxListTile(
-                contentPadding: EdgeInsets.zero,
-                value: s1,
-                title: const Text('1. สรุปโครงการ'),
-                onChanged: (v) => setModal(() => s1 = v ?? true),
-              ),
-              CheckboxListTile(
-                contentPadding: EdgeInsets.zero,
-                value: s2,
-                title: const Text('2. ใบสั่งตัดแยกตามรายการ'),
-                onChanged: (v) => setModal(() => s2 = v ?? true),
-              ),
-              CheckboxListTile(
-                contentPadding: EdgeInsets.zero,
-                value: s3,
-                title: const Text('3. ใบคำนวณบริหารเส้น (A4 แนวนอน)'),
-                onChanged: (v) => setModal(() => s3 = v ?? true),
-              ),
-              CheckboxListTile(
-                contentPadding: EdgeInsets.zero,
-                value: s4,
-                title: const Text('4. รายการวัสดุรวม'),
-                onChanged: (v) => setModal(() => s4 = v ?? true),
-              ),
-              if (s4 && !isStaff) ...[
-                const Divider(height: 8),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
                 CheckboxListTile(
-                  key: const ValueKey('proj_pdf_include_prices'),
                   contentPadding: EdgeInsets.zero,
-                  value: showPrices,
-                  title: const Text(
-                    'แสดงราคาตามในระบบ (ในส่วนที่ 4)',
-                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
-                  ),
-                  subtitle: const Text(
-                    'แสดงราคา/หน่วย ยอดรวม และสรุปต้นทุนวัสดุทั้งโครงการ',
-                    style: TextStyle(fontSize: 11.5),
-                  ),
-                  onChanged: (v) => setModal(() => showPrices = v ?? true),
+                  value: s1,
+                  title: const Text('1. สรุปโครงการ'),
+                  onChanged: (v) => setModal(() => s1 = v ?? true),
                 ),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: s2,
+                  title: const Text('2. ใบสั่งตัดแยกตามรายการ'),
+                  onChanged: (v) => setModal(() => s2 = v ?? true),
+                ),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: s3,
+                  title: const Text('3. ใบคำนวณบริหารเส้น (A4 แนวนอน)'),
+                  onChanged: (v) => setModal(() => s3 = v ?? true),
+                ),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: s4,
+                  title: const Text('4. รายการวัสดุรวม'),
+                  onChanged: (v) => setModal(() => s4 = v ?? true),
+                ),
+                if (s4 && !isStaff) ...[
+                  const Divider(height: 8),
+                  CheckboxListTile(
+                    key: const ValueKey('proj_pdf_include_prices'),
+                    contentPadding: EdgeInsets.zero,
+                    value: showPrices,
+                    title: const Text(
+                      'แสดงราคาตามในระบบ (ในส่วนที่ 4)',
+                      style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                    ),
+                    subtitle: const Text(
+                      'แสดงราคา/หน่วย ยอดรวม และสรุปต้นทุนวัสดุทั้งโครงการ',
+                      style: TextStyle(fontSize: 11.5),
+                    ),
+                    onChanged: (v) => setModal(() => showPrices = v ?? true),
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
           actions: [
             TextButton(
@@ -915,16 +962,26 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
     );
     if (opts == null || !mounted || _pdfBusy) return;
 
+    // Re-check live RBAC after dialog closes so mid-session downgrade/401 cannot leak prices
+    final isStaffNow = _isStaffLoggedIn();
+    final safeOpts = ProjectPdfOptions(
+      includeSummary: opts.includeSummary,
+      includeCutList: opts.includeCutList,
+      includeBarOpt: opts.includeBarOpt,
+      includeBom: opts.includeBom,
+      includePrices: !isStaffNow && opts.includePrices,
+    );
+
     setState(() => _pdfBusy = true);
     try {
       PricingSummary? projPricing;
-      if (opts.includePrices) {
+      if (safeOpts.includePrices) {
         final costCtx = await _computeProjectQuotationCostContext(proj);
         projPricing = costCtx.summary;
       }
       final bytes = await ProjectPdfGenerator.generate(
         proj,
-        opts,
+        safeOpts,
         pricingSummary: projPricing,
       );
       if (!mounted) return;
@@ -2105,12 +2162,32 @@ class _ProjectPricingScreenState extends State<ProjectPricingScreen> {
   late double _projectOpeningAreaSqM;
   bool _showQtyPanel = false;
   bool _useItemOwnSpecs = true;
+  bool _openingQuotation = false;
+  late CloudSyncState _lastSyncState;
 
   @override
   void initState() {
     super.initState();
+    _lastSyncState = CloudSyncService.instance.state.value;
+    CloudSyncService.instance.state.addListener(_onSyncStateChanged);
     _workingProject = widget.project;
     _recomputeProjectAggregates();
+  }
+
+  @override
+  void dispose() {
+    CloudSyncService.instance.state.removeListener(_onSyncStateChanged);
+    super.dispose();
+  }
+
+  void _onSyncStateChanged() {
+    if (!mounted) return;
+    final next = CloudSyncService.instance.state.value;
+    final prev = _lastSyncState;
+    _lastSyncState = next;
+    if (CloudSyncService.didAuthOrSyncChange(prev, next)) {
+      setState(() {});
+    }
   }
 
   void _recomputeProjectAggregates() {
@@ -2130,6 +2207,10 @@ class _ProjectPricingScreenState extends State<ProjectPricingScreen> {
     int idx,
     SavedProjectItem updatedItem,
   ) async {
+    if (_isStaffLoggedIn()) {
+      showToolkitSnackBar(context, 'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น');
+      return;
+    }
     if (idx < 0 || idx >= _workingProject.items.length) return;
     if (updatedItem.id != null) {
       await AppDatabase.instance.updateProjectItemFull(updatedItem);
@@ -2155,6 +2236,10 @@ class _ProjectPricingScreenState extends State<ProjectPricingScreen> {
   }
 
   Future<void> _updatePricingItemQty(int idx, List<int> nextRowQtys) async {
+    if (_isStaffLoggedIn()) {
+      showToolkitSnackBar(context, 'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น');
+      return;
+    }
     if (idx < 0 || idx >= _workingProject.items.length) return;
     final oldItem = _workingProject.items[idx];
     final updatedItem = MaterialMutationHelper.updateProjectItemQuantities(
@@ -2216,44 +2301,55 @@ class _ProjectPricingScreenState extends State<ProjectPricingScreen> {
   }
 
   Future<void> _onTapCreateQuotation() async {
+    if (_openingQuotation || _latestSummary == null) return;
     if (_isStaffLoggedIn()) {
       showToolkitSnackBar(context, 'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น');
       return;
     }
-    final shop = await AppDatabase.instance.getShopInfo();
-    if (!mounted) return;
-    if (!shop.isConfigured) {
-      // Exact Verbatim SnackBar #1 from Toolkit v0.1.7!
-      showToolkitSnackBar(context, 'กรุณาบันทึกข้อมูลร้านก่อนออกใบเสนอราคา');
-      return;
-    }
-    final s = _latestSummary;
-    final itemMatCosts =
-        _latestItemBreakdowns.length == _workingProject.items.length
-            ? _latestItemBreakdowns
-                .map((b) => b.allocatedMaterialCost)
-                .toList()
-            : null;
-    await Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => QuotationBuilderScreen(
-          project: _workingProject,
-          shopInfo: shop,
-          estimatedAluminumCost: s?.totalCost ?? 0.0,
-          itemMaterialCosts: itemMatCosts,
-          initialAluminumThickness: s?.selectedThickness,
-          initialAluminumColor: s?.selectedColor,
-          initialGlassKey: (s?.includeGlass ?? true) ? s?.selectedGlassKey : null,
-          useItemOwnMaterialSpecs: _useItemOwnSpecs,
-          openingAreaSqM: _projectOpeningAreaSqM,
-          initialProfitPercent: s?.profitPercent,
-          initialProfitBaseMode: s?.profitBaseMode,
-          initialLaborMode: s?.laborMode,
-          initialLaborRate: s?.laborRate,
+    setState(() => _openingQuotation = true);
+    try {
+      final shop = await AppDatabase.instance.getShopInfo();
+      if (!mounted) return;
+      if (_isStaffLoggedIn()) {
+        showToolkitSnackBar(context, 'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น');
+        return;
+      }
+      if (!shop.isConfigured) {
+        // Exact Verbatim SnackBar #1 from Toolkit v0.1.7!
+        showToolkitSnackBar(context, 'กรุณาบันทึกข้อมูลร้านก่อนออกใบเสนอราคา');
+        return;
+      }
+      final s = _latestSummary;
+      if (s == null) return;
+      final itemMatCosts =
+          _latestItemBreakdowns.length == _workingProject.items.length
+              ? _latestItemBreakdowns
+                  .map((b) => b.allocatedMaterialCost)
+                  .toList()
+              : null;
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => QuotationBuilderScreen(
+            project: _workingProject,
+            shopInfo: shop,
+            estimatedAluminumCost: s.totalCost,
+            itemMaterialCosts: itemMatCosts,
+            initialAluminumThickness: s.selectedThickness,
+            initialAluminumColor: s.selectedColor,
+            initialGlassKey: s.includeGlass ? s.selectedGlassKey : null,
+            useItemOwnMaterialSpecs: _useItemOwnSpecs,
+            openingAreaSqM: _projectOpeningAreaSqM,
+            initialProfitPercent: s.profitPercent,
+            initialProfitBaseMode: s.profitBaseMode,
+            initialLaborMode: s.laborMode,
+            initialLaborRate: s.laborRate,
+          ),
         ),
-      ),
-    );
+      );
+    } finally {
+      if (mounted) setState(() => _openingQuotation = false);
+    }
   }
 
   @override
@@ -2463,12 +2559,16 @@ class _ProjectPricingScreenState extends State<ProjectPricingScreen> {
                       borderRadius: BorderRadius.circular(12),
                     ),
                   ),
-                  onPressed: _onTapCreateQuotation,
+                  onPressed: (_latestSummary == null || _openingQuotation)
+                      ? null
+                      : _onTapCreateQuotation,
                   icon: const Icon(Icons.description_outlined),
                   label: Text(
-                    suggestedPrice > 0
-                        ? 'สร้างใบเสนอราคา · ฿${_moneyFmt.format(suggestedPrice)}'
-                        : 'สร้างใบเสนอราคา',
+                    _latestSummary == null
+                        ? 'กำลังคำนวณต้นทุน...'
+                        : (suggestedPrice > 0
+                            ? 'สร้างใบเสนอราคา · ฿${_moneyFmt.format(suggestedPrice)}'
+                            : 'สร้างใบเสนอราคา'),
                     style: const TextStyle(
                         fontSize: 15, fontWeight: FontWeight.w700),
                   ),
@@ -2533,7 +2633,8 @@ class _EditableQtLine {
   int get qty => (int.tryParse(qtyCtrl.text.trim()) ?? 1).clamp(1, 9999);
   double get unitPrice {
     final raw = double.tryParse(unitPriceCtrl.text.trim()) ?? 0.0;
-    return raw < 0.0 ? 0.0 : raw;
+    if (!raw.isFinite || raw < 0.0) return 0.0;
+    return raw > 1e12 ? 1e12 : raw;
   }
   double get lineTotal => PricingEngine.round2(unitPrice * qty);
 
@@ -2642,6 +2743,19 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
   final TextEditingController _customGlassNoteCtrl = TextEditingController();
 
   final List<_EditableQtLine> _lines = [];
+  bool _syncingFromProject = false;
+  bool _previewBusy = false;
+  late CloudSyncState _lastSyncState;
+
+  void _onSyncStateChanged() {
+    if (!mounted) return;
+    final next = CloudSyncService.instance.state.value;
+    final prev = _lastSyncState;
+    _lastSyncState = next;
+    if (CloudSyncService.didAuthOrSyncChange(prev, next)) {
+      setState(() {});
+    }
+  }
 
   static String _fmtNumInput(double v) {
     if ((v - v.roundToDouble()).abs() < 0.005) {
@@ -2709,6 +2823,8 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
   @override
   void initState() {
     super.initState();
+    _lastSyncState = CloudSyncService.instance.state.value;
+    CloudSyncService.instance.state.addListener(_onSyncStateChanged);
     _workingProject = widget.project;
     _effectiveMaterialCost = widget.estimatedAluminumCost;
     final edit = widget.editingQuotation;
@@ -2826,55 +2942,57 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
         isInit: true,
       );
       final usedProjIndices = <int>{};
+      final matchedIndices = List<int>.filled(edit.lines.length, -1);
+
+      // Pass 1: exact (patternId, sizeText) matches (or exact sizeText for legacy lines)
+      for (int i = 0; i < edit.lines.length; i++) {
+        final e = edit.lines[i];
+        final savedPatId = (e.patternId ?? '').trim();
+        for (int j = 0; j < _workingProject.items.length; j++) {
+          if (usedProjIndices.contains(j)) continue;
+          final candidate = _workingProject.items[j];
+          final sameSize =
+              QuotationSpecFormatter.formatQuotationSize(candidate) ==
+                  e.sizeText;
+          if (!sameSize) continue;
+          if (savedPatId.isEmpty || candidate.patternId == savedPatId) {
+            matchedIndices[i] = j;
+            usedProjIndices.add(j);
+            break;
+          }
+        }
+      }
+
+      // Pass 2: relaxed fallback for remaining lines without stealing Pass 1 exact matches
+      for (int i = 0; i < edit.lines.length; i++) {
+        if (matchedIndices[i] >= 0) continue;
+        final e = edit.lines[i];
+        final savedPatId = (e.patternId ?? '').trim();
+        if (savedPatId.isNotEmpty) {
+          for (int j = 0; j < _workingProject.items.length; j++) {
+            if (usedProjIndices.contains(j)) continue;
+            if (_workingProject.items[j].patternId == savedPatId) {
+              matchedIndices[i] = j;
+              usedProjIndices.add(j);
+              break;
+            }
+          }
+        } else if (i < _workingProject.items.length &&
+            !usedProjIndices.contains(i)) {
+          matchedIndices[i] = i;
+          usedProjIndices.add(i);
+        }
+      }
+
       bool anyMatched = false;
       double sumMatchedScaledMat = 0.0;
       double sumMatchedScaledArea = 0.0;
 
       for (int i = 0; i < edit.lines.length; i++) {
         final e = edit.lines[i];
-        int matchedIdx = -1;
-        final savedPatId = (e.patternId ?? '').trim();
-
-        if (savedPatId.isNotEmpty) {
-          for (int j = 0; j < _workingProject.items.length; j++) {
-            if (usedProjIndices.contains(j)) continue;
-            final candidate = _workingProject.items[j];
-            if (candidate.patternId == savedPatId &&
-                QuotationSpecFormatter.formatQuotationSize(candidate) ==
-                    e.sizeText) {
-              matchedIdx = j;
-              break;
-            }
-          }
-          if (matchedIdx < 0) {
-            for (int j = 0; j < _workingProject.items.length; j++) {
-              if (usedProjIndices.contains(j)) continue;
-              if (_workingProject.items[j].patternId == savedPatId) {
-                matchedIdx = j;
-                break;
-              }
-            }
-          }
-        } else {
-          for (int j = 0; j < _workingProject.items.length; j++) {
-            if (usedProjIndices.contains(j)) continue;
-            if (QuotationSpecFormatter.formatQuotationSize(
-                    _workingProject.items[j]) ==
-                e.sizeText) {
-              matchedIdx = j;
-              break;
-            }
-          }
-          if (matchedIdx < 0 &&
-              i < _workingProject.items.length &&
-              !usedProjIndices.contains(i)) {
-            matchedIdx = i;
-          }
-        }
-
+        final matchedIdx = matchedIndices[i];
         SavedProjectItem? matchedSrc;
         if (matchedIdx >= 0) {
-          usedProjIndices.add(matchedIdx);
           matchedSrc = _workingProject.items[matchedIdx];
           anyMatched = true;
         }
@@ -2969,6 +3087,10 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
   }
 
   Future<void> _saveQuotationDefaultsAsShopDefault() async {
+    if (_isStaffLoggedIn()) {
+      showToolkitSnackBar(context, 'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น');
+      return;
+    }
     final cur = await AppDatabase.instance.getShopSelectionDefaults();
     await AppDatabase.instance.saveShopSelectionDefaults(
       cur.copyWith(
@@ -3166,36 +3288,42 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
   }
 
   Future<void> _syncLatestFromProject({bool showSnack = true}) async {
+    if (_syncingFromProject) return;
     final pid = _workingProject.id;
     if (pid == null) return;
-    final latest = await AppDatabase.instance.getProject(pid);
-    if (latest == null || !mounted) return;
-    final customOv = await AppDatabase.instance.getAllCustomPrices();
-    final matOv = await AppDatabase.instance.getAllCustomMaterialRates();
-    final ctx = latest.items.isNotEmpty
-        ? await _computeProjectQuotationCostContext(latest)
-        : null;
-    if (!mounted) return;
+    _syncingFromProject = true;
+    try {
+      final latest = await AppDatabase.instance.getProject(pid);
+      if (latest == null || !mounted) return;
+      final customOv = await AppDatabase.instance.getAllCustomPrices();
+      final matOv = await AppDatabase.instance.getAllCustomMaterialRates();
+      final ctx = latest.items.isNotEmpty
+          ? await _computeProjectQuotationCostContext(latest)
+          : null;
+      if (!mounted) return;
 
-    final nextEffectiveMatCost = ctx?.estimatedMaterialCost ?? 0.0;
-    final resyncedItemCosts = ctx?.itemMaterialCosts;
+      final nextEffectiveMatCost = ctx?.estimatedMaterialCost ?? 0.0;
+      final resyncedItemCosts = ctx?.itemMaterialCosts;
 
-    setState(() {
-      _customOverrides = customOv;
-      _materialOverrides = matOv;
-      _effectiveMaterialCost = nextEffectiveMatCost;
-      _workingProject = latest;
-      _populateLinesFromProject(
-        latest,
-        isInit: false,
-        precomputedItemCosts: resyncedItemCosts,
-      );
-    });
-    if (showSnack) {
-      showToolkitSnackBar(
-        context,
-        'อัปเดตรายการบานและจำนวนชุดล่าสุดจากโปรเจกต์แล้ว (${latest.items.length} รายการ)',
-      );
+      setState(() {
+        _customOverrides = customOv;
+        _materialOverrides = matOv;
+        _effectiveMaterialCost = nextEffectiveMatCost;
+        _workingProject = latest;
+        _populateLinesFromProject(
+          latest,
+          isInit: false,
+          precomputedItemCosts: resyncedItemCosts,
+        );
+      });
+      if (showSnack) {
+        showToolkitSnackBar(
+          context,
+          'อัปเดตรายการบานและจำนวนชุดล่าสุดจากโปรเจกต์แล้ว (${latest.items.length} รายการ)',
+        );
+      }
+    } finally {
+      _syncingFromProject = false;
     }
   }
 
@@ -3254,6 +3382,7 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
 
   @override
   void dispose() {
+    CloudSyncService.instance.state.removeListener(_onSyncStateChanged);
     _docTitleCtrl.dispose();
     _qtNumCtrl.dispose();
     _issueDateCtrl.dispose();
@@ -3281,23 +3410,24 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
   double get _subtotal {
     if (_mode == 'LUMP_SUM') {
       final raw = double.tryParse(_lumpSumCtrl.text.trim()) ?? 0.0;
-      return raw < 0.0 ? 0.0 : raw;
+      if (!raw.isFinite || raw < 0.0) return 0.0;
+      return raw > 1e12 ? 1e12 : raw;
     }
     final sum = PricingEngine.round2(
       _lines.fold(0.0, (s, l) => s + l.lineTotal),
     );
-    return sum < 0.0 ? 0.0 : sum;
+    return (!sum.isFinite || sum < 0.0) ? 0.0 : sum;
   }
 
   double get _discount {
     final raw = double.tryParse(_discountCtrl.text.trim()) ?? 0.0;
-    if (raw <= 0) return 0.0;
+    if (!raw.isFinite || raw <= 0) return 0.0;
     final sub = _subtotal < 0.0 ? 0.0 : _subtotal;
     if (_discountIsPercent) {
-      final pct = raw.clamp(0.0, 100.0);
+      final pct = raw.clamp(0.0, 100.0).toDouble();
       return PricingEngine.round2(sub * (pct / 100.0));
     }
-    return raw.clamp(0.0, sub);
+    return raw.clamp(0.0, sub).toDouble();
   }
 
   double get _afterDiscount =>
@@ -3309,6 +3439,7 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
   double get _netTotal => PricingEngine.round2(_afterDiscount + _vatAmount);
 
   Future<void> _onPreviewQuotation() async {
+    if (_previewBusy) return;
     if (_isStaffLoggedIn()) {
       showToolkitSnackBar(context, 'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น');
       return;
@@ -3331,80 +3462,93 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
       return;
     }
 
-    // Validation #5: Duplicate quotation number check (allows keeping own qt_number when editing!)
-    final used = await AppDatabase.instance.isQuotationNumberUsed(
-      qtNo,
-      excludeQuotationId: widget.editingQuotation?.id,
-    );
-    if (!mounted) return;
-    if (used) {
-      showToolkitSnackBar(
-        context,
-        'เลขที่ใบเสนอราคานี้ถูกใช้งานแล้ว กรุณาใช้เลขที่ใหม่',
+    _previewBusy = true;
+    try {
+      // Validation #5: Duplicate quotation number check (allows keeping own qt_number when editing!)
+      final used = await AppDatabase.instance.isQuotationNumberUsed(
+        qtNo,
+        excludeQuotationId: widget.editingQuotation?.id,
       );
-      return;
-    }
+      if (!mounted) return;
+      if (_isStaffLoggedIn()) {
+        showToolkitSnackBar(context, 'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น');
+        return;
+      }
+      if (used) {
+        showToolkitSnackBar(
+          context,
+          'เลขที่ใบเสนอราคานี้ถูกใช้งานแล้ว กรุณาใช้เลขที่ใหม่',
+        );
+        return;
+      }
 
-    final draft = SavedQuotation(
-      id: widget.editingQuotation?.id,
-      projectId: _workingProject.id!,
-      qtNumber: qtNo,
-      docTitle: _docTitleCtrl.text.trim().isEmpty
-          ? 'ใบเสนอราคา'
-          : _docTitleCtrl.text.trim(),
-      mode: _mode!,
-      issueDate: _issueDateCtrl.text.trim(),
-      validUntil: _validUntilCtrl.text.trim(),
-      customerName: _custNameCtrl.text.trim(),
-      customerAddress: _custAddrCtrl.text.trim(),
-      customerContact: _custContactCtrl.text.trim(),
-      projectName: _projNameCtrl.text.trim(),
-      projectLocation: _projLocCtrl.text.trim(),
-      lines: _lines
-          .map(
-            (l) => QuotationLineEntry(
-              label: l.label,
-              subtitle: l.subtitle,
-              sizeText: l.sizeText,
-              qty: l.qty,
-              unitPrice: l.unitPrice,
-              confirmed: l.confirmed,
-              patternId: l.patternId,
-              imageAssetPath: _includeImages ? l.imageAssetPath : null,
-            ),
-          )
-          .toList(),
-      lumpSumPrice:
-          (double.tryParse(_lumpSumCtrl.text.trim()) ?? 0.0).clamp(0.0, double.infinity),
-      discount: _discount,
-      vatEnabled: _vatEnabled,
-      subtotal: _subtotal,
-      vatAmount: _vatAmount,
-      netTotal: _netTotal,
-      paymentTerms: _payTermsCtrl.text.trim(),
-      leadTime: _leadTimeCtrl.text.trim(),
-      warranty: _warrantyCtrl.text.trim(),
-      remarks: _remarksCtrl.text.trim(),
-      revisionTag: 'ตัวอย่างก่อนบันทึก',
-      createdAt: DateTime.now(),
-    );
+      final rawLump = double.tryParse(_lumpSumCtrl.text.trim()) ?? 0.0;
+      final safeLump = (rawLump.isFinite && rawLump > 0.0)
+          ? (rawLump > 1e12 ? 1e12 : rawLump)
+          : 0.0;
 
-    final updated = await Navigator.push<bool>(
-      context,
-      MaterialPageRoute(
-        builder: (_) => QuotationPreviewScreen(
-          quotation: draft,
-          shopInfo: widget.shopInfo,
-          isAlreadySaved: false,
-          editingQuotationId: widget.editingQuotation?.id,
+      final draft = SavedQuotation(
+        id: widget.editingQuotation?.id,
+        projectId: _workingProject.id!,
+        qtNumber: qtNo,
+        docTitle: _docTitleCtrl.text.trim().isEmpty
+            ? 'ใบเสนอราคา'
+            : _docTitleCtrl.text.trim(),
+        mode: _mode!,
+        issueDate: _issueDateCtrl.text.trim(),
+        validUntil: _validUntilCtrl.text.trim(),
+        customerName: _custNameCtrl.text.trim(),
+        customerAddress: _custAddrCtrl.text.trim(),
+        customerContact: _custContactCtrl.text.trim(),
+        projectName: _projNameCtrl.text.trim(),
+        projectLocation: _projLocCtrl.text.trim(),
+        lines: _lines
+            .map(
+              (l) => QuotationLineEntry(
+                label: l.label,
+                subtitle: l.subtitle,
+                sizeText: l.sizeText,
+                qty: l.qty,
+                unitPrice: l.unitPrice,
+                confirmed: l.confirmed,
+                patternId: l.patternId,
+                imageAssetPath: _includeImages ? l.imageAssetPath : null,
+              ),
+            )
+            .toList(),
+        lumpSumPrice: safeLump,
+        discount: _discount,
+        vatEnabled: _vatEnabled,
+        subtotal: _subtotal,
+        vatAmount: _vatAmount,
+        netTotal: _netTotal,
+        paymentTerms: _payTermsCtrl.text.trim(),
+        leadTime: _leadTimeCtrl.text.trim(),
+        warranty: _warrantyCtrl.text.trim(),
+        remarks: _remarksCtrl.text.trim(),
+        revisionTag: 'ตัวอย่างก่อนบันทึก',
+        createdAt: DateTime.now(),
+      );
+
+      final updated = await Navigator.push<bool>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => QuotationPreviewScreen(
+            quotation: draft,
+            shopInfo: widget.shopInfo,
+            isAlreadySaved: false,
+            editingQuotationId: widget.editingQuotation?.id,
+          ),
         ),
-      ),
-    );
-    if (widget.editingQuotation != null &&
-        updated == true &&
-        mounted &&
-        ModalRoute.of(context)?.isCurrent == true) {
-      Navigator.pop(context, true);
+      );
+      if (widget.editingQuotation != null &&
+          updated == true &&
+          mounted &&
+          ModalRoute.of(context)?.isCurrent == true) {
+        Navigator.pop(context, true);
+      }
+    } finally {
+      _previewBusy = false;
     }
   }
 
@@ -3983,9 +4127,9 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
                   ),
                   onChanged: (v) {
                     final parsed = double.tryParse(v.trim());
-                    if (parsed != null) {
+                    if (parsed != null && parsed.isFinite) {
                       setState(() {
-                        _profitPct = parsed.clamp(0.0, 200.0);
+                        _profitPct = parsed.clamp(0.0, 200.0).toDouble();
                         _applyMarkupToSellingPrices();
                       });
                     }
@@ -4117,11 +4261,13 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
                     final parsed = double.tryParse(v.trim());
                     setState(() {
                       final rawVal =
-                          (parsed != null && parsed >= 0) ? parsed : 0.0;
+                          (parsed != null && parsed.isFinite && parsed >= 0)
+                              ? parsed
+                              : 0.0;
                       _laborRate =
                           _laborMode == LaborCostMode.percentOfMaterial
-                              ? rawVal.clamp(0.0, 200.0)
-                              : rawVal;
+                              ? rawVal.clamp(0.0, 200.0).toDouble()
+                              : rawVal.clamp(0.0, 10000000.0).toDouble();
                       _applyMarkupToSellingPrices();
                     });
                   },
@@ -4531,14 +4677,37 @@ class _QuotationPreviewScreenState extends State<QuotationPreviewScreen> {
   bool _openingEdit = false;
   bool _pdfActionBusy = false;
   Uint8List? _pdfBytes;
+  late CloudSyncState _lastSyncState;
 
   @override
   void initState() {
     super.initState();
+    _lastSyncState = CloudSyncService.instance.state.value;
+    CloudSyncService.instance.state.addListener(_onSyncStateChanged);
     _qt = widget.quotation;
     _isSaved = widget.isAlreadySaved;
     if (!_isStaffLoggedIn()) {
       _buildPdf();
+    }
+  }
+
+  @override
+  void dispose() {
+    CloudSyncService.instance.state.removeListener(_onSyncStateChanged);
+    super.dispose();
+  }
+
+  void _onSyncStateChanged() {
+    if (!mounted) return;
+    final next = CloudSyncService.instance.state.value;
+    final prev = _lastSyncState;
+    _lastSyncState = next;
+    if (CloudSyncService.didAuthOrSyncChange(prev, next)) {
+      setState(() {
+        if (_isStaffLoggedIn()) {
+          _pdfBytes = null;
+        }
+      });
     }
   }
 
@@ -4559,6 +4728,10 @@ class _QuotationPreviewScreenState extends State<QuotationPreviewScreen> {
 
   Future<void> _sharePdf(String fileName) async {
     if (_pdfActionBusy || !_isSaved || _pdfBytes == null) return;
+    if (_isStaffLoggedIn()) {
+      showToolkitSnackBar(context, 'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น');
+      return;
+    }
     setState(() => _pdfActionBusy = true);
     try {
       await Printing.sharePdf(bytes: _pdfBytes!, filename: fileName);
@@ -4573,6 +4746,10 @@ class _QuotationPreviewScreenState extends State<QuotationPreviewScreen> {
 
   Future<void> _printPdf(String fileName) async {
     if (_pdfActionBusy || !_isSaved || _pdfBytes == null) return;
+    if (_isStaffLoggedIn()) {
+      showToolkitSnackBar(context, 'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น');
+      return;
+    }
     setState(() => _pdfActionBusy = true);
     try {
       await Printing.layoutPdf(
@@ -4993,11 +5170,30 @@ class _QuotationHistoryScreenState extends State<QuotationHistoryScreen> {
   ShopInfo _shop = const ShopInfo();
   bool _loading = true;
   bool _openingEdit = false;
+  late CloudSyncState _lastSyncState;
 
   @override
   void initState() {
     super.initState();
+    _lastSyncState = CloudSyncService.instance.state.value;
+    CloudSyncService.instance.state.addListener(_onSyncStateChanged);
     _load();
+  }
+
+  @override
+  void dispose() {
+    CloudSyncService.instance.state.removeListener(_onSyncStateChanged);
+    super.dispose();
+  }
+
+  void _onSyncStateChanged() {
+    if (!mounted) return;
+    final next = CloudSyncService.instance.state.value;
+    final prev = _lastSyncState;
+    _lastSyncState = next;
+    if (CloudSyncService.didAuthOrSyncChange(prev, next)) {
+      _load();
+    }
   }
 
   Future<void> _load() async {
@@ -5459,62 +5655,67 @@ class _EditProjectMetaDialogState extends State<_EditProjectMetaDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('แก้ไขข้อมูลโปรเจกต์'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          TextField(
-            controller: _nameCtrl,
-            decoration: const InputDecoration(
-              labelText: 'ชื่อโปรเจกต์ / ลูกค้า *',
-              border: OutlineInputBorder(),
-            ),
+    return PopScope(
+      canPop: !_saving,
+      child: AlertDialog(
+        title: const Text('แก้ไขข้อมูลโปรเจกต์'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: _nameCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'ชื่อโปรเจกต์ / ลูกค้า *',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _noteCtrl,
+                maxLines: 2,
+                decoration: const InputDecoration(
+                  labelText: 'โน้ตเพิ่มเติม',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _noteCtrl,
-            maxLines: 2,
-            decoration: const InputDecoration(
-              labelText: 'โน้ตเพิ่มเติม',
-              border: OutlineInputBorder(),
-            ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: _saving ? null : () => Navigator.pop(context, false),
+            child: const Text('ยกเลิก'),
+          ),
+          FilledButton(
+            onPressed: _saving
+                ? null
+                : () async {
+                    if (_nameCtrl.text.trim().isEmpty) return;
+                    setState(() => _saving = true);
+                    try {
+                      await AppDatabase.instance.updateProjectMeta(
+                        widget.project.id!,
+                        name: _nameCtrl.text.trim(),
+                        note: _noteCtrl.text.trim(),
+                      );
+                      if (context.mounted &&
+                          ModalRoute.of(context)?.isCurrent == true) {
+                        Navigator.pop(context, true);
+                      }
+                    } catch (e) {
+                      if (context.mounted) {
+                        showToolkitSnackBar(
+                            context, 'ไม่สามารถบันทึกข้อมูลโปรเจกต์ได้: $e');
+                      }
+                    } finally {
+                      if (mounted) setState(() => _saving = false);
+                    }
+                  },
+            child: const Text('บันทึก'),
           ),
         ],
       ),
-      actions: [
-        TextButton(
-          onPressed: _saving ? null : () => Navigator.pop(context, false),
-          child: const Text('ยกเลิก'),
-        ),
-        FilledButton(
-          onPressed: _saving
-              ? null
-              : () async {
-                  if (_nameCtrl.text.trim().isEmpty) return;
-                  setState(() => _saving = true);
-                  try {
-                    await AppDatabase.instance.updateProjectMeta(
-                      widget.project.id!,
-                      name: _nameCtrl.text.trim(),
-                      note: _noteCtrl.text.trim(),
-                    );
-                    if (context.mounted &&
-                        ModalRoute.of(context)?.isCurrent == true) {
-                      Navigator.pop(context, true);
-                    }
-                  } catch (e) {
-                    if (context.mounted) {
-                      showToolkitSnackBar(
-                          context, 'ไม่สามารถบันทึกข้อมูลโปรเจกต์ได้: $e');
-                    }
-                  } finally {
-                    if (mounted) setState(() => _saving = false);
-                  }
-                },
-          child: const Text('บันทึก'),
-        ),
-      ],
     );
   }
 }
@@ -5549,60 +5750,65 @@ class _EditItemMetaDialogState extends State<_EditItemMetaDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('เลขอ้างอิง & ตำแหน่งติดตั้ง'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          TextField(
-            controller: _refCtrl,
-            decoration: const InputDecoration(
-              labelText: 'รหัสอ้างอิงบาน (เช่น D1, W1)',
-              border: OutlineInputBorder(),
-            ),
+    return PopScope(
+      canPop: !_saving,
+      child: AlertDialog(
+        title: const Text('เลขอ้างอิง & ตำแหน่งติดตั้ง'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: _refCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'รหัสอ้างอิงบาน (เช่น D1, W1)',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _locCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'ตำแหน่งติดตั้ง (เช่น ชั้น 1 ห้องรับแขก)',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _locCtrl,
-            decoration: const InputDecoration(
-              labelText: 'ตำแหน่งติดตั้ง (เช่น ชั้น 1 ห้องรับแขก)',
-              border: OutlineInputBorder(),
-            ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: _saving ? null : () => Navigator.pop(context, false),
+            child: const Text('ยกเลิก'),
+          ),
+          FilledButton(
+            onPressed: _saving
+                ? null
+                : () async {
+                    setState(() => _saving = true);
+                    try {
+                      await AppDatabase.instance.updateProjectItemMeta(
+                        widget.item.id!,
+                        refCode: _refCtrl.text.trim(),
+                        installLocation: _locCtrl.text.trim(),
+                      );
+                      if (context.mounted &&
+                          ModalRoute.of(context)?.isCurrent == true) {
+                        Navigator.pop(context, true);
+                      }
+                    } catch (e) {
+                      if (context.mounted) {
+                        showToolkitSnackBar(
+                            context, 'ไม่สามารถบันทึกข้อมูลรายการได้: $e');
+                      }
+                    } finally {
+                      if (mounted) setState(() => _saving = false);
+                    }
+                  },
+            child: const Text('บันทึก'),
           ),
         ],
       ),
-      actions: [
-        TextButton(
-          onPressed: _saving ? null : () => Navigator.pop(context, false),
-          child: const Text('ยกเลิก'),
-        ),
-        FilledButton(
-          onPressed: _saving
-              ? null
-              : () async {
-                  setState(() => _saving = true);
-                  try {
-                    await AppDatabase.instance.updateProjectItemMeta(
-                      widget.item.id!,
-                      refCode: _refCtrl.text.trim(),
-                      installLocation: _locCtrl.text.trim(),
-                    );
-                    if (context.mounted &&
-                        ModalRoute.of(context)?.isCurrent == true) {
-                      Navigator.pop(context, true);
-                    }
-                  } catch (e) {
-                    if (context.mounted) {
-                      showToolkitSnackBar(
-                          context, 'ไม่สามารถบันทึกข้อมูลรายการได้: $e');
-                    }
-                  } finally {
-                    if (mounted) setState(() => _saving = false);
-                  }
-                },
-          child: const Text('บันทึก'),
-        ),
-      ],
     );
   }
 }

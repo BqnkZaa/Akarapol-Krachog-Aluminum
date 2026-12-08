@@ -8,18 +8,13 @@ import {
   normalizeStockRefType,
   StockTxnType,
 } from "@/lib/erp-inventory";
-import { parseJsonBody } from "@/lib/erp-api-helpers";
+import {
+  ApiHttpError,
+  mapPrismaErrorResponse,
+  parseJsonBody,
+} from "@/lib/erp-api-helpers";
 
 export const dynamic = "force-dynamic";
-
-class ApiHttpError extends Error {
-  constructor(
-    public status: number,
-    message: string
-  ) {
-    super(message);
-  }
-}
 
 const VALID_TXN_TYPES = new Set<StockTxnType>(["IN", "OUT", "ADJUST", "RETURN"]);
 
@@ -150,6 +145,20 @@ export async function POST(request: Request) {
     await ensureHardwareInventorySeeded();
 
     const results = await prisma.$transaction(async (tx) => {
+      // Pre-lock all distinct itemIds in deterministic ascending order to avoid 40P01 deadlocks
+      const sortedItemIds = Array.from(
+        new Set(rawEntries.map((e) => String(e.itemId).trim()).filter(Boolean))
+      ).sort();
+      if (sortedItemIds.length > 0) {
+        await tx.$queryRaw`
+          SELECT id
+          FROM "erp_inventory_items"
+          WHERE id = ANY(${sortedItemIds}::text[]) AND "deletedAt" IS NULL
+          ORDER BY id ASC
+          FOR UPDATE
+        `;
+      }
+
       const applied: Array<{
         transaction: Awaited<ReturnType<typeof applyStockMovementTx>>["transaction"];
         item: NonNullable<Awaited<ReturnType<typeof applyStockMovementTx>>["item"]>;
@@ -303,6 +312,8 @@ export async function POST(request: Request) {
     if (err instanceof ApiHttpError) {
       return NextResponse.json({ error: err.message }, { status: err.status });
     }
+    const mapped = mapPrismaErrorResponse(err);
+    if (mapped) return mapped;
     console.error("[api/erp/inventory/transactions] POST error:", err);
     return NextResponse.json({ error: "บันทึกรายการเคลื่อนไหวสต็อกไม่สำเร็จ" }, { status: 500 });
   }

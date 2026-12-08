@@ -390,81 +390,130 @@ class ErpDocumentPdfGenerator {
                 _th('จำนวนเงิน', align: pw.TextAlign.right),
               ],
             ),
-            ...doc.items.asMap().entries.map((entry) {
+            ...doc.items.asMap().entries.expand((entry) {
               final idx = entry.key;
               final it = entry.value;
               final img = idx < lineImages.length ? lineImages[idx] : null;
+              final descLines = PdfFonts.splitLinesForMultiPage(
+                it.description,
+                supportedRunes: fonts.supportedRunes,
+                maxCharsPerChunk: 90,
+              ).map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
               final subLines = PdfFonts.splitLinesForMultiPage(
                 it.subText,
                 supportedRunes: fonts.supportedRunes,
-                maxCharsPerChunk: 220,
+                maxCharsPerChunk: 100,
               ).map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
-              return pw.TableRow(
-                decoration: idx.isOdd ? const pw.BoxDecoration(color: PdfColors.grey100) : null,
-                children: [
-                  _td('${idx + 1}', align: pw.TextAlign.center),
-                  if (showImageCol)
-                    pw.Container(
-                      padding: const pw.EdgeInsets.all(4),
-                      alignment: pw.Alignment.center,
-                      child: img != null
+
+              final allBlocks = <({String text, bool bold})>[
+                if (descLines.isEmpty)
+                  (text: cleanText(it.description), bold: true)
+                else
+                  ...descLines.map((s) => (text: s, bold: true)),
+                ...subLines.map((s) => (text: s, bold: false)),
+              ];
+              const int maxLinesPerRow = 12;
+              final int chunkCount =
+                  ((allBlocks.length + maxLinesPerRow - 1) ~/ maxLinesPerRow)
+                      .clamp(1, 9999);
+              final rowBg = idx.isOdd
+                  ? const pw.BoxDecoration(color: PdfColors.grey100)
+                  : null;
+
+              return List.generate(chunkCount, (cIdx) {
+                final start = cIdx * maxLinesPerRow;
+                final end = (start + maxLinesPerRow) < allBlocks.length
+                    ? (start + maxLinesPerRow)
+                    : allBlocks.length;
+                final slice = start < allBlocks.length
+                    ? allBlocks.sublist(start, end)
+                    : const <({String text, bool bold})>[];
+                final isFirst = cIdx == 0;
+                return pw.TableRow(
+                  decoration: rowBg,
+                  children: [
+                    _td(isFirst ? '${idx + 1}' : '', align: pw.TextAlign.center),
+                    if (showImageCol)
+                      isFirst
                           ? pw.Container(
-                              width: 46,
-                              height: 46,
-                              padding: const pw.EdgeInsets.all(2),
-                              decoration: pw.BoxDecoration(
-                                color: PdfColors.white,
-                                borderRadius: pw.BorderRadius.circular(3),
-                                border: pw.Border.all(
-                                  color: PdfColors.grey300,
-                                  width: 0.5,
-                                ),
-                              ),
-                              child: pw.Image(img, fit: pw.BoxFit.contain),
+                              padding: const pw.EdgeInsets.all(4),
+                              alignment: pw.Alignment.center,
+                              child: img != null
+                                  ? pw.Container(
+                                      width: 46,
+                                      height: 46,
+                                      padding: const pw.EdgeInsets.all(2),
+                                      decoration: pw.BoxDecoration(
+                                        color: PdfColors.white,
+                                        borderRadius: pw.BorderRadius.circular(3),
+                                        border: pw.Border.all(
+                                          color: PdfColors.grey300,
+                                          width: 0.5,
+                                        ),
+                                      ),
+                                      child: pw.Image(img, fit: pw.BoxFit.contain),
+                                    )
+                                  : pw.Text(
+                                      '-',
+                                      style: const pw.TextStyle(
+                                        fontSize: 8.5,
+                                        color: PdfColors.grey500,
+                                      ),
+                                    ),
                             )
-                          : pw.Text(
-                              '-',
-                              style: const pw.TextStyle(
-                                fontSize: 8.5,
-                                color: PdfColors.grey500,
-                              ),
-                            ),
-                    ),
-                  pw.Padding(
-                    padding: const pw.EdgeInsets.all(5),
-                    child: pw.Column(
-                      crossAxisAlignment: pw.CrossAxisAlignment.start,
-                      children: [
-                        pw.Text(
-                          cleanText(it.description),
-                          style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold),
-                        ),
-                        ...subLines.map(
-                          (s) => pw.Padding(
-                            padding: const pw.EdgeInsets.only(top: 1.5),
+                          : pw.SizedBox(height: 1),
+                    pw.Padding(
+                      padding: const pw.EdgeInsets.all(5),
+                      child: pw.Column(
+                        crossAxisAlignment: pw.CrossAxisAlignment.start,
+                        children: slice.asMap().entries.map((bEntry) {
+                          final b = bEntry.value;
+                          return pw.Padding(
+                            padding: bEntry.key == 0
+                                ? pw.EdgeInsets.zero
+                                : const pw.EdgeInsets.only(top: 1.5),
                             child: pw.Text(
-                              s,
-                              style: const pw.TextStyle(
-                                fontSize: 8.5,
-                                color: PdfColors.grey700,
-                              ),
+                              b.text,
+                              style: b.bold
+                                  ? pw.TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: pw.FontWeight.bold,
+                                    )
+                                  : const pw.TextStyle(
+                                      fontSize: 8.5,
+                                      color: PdfColors.grey700,
+                                    ),
                             ),
-                          ),
-                        ),
-                      ],
+                          );
+                        }).toList(),
+                      ),
                     ),
-                  ),
-                  _td('${_fmtNum(it.quantity)} ${cleanText(it.unit)}', align: pw.TextAlign.right),
-                  _td(_fmtMoney(it.unitPrice), align: pw.TextAlign.right),
-                  if (hasLineDiscount)
                     _td(
-                      it.discount > 0 ? '-${_fmtMoney(it.discount)}' : '-',
+                      isFirst
+                          ? '${_fmtNum(it.quantity)} ${cleanText(it.unit)}'
+                          : '',
                       align: pw.TextAlign.right,
-                      color: it.discount > 0 ? PdfColors.red800 : PdfColors.grey600,
                     ),
-                  _td(_fmtMoney(it.lineTotal), align: pw.TextAlign.right, bold: true),
-                ],
-              );
+                    _td(
+                      isFirst ? _fmtMoney(it.unitPrice) : '',
+                      align: pw.TextAlign.right,
+                    ),
+                    if (hasLineDiscount)
+                      _td(
+                        isFirst
+                            ? (it.discount > 0 ? '-${_fmtMoney(it.discount)}' : '-')
+                            : '',
+                        align: pw.TextAlign.right,
+                        color: it.discount > 0 ? PdfColors.red800 : PdfColors.grey600,
+                      ),
+                    _td(
+                      isFirst ? _fmtMoney(it.lineTotal) : '',
+                      align: pw.TextAlign.right,
+                      bold: isFirst,
+                    ),
+                  ],
+                );
+              });
             }),
           ],
         ),

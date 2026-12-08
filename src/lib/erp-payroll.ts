@@ -7,17 +7,22 @@
 import prisma from "@/lib/prisma";
 import { round2 } from "@/lib/erp-calc";
 
+type PayrollDbClient =
+  | typeof prisma
+  | Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
+
 /**
  * Computes prior SSF already deducted in OTHER active runs of the same YYYY-MM month
  * so monthly SSF never exceeds `ssoMonthlyCap` across multiple runs in the same month.
  */
 export async function getPriorMonthlySsoMap(
   periodEnd: string,
-  excludeRunId?: string
+  excludeRunId?: string,
+  db: PayrollDbClient = prisma
 ): Promise<Record<string, number>> {
   const ym = String(periodEnd || "").slice(0, 7);
   if (ym.length !== 7) return {};
-  const otherRuns = await prisma.erpPayrollRun.findMany({
+  const otherRuns = await db.erpPayrollRun.findMany({
     where: {
       deletedAt: null,
       ...(excludeRunId ? { id: { not: excludeRunId } } : {}),

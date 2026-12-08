@@ -231,7 +231,8 @@ class CloudSyncService {
   final ValueNotifier<CloudSyncState> state = ValueNotifier(const CloudSyncState());
   Future<CloudSyncResult>? _inFlightSync;
   bool _syncInFlight = false;
-  bool _authTransitioning = false;
+  int _authTransitionDepth = 0;
+  bool get _authTransitioning => _authTransitionDepth > 0;
   int _sessionGeneration = 0;
   int _syncRevision = 0;
 
@@ -442,7 +443,21 @@ class CloudSyncService {
     } catch (_) {
       return;
     }
-    final bool isLoggedIn = session != null && session.token.isNotEmpty;
+    if (session != null && session.token.trim().isEmpty) {
+      state.value = CloudSyncState(
+        loggedIn: false,
+        syncing: false,
+        userRole: 'STAFF',
+        canViewPayroll: false,
+        sessionExpired: false,
+        sessionError: true,
+        pendingCount: pending,
+        lastError: 'ข้อมูลเซสชันเสียหาย กรุณาเข้าสู่ระบบใหม่อีกครั้ง',
+        syncRevision: ++_syncRevision,
+      );
+      return;
+    }
+    final bool isLoggedIn = session != null && session.token.trim().isNotEmpty;
     state.value = CloudSyncState(
       loggedIn: isLoggedIn,
       syncing: isSyncing,
@@ -489,9 +504,16 @@ class CloudSyncService {
       }
 
       final u = decoded['user'] as Map<String, dynamic>;
+      final token = (decoded['token'] as String? ?? '').trim();
+      if (token.isEmpty) {
+        return const CloudSyncResult(
+          ok: false,
+          message: 'เซิร์ฟเวอร์ไม่ส่งโทเค็นเข้าสู่ระบบ กรุณาลองใหม่อีกครั้ง',
+        );
+      }
       final session = CloudSession(
         serverUrl: cleanedUrl,
-        token: decoded['token'] as String? ?? '',
+        token: token,
         userId: u['id'] as String? ?? '',
         email: u['email'] as String? ?? email,
         displayName: u['displayName'] as String? ?? email,
@@ -500,8 +522,8 @@ class CloudSyncService {
         expiresAt: decoded['expiresAt'] as String? ?? '',
       );
 
-      _authTransitioning = true;
-      _sessionGeneration++;
+      _authTransitionDepth++;
+      final loginGen = ++_sessionGeneration;
       _inFlightSync = null;
       _syncInFlight = false;
       try {
@@ -512,7 +534,9 @@ class CloudSyncService {
         } catch (_) {
           prevCorrupted = true;
         }
+        if (_sessionGeneration != loginGen) return _abortedSyncResult;
         final prevExpired = await AppDatabase.instance.isCloudSessionExpired();
+        if (_sessionGeneration != loginGen) return _abortedSyncResult;
         final accountChanged = prevCorrupted ||
             prevExpired ||
             prevSession == null ||
@@ -527,13 +551,16 @@ class CloudSyncService {
                 prevSession == null &&
                 session.canAccessOffice,
           );
+          if (_sessionGeneration != loginGen) return _abortedSyncResult;
         }
         await AppDatabase.instance.saveCloudSession(session);
+        if (_sessionGeneration != loginGen) return _abortedSyncResult;
         await AppDatabase.instance.setCloudSessionExpired(false);
         await AppDatabase.instance.saveLastSyncedAt(null); // Force full initial pull
+        if (_sessionGeneration != loginGen) return _abortedSyncResult;
         _sessionGeneration++;
       } finally {
-        _authTransitioning = false;
+        _authTransitionDepth--;
       }
       await refreshStateFromLocal(clearError: true);
       return syncNow();
@@ -548,7 +575,7 @@ class CloudSyncService {
   Future<void> logout({
     Duration remoteTimeout = logoutRemoteTimeout,
   }) async {
-    _authTransitioning = true;
+    _authTransitionDepth++;
     _sessionGeneration++;
     _inFlightSync = null;
     _syncInFlight = false;
@@ -567,7 +594,7 @@ class CloudSyncService {
       await AppDatabase.instance.purgeSyncedErpCache();
       _sessionGeneration++;
     } finally {
-      _authTransitioning = false;
+      _authTransitionDepth--;
     }
     await refreshStateFromLocal(clearError: true);
     // Best-effort remote token revocation with bounded short timeout.
@@ -836,6 +863,7 @@ class CloudSyncService {
     _PushChunk chunk, {
     Set<String>? confirmedProjectIds,
     Set<String>? confirmedStockTxnIds,
+    Set<String>? rejectedStockTxnIds,
   }) async {
     if (chunk.pendingProjects.isNotEmpty) {
       bool anyProjectMarked = false;
@@ -889,6 +917,10 @@ class CloudSyncService {
       }
     }
     for (final stk in chunk.stockTransactions) {
+      if (rejectedStockTxnIds != null && rejectedStockTxnIds.contains(stk.id)) {
+        await db.deleteStockTransaction(stk.id);
+        continue;
+      }
       if (confirmedStockTxnIds != null && !confirmedStockTxnIds.contains(stk.id)) {
         continue;
       }
@@ -908,33 +940,40 @@ class CloudSyncService {
     if (_sessionGeneration != syncGen || _authTransitioning) {
       return _abortedSyncResult;
     }
+    _authTransitionDepth++;
     final nextGen = ++_sessionGeneration;
     _inFlightSync = null;
     _syncInFlight = false;
-    // Mark session expired BEFORE clearing token so even a crash mid-cleanup fails CLOSED
-    await db.setCloudSessionExpired(true);
-    if (_sessionGeneration != nextGen) return _abortedSyncResult;
-    await db.saveCloudSession(null);
-    if (_sessionGeneration != nextGen) return _abortedSyncResult;
-    await db.saveLastSyncedAt(null);
-    if (_sessionGeneration != nextGen) return _abortedSyncResult;
-    await db.purgeSyncedErpCache();
-    if (_sessionGeneration != nextGen) return _abortedSyncResult;
-    final pending = await db.countPendingSyncItems();
-    if (_sessionGeneration != nextGen) return _abortedSyncResult;
-    const msg = 'เซสชันหมดอายุหรือถูกยกเลิกสิทธิ์ กรุณาเข้าสู่ระบบใหม่อีกครั้ง';
-    state.value = CloudSyncState(
-      loggedIn: false,
-      syncing: false,
-      userRole: 'STAFF',
-      canViewPayroll: false,
-      sessionExpired: true,
-      sessionError: false,
-      pendingCount: pending,
-      lastError: msg,
-      syncRevision: ++_syncRevision,
-    );
-    return const CloudSyncResult(ok: false, message: msg);
+    try {
+      // Mark session expired BEFORE clearing token so even a crash mid-cleanup fails CLOSED
+      await db.setCloudSessionExpired(true);
+      if (_sessionGeneration != nextGen) return _abortedSyncResult;
+      await db.saveCloudSession(null);
+      if (_sessionGeneration != nextGen) return _abortedSyncResult;
+      await db.saveLastSyncedAt(null);
+      if (_sessionGeneration != nextGen) return _abortedSyncResult;
+      await db.purgeSyncedErpCache();
+      if (_sessionGeneration != nextGen) return _abortedSyncResult;
+      final pending = await db.countPendingSyncItems();
+      if (_sessionGeneration != nextGen) return _abortedSyncResult;
+      // Trailing generation bump ensures no overlapping sync can share nextGen
+      _sessionGeneration++;
+      const msg = 'เซสชันหมดอายุหรือถูกยกเลิกสิทธิ์ กรุณาเข้าสู่ระบบใหม่อีกครั้ง';
+      state.value = CloudSyncState(
+        loggedIn: false,
+        syncing: false,
+        userRole: 'STAFF',
+        canViewPayroll: false,
+        sessionExpired: true,
+        sessionError: false,
+        pendingCount: pending,
+        lastError: msg,
+        syncRevision: ++_syncRevision,
+      );
+      return const CloudSyncResult(ok: false, message: msg);
+    } finally {
+      _authTransitionDepth--;
+    }
   }
 
   Future<CloudSyncResult> _handleHttpError(
@@ -1042,7 +1081,7 @@ class CloudSyncService {
       final m = raw as Map<String, dynamic>;
       final patternId = m['patternId'] as String? ?? '';
       if (patternId.isEmpty) continue;
-      if (await db.isFormulaOverrideDirty(patternId)) {
+      if (canAccessOffice && await db.isFormulaOverrideDirty(patternId)) {
         final localOv = await db.getFormulaOverride(patternId);
         if (localOv == null ||
             AppDatabase.shouldPreserveLocalPendingRow(
@@ -1083,7 +1122,7 @@ class CloudSyncService {
       final m = raw as Map<String, dynamic>;
       final sysId = m['id'] as String? ?? '';
       if (sysId.isEmpty) continue;
-      if (await db.isCustomSystemDirty(sysId)) {
+      if (canAccessOffice && await db.isCustomSystemDirty(sysId)) {
         final localUpd = await db.getCustomSystemUpdatedAt(sysId);
         if (localUpd == null ||
             AppDatabase.shouldPreserveLocalPendingRow(
@@ -1608,8 +1647,25 @@ class CloudSyncService {
       final authHeaders = {'Authorization': 'Bearer ${session.token}'};
       final appliedProjectIds = <String>{};
       final rejectedProjectIds = <String>{};
+      final forceDeltaIds = <String, Set<String>>{};
       final rekeyedNumbers = <String, dynamic>{};
       String? effectiveSince = since;
+
+      void mergeChunkForceDelta(Map<String, dynamic> decodedChunk) {
+        final raw = decodedChunk['forceDeltaIds'];
+        if (raw is! Map) return;
+        for (final entry in raw.entries) {
+          final k = entry.key.toString();
+          final v = entry.value;
+          if (v is List && v.isNotEmpty) {
+            final target = forceDeltaIds.putIfAbsent(k, () => <String>{});
+            for (final item in v) {
+              final s = item.toString().trim();
+              if (s.isNotEmpty) target.add(s);
+            }
+          }
+        }
+      }
 
       // Fast single-roundtrip path when <= 1 small chunk (keeps 1 HTTP call for everyday syncs)
       bool useFastSingleRoundtrip = pushChunks.length == 1 &&
@@ -1676,6 +1732,7 @@ class CloudSyncService {
           if (chunkRejected != null) {
             rejectedProjectIds.addAll(chunkRejected);
           }
+          mergeChunkForceDelta(chunkDecoded);
           final chunkRekeyed = chunkDecoded['rekeyedNumbers'] as Map<String, dynamic>?;
           if (chunkRekeyed != null && chunkRekeyed.isNotEmpty) {
             rekeyedNumbers.addAll(chunkRekeyed);
@@ -1689,6 +1746,8 @@ class CloudSyncService {
             chunk,
             confirmedProjectIds: confirmedProjectIds,
             confirmedStockTxnIds: _parseConfirmedStockTxnIds(chunkDecoded),
+            rejectedStockTxnIds:
+                _parseConfirmedIdSet(chunkDecoded, 'rejectedStockTxnIds'),
           );
           if (_sessionGeneration != syncGen) return _abortedSyncResult;
 
@@ -1718,6 +1777,7 @@ class CloudSyncService {
       int pulled = 0;
       int page = 0;
       bool hasMore = true;
+      bool pullTruncated = false;
       bool restartedPullAfterPermChange = false;
 
       while (hasMore && page < maxPullPages) {
@@ -1763,6 +1823,8 @@ class CloudSyncService {
             'excludeProjectIds': appliedProjectIds.toList(),
           if (page == 1 && rejectedProjectIds.isNotEmpty)
             'rejectedProjectIds': rejectedProjectIds.toList(),
+          if (page == 1 && forceDeltaIds.isNotEmpty)
+            'forceDeltaIds': forceDeltaIds.map((k, v) => MapEntry(k, v.toList())),
           'mutations': page == 1
               ? (useFastSingleRoundtrip
                   ? pushChunks.first.toMutationsMap()
@@ -1822,6 +1884,8 @@ class CloudSyncService {
               pushChunks.first,
               confirmedProjectIds: pageConfirmedProjIds,
               confirmedStockTxnIds: _parseConfirmedStockTxnIds(decoded),
+              rejectedStockTxnIds:
+                  _parseConfirmedIdSet(decoded, 'rejectedStockTxnIds'),
             );
           }
         }
@@ -1878,12 +1942,20 @@ class CloudSyncService {
         if (_sessionGeneration != syncGen) return _abortedSyncResult;
 
         final nextCursor = decoded['nextCursor'] as String?;
-        final more = decoded['hasMore'] == true &&
+        final serverHasMore = decoded['hasMore'] == true;
+        final more = serverHasMore &&
             nextCursor != null &&
             nextCursor.isNotEmpty &&
             nextCursor != pullCursor;
+        if (serverHasMore && !more) {
+          pullTruncated = true;
+        }
         hasMore = more;
         pullCursor = nextCursor;
+      }
+
+      if (hasMore) {
+        pullTruncated = true;
       }
 
       if (_sessionGeneration != syncGen) return _abortedSyncResult;
@@ -1895,11 +1967,33 @@ class CloudSyncService {
       if (_sessionGeneration != syncGen) return _abortedSyncResult;
       if (resetLastSyncedAt) {
         await db.saveLastSyncedAt(null);
-      } else if (firstServerTime != null) {
+      } else if (!pullTruncated && firstServerTime != null) {
         await db.saveLastSyncedAt(firstServerTime);
       }
       if (_sessionGeneration != syncGen) return _abortedSyncResult;
       _syncInFlight = false;
+      if (pullTruncated) {
+        const msg = 'ดึงข้อมูลจากคลาวด์ยังไม่ครบทุกหน้า กรุณากดซิงค์อีกครั้ง';
+        final pending = await db.countPendingSyncItems(session: activeSession);
+        final lastSynced = await db.getLastSyncedAt();
+        if (_sessionGeneration != syncGen) return _abortedSyncResult;
+        state.value = CloudSyncState(
+          loggedIn: true,
+          syncing: false,
+          userDisplayName: activeSession.displayName,
+          userRole: activeSession.role,
+          canViewPayroll: activeSession.canViewPayroll,
+          lastSyncedAt: lastSynced,
+          pendingCount: pending,
+          lastError: msg,
+          syncRevision: ++_syncRevision,
+        );
+        return CloudSyncResult(
+          ok: false,
+          message: msg,
+          pulledCount: pulled,
+        );
+      }
       await refreshStateFromLocal(clearError: true);
 
       final pushedTotal = projMutations.length +

@@ -97,9 +97,10 @@ class ResultScreen extends StatefulWidget {
 }
 
 class _ResultScreenState extends State<ResultScreen>
-    with SingleTickerProviderStateMixin {
-  late final bool _isStaff;
-  late final TabController _tabController;
+    with TickerProviderStateMixin {
+  bool get _isStaff => _isStaffLoggedIn();
+  late TabController _tabController;
+  late CloudSyncState _lastSyncState;
   late CalculationOutput _workingOut;
   PricingSummary? _latestTab4Summary;
   bool _hasMaterialEdits = false;
@@ -185,16 +186,42 @@ class _ResultScreenState extends State<ResultScreen>
   @override
   void initState() {
     super.initState();
-    _isStaff = _isStaffLoggedIn();
+    _lastSyncState = CloudSyncService.instance.state.value;
     _workingOut = widget.output;
     _tabController = TabController(length: _isStaff ? 3 : 4, vsync: this);
-    _tabController.addListener(() {
-      if (!_isStaff &&
-          !_tabController.indexIsChanging &&
-          _tabController.index == 3) {
-        _maybeShowPricingBetaDialog();
+    _tabController.addListener(_onTabChanged);
+    CloudSyncService.instance.state.addListener(_onSyncStateChanged);
+  }
+
+  void _onTabChanged() {
+    if (!_isStaff &&
+        !_tabController.indexIsChanging &&
+        _tabController.index == 3) {
+      _maybeShowPricingBetaDialog();
+    }
+  }
+
+  void _onSyncStateChanged() {
+    if (!mounted) return;
+    final next = CloudSyncService.instance.state.value;
+    final prev = _lastSyncState;
+    _lastSyncState = next;
+    if (CloudSyncService.didAuthOrSyncChange(prev, next)) {
+      final desired = _isStaff ? 3 : 4;
+      if (_tabController.length != desired) {
+        final old = _tabController;
+        final prevIdx = old.index.clamp(0, desired - 1);
+        old.removeListener(_onTabChanged);
+        _tabController = TabController(
+          length: desired,
+          initialIndex: prevIdx,
+          vsync: this,
+        );
+        _tabController.addListener(_onTabChanged);
+        WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
       }
-    });
+      setState(() {});
+    }
   }
 
   void _applyMutation(CalculationOutput next, {String? snackMessage}) {
@@ -462,6 +489,8 @@ class _ResultScreenState extends State<ResultScreen>
 
   @override
   void dispose() {
+    CloudSyncService.instance.state.removeListener(_onSyncStateChanged);
+    _tabController.removeListener(_onTabChanged);
     _tabController.dispose();
     super.dispose();
   }
@@ -475,12 +504,6 @@ class _ResultScreenState extends State<ResultScreen>
       final shopDefaults = await AppDatabase.instance.getShopSelectionDefaults();
       if (!mounted) return;
 
-      final avail = PricingEngine.computeAvailability(
-        barGroups: _workingOut.barGroups,
-        ormCatalog: SeedRepository.instance.allCatalogPrices,
-        customOverrides: ov,
-        preferredColor: _latestTab4Summary?.selectedColor,
-      );
       final mergedGlass = PricingEngine.mergeMaterialRates(
         SeedRepository.instance.glassRates,
         matOv,
@@ -517,15 +540,28 @@ class _ResultScreenState extends State<ResultScreen>
               _workingOut.selectedOptions['pricing_glass_key'] ??
               '')
           .trim();
+      final preferredColorHint = _latestTab4Summary?.selectedColor ??
+          (preSpecColor.isNotEmpty ? preSpecColor : null);
+      final availBase = PricingEngine.computeAvailability(
+        barGroups: _workingOut.barGroups,
+        ormCatalog: SeedRepository.instance.allCatalogPrices,
+        customOverrides: ov,
+        preferredColor: preferredColorHint,
+      );
+      String selColor = PricingEngine.pickBestAvailableColor(
+        availBase.availableColors,
+        preferredColor: preferredColorHint,
+      );
+      var avail = PricingEngine.computeAvailability(
+        barGroups: _workingOut.barGroups,
+        ormCatalog: SeedRepository.instance.allCatalogPrices,
+        customOverrides: ov,
+        preferredColor: selColor.isNotEmpty ? selColor : null,
+      );
       String selThick = PricingEngine.pickBestAvailableThickness(
         avail.availableThicknesses,
         preferredThickness: _latestTab4Summary?.selectedThickness ??
             (preSpecThick.isNotEmpty ? preSpecThick : null),
-      );
-      String selColor = PricingEngine.pickBestAvailableColor(
-        avail.availableColors,
-        preferredColor: _latestTab4Summary?.selectedColor ??
-            (preSpecColor.isNotEmpty ? preSpecColor : null),
       );
       final explicitNoGlass =
           (_workingOut.selectedOptions['pricing_include_glass']?.trim() ==
@@ -614,14 +650,38 @@ class _ResultScreenState extends State<ResultScreen>
                             )
                             .toList(),
                         onChanged: (v) {
-                          if (v != null) setModal(() => selColor = v);
+                          if (v != null) {
+                            setModal(() {
+                              selColor = v;
+                              avail = PricingEngine.computeAvailability(
+                                barGroups: _workingOut.barGroups,
+                                ormCatalog:
+                                    SeedRepository.instance.allCatalogPrices,
+                                customOverrides: ov,
+                                preferredColor: selColor,
+                              );
+                              if (avail.availableThicknesses.isNotEmpty &&
+                                  !avail.availableThicknesses
+                                      .contains(selThick)) {
+                                selThick =
+                                    PricingEngine.pickBestAvailableThickness(
+                                  avail.availableThicknesses,
+                                  preferredThickness: selThick,
+                                );
+                              }
+                            });
+                          }
                         },
                       ),
                       const SizedBox(height: 10),
                     ],
                     if (avail.availableThicknesses.length > 1) ...[
                       DropdownButtonFormField<String>(
-                        initialValue: selThick,
+                        key: ValueKey('single_pdf_thick_$selColor'),
+                        initialValue:
+                            avail.availableThicknesses.contains(selThick)
+                                ? selThick
+                                : null,
                         isExpanded: true,
                         decoration: const InputDecoration(
                           labelText: 'ความหนาอลูมิเนียม',
@@ -721,8 +781,9 @@ class _ResultScreenState extends State<ResultScreen>
       );
       if (confirmed != true || !mounted) return;
 
+      final isStaffNow = _isStaffLoggedIn();
       PricingSummary? pdfPricing;
-      if (includePrices && !isStaff) {
+      if (includePrices && !isStaffNow) {
         final allGlasses = _workingOut.sets.expand((s) => s.glasses).toList();
         final openingSqM = widget.sizeRows.fold<double>(
           0.0,
@@ -869,6 +930,7 @@ class _ResultScreenState extends State<ResultScreen>
             ),
         ],
         bottom: TabBar(
+          key: ValueKey('result_tabbar_${_tabController.length}'),
           controller: _tabController,
           labelPadding: const EdgeInsets.symmetric(horizontal: 6),
           labelColor: ToolkitColors.royalBlue,
@@ -880,7 +942,7 @@ class _ResultScreenState extends State<ResultScreen>
             const Tab(text: 'ระยะตัด'),
             const Tab(text: 'ถอดรายการ'),
             const Tab(text: 'จัดเส้น'),
-            if (!_isStaff) const Tab(text: 'ทำราคา'),
+            if (_tabController.length == 4) const Tab(text: 'ทำราคา'),
           ],
         ),
       ),
@@ -888,13 +950,16 @@ class _ResultScreenState extends State<ResultScreen>
         children: [
           Expanded(
             child: TabBarView(
+              key: ValueKey('result_tabview_${_tabController.length}'),
               controller: _tabController,
               children: [
                 _buildTab1CutLengths(out),
                 _buildTab2BomSummary(out),
                 _buildTab3BarPacking(out),
-                if (!_isStaff)
-                  PricingWorkspaceWidget(
+                if (_tabController.length == 4)
+                  (_isStaff
+                      ? _buildStaffRestrictedBody()
+                      : PricingWorkspaceWidget(
                     barGroups: out.barGroups,
                     glasses: out.sets.expand((s) => s.glasses).toList(),
                     openingAreaSqM: out.sets.fold<double>(
@@ -936,7 +1001,7 @@ class _ResultScreenState extends State<ResultScreen>
                     onEditGlass: _openEditGlass,
                     onAddHardware: _openAddHardware,
                     onEditHardware: _openEditHardware,
-                  ),
+                  )),
               ],
             ),
           ),
@@ -2039,6 +2104,7 @@ class _PricingWorkspaceWidgetState extends State<PricingWorkspaceWidget> {
   Map<String, CustomPriceOverride> _overrides = {};
   Map<String, CustomMaterialRateOverride> _materialOverrides = {};
   bool _loading = true;
+  late CloudSyncState _lastSyncState;
 
   bool get _isProjectMode =>
       widget.projectItems != null && widget.projectItems!.isNotEmpty;
@@ -2096,6 +2162,8 @@ class _PricingWorkspaceWidgetState extends State<PricingWorkspaceWidget> {
   @override
   void initState() {
     super.initState();
+    _lastSyncState = CloudSyncService.instance.state.value;
+    CloudSyncService.instance.state.addListener(_onSyncStateChanged);
     _wasteCtrl = TextEditingController(text: '20');
     _profitCtrl = TextEditingController(text: '20');
     _laborCtrl = TextEditingController(text: '0');
@@ -2334,6 +2402,7 @@ class _PricingWorkspaceWidgetState extends State<PricingWorkspaceWidget> {
   }
 
   Future<void> _persistProjectConfigIfNeeded() async {
+    if (_isStaffLoggedIn()) return;
     final pid = widget.projectId;
     if (pid == null || !_markupLoaded) return;
     await AppDatabase.instance.saveProjectPricingConfig(
@@ -2356,6 +2425,10 @@ class _PricingWorkspaceWidgetState extends State<PricingWorkspaceWidget> {
   }
 
   Future<void> _saveMarkupAsShopDefault() async {
+    if (_isStaffLoggedIn()) {
+      showToolkitSnackBar(context, 'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น');
+      return;
+    }
     await AppDatabase.instance.savePricingMarkupDefaults(
       PricingMarkupDefaults(
         profitPercent: _profitPct,
@@ -2496,20 +2569,26 @@ class _PricingWorkspaceWidgetState extends State<PricingWorkspaceWidget> {
       brandKey: it.priceBrandKey,
       sets: it.evaluatedSets,
     );
-    final avail = PricingEngine.computeAvailability(
+    final availBase = PricingEngine.computeAvailability(
       barGroups: itemGroups,
       ormCatalog: SeedRepository.instance.allCatalogPrices,
       customOverrides: _overrides,
       preferredColor: b.effectiveColor,
     );
     final gRates = _mergedGlassRates();
+    String selColor = PricingEngine.pickBestAvailableColor(
+      availBase.availableColors,
+      preferredColor: b.effectiveColor,
+    );
+    final avail = PricingEngine.computeAvailability(
+      barGroups: itemGroups,
+      ormCatalog: SeedRepository.instance.allCatalogPrices,
+      customOverrides: _overrides,
+      preferredColor: selColor.isNotEmpty ? selColor : null,
+    );
     String selThick = PricingEngine.pickBestAvailableThickness(
       avail.availableThicknesses,
       preferredThickness: b.effectiveThickness,
-    );
-    String selColor = PricingEngine.pickBestAvailableColor(
-      avail.availableColors,
-      preferredColor: b.effectiveColor,
     );
     final origThick = selThick;
     final origColor = selColor;
@@ -2792,8 +2871,23 @@ class _PricingWorkspaceWidgetState extends State<PricingWorkspaceWidget> {
     }
   }
 
+  void _onSyncStateChanged() {
+    if (!mounted) return;
+    final next = CloudSyncService.instance.state.value;
+    final prev = _lastSyncState;
+    _lastSyncState = next;
+    if (CloudSyncService.didAuthOrSyncChange(prev, next)) {
+      if (_isStaffLoggedIn()) {
+        setState(() {});
+      } else {
+        _reloadOverrides();
+      }
+    }
+  }
+
   @override
   void dispose() {
+    CloudSyncService.instance.state.removeListener(_onSyncStateChanged);
     _wasteCtrl.dispose();
     _profitCtrl.dispose();
     _laborCtrl.dispose();
@@ -3038,8 +3132,8 @@ class _PricingWorkspaceWidgetState extends State<PricingWorkspaceWidget> {
                         border: OutlineInputBorder(),
                       ),
                       onChanged: (v) {
-                        final parsed = double.tryParse(v);
-                        if (parsed != null) {
+                        final parsed = double.tryParse(v.trim());
+                        if (parsed != null && parsed.isFinite) {
                           setState(() => _wastePct = parsed.clamp(0.0, 100.0));
                           _notifyParent();
                         }
@@ -3506,7 +3600,7 @@ class _PricingWorkspaceWidgetState extends State<PricingWorkspaceWidget> {
                       ),
                       onChanged: (v) {
                         final parsed = double.tryParse(v.trim());
-                        if (parsed != null) {
+                        if (parsed != null && parsed.isFinite) {
                           setState(
                               () => _profitPct = parsed.clamp(0.0, 200.0));
                           _notifyParent();
@@ -3714,12 +3808,12 @@ class _PricingWorkspaceWidgetState extends State<PricingWorkspaceWidget> {
                       ),
                       onChanged: (v) {
                         final parsed = double.tryParse(v.trim());
-                        if (parsed != null && parsed >= 0) {
+                        if (parsed != null && parsed.isFinite && parsed >= 0) {
                           setState(() {
                             _laborRate =
                                 _laborMode == LaborCostMode.percentOfMaterial
                                     ? parsed.clamp(0.0, 200.0)
-                                    : parsed;
+                                    : parsed.clamp(0.0, 1e9);
                           });
                           _notifyParent();
                         } else if (v.trim().isEmpty) {
@@ -4669,16 +4763,33 @@ class _CustomPriceScreenState extends State<CustomPriceScreen>
   Map<String, CustomMaterialRateOverride> _matOverrides = {};
   bool _loading = true;
   bool _bulkBusy = false;
+  late CloudSyncState _lastSyncState;
 
   @override
   void initState() {
     super.initState();
+    _lastSyncState = CloudSyncService.instance.state.value;
+    CloudSyncService.instance.state.addListener(_onSyncStateChanged);
     _tabCtrl = TabController(
       length: 3,
       vsync: this,
       initialIndex: widget.initialTabIndex.clamp(0, 2),
     );
     _load();
+  }
+
+  void _onSyncStateChanged() {
+    if (!mounted) return;
+    final next = CloudSyncService.instance.state.value;
+    final prev = _lastSyncState;
+    _lastSyncState = next;
+    if (CloudSyncService.didAuthOrSyncChange(prev, next)) {
+      if (_isStaffLoggedIn()) {
+        setState(() {});
+      } else {
+        _load();
+      }
+    }
   }
 
   Future<void> _load() async {
@@ -4694,6 +4805,7 @@ class _CustomPriceScreenState extends State<CustomPriceScreen>
 
   @override
   void dispose() {
+    CloudSyncService.instance.state.removeListener(_onSyncStateChanged);
     _tabCtrl.dispose();
     _searchCtrl.dispose();
     _matSearchCtrl.dispose();
@@ -5554,14 +5666,36 @@ class _CustomPriceScreenState extends State<CustomPriceScreen>
                       ? null
                       : () async {
                           if (_bulkBusy) return;
+                          if (_isStaffLoggedIn()) {
+                            showToolkitSnackBar(
+                              context,
+                              'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น',
+                            );
+                            return;
+                          }
+                          final pctRaw = _bulkPctCtrl.text.trim();
+                          final flatRaw = _bulkFlatCtrl.text.trim();
+                          final pct = pctRaw.isEmpty
+                              ? 0.0
+                              : double.tryParse(pctRaw);
+                          final flat = flatRaw.isEmpty
+                              ? 0.0
+                              : double.tryParse(flatRaw);
+                          if (pct == null ||
+                              !pct.isFinite ||
+                              pct < -99.0 ||
+                              pct > 500.0 ||
+                              flat == null ||
+                              !flat.isFinite ||
+                              flat.abs() > 1e9) {
+                            showToolkitSnackBar(
+                              context,
+                              'กรุณากรอกเปอร์เซ็นต์ (-99 ถึง 500%) และจำนวนเงินให้ถูกต้อง',
+                            );
+                            return;
+                          }
                           setState(() => _bulkBusy = true);
                           try {
-                            final pct =
-                                double.tryParse(_bulkPctCtrl.text.trim()) ??
-                                    0.0;
-                            final flat =
-                                double.tryParse(_bulkFlatCtrl.text.trim()) ??
-                                    0.0;
                             final updated = await AppDatabase.instance
                                 .applyBulkPriceAdjustment(
                               currentMergedSkus: allMerged,
@@ -5602,6 +5736,13 @@ class _CustomPriceScreenState extends State<CustomPriceScreen>
                       ? null
                       : () async {
                           if (_bulkBusy) return;
+                          if (_isStaffLoggedIn()) {
+                            showToolkitSnackBar(
+                              context,
+                              'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น',
+                            );
+                            return;
+                          }
                           setState(() => _bulkBusy = true);
                           try {
                             final removed = await AppDatabase.instance
@@ -5682,6 +5823,13 @@ class _CustomPriceScreenState extends State<CustomPriceScreen>
                           ? null
                           : () async {
                               if (_bulkBusy) return;
+                              if (_isStaffLoggedIn()) {
+                                showToolkitSnackBar(
+                                  context,
+                                  'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น',
+                                );
+                                return;
+                              }
                               setState(() => _bulkBusy = true);
                               try {
                                 final jsonStr = await AppDatabase.instance
@@ -5832,25 +5980,38 @@ class _DealerProfileDiscountsDialogState
 
   Future<void> _persistAndClose(Map<String, double> nextMap) async {
     if (_saving) return;
+    if (_isStaffLoggedIn()) {
+      showToolkitSnackBar(context, 'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น');
+      return;
+    }
     setState(() => _saving = true);
-    final normalized =
-        ShopSelectionDefaults.normalizeBrandProfileDiscounts(nextMap);
-    final curDefs = await AppDatabase.instance.getShopSelectionDefaults();
-    await AppDatabase.instance.saveShopSelectionDefaults(
-      curDefs.copyWith(brandProfileDiscounts: normalized),
-    );
-    PricingEngine.activeBrandProfileDiscounts = normalized;
-    await AppDatabase.instance.markCompanyDiscountsDirty(true);
-    if (!mounted) return;
-    Navigator.pop(context, normalized);
+    try {
+      final normalized =
+          ShopSelectionDefaults.normalizeBrandProfileDiscounts(nextMap);
+      final curDefs = await AppDatabase.instance.getShopSelectionDefaults();
+      await AppDatabase.instance.saveShopSelectionDefaults(
+        curDefs.copyWith(brandProfileDiscounts: normalized),
+      );
+      PricingEngine.activeBrandProfileDiscounts = normalized;
+      await AppDatabase.instance.markCompanyDiscountsDirty(true);
+      if (!mounted) return;
+      Navigator.pop(context, normalized);
+    } catch (e) {
+      if (mounted) {
+        showToolkitSnackBar(context, 'ไม่สามารถบันทึกส่วนลดได้: $e');
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   Future<void> _save() async {
     final nextMap = <String, double>{};
     for (final b in _brands) {
       final raw = _ctrls[b.key]?.text.trim() ?? '';
-      final parsed = double.tryParse(raw.replaceAll(',', '')) ?? 0.0;
-      final clamped = PricingEngine.round2(parsed.clamp(0.0, 90.0));
+      final parsed = double.tryParse(raw.replaceAll(',', ''));
+      final safe = (parsed != null && parsed.isFinite) ? parsed : 0.0;
+      final clamped = PricingEngine.round2(safe.clamp(0.0, 90.0));
       if (clamped > 0) {
         nextMap[b.key] = clamped;
       }
@@ -5879,10 +6040,14 @@ class _DealerProfileDiscountsDialogState
         ],
       );
     }
+    final rawAlumetVal =
+        double.tryParse((_ctrls['ALUMET']?.text ?? '').trim());
     final alumetVal =
-        double.tryParse((_ctrls['ALUMET']?.text ?? '').trim()) ?? 0.0;
+        (rawAlumetVal != null && rawAlumetVal.isFinite) ? rawAlumetVal : 0.0;
 
-    return AlertDialog(
+    return PopScope(
+      canPop: !_saving,
+      child: AlertDialog(
       title: const Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -6074,6 +6239,7 @@ class _DealerProfileDiscountsDialogState
           ),
         ),
       ],
+      ),
     );
   }
 }
@@ -6097,16 +6263,41 @@ class _ShopInfoScreenState extends State<ShopInfoScreen> {
   final _emailCtrl = TextEditingController();
   final _taxIdCtrl = TextEditingController();
   String? _logoPath;
+  Uint8List? _pendingLogoBytes;
+  String? _pendingLogoExt;
   int _endTrimAllowanceMm = BinPacker.defaultEndTrimAllowanceMm;
   Map<String, double> _brandProfileDiscounts =
       ShopSelectionDefaults.defaultBrandProfileDiscounts;
   bool _loading = true;
   bool _saving = false;
+  late CloudSyncState _lastSyncState;
 
   @override
   void initState() {
     super.initState();
+    _lastSyncState = CloudSyncService.instance.state.value;
+    CloudSyncService.instance.state.addListener(_onSyncStateChanged);
     _load();
+  }
+
+  void _onSyncStateChanged() {
+    if (!mounted) return;
+    final next = CloudSyncService.instance.state.value;
+    final prev = _lastSyncState;
+    _lastSyncState = next;
+    if (CloudSyncService.didAuthOrSyncChange(prev, next)) {
+      if (_isStaffLoggedIn()) {
+        setState(() {});
+      } else if (!_saving && !_loading) {
+        AppDatabase.instance.getShopSelectionDefaults().then((defs) {
+          if (!mounted) return;
+          setState(() {
+            _brandProfileDiscounts =
+                Map<String, double>.from(defs.brandProfileDiscounts);
+          });
+        }).catchError((_) {});
+      }
+    }
   }
 
   Future<void> _load() async {
@@ -6133,6 +6324,7 @@ class _ShopInfoScreenState extends State<ShopInfoScreen> {
 
   @override
   void dispose() {
+    CloudSyncService.instance.state.removeListener(_onSyncStateChanged);
     _shopNameCtrl.dispose();
     _docTitleCtrl.dispose();
     _proposerCtrl.dispose();
@@ -6144,22 +6336,34 @@ class _ShopInfoScreenState extends State<ShopInfoScreen> {
   }
 
   Future<void> _pickLogo() async {
-    final picker = ImagePicker();
-    final xfile = await picker.pickImage(source: ImageSource.gallery);
-    if (xfile == null) return;
-    final bytes = await xfile.readAsBytes();
-    if (bytes.lengthInBytes > 2 * 1024 * 1024) {
-      if (mounted) {
-        showToolkitSnackBar(context, 'ไฟล์โลโก้ต้องมีขนาดไม่เกิน 2 MB');
-      }
+    if (_saving) return;
+    if (_isStaffLoggedIn()) {
+      showToolkitSnackBar(context, 'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น');
       return;
     }
-    final appDir = await getApplicationDocumentsDirectory();
-    final ext = p.extension(xfile.path).isEmpty ? '.png' : p.extension(xfile.path);
-    final dest = File(p.join(appDir.path, 'shop_logo$ext'));
-    await dest.writeAsBytes(bytes);
-    if (!mounted) return;
-    setState(() => _logoPath = dest.path);
+    try {
+      final picker = ImagePicker();
+      final xfile = await picker.pickImage(source: ImageSource.gallery);
+      if (xfile == null) return;
+      final bytes = await xfile.readAsBytes();
+      if (bytes.lengthInBytes > 2 * 1024 * 1024) {
+        if (mounted) {
+          showToolkitSnackBar(context, 'ไฟล์โลโก้ต้องมีขนาดไม่เกิน 2 MB');
+        }
+        return;
+      }
+      final ext =
+          p.extension(xfile.path).isEmpty ? '.png' : p.extension(xfile.path);
+      if (!mounted) return;
+      setState(() {
+        _pendingLogoBytes = bytes;
+        _pendingLogoExt = ext;
+      });
+    } catch (e) {
+      if (mounted) {
+        showToolkitSnackBar(context, 'ไม่สามารถเลือกรูปโลโก้ได้: $e');
+      }
+    }
   }
 
   Future<void> _save() async {
@@ -6175,6 +6379,27 @@ class _ShopInfoScreenState extends State<ShopInfoScreen> {
     }
     setState(() => _saving = true);
     try {
+      String? savedLogoPath = _logoPath;
+      if (_pendingLogoBytes != null) {
+        final appDir = await getApplicationDocumentsDirectory();
+        final ext = (_pendingLogoExt == null || _pendingLogoExt!.isEmpty)
+            ? '.png'
+            : _pendingLogoExt!;
+        final dest = File(
+          p.join(
+            appDir.path,
+            'shop_logo_${DateTime.now().millisecondsSinceEpoch}$ext',
+          ),
+        );
+        await dest.writeAsBytes(_pendingLogoBytes!);
+        if (_logoPath != null && _logoPath != dest.path) {
+          await FileImage(File(_logoPath!)).evict();
+        }
+        savedLogoPath = dest.path;
+        _logoPath = savedLogoPath;
+        _pendingLogoBytes = null;
+        _pendingLogoExt = null;
+      }
       final info = ShopInfo(
         shopName: _shopNameCtrl.text.trim(),
         defaultDocTitle: _docTitleCtrl.text.trim().isEmpty
@@ -6185,14 +6410,13 @@ class _ShopInfoScreenState extends State<ShopInfoScreen> {
         phone: _phoneCtrl.text.trim(),
         email: _emailCtrl.text.trim(),
         taxId: _taxIdCtrl.text.trim(),
-        logoPath: _logoPath,
+        logoPath: savedLogoPath,
       );
       await AppDatabase.instance.saveShopInfo(info);
       final curDefs = await AppDatabase.instance.getShopSelectionDefaults();
       await AppDatabase.instance.saveShopSelectionDefaults(
         curDefs.copyWith(
           endTrimAllowanceMm: _endTrimAllowanceMm,
-          brandProfileDiscounts: _brandProfileDiscounts,
         ),
       );
       if (!mounted) return;
@@ -6241,20 +6465,29 @@ class _ShopInfoScreenState extends State<ShopInfoScreen> {
                           borderRadius: BorderRadius.circular(12),
                           border: Border.all(color: ToolkitColors.cardBorder),
                         ),
-                        child: (_logoPath != null &&
-                                File(_logoPath!).existsSync())
+                        child: _pendingLogoBytes != null
                             ? ClipRRect(
                                 borderRadius: BorderRadius.circular(11),
-                                child: Image.file(
-                                  File(_logoPath!),
+                                child: Image.memory(
+                                  _pendingLogoBytes!,
                                   fit: BoxFit.contain,
                                 ),
                               )
-                            : const Icon(
-                                Icons.store_mall_directory_outlined,
-                                color: ToolkitColors.slateMuted,
-                                size: 30,
-                              ),
+                            : (_logoPath != null &&
+                                    File(_logoPath!).existsSync())
+                                ? ClipRRect(
+                                    borderRadius: BorderRadius.circular(11),
+                                    child: Image.file(
+                                      File(_logoPath!),
+                                      key: ValueKey(_logoPath),
+                                      fit: BoxFit.contain,
+                                    ),
+                                  )
+                                : const Icon(
+                                    Icons.store_mall_directory_outlined,
+                                    color: ToolkitColors.slateMuted,
+                                    size: 30,
+                                  ),
                       ),
                       const SizedBox(width: 14),
                       Expanded(
@@ -6271,15 +6504,21 @@ class _ShopInfoScreenState extends State<ShopInfoScreen> {
                               spacing: 8,
                               children: [
                                 OutlinedButton.icon(
-                                  onPressed: _pickLogo,
+                                  onPressed: _saving ? null : _pickLogo,
                                   icon: const Icon(Icons.upload_file_rounded,
                                       size: 17),
                                   label: const Text('เลือกรูปโลโก้'),
                                 ),
-                                if (_logoPath != null)
+                                if (_logoPath != null ||
+                                    _pendingLogoBytes != null)
                                   TextButton(
-                                    onPressed: () =>
-                                        setState(() => _logoPath = null),
+                                    onPressed: _saving
+                                        ? null
+                                        : () => setState(() {
+                                              _logoPath = null;
+                                              _pendingLogoBytes = null;
+                                              _pendingLogoExt = null;
+                                            }),
                                     child: const Text('ลบโลโก้'),
                                   ),
                               ],
@@ -6693,7 +6932,9 @@ class _InlineProfilePriceDialogState extends State<_InlineProfilePriceDialog> {
   Widget build(BuildContext context) {
     final grp = widget.line.group;
     final sku = widget.line.matchedSku;
-    return AlertDialog(
+    return PopScope(
+      canPop: !_saving,
+      child: AlertDialog(
       title: Text('${grp.brand} · ${grp.code}'),
       content: SingleChildScrollView(
         child: Column(
@@ -6751,9 +6992,27 @@ class _InlineProfilePriceDialogState extends State<_InlineProfilePriceDialog> {
             onPressed: _saving
                 ? null
                 : () async {
+                    if (_isStaffLoggedIn()) {
+                      showToolkitSnackBar(
+                        context,
+                        'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น',
+                      );
+                      return;
+                    }
                     setState(() => _saving = true);
-                    await AppDatabase.instance.deleteCustomPrice(sku!.skuKey);
-                    if (context.mounted) Navigator.pop(context, true);
+                    try {
+                      await AppDatabase.instance.deleteCustomPrice(sku!.skuKey);
+                      if (context.mounted) Navigator.pop(context, true);
+                    } catch (e) {
+                      if (context.mounted) {
+                        showToolkitSnackBar(
+                          context,
+                          'ไม่สามารถคืนค่าราคาตั้งต้นได้: $e',
+                        );
+                      }
+                    } finally {
+                      if (mounted) setState(() => _saving = false);
+                    }
                   },
             child: const Text('คืนค่าราคาตั้งต้น'),
           ),
@@ -6765,61 +7024,86 @@ class _InlineProfilePriceDialogState extends State<_InlineProfilePriceDialog> {
           onPressed: _saving
               ? null
               : () async {
-                  final val = double.tryParse(_priceCtrl.text.trim());
-                  if (val == null || val < 0) return;
-                  setState(() => _saving = true);
-
-                  final batch = <CustomPriceOverride>[
-                    CustomPriceOverride(
-                      skuKey:
-                          '${grp.brand}|${widget.targetCode}|${widget.targetThick}|${widget.targetColor}',
-                      brand: grp.brand,
-                      code: widget.targetCode,
-                      name: grp.combinedNames,
-                      thickness: widget.targetThick,
-                      color: widget.targetColor,
-                      stockM: widget.stockM,
-                      pricePerBar: val,
-                    ),
-                  ];
-
-                  if (_applyToUnpricedColors) {
-                    final merged = PricingEngine.mergeProfileCatalog(
-                      SeedRepository.instance.allCatalogPrices,
-                      widget.overrides,
+                  if (_isStaffLoggedIn()) {
+                    showToolkitSnackBar(
+                      context,
+                      'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น',
                     );
-                    for (final col in PricingEngine.fallbackDefaultColors) {
-                      if (col == widget.targetColor) continue;
-                      final exists = merged.values.any(
-                        (s) =>
-                            s.brand.toUpperCase() == grp.brand.toUpperCase() &&
-                            s.code == widget.targetCode &&
-                            s.color == col,
+                    return;
+                  }
+                  final val = double.tryParse(_priceCtrl.text.trim());
+                  if (val == null || !val.isFinite || val < 0 || val > 1e12) {
+                    showToolkitSnackBar(
+                      context,
+                      'กรุณากรอกราคาต่อเส้นให้ถูกต้อง (>= 0)',
+                    );
+                    return;
+                  }
+                  setState(() => _saving = true);
+                  try {
+                    final batch = <CustomPriceOverride>[
+                      CustomPriceOverride(
+                        skuKey:
+                            '${grp.brand}|${widget.targetCode}|${widget.targetThick}|${widget.targetColor}',
+                        brand: grp.brand,
+                        code: widget.targetCode,
+                        name: grp.combinedNames,
+                        thickness: widget.targetThick,
+                        color: widget.targetColor,
+                        stockM: widget.stockM,
+                        pricePerBar: val,
+                      ),
+                    ];
+
+                    if (_applyToUnpricedColors) {
+                      final merged = PricingEngine.mergeProfileCatalog(
+                        SeedRepository.instance.allCatalogPrices,
+                        widget.overrides,
                       );
-                      if (!exists) {
-                        batch.add(
-                          CustomPriceOverride(
-                            skuKey:
-                                '${grp.brand}|${widget.targetCode}|${widget.targetThick}|$col',
-                            brand: grp.brand,
-                            code: widget.targetCode,
-                            name: grp.combinedNames,
-                            thickness: widget.targetThick,
-                            color: col,
-                            stockM: widget.stockM,
-                            pricePerBar: val,
-                          ),
+                      for (final col in PricingEngine.fallbackDefaultColors) {
+                        if (col == widget.targetColor) continue;
+                        final exists = merged.values.any(
+                          (s) =>
+                              s.brand.toUpperCase() ==
+                                  grp.brand.toUpperCase() &&
+                              s.code == widget.targetCode &&
+                              s.color == col,
                         );
+                        if (!exists) {
+                          batch.add(
+                            CustomPriceOverride(
+                              skuKey:
+                                  '${grp.brand}|${widget.targetCode}|${widget.targetThick}|$col',
+                              brand: grp.brand,
+                              code: widget.targetCode,
+                              name: grp.combinedNames,
+                              thickness: widget.targetThick,
+                              color: col,
+                              stockM: widget.stockM,
+                              pricePerBar: val,
+                            ),
+                          );
+                        }
                       }
                     }
-                  }
 
-                  await AppDatabase.instance.upsertCustomPricesBatch(batch);
-                  if (context.mounted) Navigator.pop(context, true);
+                    await AppDatabase.instance.upsertCustomPricesBatch(batch);
+                    if (context.mounted) Navigator.pop(context, true);
+                  } catch (e) {
+                    if (context.mounted) {
+                      showToolkitSnackBar(
+                        context,
+                        'ไม่สามารถบันทึกราคาได้: $e',
+                      );
+                    }
+                  } finally {
+                    if (mounted) setState(() => _saving = false);
+                  }
                 },
           child: const Text('บันทึกราคา'),
         ),
       ],
+      ),
     );
   }
 }
@@ -6854,72 +7138,119 @@ class _InlineGlassRateDialogState extends State<_InlineGlassRateDialog> {
   @override
   Widget build(BuildContext context) {
     final rate = widget.rate;
-    return AlertDialog(
-      title: const Text('แก้ไขราคากระจกต่อ ตร.ม.'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            rate.name,
-            style: const TextStyle(
-              fontSize: 13.5,
-              fontWeight: FontWeight.w600,
-            ),
+    return PopScope(
+      canPop: !_saving,
+      child: AlertDialog(
+        title: const Text('แก้ไขราคากระจกต่อ ตร.ม.'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                rate.name,
+                style: const TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _ctrl,
+                autofocus: true,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(
+                  labelText: 'ราคาต่อตารางเมตร (บาท / ตร.ม.)',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 10),
-          TextField(
-            controller: _ctrl,
-            autofocus: true,
-            keyboardType:
-                const TextInputType.numberWithOptions(decimal: true),
-            decoration: const InputDecoration(
-              labelText: 'ราคาต่อตารางเมตร (บาท / ตร.ม.)',
-              border: OutlineInputBorder(),
-              isDense: true,
+        ),
+        actions: [
+          if (rate.customPrice != null)
+            TextButton(
+              onPressed: _saving
+                  ? null
+                  : () async {
+                      if (_isStaffLoggedIn()) {
+                        showToolkitSnackBar(
+                          context,
+                          'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น',
+                        );
+                        return;
+                      }
+                      setState(() => _saving = true);
+                      try {
+                        await AppDatabase.instance
+                            .deleteCustomMaterialRate(rate.rateKey);
+                        if (context.mounted) Navigator.pop(context, true);
+                      } catch (e) {
+                        if (context.mounted) {
+                          showToolkitSnackBar(
+                            context,
+                            'ไม่สามารถคืนค่าเริ่มต้นได้: $e',
+                          );
+                        }
+                      } finally {
+                        if (mounted) setState(() => _saving = false);
+                      }
+                    },
+              child: const Text('คืนค่าเริ่มต้น'),
             ),
-          ),
-        ],
-      ),
-      actions: [
-        if (rate.customPrice != null)
           TextButton(
+            onPressed: _saving ? null : () => Navigator.pop(context, false),
+            child: const Text('ยกเลิก'),
+          ),
+          FilledButton(
             onPressed: _saving
                 ? null
                 : () async {
+                    if (_isStaffLoggedIn()) {
+                      showToolkitSnackBar(
+                        context,
+                        'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น',
+                      );
+                      return;
+                    }
+                    final v = double.tryParse(_ctrl.text.trim());
+                    if (v == null || !v.isFinite || v < 0 || v > 1e12) {
+                      showToolkitSnackBar(
+                        context,
+                        'กรุณากรอกราคาต่อตร.ม.ให้ถูกต้อง (>= 0)',
+                      );
+                      return;
+                    }
                     setState(() => _saving = true);
-                    await AppDatabase.instance
-                        .deleteCustomMaterialRate(rate.rateKey);
-                    if (context.mounted) Navigator.pop(context, true);
+                    try {
+                      await AppDatabase.instance.upsertCustomMaterialRate(
+                        CustomMaterialRateOverride(
+                          rateKey: rate.rateKey,
+                          category: 'GLASS',
+                          code: rate.code,
+                          name: rate.name,
+                          unit: 'ตร.ม.',
+                          price: v,
+                        ),
+                      );
+                      if (context.mounted) Navigator.pop(context, true);
+                    } catch (e) {
+                      if (context.mounted) {
+                        showToolkitSnackBar(
+                          context,
+                          'ไม่สามารถบันทึกราคากระจกได้: $e',
+                        );
+                      }
+                    } finally {
+                      if (mounted) setState(() => _saving = false);
+                    }
                   },
-            child: const Text('คืนค่าเริ่มต้น'),
+            child: const Text('บันทึก'),
           ),
-        TextButton(
-          onPressed: _saving ? null : () => Navigator.pop(context, false),
-          child: const Text('ยกเลิก'),
-        ),
-        FilledButton(
-          onPressed: _saving
-              ? null
-              : () async {
-                  final v = double.tryParse(_ctrl.text.trim());
-                  if (v == null || v < 0) return;
-                  setState(() => _saving = true);
-                  await AppDatabase.instance.upsertCustomMaterialRate(
-                    CustomMaterialRateOverride(
-                      rateKey: rate.rateKey,
-                      category: 'GLASS',
-                      code: rate.code,
-                      name: rate.name,
-                      unit: 'ตร.ม.',
-                      price: v,
-                    ),
-                  );
-                  if (context.mounted) Navigator.pop(context, true);
-                },
-          child: const Text('บันทึก'),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -6964,71 +7295,119 @@ class _InlineHardwareRateDialogState extends State<_InlineHardwareRateDialog> {
         (h.code.trim().isNotEmpty
             ? 'HW|${h.code.trim()}|${h.name.trim()}'
             : 'HW||${h.name.trim()}');
-    return AlertDialog(
-      title: Text(h.code.isNotEmpty ? '${h.code} · ${h.name}' : h.name),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'จำนวนที่ใช้ในงานนี้: ${h.displayQty}',
-            style: const TextStyle(
-              fontSize: 12.5,
-              color: ToolkitColors.slateMuted,
-            ),
+    return PopScope(
+      canPop: !_saving,
+      child: AlertDialog(
+        title: Text(h.code.isNotEmpty ? '${h.code} · ${h.name}' : h.name),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'จำนวนที่ใช้ในงานนี้: ${h.displayQty}',
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  color: ToolkitColors.slateMuted,
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _ctrl,
+                autofocus: true,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                decoration: InputDecoration(
+                  labelText: 'ราคาต่อหน่วย (บาท / $unit)',
+                  border: const OutlineInputBorder(),
+                  isDense: true,
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 10),
-          TextField(
-            controller: _ctrl,
-            autofocus: true,
-            keyboardType:
-                const TextInputType.numberWithOptions(decimal: true),
-            decoration: InputDecoration(
-              labelText: 'ราคาต่อหน่วย (บาท / $unit)',
-              border: const OutlineInputBorder(),
-              isDense: true,
+        ),
+        actions: [
+          if (rate?.customPrice != null)
+            TextButton(
+              onPressed: _saving
+                  ? null
+                  : () async {
+                      if (_isStaffLoggedIn()) {
+                        showToolkitSnackBar(
+                          context,
+                          'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น',
+                        );
+                        return;
+                      }
+                      setState(() => _saving = true);
+                      try {
+                        await AppDatabase.instance
+                            .deleteCustomMaterialRate(rKey);
+                        if (context.mounted) Navigator.pop(context, true);
+                      } catch (e) {
+                        if (context.mounted) {
+                          showToolkitSnackBar(
+                            context,
+                            'ไม่สามารถคืนค่าเริ่มต้นได้: $e',
+                          );
+                        }
+                      } finally {
+                        if (mounted) setState(() => _saving = false);
+                      }
+                    },
+              child: const Text('คืนค่าเริ่มต้น'),
             ),
-          ),
-        ],
-      ),
-      actions: [
-        if (rate?.customPrice != null)
           TextButton(
+            onPressed: _saving ? null : () => Navigator.pop(context, false),
+            child: const Text('ยกเลิก'),
+          ),
+          FilledButton(
             onPressed: _saving
                 ? null
                 : () async {
+                    if (_isStaffLoggedIn()) {
+                      showToolkitSnackBar(
+                        context,
+                        'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น',
+                      );
+                      return;
+                    }
+                    final v = double.tryParse(_ctrl.text.trim());
+                    if (v == null || !v.isFinite || v < 0 || v > 1e12) {
+                      showToolkitSnackBar(
+                        context,
+                        'กรุณากรอกราคาต่อหน่วยให้ถูกต้อง (>= 0)',
+                      );
+                      return;
+                    }
                     setState(() => _saving = true);
-                    await AppDatabase.instance.deleteCustomMaterialRate(rKey);
-                    if (context.mounted) Navigator.pop(context, true);
+                    try {
+                      await AppDatabase.instance.upsertCustomMaterialRate(
+                        CustomMaterialRateOverride(
+                          rateKey: rKey,
+                          category: 'HARDWARE',
+                          code: h.code.trim(),
+                          name: h.name.trim(),
+                          unit: unit,
+                          price: v,
+                        ),
+                      );
+                      if (context.mounted) Navigator.pop(context, true);
+                    } catch (e) {
+                      if (context.mounted) {
+                        showToolkitSnackBar(
+                          context,
+                          'ไม่สามารถบันทึกราคาอุปกรณ์ได้: $e',
+                        );
+                      }
+                    } finally {
+                      if (mounted) setState(() => _saving = false);
+                    }
                   },
-            child: const Text('คืนค่าเริ่มต้น'),
+            child: const Text('บันทึก'),
           ),
-        TextButton(
-          onPressed: _saving ? null : () => Navigator.pop(context, false),
-          child: const Text('ยกเลิก'),
-        ),
-        FilledButton(
-          onPressed: _saving
-              ? null
-              : () async {
-                  final v = double.tryParse(_ctrl.text.trim());
-                  if (v == null || v < 0) return;
-                  setState(() => _saving = true);
-                  await AppDatabase.instance.upsertCustomMaterialRate(
-                    CustomMaterialRateOverride(
-                      rateKey: rKey,
-                      category: 'HARDWARE',
-                      code: h.code.trim(),
-                      name: h.name.trim(),
-                      unit: unit,
-                      price: v,
-                    ),
-                  );
-                  if (context.mounted) Navigator.pop(context, true);
-                },
-          child: const Text('บันทึก'),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -7065,77 +7444,128 @@ class _EditSkuDialogState extends State<_EditSkuDialog> {
   @override
   Widget build(BuildContext context) {
     final sku = widget.sku;
-    return AlertDialog(
-      title: Text('${sku.brand} · ${sku.code}'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            '${sku.name}\n${sku.thickness} · ${sku.color} · ${sku.stockM} ม.',
-            style: const TextStyle(
-                fontSize: 13, color: ToolkitColors.slateMuted),
+    return PopScope(
+      canPop: !_saving,
+      child: AlertDialog(
+        title: Text('${sku.brand} · ${sku.code}'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '${sku.name}\n${sku.thickness} · ${sku.color} · ${sku.stockM} ม.',
+                style: const TextStyle(
+                    fontSize: 13, color: ToolkitColors.slateMuted),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _priceCtrl,
+                autofocus: true,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(
+                  labelText: 'ราคาต่อเส้น (บาท)',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('มีของในสต็อก'),
+                value: _inStock,
+                onChanged: (v) => setState(() => _inStock = v),
+              ),
+            ],
           ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _priceCtrl,
-            autofocus: true,
-            keyboardType:
-                const TextInputType.numberWithOptions(decimal: true),
-            decoration: const InputDecoration(
-              labelText: 'ราคาต่อเส้น (บาท)',
-              border: OutlineInputBorder(),
+        ),
+        actions: [
+          if (sku.customPrice != null)
+            TextButton(
+              onPressed: _saving
+                  ? null
+                  : () async {
+                      if (_isStaffLoggedIn()) {
+                        showToolkitSnackBar(
+                          context,
+                          'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น',
+                        );
+                        return;
+                      }
+                      setState(() => _saving = true);
+                      try {
+                        await AppDatabase.instance
+                            .deleteCustomPrice(sku.skuKey);
+                        if (context.mounted) Navigator.pop(context, true);
+                      } catch (e) {
+                        if (context.mounted) {
+                          showToolkitSnackBar(
+                            context,
+                            'ไม่สามารถคืนค่าราคาตั้งต้นได้: $e',
+                          );
+                        }
+                      } finally {
+                        if (mounted) setState(() => _saving = false);
+                      }
+                    },
+              child: const Text('คืนค่าราคาตั้งต้น'),
             ),
-          ),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('มีของในสต็อก'),
-            value: _inStock,
-            onChanged: (v) => setState(() => _inStock = v),
-          ),
-        ],
-      ),
-      actions: [
-        if (sku.customPrice != null)
           TextButton(
+            onPressed: _saving ? null : () => Navigator.pop(context, false),
+            child: const Text('ยกเลิก'),
+          ),
+          FilledButton(
             onPressed: _saving
                 ? null
                 : () async {
+                    if (_isStaffLoggedIn()) {
+                      showToolkitSnackBar(
+                        context,
+                        'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น',
+                      );
+                      return;
+                    }
+                    final pVal = double.tryParse(_priceCtrl.text.trim());
+                    if (pVal == null ||
+                        !pVal.isFinite ||
+                        pVal < 0 ||
+                        pVal > 1e12) {
+                      showToolkitSnackBar(
+                        context,
+                        'กรุณากรอกราคาต่อเส้นให้ถูกต้อง (>= 0)',
+                      );
+                      return;
+                    }
                     setState(() => _saving = true);
-                    await AppDatabase.instance.deleteCustomPrice(sku.skuKey);
-                    if (context.mounted) Navigator.pop(context, true);
+                    try {
+                      await AppDatabase.instance.upsertCustomPrice(
+                        CustomPriceOverride(
+                          skuKey: sku.skuKey,
+                          brand: sku.brand,
+                          code: sku.code,
+                          name: sku.name,
+                          thickness: sku.thickness,
+                          color: sku.color,
+                          stockM: sku.stockM,
+                          pricePerBar: pVal,
+                          inStock: _inStock,
+                        ),
+                      );
+                      if (context.mounted) Navigator.pop(context, true);
+                    } catch (e) {
+                      if (context.mounted) {
+                        showToolkitSnackBar(
+                          context,
+                          'ไม่สามารถบันทึกราคาได้: $e',
+                        );
+                      }
+                    } finally {
+                      if (mounted) setState(() => _saving = false);
+                    }
                   },
-            child: const Text('คืนค่าราคาตั้งต้น'),
+            child: const Text('บันทึก'),
           ),
-        TextButton(
-          onPressed: _saving ? null : () => Navigator.pop(context, false),
-          child: const Text('ยกเลิก'),
-        ),
-        FilledButton(
-          onPressed: _saving
-              ? null
-              : () async {
-                  final pVal = double.tryParse(_priceCtrl.text.trim());
-                  if (pVal == null || pVal < 0) return;
-                  setState(() => _saving = true);
-                  await AppDatabase.instance.upsertCustomPrice(
-                    CustomPriceOverride(
-                      skuKey: sku.skuKey,
-                      brand: sku.brand,
-                      code: sku.code,
-                      name: sku.name,
-                      thickness: sku.thickness,
-                      color: sku.color,
-                      stockM: sku.stockM,
-                      pricePerBar: pVal,
-                      inStock: _inStock,
-                    ),
-                  );
-                  if (context.mounted) Navigator.pop(context, true);
-                },
-          child: const Text('บันทึก'),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -7184,7 +7614,9 @@ class _AddCustomSkuDialogState extends State<_AddCustomSkuDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
+    return PopScope(
+      canPop: !_saving,
+      child: AlertDialog(
       title: const Text('เพิ่มรหัสราคาเส้นอลูมิเนียม'),
       content: SingleChildScrollView(
         child: Column(
@@ -7335,6 +7767,13 @@ class _AddCustomSkuDialogState extends State<_AddCustomSkuDialog> {
           onPressed: _saving
               ? null
               : () async {
+                  if (_isStaffLoggedIn()) {
+                    showToolkitSnackBar(
+                      context,
+                      'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น',
+                    );
+                    return;
+                  }
                   final effBrand = _brand == '__CUSTOM__'
                       ? _customBrandCtrl.text.trim().toUpperCase()
                       : _brand;
@@ -7345,13 +7784,13 @@ class _AddCustomSkuDialogState extends State<_AddCustomSkuDialog> {
                     setState(() => _errorMsg = 'กรุณากรอกแบรนด์และรหัสหน้าตัด');
                     return;
                   }
-                  if (pr == null || pr < 0) {
+                  if (pr == null || !pr.isFinite || pr < 0 || pr > 1e12) {
                     setState(() => _errorMsg = 'กรุณากรอกราคาต่อเส้น (>= 0)');
                     return;
                   }
-                  if (stM == null || stM <= 0) {
+                  if (stM == null || !stM.isFinite || stM <= 0 || stM > 100) {
                     setState(
-                      () => _errorMsg = 'ความยาวต่อเส้นต้องมากกว่า 0 ม.',
+                      () => _errorMsg = 'ความยาวต่อเส้นต้องอยู่ระหว่าง 0.1 - 100 ม.',
                     );
                     return;
                   }
@@ -7359,26 +7798,37 @@ class _AddCustomSkuDialogState extends State<_AddCustomSkuDialog> {
                     _errorMsg = null;
                     _saving = true;
                   });
-                  final skuKey = '$effBrand|$cd|$_thick|$_color';
-                  await AppDatabase.instance.upsertCustomPrice(
-                    CustomPriceOverride(
-                      skuKey: skuKey,
-                      brand: effBrand,
-                      code: cd,
-                      name: _nameCtrl.text.trim().isEmpty
-                          ? cd
-                          : _nameCtrl.text.trim(),
-                      thickness: _thick,
-                      color: _color,
-                      stockM: stM,
-                      pricePerBar: pr,
-                    ),
-                  );
-                  if (context.mounted) Navigator.pop(context, true);
+                  try {
+                    final skuKey = '$effBrand|$cd|$_thick|$_color';
+                    await AppDatabase.instance.upsertCustomPrice(
+                      CustomPriceOverride(
+                        skuKey: skuKey,
+                        brand: effBrand,
+                        code: cd,
+                        name: _nameCtrl.text.trim().isEmpty
+                            ? cd
+                            : _nameCtrl.text.trim(),
+                        thickness: _thick,
+                        color: _color,
+                        stockM: stM,
+                        pricePerBar: pr,
+                      ),
+                    );
+                    if (context.mounted) Navigator.pop(context, true);
+                  } catch (e) {
+                    if (mounted) {
+                      setState(
+                        () => _errorMsg = 'ไม่สามารถบันทึกราคาได้: $e',
+                      );
+                    }
+                  } finally {
+                    if (mounted) setState(() => _saving = false);
+                  }
                 },
           child: const Text('บันทึก'),
         ),
       ],
+      ),
     );
   }
 }
@@ -7414,73 +7864,120 @@ class _EditMaterialRateDialogState extends State<_EditMaterialRateDialog> {
   @override
   Widget build(BuildContext context) {
     final item = widget.item;
-    return AlertDialog(
-      title: Text(
-          item.code.isNotEmpty ? '${item.code} · ${item.name}' : item.name),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'หมวด: ${item.category == 'GLASS' ? 'กระจก' : 'อุปกรณ์ประกอบ'} · หน่วย: ${item.unit}',
-            style: const TextStyle(
-              fontSize: 12.5,
-              color: ToolkitColors.slateMuted,
-            ),
+    return PopScope(
+      canPop: !_saving,
+      child: AlertDialog(
+        title: Text(
+            item.code.isNotEmpty ? '${item.code} · ${item.name}' : item.name),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'หมวด: ${item.category == 'GLASS' ? 'กระจก' : 'อุปกรณ์ประกอบ'} · หน่วย: ${item.unit}',
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  color: ToolkitColors.slateMuted,
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _priceCtrl,
+                autofocus: true,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                decoration: InputDecoration(
+                  labelText: 'ราคาต่อ ${item.unit} (บาท)',
+                  border: const OutlineInputBorder(),
+                  isDense: true,
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _priceCtrl,
-            autofocus: true,
-            keyboardType:
-                const TextInputType.numberWithOptions(decimal: true),
-            decoration: InputDecoration(
-              labelText: 'ราคาต่อ ${item.unit} (บาท)',
-              border: const OutlineInputBorder(),
-              isDense: true,
+        ),
+        actions: [
+          if (item.customPrice != null)
+            TextButton(
+              onPressed: _saving
+                  ? null
+                  : () async {
+                      if (_isStaffLoggedIn()) {
+                        showToolkitSnackBar(
+                          context,
+                          'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น',
+                        );
+                        return;
+                      }
+                      setState(() => _saving = true);
+                      try {
+                        await AppDatabase.instance
+                            .deleteCustomMaterialRate(item.rateKey);
+                        if (context.mounted) Navigator.pop(context, true);
+                      } catch (e) {
+                        if (context.mounted) {
+                          showToolkitSnackBar(
+                            context,
+                            'ไม่สามารถคืนค่าเริ่มต้นได้: $e',
+                          );
+                        }
+                      } finally {
+                        if (mounted) setState(() => _saving = false);
+                      }
+                    },
+              child: const Text('คืนค่าเริ่มต้น'),
             ),
-          ),
-        ],
-      ),
-      actions: [
-        if (item.customPrice != null)
           TextButton(
+            onPressed: _saving ? null : () => Navigator.pop(context, false),
+            child: const Text('ยกเลิก'),
+          ),
+          FilledButton(
             onPressed: _saving
                 ? null
                 : () async {
+                    if (_isStaffLoggedIn()) {
+                      showToolkitSnackBar(
+                        context,
+                        'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น',
+                      );
+                      return;
+                    }
+                    final v = double.tryParse(_priceCtrl.text.trim());
+                    if (v == null || !v.isFinite || v < 0 || v > 1e12) {
+                      showToolkitSnackBar(
+                        context,
+                        'กรุณากรอกราคาต่อหน่วยให้ถูกต้อง (>= 0)',
+                      );
+                      return;
+                    }
                     setState(() => _saving = true);
-                    await AppDatabase.instance
-                        .deleteCustomMaterialRate(item.rateKey);
-                    if (context.mounted) Navigator.pop(context, true);
+                    try {
+                      await AppDatabase.instance.upsertCustomMaterialRate(
+                        CustomMaterialRateOverride(
+                          rateKey: item.rateKey,
+                          category: item.category,
+                          code: item.code,
+                          name: item.name,
+                          unit: item.unit,
+                          price: v,
+                        ),
+                      );
+                      if (context.mounted) Navigator.pop(context, true);
+                    } catch (e) {
+                      if (context.mounted) {
+                        showToolkitSnackBar(
+                          context,
+                          'ไม่สามารถบันทึกราคาได้: $e',
+                        );
+                      }
+                    } finally {
+                      if (mounted) setState(() => _saving = false);
+                    }
                   },
-            child: const Text('คืนค่าเริ่มต้น'),
+            child: const Text('บันทึก'),
           ),
-        TextButton(
-          onPressed: _saving ? null : () => Navigator.pop(context, false),
-          child: const Text('ยกเลิก'),
-        ),
-        FilledButton(
-          onPressed: _saving
-              ? null
-              : () async {
-                  final v = double.tryParse(_priceCtrl.text.trim());
-                  if (v == null || v < 0) return;
-                  setState(() => _saving = true);
-                  await AppDatabase.instance.upsertCustomMaterialRate(
-                    CustomMaterialRateOverride(
-                      rateKey: item.rateKey,
-                      category: item.category,
-                      code: item.code,
-                      name: item.name,
-                      unit: item.unit,
-                      price: v,
-                    ),
-                  );
-                  if (context.mounted) Navigator.pop(context, true);
-                },
-          child: const Text('บันทึก'),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -7513,7 +8010,9 @@ class _AddCustomMaterialDialogState extends State<_AddCustomMaterialDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
+    return PopScope(
+      canPop: !_saving,
+      child: AlertDialog(
       title: const Text('เพิ่มราคากระจก / อุปกรณ์ใหม่'),
       content: SingleChildScrollView(
         child: Column(
@@ -7613,13 +8112,20 @@ class _AddCustomMaterialDialogState extends State<_AddCustomMaterialDialog> {
           onPressed: _saving
               ? null
               : () async {
+                  if (_isStaffLoggedIn()) {
+                    showToolkitSnackBar(
+                      context,
+                      'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น',
+                    );
+                    return;
+                  }
                   final nm = _nameCtrl.text.trim();
                   final pr = double.tryParse(_priceCtrl.text.trim());
                   if (nm.isEmpty) {
                     setState(() => _errorMsg = 'กรุณากรอกชื่อรายการวัสดุ');
                     return;
                   }
-                  if (pr == null || pr < 0) {
+                  if (pr == null || !pr.isFinite || pr < 0 || pr > 1e12) {
                     setState(() => _errorMsg = 'กรุณากรอกราคาต่อหน่วย (>= 0)');
                     return;
                   }
@@ -7627,28 +8133,39 @@ class _AddCustomMaterialDialogState extends State<_AddCustomMaterialDialog> {
                     _errorMsg = null;
                     _saving = true;
                   });
-                  final cd = _codeCtrl.text.trim();
-                  final un = _unitCtrl.text.trim().isEmpty
-                      ? 'ชิ้น'
-                      : _unitCtrl.text.trim();
-                  final rKey = _cat == 'GLASS'
-                      ? 'GLASS|$nm'
-                      : (cd.isNotEmpty ? 'HW|$cd|$nm' : 'HW||$nm');
-                  await AppDatabase.instance.upsertCustomMaterialRate(
-                    CustomMaterialRateOverride(
-                      rateKey: rKey,
-                      category: _cat,
-                      code: cd,
-                      name: nm,
-                      unit: un,
-                      price: pr,
-                    ),
-                  );
-                  if (context.mounted) Navigator.pop(context, true);
+                  try {
+                    final cd = _codeCtrl.text.trim();
+                    final un = _unitCtrl.text.trim().isEmpty
+                        ? 'ชิ้น'
+                        : _unitCtrl.text.trim();
+                    final rKey = _cat == 'GLASS'
+                        ? 'GLASS|$nm'
+                        : (cd.isNotEmpty ? 'HW|$cd|$nm' : 'HW||$nm');
+                    await AppDatabase.instance.upsertCustomMaterialRate(
+                      CustomMaterialRateOverride(
+                        rateKey: rKey,
+                        category: _cat,
+                        code: cd,
+                        name: nm,
+                        unit: un,
+                        price: pr,
+                      ),
+                    );
+                    if (context.mounted) Navigator.pop(context, true);
+                  } catch (e) {
+                    if (mounted) {
+                      setState(
+                        () => _errorMsg = 'ไม่สามารถบันทึกราคาได้: $e',
+                      );
+                    }
+                  } finally {
+                    if (mounted) setState(() => _saving = false);
+                  }
                 },
           child: const Text('บันทึก'),
         ),
       ],
+      ),
     );
   }
 }
@@ -7673,71 +8190,84 @@ class _ImportPriceBackupDialogState extends State<_ImportPriceBackupDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('นำเข้าข้อมูลตารางราคา (.json)'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            'วางข้อมูลสำรองตารางราคา (.json) ที่คัดลอกไว้ ระบบจะอัปเดตราคาเส้นอลูมิเนียม กระจก และอุปกรณ์ทั้งหมดให้ทันที',
-            style: TextStyle(fontSize: 12.5, color: ToolkitColors.slateMuted),
+    return PopScope(
+      canPop: !_importing,
+      child: AlertDialog(
+        title: const Text('นำเข้าข้อมูลตารางราคา (.json)'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'วางข้อมูลสำรองตารางราคา (.json) ที่คัดลอกไว้ ระบบจะอัปเดตราคาเส้นอลูมิเนียม กระจก และอุปกรณ์ทั้งหมดให้ทันที',
+                style:
+                    TextStyle(fontSize: 12.5, color: ToolkitColors.slateMuted),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _ctrl,
+                maxLines: 6,
+                decoration: const InputDecoration(
+                  hintText: '{ "type": "akkaraphon_price_backup", ... }',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 10),
-          TextField(
-            controller: _ctrl,
-            maxLines: 6,
-            decoration: const InputDecoration(
-              hintText: '{ "type": "akkaraphon_price_backup", ... }',
-              border: OutlineInputBorder(),
-            ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: _importing
+                ? null
+                : () async {
+                    final clip = await Clipboard.getData('text/plain');
+                    if (mounted && clip?.text != null) {
+                      _ctrl.text = clip!.text!;
+                    }
+                  },
+            child: const Text('วางจากคลิปบอร์ด'),
+          ),
+          TextButton(
+            onPressed: _importing ? null : () => Navigator.pop(context),
+            child: const Text('ยกเลิก'),
+          ),
+          FilledButton(
+            onPressed: _importing
+                ? null
+                : () async {
+                    if (_isStaffLoggedIn()) {
+                      showToolkitSnackBar(
+                        context,
+                        'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น',
+                      );
+                      return;
+                    }
+                    setState(() => _importing = true);
+                    try {
+                      final res = await AppDatabase.instance
+                          .importPricesBackupJson(_ctrl.text.trim());
+                      if (context.mounted) {
+                        Navigator.pop(
+                          context,
+                          'นำเข้าสำเร็จ: อลูมิเนียม ${res.profilesImported} รายการ, กระจก/อุปกรณ์ ${res.materialsImported} รายการ',
+                        );
+                      }
+                    } catch (_) {
+                      if (!mounted) return;
+                      setState(() => _importing = false);
+                      if (context.mounted) {
+                        showToolkitSnackBar(
+                          context,
+                          'รูปแบบไฟล์ JSON ไม่ถูกต้อง',
+                        );
+                      }
+                    }
+                  },
+            child: const Text('นำเข้าราคา'),
           ),
         ],
       ),
-      actions: [
-        TextButton(
-          onPressed: _importing
-              ? null
-              : () async {
-                  final clip = await Clipboard.getData('text/plain');
-                  if (mounted && clip?.text != null) {
-                    _ctrl.text = clip!.text!;
-                  }
-                },
-          child: const Text('วางจากคลิปบอร์ด'),
-        ),
-        TextButton(
-          onPressed: _importing ? null : () => Navigator.pop(context),
-          child: const Text('ยกเลิก'),
-        ),
-        FilledButton(
-          onPressed: _importing
-              ? null
-              : () async {
-                  setState(() => _importing = true);
-                  try {
-                    final res = await AppDatabase.instance
-                        .importPricesBackupJson(_ctrl.text.trim());
-                    if (context.mounted) {
-                      Navigator.pop(
-                        context,
-                        'นำเข้าสำเร็จ: อลูมิเนียม ${res.profilesImported} รายการ, กระจก/อุปกรณ์ ${res.materialsImported} รายการ',
-                      );
-                    }
-                  } catch (_) {
-                    if (!mounted) return;
-                    setState(() => _importing = false);
-                    if (context.mounted) {
-                      showToolkitSnackBar(
-                        context,
-                        'รูปแบบไฟล์ JSON ไม่ถูกต้อง',
-                      );
-                    }
-                  }
-                },
-          child: const Text('นำเข้าราคา'),
-        ),
-      ],
     );
   }
 }

@@ -14,9 +14,13 @@ import 'theme_tokens.dart';
 final _money = NumberFormat('#,##0.00');
 const double _monthlySsoCap = 750.0;
 
-double? _parseNum(String raw) => double.tryParse(raw.trim().replaceAll(',', ''));
+double? _parseNum(String raw) {
+  final v = double.tryParse(raw.trim().replaceAll(',', ''));
+  return (v != null && v.isFinite) ? v : null;
+}
 
 String _fmtRate(double v) {
+  if (!v.isFinite) return '0';
   if ((v - v.roundToDouble()).abs() < 1e-6) return v.round().toString();
   final s = v.toStringAsFixed(2);
   if (s.endsWith('00')) return s.substring(0, s.length - 3);
@@ -357,6 +361,24 @@ class _ErpPayrollScreenState extends State<ErpPayrollScreen> {
     if (!_canPayroll || _exportingPdf) return;
     setState(() => _exportingPdf = true);
     try {
+      bool canPayrollNow = false;
+      try {
+        final access = await AppDatabase.instance.getCloudAccessState();
+        canPayrollNow = !access.expired &&
+            (access.session == null || access.session!.canAccessPayroll);
+      } catch (_) {
+        canPayrollNow = false;
+      }
+      if (!canPayrollNow) {
+        if (mounted && ScaffoldMessenger.maybeOf(context) != null) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('เฉพาะเจ้าของกิจการหรือบัญชีที่ได้รับสิทธิ์ค่าแรงเท่านั้น'),
+            ),
+          );
+        }
+        return;
+      }
       final shop = await AppDatabase.instance.getShopInfo();
       final bytes = await ErpPayrollPdfGenerator.buildPayslips(
         run: run,
@@ -715,12 +737,17 @@ class _ErpPayrollRunEditorScreenState extends State<ErpPayrollRunEditorScreen> {
     double? absenceDeduct,
     bool? ssoEnabled,
   }) {
-    final days = workDays ?? it.workDays;
-    final ot = otAmount ?? it.otAmount;
-    final allow = allowanceAmount ?? it.allowanceAmount;
-    final otherAdd = otherAddAmount ?? it.otherAddAmount;
-    final adv = advanceDeduct ?? it.advanceDeduct;
-    final abs = absenceDeduct ?? it.absenceDeduct;
+    double cleanVal(double v, {double max = ErpCalc.maxSafeBaht}) {
+      if (!v.isFinite || v < 0) return 0.0;
+      return ErpCalc.round2(math.min(v, max));
+    }
+
+    final days = cleanVal(workDays ?? it.workDays, max: 366.0);
+    final ot = cleanVal(otAmount ?? it.otAmount);
+    final allow = cleanVal(allowanceAmount ?? it.allowanceAmount);
+    final otherAdd = cleanVal(otherAddAmount ?? it.otherAddAmount);
+    final adv = cleanVal(advanceDeduct ?? it.advanceDeduct);
+    final abs = cleanVal(absenceDeduct ?? it.absenceDeduct);
     final sso = ssoEnabled ?? it.ssoEnabled;
     final ssoToggled = ssoEnabled != null && ssoEnabled != it.ssoEnabled;
     final keepManualOverride = !ssoToggled && it.ssoManualOverride;
@@ -909,14 +936,25 @@ class _ErpPayrollRunEditorScreenState extends State<ErpPayrollRunEditorScreen> {
     setState(() => _saving = true);
     try {
       final db = AppDatabase.instance;
-      final preAccess = await db.getCloudAccessState();
-      final preAllowed = !preAccess.expired &&
-          (preAccess.session == null || preAccess.session!.canAccessPayroll);
+      CloudSession? preSession;
+      bool preExpired = false;
+      bool preFailed = false;
+      try {
+        final preAccess = await db.getCloudAccessState();
+        preSession = preAccess.session;
+        preExpired = preAccess.expired;
+      } catch (_) {
+        preFailed = true;
+      }
+      final preAllowed = !preFailed &&
+          !preExpired &&
+          (preSession == null || preSession.canAccessPayroll);
       if (!preAllowed) {
         if (!mounted) return;
         setState(() {
-          _session = preAccess.session;
-          _sessionExpired = preAccess.expired;
+          _session = preSession;
+          _sessionExpired = preExpired;
+          _sessionFailed = preFailed;
           _items = <ErpPayrollItemModel>[];
           _priorMonthlySso = const <String, double>{};
           _saving = false;
@@ -999,6 +1037,30 @@ class _ErpPayrollRunEditorScreenState extends State<ErpPayrollRunEditorScreen> {
     if (!_canPayroll || _saving || _exportingPdf) return;
     setState(() => _exportingPdf = true);
     try {
+      CloudSession? liveSession;
+      bool liveExpired = false;
+      bool liveFailed = false;
+      try {
+        final access = await AppDatabase.instance.getCloudAccessState();
+        liveSession = access.session;
+        liveExpired = access.expired;
+      } catch (_) {
+        liveFailed = true;
+      }
+      final allowed = !liveFailed &&
+          !liveExpired &&
+          (liveSession == null || liveSession.canAccessPayroll);
+      if (!allowed) {
+        if (!mounted) return;
+        setState(() {
+          _session = liveSession;
+          _sessionExpired = liveExpired;
+          _sessionFailed = liveFailed;
+          _items = <ErpPayrollItemModel>[];
+          _priorMonthlySso = const <String, double>{};
+        });
+        return;
+      }
       final shop = await AppDatabase.instance.getShopInfo();
       final bytes = await ErpPayrollPdfGenerator.buildPayslips(
         run: _buildUpdatedRun(),
@@ -1391,6 +1453,24 @@ class _ErpExpensesAndWhtScreenState extends State<ErpExpensesAndWhtScreen> {
     if (!_canOffice || _exportingPdf) return;
     setState(() => _exportingPdf = true);
     try {
+      bool canOfficeNow = false;
+      try {
+        final access = await AppDatabase.instance.getCloudAccessState();
+        canOfficeNow = !access.expired &&
+            (access.session == null || access.session!.canAccessOffice);
+      } catch (_) {
+        canOfficeNow = false;
+      }
+      if (!canOfficeNow) {
+        if (mounted && ScaffoldMessenger.maybeOf(context) != null) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('เฉพาะฝ่ายออฟฟิศ (OFFICE) หรือเจ้าของกิจการ (OWNER) เท่านั้น'),
+            ),
+          );
+        }
+        return;
+      }
       final shop = await AppDatabase.instance.getShopInfo();
       final bytes = await ErpWht50TawiPdfGenerator.build(cert: cert, shop: shop);
       await Printing.sharePdf(bytes: bytes, filename: '50tawi-${cert.certNumber}.pdf');
@@ -1715,8 +1795,11 @@ class _ErpEmployeeDialogState extends State<_ErpEmployeeDialog> {
                       return;
                     }
                     final parsedRate = _parseNum(_rateCtrl.text);
-                    if (parsedRate == null || parsedRate <= 0) {
-                      setState(() => _errorText = 'กรุณากรอกอัตราค่าจ้างที่มากกว่า 0');
+                    if (parsedRate == null ||
+                        !parsedRate.isFinite ||
+                        parsedRate <= 0 ||
+                        parsedRate > ErpCalc.maxSafeBaht) {
+                      setState(() => _errorText = 'กรุณากรอกอัตราค่าจ้างที่มากกว่า 0 และไม่เกินขอบเขต');
                       return;
                     }
                     setState(() {
@@ -2093,13 +2176,23 @@ class _ErpEditPayrollItemDialogState extends State<_ErpEditPayrollItemDialog> {
         TextButton(onPressed: () => Navigator.pop(context, null), child: const Text('ยกเลิก')),
         ElevatedButton(
           onPressed: () {
+            double clampField(String raw, double fallback, {double max = ErpCalc.maxSafeBaht}) {
+              final v = _parseNum(raw);
+              if (v == null || !v.isFinite || v < 0) {
+                return fallback.isFinite && fallback >= 0
+                    ? ErpCalc.round2(math.min(fallback, max))
+                    : 0.0;
+              }
+              return ErpCalc.round2(math.min(v, max));
+            }
+
             Navigator.pop(context, (
-              workDays: math.max(0.0, _parseNum(_daysCtrl.text) ?? it.workDays),
-              otAmount: math.max(0.0, _parseNum(_otCtrl.text) ?? 0.0),
-              allowanceAmount: math.max(0.0, _parseNum(_allowCtrl.text) ?? 0.0),
-              otherAddAmount: math.max(0.0, _parseNum(_otherAddCtrl.text) ?? 0.0),
-              advanceDeduct: math.max(0.0, _parseNum(_advCtrl.text) ?? 0.0),
-              absenceDeduct: math.max(0.0, _parseNum(_absCtrl.text) ?? 0.0),
+              workDays: clampField(_daysCtrl.text, it.workDays, max: 366.0),
+              otAmount: clampField(_otCtrl.text, 0.0),
+              allowanceAmount: clampField(_allowCtrl.text, 0.0),
+              otherAddAmount: clampField(_otherAddCtrl.text, 0.0),
+              advanceDeduct: clampField(_advCtrl.text, 0.0),
+              absenceDeduct: clampField(_absCtrl.text, 0.0),
               ssoEnabled: _sso,
             ));
           },
@@ -2247,8 +2340,11 @@ class _ErpExpenseDialogState extends State<_ErpExpenseDialog> {
                       return;
                     }
                     final parsedAmt = _parseNum(_amountCtrl.text);
-                    if (parsedAmt == null || parsedAmt <= 0) {
-                      setState(() => _errorText = 'กรุณากรอกจำนวนเงินที่มากกว่า 0');
+                    if (parsedAmt == null ||
+                        !parsedAmt.isFinite ||
+                        parsedAmt <= 0 ||
+                        parsedAmt > ErpCalc.maxSafeBaht) {
+                      setState(() => _errorText = 'กรุณากรอกจำนวนเงินที่มากกว่า 0 และไม่เกินขอบเขต');
                       return;
                     }
                     setState(() {
@@ -2461,12 +2557,15 @@ class _ErpWhtCertDialogState extends State<_ErpWhtCertDialog> {
                       return;
                     }
                     final parsedPaid = _parseNum(_amtCtrl.text);
-                    if (parsedPaid == null || parsedPaid <= 0) {
-                      setState(() => _errorText = 'กรุณากรอกจำนวนเงินที่จ่ายมากกว่า 0');
+                    if (parsedPaid == null ||
+                        !parsedPaid.isFinite ||
+                        parsedPaid <= 0 ||
+                        parsedPaid > ErpCalc.maxSafeBaht) {
+                      setState(() => _errorText = 'กรุณากรอกจำนวนเงินที่จ่ายมากกว่า 0 และไม่เกินขอบเขต');
                       return;
                     }
                     final rawRate = _parseNum(_rateCtrl.text);
-                    if (rawRate == null || rawRate < 0 || rawRate > 100) {
+                    if (rawRate == null || !rawRate.isFinite || rawRate < 0 || rawRate > 100) {
                       setState(() => _errorText = 'กรุณากรอกอัตราภาษีระหว่าง 0 - 100%');
                       return;
                     }

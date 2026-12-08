@@ -1729,7 +1729,11 @@ export default function FormulaStudioClient({
             : prev;
         const byId = new Map(base.map((s) => [s.id, s]));
         for (const item of incomingSystems) {
-          byId.set(item.id, { ...item, localOnly: true });
+          const existing = byId.get(item.id);
+          byId.set(item.id, {
+            ...item,
+            localOnly: existing ? existing.localOnly : true,
+          });
         }
         return Array.from(byId.values());
       });
@@ -1740,7 +1744,11 @@ export default function FormulaStudioClient({
       setBuiltinOverrides((prev) => {
         const next = { ...prev };
         for (const ov of incomingOverrides) {
-          next[ov.patternId] = { ...ov, localOnly: true };
+          const existing = prev[ov.patternId];
+          next[ov.patternId] = {
+            ...ov,
+            localOnly: existing ? existing.localOnly : true,
+          };
         }
         return next;
       });

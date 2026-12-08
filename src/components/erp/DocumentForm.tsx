@@ -182,7 +182,10 @@ export default function DocumentForm({ editDocId }: { editDocId?: string }) {
               description: String(it.description ?? ""),
               subText: String(it.subText ?? ""),
               imageUrl: normalizeWebImageUrl(typeof it.imageUrl === "string" ? it.imageUrl : ""),
-              quantity: Number(it.quantity) || 1,
+              quantity:
+                Number.isFinite(Number(it.quantity)) && Number(it.quantity) >= 0
+                  ? Number(it.quantity)
+                  : 1,
               unit: String(it.unit ?? "ชุด"),
               unitPrice: Number(it.unitPrice) || 0,
               discount: Number(it.discount) || 0,
@@ -497,7 +500,16 @@ export default function DocumentForm({ editDocId }: { editDocId?: string }) {
           <select
             value={docType}
             disabled={isEdit}
-            onChange={(e) => setDocType(e.target.value)}
+            onChange={(e) => {
+              const nextType = e.target.value;
+              if ((docType === "PO") !== (nextType === "PO") && contactId) {
+                const selectedContact = contacts.find((c) => c.id === contactId);
+                if (!selectedContact || selectedContact.contactType !== "BOTH") {
+                  setContactId("");
+                }
+              }
+              setDocType(nextType);
+            }}
             className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white font-semibold disabled:bg-slate-100"
           >
             <option value="QT">QT — ใบเสนอราคา</option>
@@ -549,6 +561,11 @@ export default function DocumentForm({ editDocId }: { editDocId?: string }) {
             className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
           >
             <option value="">-- พิมพ์ชื่อใหม่ (จำเข้าฐานข้อมูลอัตโนมัติ) --</option>
+            {contactId && !contacts.some((c) => c.id === contactId) && (
+              <option value={contactId}>
+                {customerName || contactId} (รายการเดิม)
+              </option>
+            )}
             {contacts.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}

@@ -11,6 +11,7 @@ import prisma from "@/lib/prisma";
 import { todayBangkokIso } from "@/lib/bangkok-date";
 import { parseFiniteNumber, round2 } from "@/lib/erp-calc";
 import { nextDocNumber, syncDocSequenceForward } from "@/lib/erp-sequence";
+import { ApiHttpError } from "@/lib/erp-api-helpers";
 import hardwareCatalogSeedRaw from "@/data/hardware-catalog-seed.json";
 
 export interface HardwareCatalogSeedEntry {
@@ -347,6 +348,11 @@ export async function generateCustomSkuCodeTx(
   tx: PrismaTxClient,
   preferredCode?: string
 ): Promise<string> {
+  // Serialize concurrent custom SKU code allocation so two transactions never pick the same code
+  await tx.$executeRaw`
+    SELECT pg_advisory_xact_lock(hashtext('erp_custom_sku')::bigint)
+  `;
+
   const cleaned = (preferredCode ?? "")
     .trim()
     .toUpperCase()
@@ -416,7 +422,7 @@ export async function applyStockMovementTx(
   `;
   const item = lockedItems[0];
   if (!item) {
-    throw new Error(`ไม่พบรายการอุปกรณ์ในคลัง (${input.itemId})`);
+    throw new ApiHttpError(404, `ไม่พบรายการอุปกรณ์ในคลัง (${input.itemId})`);
   }
 
   const delta = round2(parseFiniteNumber(input.qtyDelta, 0));

@@ -324,40 +324,66 @@ class QuotationPdfGenerator {
             );
           }
 
-          pw.Widget descriptionCell(QuotationLineEntry ln) {
+          List<({String text, bool bold})> splitDescriptionBlocks(
+            QuotationLineEntry ln,
+          ) {
+            final labelLines = PdfFonts.splitLinesForMultiPage(
+              ln.label,
+              supportedRunes: fonts.supportedRunes,
+              maxCharsPerChunk: 85,
+            ).map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
             final subLines = PdfFonts.splitLinesForMultiPage(
               ln.subtitle,
               supportedRunes: fonts.supportedRunes,
-              maxCharsPerChunk: 220,
+              maxCharsPerChunk: 95,
             ).map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
+            return [
+              if (labelLines.isEmpty)
+                (text: cleanText(ln.label), bold: true)
+              else
+                ...labelLines.map((s) => (text: s, bold: true)),
+              ...subLines.map((s) => (text: s, bold: false)),
+            ];
+          }
+
+          List<String> splitSizeLines(String rawSize) {
+            final lines = PdfFonts.splitLinesForMultiPage(
+              rawSize,
+              supportedRunes: fonts.supportedRunes,
+              maxCharsPerChunk: 36,
+            ).map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
+            return lines.isEmpty ? <String>[cleanText(rawSize)] : lines;
+          }
+
+          pw.Widget descriptionChunkCell(List<({String text, bool bold})> slice) {
+            if (slice.isEmpty) return pw.SizedBox(height: 1);
             return pw.Container(
               padding:
                   const pw.EdgeInsets.symmetric(horizontal: 7, vertical: 6),
               alignment: pw.Alignment.centerLeft,
               child: pw.Column(
                 crossAxisAlignment: pw.CrossAxisAlignment.start,
-                children: [
-                  pw.Text(
-                    cleanText(ln.label),
-                    style: pw.TextStyle(
-                      fontSize: 9.2,
-                      fontWeight: pw.FontWeight.bold,
-                      color: navy,
+                children: slice.asMap().entries.map((entry) {
+                  final b = entry.value;
+                  return pw.Padding(
+                    padding: entry.key == 0
+                        ? pw.EdgeInsets.zero
+                        : const pw.EdgeInsets.only(top: 1.8),
+                    child: pw.Text(
+                      b.text,
+                      style: b.bold
+                          ? pw.TextStyle(
+                              fontSize: 9.2,
+                              fontWeight: pw.FontWeight.bold,
+                              color: navy,
+                            )
+                          : const pw.TextStyle(
+                              fontSize: 8.4,
+                              color: PdfColor.fromInt(0xFF334155),
+                            ),
                     ),
-                  ),
-                  ...subLines.map(
-                    (s) => pw.Padding(
-                      padding: const pw.EdgeInsets.only(top: 1.8),
-                      child: pw.Text(
-                        s,
-                        style: const pw.TextStyle(
-                          fontSize: 8.4,
-                          color: PdfColor.fromInt(0xFF334155),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
+                  );
+                }).toList(),
               ),
             );
           }
@@ -425,46 +451,77 @@ class QuotationPdfGenerator {
                           alignment: pw.Alignment.centerRight),
                     ],
                   ),
-                  ...List.generate(quotation.lines.length, (i) {
+                  ...List.generate(quotation.lines.length, (i) => i).expand((i) {
                     final ln = quotation.lines[i];
                     final img = i < lineImages.length ? lineImages[i] : null;
-                    return pw.TableRow(
-                      children: [
-                        cellBox(
-                          pw.Text('${i + 1}',
-                              style: const pw.TextStyle(fontSize: 8.8)),
-                        ),
-                        if (showImageCol) patternImageCell(img),
-                        descriptionCell(ln),
-                        cellBox(
-                          pw.Text(
-                            cleanText(ln.sizeText),
-                            textAlign: pw.TextAlign.center,
-                            style: const pw.TextStyle(fontSize: 8.4),
+                    final descBlocks = splitDescriptionBlocks(ln);
+                    final sizeLines = splitSizeLines(ln.sizeText);
+                    const int maxLinesPerRow = 12;
+                    final int descChunks =
+                        ((descBlocks.length + maxLinesPerRow - 1) ~/ maxLinesPerRow)
+                            .clamp(1, 9999);
+                    final int sizeChunks =
+                        ((sizeLines.length + maxLinesPerRow - 1) ~/ maxLinesPerRow)
+                            .clamp(1, 9999);
+                    final int chunkCount =
+                        descChunks > sizeChunks ? descChunks : sizeChunks;
+                    return List.generate(chunkCount, (cIdx) {
+                      final isFirst = cIdx == 0;
+                      final dStart = cIdx * maxLinesPerRow;
+                      final dEnd = (dStart + maxLinesPerRow) < descBlocks.length
+                          ? (dStart + maxLinesPerRow)
+                          : descBlocks.length;
+                      final dSlice = dStart < descBlocks.length
+                          ? descBlocks.sublist(dStart, dEnd)
+                          : const <({String text, bool bold})>[];
+                      final sStart = cIdx * maxLinesPerRow;
+                      final sEnd = (sStart + maxLinesPerRow) < sizeLines.length
+                          ? (sStart + maxLinesPerRow)
+                          : sizeLines.length;
+                      final sText = sStart < sizeLines.length
+                          ? sizeLines.sublist(sStart, sEnd).join('\n')
+                          : '';
+                      return pw.TableRow(
+                        children: [
+                          cellBox(
+                            pw.Text(isFirst ? '${i + 1}' : '',
+                                style: const pw.TextStyle(fontSize: 8.8)),
                           ),
-                        ),
-                        cellBox(
-                          pw.Text('${ln.qty} ชุด',
-                              style: const pw.TextStyle(fontSize: 8.6)),
-                        ),
-                        cellBox(
-                          pw.Text(formatMoney(ln.unitPrice),
-                              style: const pw.TextStyle(fontSize: 8.6)),
-                          alignment: pw.Alignment.centerRight,
-                        ),
-                        cellBox(
-                          pw.Text(
-                            formatMoney(ln.lineTotal),
-                            style: pw.TextStyle(
-                              fontSize: 8.6,
-                              fontWeight: pw.FontWeight.bold,
-                              color: navy,
+                          if (showImageCol)
+                            isFirst
+                                ? patternImageCell(img)
+                                : pw.SizedBox(height: 1),
+                          descriptionChunkCell(dSlice),
+                          cellBox(
+                            pw.Text(
+                              sText,
+                              textAlign: pw.TextAlign.center,
+                              style: const pw.TextStyle(fontSize: 8.4),
                             ),
                           ),
-                          alignment: pw.Alignment.centerRight,
-                        ),
-                      ],
-                    );
+                          cellBox(
+                            pw.Text(isFirst ? '${ln.qty} ชุด' : '',
+                                style: const pw.TextStyle(fontSize: 8.6)),
+                          ),
+                          cellBox(
+                            pw.Text(isFirst ? formatMoney(ln.unitPrice) : '',
+                                style: const pw.TextStyle(fontSize: 8.6)),
+                            alignment: pw.Alignment.centerRight,
+                          ),
+                          cellBox(
+                            pw.Text(
+                              isFirst ? formatMoney(ln.lineTotal) : '',
+                              style: pw.TextStyle(
+                                fontSize: 8.6,
+                                fontWeight: pw.FontWeight.bold,
+                                color: navy,
+                              ),
+                            ),
+                            alignment: pw.Alignment.centerRight,
+                          ),
+                        ],
+                      );
+                    });
                   }),
                 ],
               ),
@@ -514,30 +571,61 @@ class QuotationPdfGenerator {
                       cellBox(headerText('จำนวน')),
                     ],
                   ),
-                  ...List.generate(quotation.lines.length, (i) {
+                  ...List.generate(quotation.lines.length, (i) => i).expand((i) {
                     final ln = quotation.lines[i];
                     final img = i < lineImages.length ? lineImages[i] : null;
-                    return pw.TableRow(
-                      children: [
-                        cellBox(
-                          pw.Text('${i + 1}',
-                              style: const pw.TextStyle(fontSize: 8.8)),
-                        ),
-                        if (showImageCol) patternImageCell(img),
-                        descriptionCell(ln),
-                        cellBox(
-                          pw.Text(
-                            cleanText(ln.sizeText),
-                            textAlign: pw.TextAlign.center,
-                            style: const pw.TextStyle(fontSize: 8.6),
+                    final descBlocks = splitDescriptionBlocks(ln);
+                    final sizeLines = splitSizeLines(ln.sizeText);
+                    const int maxLinesPerRow = 12;
+                    final int descChunks =
+                        ((descBlocks.length + maxLinesPerRow - 1) ~/ maxLinesPerRow)
+                            .clamp(1, 9999);
+                    final int sizeChunks =
+                        ((sizeLines.length + maxLinesPerRow - 1) ~/ maxLinesPerRow)
+                            .clamp(1, 9999);
+                    final int chunkCount =
+                        descChunks > sizeChunks ? descChunks : sizeChunks;
+                    return List.generate(chunkCount, (cIdx) {
+                      final isFirst = cIdx == 0;
+                      final dStart = cIdx * maxLinesPerRow;
+                      final dEnd = (dStart + maxLinesPerRow) < descBlocks.length
+                          ? (dStart + maxLinesPerRow)
+                          : descBlocks.length;
+                      final dSlice = dStart < descBlocks.length
+                          ? descBlocks.sublist(dStart, dEnd)
+                          : const <({String text, bool bold})>[];
+                      final sStart = cIdx * maxLinesPerRow;
+                      final sEnd = (sStart + maxLinesPerRow) < sizeLines.length
+                          ? (sStart + maxLinesPerRow)
+                          : sizeLines.length;
+                      final sText = sStart < sizeLines.length
+                          ? sizeLines.sublist(sStart, sEnd).join('\n')
+                          : '';
+                      return pw.TableRow(
+                        children: [
+                          cellBox(
+                            pw.Text(isFirst ? '${i + 1}' : '',
+                                style: const pw.TextStyle(fontSize: 8.8)),
                           ),
-                        ),
-                        cellBox(
-                          pw.Text('${ln.qty} ชุด',
-                              style: const pw.TextStyle(fontSize: 8.8)),
-                        ),
-                      ],
-                    );
+                          if (showImageCol)
+                            isFirst
+                                ? patternImageCell(img)
+                                : pw.SizedBox(height: 1),
+                          descriptionChunkCell(dSlice),
+                          cellBox(
+                            pw.Text(
+                              sText,
+                              textAlign: pw.TextAlign.center,
+                              style: const pw.TextStyle(fontSize: 8.6),
+                            ),
+                          ),
+                          cellBox(
+                            pw.Text(isFirst ? '${ln.qty} ชุด' : '',
+                                style: const pw.TextStyle(fontSize: 8.8)),
+                          ),
+                        ],
+                      );
+                    });
                   }),
                 ],
               ),

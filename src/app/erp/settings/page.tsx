@@ -74,6 +74,25 @@ export default function ErpSettingsPage() {
   const [resetUserId, setResetUserId] = useState<string | null>(null);
   const [resetPasswordVal, setResetPasswordVal] = useState("");
 
+  async function loadUsers() {
+    try {
+      const uRes = await fetch("/api/erp/users");
+      if (uRes.ok) {
+        const uData = await uRes.json();
+        setUsers(uData.users || []);
+      } else {
+        const d = await uRes.json().catch(() => ({}));
+        setError(
+          uRes.status === 403
+            ? "หน้านี้สำหรับบัญชีเจ้าของกิจการ (OWNER) เท่านั้น"
+            : d.error || "ไม่สามารถโหลดรายชื่อบัญชีผู้ใช้ได้"
+        );
+      }
+    } catch {
+      setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+    }
+  }
+
   async function loadAll() {
     setLoading(true);
     setError("");
@@ -293,7 +312,7 @@ export default function ErpSettingsPage() {
       setNewRole("OFFICE");
       setNewCanPayroll(false);
       showToast(`สร้างบัญชี ${d.user?.displayName || newName} เรียบร้อยแล้ว`);
-      await loadAll();
+      await loadUsers();
     } catch {
       setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
     } finally {
@@ -313,7 +332,7 @@ export default function ErpSettingsPage() {
       });
       if (res.ok) {
         showToast("อัปเดตสิทธิ์ผู้ใช้แล้ว");
-        await loadAll();
+        await loadUsers();
       } else {
         const d = await res.json().catch(() => ({}));
         setError(d.error || "อัปเดตไม่สำเร็จ");
@@ -363,7 +382,7 @@ export default function ErpSettingsPage() {
       const res = await fetch(`/api/erp/users/${u.id}`, { method: "DELETE" });
       if (res.ok) {
         showToast("ลบบัญชีผู้ใช้แล้ว");
-        await loadAll();
+        await loadUsers();
       } else {
         const d = await res.json().catch(() => ({}));
         setError(d.error || "ลบไม่สำเร็จ");
@@ -657,9 +676,15 @@ export default function ErpSettingsPage() {
               <label className="block text-xs font-semibold text-slate-600 mb-1">อัตราประกันสังคม (%)</label>
               <input
                 type="number"
+                min="0"
                 step="0.5"
                 value={company.ssoRatePercent}
-                onChange={(e) => setCompany({ ...company, ssoRatePercent: Number(e.target.value) })}
+                onChange={(e) =>
+                  setCompany({
+                    ...company,
+                    ssoRatePercent: Math.max(0, Number(e.target.value) || 0),
+                  })
+                }
                 className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm"
               />
             </div>
@@ -667,11 +692,19 @@ export default function ErpSettingsPage() {
               <label className="block text-xs font-semibold text-slate-600 mb-1">เพดานประกันสังคม (บาท/เดือน)</label>
               <input
                 type="number"
+                min="0"
                 value={company.ssoMonthlyCap}
-                onChange={(e) => setCompany({ ...company, ssoMonthlyCap: Number(e.target.value) })}
+                onChange={(e) =>
+                  setCompany({
+                    ...company,
+                    ssoMonthlyCap: Math.max(0, Number(e.target.value) || 0),
+                  })
+                }
                 className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm"
               />
-              <p className="text-[11px] text-slate-400 mt-1">ครึ่งเดือนจะหักสูงสุด {company.ssoMonthlyCap / 2} บาท/งวด</p>
+              <p className="text-[11px] text-slate-400 mt-1">
+                ครึ่งเดือนจะหักสูงสุด {Math.max(0, company.ssoMonthlyCap) / 2} บาท/งวด
+              </p>
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">เผื่อตัดหัว-ท้ายเส้น (มม.)</label>

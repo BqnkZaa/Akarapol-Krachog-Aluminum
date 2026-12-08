@@ -164,6 +164,11 @@ export default function SalesDocDetailPage() {
   const showSplit = splitDrawerDocId === id;
   const showPay = payDrawerDocId === id;
   const showPoReceive = poReceiveDrawerDocId === id;
+  const showPayRef = useRef(false);
+
+  useEffect(() => {
+    showPayRef.current = showPay;
+  }, [showPay]);
 
   function setError(message: string) {
     setErrorState({ docId: currentIdRef.current, message });
@@ -180,11 +185,13 @@ export default function SalesDocDetailPage() {
 
   function setShowPay(next: boolean | ((prev: boolean) => boolean)) {
     const activeId = currentIdRef.current;
-    setPayDrawerDocId((prev) => {
-      const curr = prev === activeId;
-      const resolved = typeof next === "function" ? next(curr) : next;
-      return resolved ? activeId : null;
-    });
+    const curr = showPayRef.current;
+    const resolved = typeof next === "function" ? next(curr) : next;
+    showPayRef.current = resolved;
+    setPayDrawerDocId(resolved ? activeId : null);
+    if (resolved && !curr && latestDocRef.current && latestDocRef.current.id === activeId) {
+      syncPaymentDefaults(latestDocRef.current);
+    }
   }
 
   function setShowPoReceive(next: boolean) {
@@ -314,11 +321,28 @@ export default function SalesDocDetailPage() {
 
     return () => {
       ac.abort();
+      const pending = pendingTotalsSaveRef.current;
       pendingTotalsSaveRef.current = null;
       inFlightTotalsSaveRef.current = null;
       if (discountTimerRef.current) {
         clearTimeout(discountTimerRef.current);
         discountTimerRef.current = null;
+      }
+      if (pending) {
+        void fetch(`/api/erp/documents/${pending.doc.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          keepalive: true,
+          body: JSON.stringify({
+            vatMode: pending.doc.vatMode,
+            vatRate: pending.doc.vatRate,
+            discountType: pending.doc.discountType,
+            discountValue: pending.doc.discountValue,
+            whtEnabled: pending.doc.whtEnabled,
+            whtRate: pending.doc.whtRate,
+            showStamp: pending.doc.showStamp,
+          }),
+        }).catch(() => {});
       }
       if (savedBadgeTimerRef.current) {
         clearTimeout(savedBadgeTimerRef.current);
@@ -372,7 +396,9 @@ export default function SalesDocDetailPage() {
         if (d.document) {
           latestDocRef.current = d.document;
           setDoc(d.document);
-          syncPaymentDefaults(d.document);
+          if (!showPayRef.current) {
+            syncPaymentDefaults(d.document);
+          }
           setRelated((prev) =>
             prev.map((r) =>
               r.id === d.document.id
@@ -455,7 +481,7 @@ export default function SalesDocDetailPage() {
     debounceMs = 0
   ) {
     const current = latestDocRef.current;
-    if (!current || current.id !== currentIdRef.current || current.status === "CANCELLED") return;
+    if (busy || !current || current.id !== currentIdRef.current || current.status === "CANCELLED") return;
 
     const nextVatMode = patch.vatMode ?? current.vatMode;
     const nextVatRate = patch.vatRate ?? current.vatRate;
@@ -508,7 +534,9 @@ export default function SalesDocDetailPage() {
 
     latestDocRef.current = optimisticDoc;
     setDoc(optimisticDoc);
-    syncPaymentDefaults(optimisticDoc);
+    if (!showPayRef.current) {
+      syncPaymentDefaults(optimisticDoc);
+    }
     setRelated((prev) =>
       prev.map((r) =>
         r.id === optimisticDoc.id ? { ...r, grandTotal: optimisticDoc.grandTotal } : r
@@ -734,7 +762,10 @@ export default function SalesDocDetailPage() {
     setBusy(true);
     setError("");
     try {
-      if (!(await flushPendingTotalsSave())) return;
+      if (!(await flushPendingTotalsSave())) {
+        setError("ไม่สามารถบันทึกส่วนลดหรือยอดรวมล่าสุดก่อนลบการรับชำระได้ กรุณาลองใหม่");
+        return;
+      }
       const res = await fetch(
         `/api/erp/documents/${id}/payments?paymentId=${encodeURIComponent(paymentId)}`,
         { method: "DELETE" }
@@ -1418,6 +1449,7 @@ export default function SalesDocDetailPage() {
             bahtText={doc.bahtText}
             showStamp={doc.showStamp !== false}
             readOnly={doc.status === "CANCELLED"}
+            disabled={busy}
             saveStatus={totalsSaveStatus}
             saveError={totalsSaveError}
             onChangeDiscountType={(nextType) =>

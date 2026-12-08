@@ -1108,8 +1108,13 @@ class ErpInventoryItemModel {
     return 10.0;
   }
 
-  double get stockValue =>
-      qtyOnHand > 0 ? ((qtyOnHand * unitCost * 100.0).round() / 100.0) : 0.0;
+  double get stockValue {
+    if (!qtyOnHand.isFinite || !unitCost.isFinite) return 0.0;
+    if (qtyOnHand <= 0 || unitCost <= 0) return 0.0;
+    final raw = qtyOnHand * unitCost;
+    if (!raw.isFinite || raw.abs() > 9e13) return 0.0;
+    return (raw * 100.0).round() / 100.0;
+  }
 
   /// Normalizes both `/assets/hardware/foo.jpg` (Web) and `assets/hardware/foo.jpg`
   /// (Flutter asset) cleanly to Flutter asset path `assets/hardware/foo.jpg`.

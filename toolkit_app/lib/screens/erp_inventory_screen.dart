@@ -21,7 +21,8 @@ final NumberFormat _invMoneyFmt = NumberFormat('#,##0.00', 'en_US');
 final NumberFormat _invIntFmt = NumberFormat('#,##0', 'en_US');
 
 String _fmtStockQty(double v) {
-  if ((v - v.roundToDouble()).abs() < 1e-6) {
+  if (!v.isFinite) return '0';
+  if (v.abs() <= 9e15 && (v - v.roundToDouble()).abs() < 1e-6) {
     return _invIntFmt.format(v.round());
   }
   final s = v.toStringAsFixed(2);
@@ -30,8 +31,13 @@ String _fmtStockQty(double v) {
   return s;
 }
 
-double? _parseStockNum(String raw) =>
-    double.tryParse(raw.trim().replaceAll(',', ''));
+String _fmtInvMoney(double v) =>
+    v.isFinite ? _invMoneyFmt.format(ErpCalc.round2(v)) : '0.00';
+
+double? _parseStockNum(String raw) {
+  final v = double.tryParse(raw.trim().replaceAll(',', ''));
+  return (v != null && v.isFinite) ? v : null;
+}
 
 String _todayIsoDate() => DateFormat('yyyy-MM-dd').format(DateTime.now());
 
@@ -198,12 +204,17 @@ Future<Uint8List> buildInventoryStockSheetPdf({
   required List<ErpInventoryItemModel> items,
   required ShopInfo shop,
   required bool canSeeCost,
+  String? testFontsDir,
 }) async {
-  final fonts = await PdfFonts.load();
+  final fonts = await PdfFonts.load(testFontsDir: testFontsDir);
+  String cleanText(String raw) => fonts.sanitize(raw);
   final pdf = pw.Document(theme: fonts.theme);
-  final nowLabel = ErpCalc.formatThaiDate(_todayIsoDate());
+  final nowLabel = cleanText(ErpCalc.formatThaiDate(_todayIsoDate()));
   final lowCount = items.where((i) => i.isLowStock).length;
-  final totalVal = items.fold<double>(0.0, (s, i) => s + i.stockValue);
+  final totalVal = items.fold<double>(
+    0.0,
+    (s, i) => ErpCalc.round2(s + i.stockValue),
+  );
 
   pdf.addPage(
     pw.MultiPage(
@@ -220,9 +231,12 @@ Future<Uint8List> buildInventoryStockSheetPdf({
                 crossAxisAlignment: pw.CrossAxisAlignment.start,
                 children: [
                   pw.Text(
-                    shop.shopName.isNotEmpty
-                        ? shop.shopName
-                        : 'อัครพลกระจกอลูมิเนียม',
+                    cleanText(
+                      shop.shopName.isNotEmpty
+                          ? shop.shopName
+                          : 'อัครพลกระจกอลูมิเนียม',
+                    ),
+                    maxLines: 3,
                     style: pw.TextStyle(
                       fontSize: 15,
                       fontWeight: pw.FontWeight.bold,
@@ -243,7 +257,7 @@ Future<Uint8List> buildInventoryStockSheetPdf({
                     style: const pw.TextStyle(fontSize: 9.5)),
                 pw.Text(
                   canSeeCost
-                      ? 'ทั้งหมด ${items.length} รายการ · ใกล้หมด $lowCount · มูลค่า ฿${_invMoneyFmt.format(totalVal)}'
+                      ? 'ทั้งหมด ${items.length} รายการ · ใกล้หมด $lowCount · มูลค่า ฿${_fmtInvMoney(totalVal)}'
                       : 'ทั้งหมด ${items.length} รายการ · ใกล้หมด $lowCount รายการ',
                   style: const pw.TextStyle(fontSize: 9.5),
                 ),
@@ -253,6 +267,24 @@ Future<Uint8List> buildInventoryStockSheetPdf({
         ),
         pw.SizedBox(height: 10),
         pw.TableHelper.fromTextArray(
+          columnWidths: canSeeCost
+              ? const {
+                  0: pw.FlexColumnWidth(1.5),
+                  1: pw.FlexColumnWidth(3.0),
+                  2: pw.FlexColumnWidth(1.2),
+                  3: pw.FlexColumnWidth(1.2),
+                  4: pw.FlexColumnWidth(0.8),
+                  5: pw.FlexColumnWidth(1.3),
+                  6: pw.FlexColumnWidth(1.3),
+                }
+              : const {
+                  0: pw.FlexColumnWidth(1.6),
+                  1: pw.FlexColumnWidth(3.5),
+                  2: pw.FlexColumnWidth(1.4),
+                  3: pw.FlexColumnWidth(1.3),
+                  4: pw.FlexColumnWidth(0.9),
+                  5: pw.FlexColumnWidth(1.6),
+                },
           headerStyle: pw.TextStyle(
             fontSize: 8.5,
             fontWeight: pw.FontWeight.bold,
@@ -273,13 +305,13 @@ Future<Uint8List> buildInventoryStockSheetPdf({
           data: items
               .map(
                 (it) => [
-                  it.skuCode,
-                  it.name,
-                  it.brand,
-                  '${_fmtStockQty(it.qtyOnHand)} ${it.unit}',
+                  cleanText(it.skuCode),
+                  cleanText(it.name),
+                  cleanText(it.brand),
+                  cleanText('${_fmtStockQty(it.qtyOnHand)} ${it.unit}'),
                   it.minStock > 0 ? _fmtStockQty(it.minStock) : '-',
-                  if (canSeeCost) _invMoneyFmt.format(it.unitCost),
-                  it.location.isEmpty ? '-' : it.location,
+                  if (canSeeCost) _fmtInvMoney(it.unitCost),
+                  it.location.isEmpty ? '-' : cleanText(it.location),
                 ],
               )
               .toList(),
@@ -726,6 +758,22 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
     setState(() => _creatingPo = true);
     try {
       final db = AppDatabase.instance;
+      bool canOfficeNow = false;
+      try {
+        final access = await db.getCloudAccessState();
+        canOfficeNow = !access.expired &&
+            (access.session == null || access.session!.canAccessOffice);
+      } catch (_) {
+        canOfficeNow = false;
+      }
+      if (!mounted) return;
+      if (!canOfficeNow) {
+        showToolkitSnackBar(
+          context,
+          'สิทธิ์เฉพาะบัญชีสำนักงาน (OFFICE) หรือเจ้าของกิจการ (OWNER) เท่านั้น',
+        );
+        return;
+      }
       final poNumber = await _nextLocalPoNumber();
       final now = DateTime.now();
       final isoDate = DateFormat('yyyy-MM-dd').format(now);
@@ -806,8 +854,17 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
     if (_loading || !_sessionLoaded || _sessionFailed || _loadError != null) {
       return;
     }
+    bool canOfficeNow = false;
+    try {
+      final access = await AppDatabase.instance.getCloudAccessState();
+      canOfficeNow = !access.expired &&
+          (access.session == null || access.session!.canAccessOffice);
+    } catch (_) {
+      canOfficeNow = false;
+    }
+    if (!mounted) return;
     if (action == 'csv_stock') {
-      final csv = buildInventoryStockCsv(_items, canSeeCost: _canOffice);
+      final csv = buildInventoryStockCsv(_items, canSeeCost: canOfficeNow);
       await Clipboard.setData(ClipboardData(text: csv));
       String savedNote = '';
       try {
@@ -828,7 +885,7 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
 
     if (action == 'csv_ledger') {
       final itemMap = {for (final i in _items) i.id: i};
-      final csv = buildStockLedgerCsv(_txns, itemMap, canSeeCost: _canOffice);
+      final csv = buildStockLedgerCsv(_txns, itemMap, canSeeCost: canOfficeNow);
       await Clipboard.setData(ClipboardData(text: csv));
       if (!mounted) return;
       showToolkitSnackBar(
@@ -846,7 +903,7 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
         final bytes = await buildInventoryStockSheetPdf(
           items: _filteredItems.isEmpty ? _items : _filteredItems,
           shop: shop,
-          canSeeCost: _canOffice,
+          canSeeCost: canOfficeNow,
         );
         await Printing.sharePdf(
           bytes: bytes,
@@ -1924,28 +1981,33 @@ class _QuickStockMoveDialogState extends State<_QuickStockMoveDialog> {
   Future<void> _submit() async {
     if (_saving) return;
     final parsed = _parseStockNum(_qtyCtrl.text);
-    if (parsed == null) {
+    if (parsed == null || !parsed.isFinite || parsed.abs() > ErpCalc.maxSafeBaht) {
       setState(() => _error = 'กรุณากรอกจำนวนเป็นตัวเลขที่ถูกต้อง');
       return;
     }
-
-    double delta;
-    if (_txnType == 'ADJUST') {
-      delta = _adjustByTargetQty
-          ? ErpCalc.round2(parsed - widget.item.qtyOnHand)
-          : ErpCalc.round2(parsed);
-    } else {
-      if (parsed <= 0) {
-        setState(() => _error = 'จำนวนต้องมากกว่า 0');
-        return;
-      }
-      delta = _txnType == 'OUT' ? -parsed.abs() : parsed.abs();
-    }
-
-    if (delta == 0) {
-      setState(() => _error = 'จำนวนเปลี่ยนแปลงเป็น 0 กรุณาตรวจสอบยอดใหม่');
+    if (_txnType != 'ADJUST' && parsed <= 0) {
+      setState(() => _error = 'จำนวนต้องมากกว่า 0');
       return;
     }
+    final rawCostText = _costCtrl.text.trim();
+    double? validatedCost;
+    if (widget.canOffice && rawCostText.isNotEmpty) {
+      final parsedCost = _parseStockNum(rawCostText);
+      if (parsedCost == null ||
+          !parsedCost.isFinite ||
+          parsedCost < 0 ||
+          parsedCost > ErpCalc.maxSafeBaht) {
+        setState(() => _error = 'กรุณากรอกต้นทุน/หน่วยเป็นตัวเลขที่ถูกต้อง (>= 0)');
+        return;
+      }
+      validatedCost = ErpCalc.round2(parsedCost);
+    }
+
+    final txnType = _txnType;
+    final adjustByTargetQty = _adjustByTargetQty;
+    final updateUnitCost = _updateUnitCost;
+    final refNum = _refCtrl.text.trim();
+    final note = _noteCtrl.text.trim();
 
     setState(() {
       _error = null;
@@ -1953,16 +2015,55 @@ class _QuickStockMoveDialogState extends State<_QuickStockMoveDialog> {
     });
 
     try {
-      final costParsed = widget.canOffice ? _parseStockNum(_costCtrl.text) : null;
-      await AppDatabase.instance.recordLocalStockMovement(
+      final db = AppDatabase.instance;
+      bool canOfficeNow = false;
+      try {
+        final access = await db.getCloudAccessState();
+        canOfficeNow = !access.expired &&
+            (access.session == null || access.session!.canAccessOffice);
+      } catch (_) {
+        canOfficeNow = false;
+      }
+      if (!mounted) return;
+      if ((txnType == 'IN' || txnType == 'ADJUST') && !canOfficeNow) {
+        setState(() {
+          _saving = false;
+          _error = 'สิทธิ์เฉพาะบัญชีสำนักงาน (OFFICE) หรือเจ้าของกิจการ (OWNER) เท่านั้น';
+        });
+        return;
+      }
+
+      double delta;
+      if (txnType == 'ADJUST') {
+        if (adjustByTargetQty) {
+          final fresh = await db.getErpInventoryItem(widget.item.id);
+          delta = ErpCalc.round2(parsed - (fresh?.qtyOnHand ?? widget.item.qtyOnHand));
+        } else {
+          delta = ErpCalc.round2(parsed);
+        }
+      } else {
+        delta = ErpCalc.round2(txnType == 'OUT' ? -parsed.abs() : parsed.abs());
+      }
+
+      if (!delta.isFinite || delta == 0) {
+        if (mounted) {
+          setState(() {
+            _saving = false;
+            _error = 'จำนวนเปลี่ยนแปลงเป็น 0 กรุณาตรวจสอบยอดใหม่';
+          });
+        }
+        return;
+      }
+
+      await db.recordLocalStockMovement(
         itemId: widget.item.id,
-        txnType: _txnType,
+        txnType: txnType,
         qtyDelta: delta,
-        unitCost: costParsed,
-        updateUnitCost: widget.canOffice && _txnType == 'IN' && _updateUnitCost,
-        refType: _txnType == 'ADJUST' ? 'COUNT' : 'MANUAL',
-        refNumber: _refCtrl.text.trim(),
-        note: _noteCtrl.text.trim(),
+        unitCost: canOfficeNow ? validatedCost : null,
+        updateUnitCost: canOfficeNow && txnType == 'IN' && updateUnitCost,
+        refType: txnType == 'ADJUST' ? 'COUNT' : 'MANUAL',
+        refNumber: refNum,
+        note: note,
         actorName: widget.actorName,
         transactedAt: _todayIsoDate(),
       );
@@ -2262,8 +2363,28 @@ class _InventoryItemDetailSheetState extends State<_InventoryItemDetailSheet> {
       });
       return;
     }
-    final rawMinText = _minCtrl.text;
-    final rawCostText = _costCtrl.text;
+    final rawMinText = _minCtrl.text.trim();
+    final rawCostText = _costCtrl.text.trim();
+    if (rawMinText.isNotEmpty) {
+      final chkMin = _parseStockNum(rawMinText);
+      if (chkMin == null || !chkMin.isFinite || chkMin < 0 || chkMin > ErpCalc.maxSafeBaht) {
+        setState(() {
+          _statusError = 'จุดสั่งซื้อ (Min) ต้องเป็นตัวเลขที่ไม่ติดลบและไม่เกินขอบเขต';
+          _statusSuccess = null;
+        });
+        return;
+      }
+    }
+    if (rawCostText.isNotEmpty) {
+      final chkCost = _parseStockNum(rawCostText);
+      if (chkCost == null || !chkCost.isFinite || chkCost < 0 || chkCost > ErpCalc.maxSafeBaht) {
+        setState(() {
+          _statusError = 'ต้นทุน/หน่วย ต้องเป็นตัวเลขที่ไม่ติดลบและไม่เกินขอบเขต';
+          _statusSuccess = null;
+        });
+        return;
+      }
+    }
     final cleanLoc = _locCtrl.text.trim();
     final cleanNote = _noteCtrl.text.trim();
     setState(() {
@@ -2288,20 +2409,20 @@ class _InventoryItemDetailSheetState extends State<_InventoryItemDetailSheet> {
       }
       final fresh = await db.getErpInventoryItem(_item.id) ?? _item;
       if (!mounted) return;
-      final parsedMin = _parseStockNum(rawMinText);
-      final nextMin = (parsedMin != null && parsedMin.isFinite)
-          ? math.max(0.0, parsedMin)
+      final parsedMin = rawMinText.isEmpty ? 0.0 : _parseStockNum(rawMinText);
+      final nextMin = (parsedMin != null && parsedMin.isFinite && parsedMin <= ErpCalc.maxSafeBaht)
+          ? ErpCalc.round2(math.max(0.0, parsedMin))
           : 0.0;
-      final parsedCost = _parseStockNum(rawCostText);
-      final nextCost = (parsedCost != null && parsedCost.isFinite)
-          ? math.max(0.0, parsedCost)
+      final parsedCost = rawCostText.isEmpty ? null : _parseStockNum(rawCostText);
+      final nextCost = (parsedCost != null && parsedCost.isFinite && parsedCost <= ErpCalc.maxSafeBaht)
+          ? ErpCalc.round2(math.max(0.0, parsedCost))
           : fresh.unitCost;
 
       final updated = fresh.copyWith(
         name: cleanName,
         minStock: nextMin,
         location: cleanLoc,
-        unitCost: widget.canOffice ? nextCost : fresh.unitCost,
+        unitCost: canOfficeNow ? nextCost : fresh.unitCost,
         note: cleanNote,
         updatedAt: DateTime.now().toUtc().toIso8601String(),
         syncStatus: 'pending',
@@ -2796,6 +2917,33 @@ class _CreateCustomSkuSheetState extends State<_CreateCustomSkuSheet> {
       return;
     }
 
+    final rawCostText = _costCtrl.text.trim();
+    final rawMinText = _minCtrl.text.trim();
+    final rawInitText = _initQtyCtrl.text.trim();
+    final parsedCost = rawCostText.isEmpty ? 0.0 : _parseStockNum(rawCostText);
+    final parsedMin = rawMinText.isEmpty ? 0.0 : _parseStockNum(rawMinText);
+    final parsedInit = rawInitText.isEmpty ? 0.0 : _parseStockNum(rawInitText);
+    if (parsedCost == null ||
+        !parsedCost.isFinite ||
+        parsedCost < 0 ||
+        parsedCost > ErpCalc.maxSafeBaht) {
+      setState(() => _error = 'ต้นทุน/หน่วย ต้องเป็นตัวเลขที่ไม่ติดลบและไม่เกินขอบเขต');
+      return;
+    }
+    if (parsedMin == null ||
+        !parsedMin.isFinite ||
+        parsedMin < 0 ||
+        parsedMin > ErpCalc.maxSafeBaht) {
+      setState(() => _error = 'จุดสั่งซื้อ (Min) ต้องเป็นตัวเลขที่ไม่ติดลบและไม่เกินขอบเขต');
+      return;
+    }
+    if (parsedInit == null ||
+        !parsedInit.isFinite ||
+        parsedInit.abs() > ErpCalc.maxSafeBaht) {
+      setState(() => _error = 'ยอดคงเหลือยกมาต้องเป็นตัวเลขที่ถูกต้อง');
+      return;
+    }
+
     setState(() {
       _error = null;
       _saving = true;
@@ -2817,9 +2965,9 @@ class _CreateCustomSkuSheetState extends State<_CreateCustomSkuSheet> {
       }
       final id = db.generateLocalId('hwc');
       final nowIso = DateTime.now().toUtc().toIso8601String();
-      final unitCost = math.max(0.0, _parseStockNum(_costCtrl.text) ?? 0.0);
-      final minStock = math.max(0.0, _parseStockNum(_minCtrl.text) ?? 0.0);
-      final initQty = _parseStockNum(_initQtyCtrl.text) ?? 0.0;
+      final unitCost = ErpCalc.round2(math.max(0.0, parsedCost));
+      final minStock = ErpCalc.round2(math.max(0.0, parsedMin));
+      final initQty = ErpCalc.round2(parsedInit);
 
       final item = ErpInventoryItemModel(
         id: id,
@@ -3250,8 +3398,12 @@ class _ProjectStockIssueSheetState extends State<_ProjectStockIssueSheet> {
       }
       for (final line in _lines) {
         if (!line.selected) continue;
-        final qty = _parseStockNum(line.qtyCtrl.text);
-        if (qty == null || !qty.isFinite || qty <= 0) continue;
+        final rawQty = _parseStockNum(line.qtyCtrl.text);
+        if (rawQty == null || !rawQty.isFinite || rawQty <= 0 || rawQty > ErpCalc.maxSafeBaht) {
+          continue;
+        }
+        final qty = ErpCalc.round2(rawQty);
+        if (qty <= 0) continue;
 
         ErpInventoryItemModel? target = line.matchedItem;
         if (target == null) {
@@ -3732,24 +3884,6 @@ class _PoStockReceiveSheetState extends State<_PoStockReceiveSheet> {
   Future<void> _submit() async {
     if (_saving) return;
     final db = AppDatabase.instance;
-    bool canOfficeNow =
-        widget.session == null || widget.session!.canAccessOffice;
-    try {
-      final access = await db.getCloudAccessState();
-      canOfficeNow = canOfficeNow &&
-          !access.expired &&
-          (access.session == null || access.session!.canAccessOffice);
-    } catch (_) {
-      canOfficeNow = false;
-    }
-    if (!canOfficeNow) {
-      if (mounted) {
-        setState(() {
-          _errorText = 'สิทธิ์เฉพาะบัญชีสำนักงาน (OFFICE) หรือเจ้าของกิจการ (OWNER) เท่านั้น';
-        });
-      }
-      return;
-    }
     final actorName = widget.session?.displayName ?? 'ผู้ใช้แอป';
     final customNote = _noteCtrl.text.trim();
     final updateUnitCost = _updateUnitCost;
@@ -3760,14 +3894,41 @@ class _PoStockReceiveSheetState extends State<_PoStockReceiveSheet> {
       _errorText = null;
     });
     try {
+      bool canOfficeNow =
+          widget.session == null || widget.session!.canAccessOffice;
+      try {
+        final access = await db.getCloudAccessState();
+        canOfficeNow = canOfficeNow &&
+            !access.expired &&
+            (access.session == null || access.session!.canAccessOffice);
+      } catch (_) {
+        canOfficeNow = false;
+      }
+      if (!mounted) return;
+      if (!canOfficeNow) {
+        setState(() {
+          _saving = false;
+          _errorText = 'สิทธิ์เฉพาะบัญชีสำนักงาน (OFFICE) หรือเจ้าของกิจการ (OWNER) เท่านั้น';
+        });
+        return;
+      }
       for (final line in _lines) {
         if (!line.selected) continue;
-        final qty = _parseStockNum(line.qtyCtrl.text);
-        if (qty == null || !qty.isFinite || qty <= 0) continue;
+        final rawQty = _parseStockNum(line.qtyCtrl.text);
+        if (rawQty == null || !rawQty.isFinite || rawQty <= 0 || rawQty > ErpCalc.maxSafeBaht) {
+          continue;
+        }
+        final qty = ErpCalc.round2(rawQty);
+        if (qty <= 0) continue;
         final parsedCost = _parseStockNum(line.costCtrl.text);
-        final unitCost = (parsedCost != null && parsedCost.isFinite)
-            ? math.max(0.0, parsedCost)
-            : math.max(0.0, line.poLine.unitPrice);
+        final unitCost = (parsedCost != null &&
+                parsedCost.isFinite &&
+                parsedCost >= 0 &&
+                parsedCost <= ErpCalc.maxSafeBaht)
+            ? ErpCalc.round2(parsedCost)
+            : ErpCalc.round2(
+                math.max(0.0, line.poLine.unitPrice.isFinite ? line.poLine.unitPrice : 0.0),
+              );
 
         ErpInventoryItemModel? target = line.matchedItem;
         if (target == null) {

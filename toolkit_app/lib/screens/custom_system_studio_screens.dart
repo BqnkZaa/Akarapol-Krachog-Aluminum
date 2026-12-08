@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
@@ -167,11 +168,30 @@ class CustomSystemListScreen extends StatefulWidget {
 class _CustomSystemListScreenState extends State<CustomSystemListScreen> {
   List<CustomProfileSystem> _systems = [];
   bool _loading = true;
+  late CloudSyncState _lastSyncState;
 
   @override
   void initState() {
     super.initState();
+    _lastSyncState = CloudSyncService.instance.state.value;
+    CloudSyncService.instance.state.addListener(_onSyncStateChanged);
     _reload();
+  }
+
+  @override
+  void dispose() {
+    CloudSyncService.instance.state.removeListener(_onSyncStateChanged);
+    super.dispose();
+  }
+
+  void _onSyncStateChanged() {
+    if (!mounted) return;
+    final next = CloudSyncService.instance.state.value;
+    final prev = _lastSyncState;
+    _lastSyncState = next;
+    if (CloudSyncService.didAuthOrSyncChange(prev, next)) {
+      _reload();
+    }
   }
 
   Future<void> _reload() async {
@@ -521,6 +541,10 @@ class _CustomSystemListScreenState extends State<CustomSystemListScreen> {
   }
 
   Future<void> _exportAllFormulasBackup() async {
+    if (_isStaffLoggedIn()) {
+      showToolkitSnackBar(context, 'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น');
+      return;
+    }
     final jsonStr = await AppDatabase.instance.exportFormulasBackupJson();
     await Clipboard.setData(ClipboardData(text: jsonStr));
     if (!mounted) return;
@@ -667,6 +691,13 @@ class _CustomSystemListScreenState extends State<CustomSystemListScreen> {
                     if (_systems.isNotEmpty)
                       TextButton.icon(
                         onPressed: () {
+                          if (_isStaffLoggedIn()) {
+                            showToolkitSnackBar(
+                              context,
+                              'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น',
+                            );
+                            return;
+                          }
                           final allJson = const JsonEncoder.withIndent('  ')
                               .convert(
                                   _systems.map((e) => e.toJson()).toList());
@@ -787,6 +818,13 @@ class _CustomSystemListScreenState extends State<CustomSystemListScreen> {
                               Switch(
                                 value: sys.enabled,
                                 onChanged: (v) async {
+                                  if (_isStaffLoggedIn()) {
+                                    showToolkitSnackBar(
+                                      context,
+                                      'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น',
+                                    );
+                                    return;
+                                  }
                                   final updated = CustomProfileSystem(
                                     id: sys.id,
                                     categoryId: sys.categoryId,
@@ -863,6 +901,13 @@ class _CustomSystemListScreenState extends State<CustomSystemListScreen> {
                               ),
                               OutlinedButton.icon(
                                 onPressed: () {
+                                  if (_isStaffLoggedIn()) {
+                                    showToolkitSnackBar(
+                                      context,
+                                      'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น',
+                                    );
+                                    return;
+                                  }
                                   final raw =
                                       const JsonEncoder.withIndent('  ')
                                           .convert(sys.toJson());
@@ -880,6 +925,13 @@ class _CustomSystemListScreenState extends State<CustomSystemListScreen> {
                                   foregroundColor: const Color(0xFFDC2626),
                                 ),
                                 onPressed: () async {
+                                  if (_isStaffLoggedIn()) {
+                                    showToolkitSnackBar(
+                                      context,
+                                      'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น',
+                                    );
+                                    return;
+                                  }
                                   await AppDatabase.instance
                                       .deleteCustomProfileSystem(sys.id);
                                   await _reload();
@@ -925,6 +977,10 @@ class _ImportSystemDialogState extends State<_ImportSystemDialog> {
 
   Future<void> _doImport() async {
     if (_importing) return;
+    if (_isStaffLoggedIn()) {
+      showToolkitSnackBar(context, 'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น');
+      return;
+    }
     final raw = _ctrl.text.trim();
     if (raw.isEmpty) return;
     setState(() => _importing = true);
@@ -971,56 +1027,61 @@ class _ImportSystemDialogState extends State<_ImportSystemDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('นำเข้าชุดโปรไฟล์ใหม่ (.json)'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            'คัดลอก JSON จากหน้าเว็บสร้างสูตรบนคอม (/formula-studio) หรือจากเครื่องอื่น แล้วกดวางด้านล่างเพื่อนำเข้าทันที',
-            style: TextStyle(fontSize: 13, color: ToolkitColors.slateMuted),
+    return PopScope(
+      canPop: !_importing,
+      child: AlertDialog(
+        title: const Text('นำเข้าชุดโปรไฟล์ใหม่ (.json)'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'คัดลอก JSON จากหน้าเว็บสร้างสูตรบนคอม (/formula-studio) หรือจากเครื่องอื่น แล้วกดวางด้านล่างเพื่อนำเข้าทันที',
+                style: TextStyle(fontSize: 13, color: ToolkitColors.slateMuted),
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.tonalIcon(
+                  key: const ValueKey('import_paste_clipboard_now'),
+                  onPressed: _importing
+                      ? null
+                      : () async {
+                          final data = await Clipboard.getData('text/plain');
+                          if (mounted &&
+                              data?.text != null &&
+                              data!.text!.trim().isNotEmpty) {
+                            _ctrl.text = data.text!;
+                          }
+                        },
+                  icon: const Icon(Icons.content_paste_go_rounded, size: 18),
+                  label: const Text('วางจากคลิปบอร์ดทันที'),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _ctrl,
+                maxLines: 6,
+                decoration: const InputDecoration(
+                  hintText: '{ "type": "akkaraphon_formulas_backup", ... }',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 10),
-          SizedBox(
-            width: double.infinity,
-            child: FilledButton.tonalIcon(
-              key: const ValueKey('import_paste_clipboard_now'),
-              onPressed: _importing
-                  ? null
-                  : () async {
-                      final data = await Clipboard.getData('text/plain');
-                      if (mounted &&
-                          data?.text != null &&
-                          data!.text!.trim().isNotEmpty) {
-                        _ctrl.text = data.text!;
-                      }
-                    },
-              icon: const Icon(Icons.content_paste_go_rounded, size: 18),
-              label: const Text('วางจากคลิปบอร์ดทันที'),
-            ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: _importing ? null : () => Navigator.pop(context),
+            child: const Text('ยกเลิก'),
           ),
-          const SizedBox(height: 10),
-          TextField(
-            controller: _ctrl,
-            maxLines: 6,
-            decoration: const InputDecoration(
-              hintText: '{ "type": "akkaraphon_formulas_backup", ... }',
-              border: OutlineInputBorder(),
-            ),
+          FilledButton(
+            onPressed: _importing ? null : _doImport,
+            child: const Text('นำเข้า'),
           ),
         ],
       ),
-      actions: [
-        TextButton(
-          onPressed: _importing ? null : () => Navigator.pop(context),
-          child: const Text('ยกเลิก'),
-        ),
-        FilledButton(
-          onPressed: _importing ? null : _doImport,
-          child: const Text('นำเข้า'),
-        ),
-      ],
     );
   }
 }
@@ -1820,6 +1881,17 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
   Map<String, CustomPriceOverride> _priceOverrides = const {};
   Map<String, CustomMaterialRateOverride> _matOverrides = const {};
   bool _saving = false;
+  late CloudSyncState _lastSyncState;
+
+  void _onSyncStateChanged() {
+    if (!mounted) return;
+    final next = CloudSyncService.instance.state.value;
+    final prev = _lastSyncState;
+    _lastSyncState = next;
+    if (CloudSyncService.didAuthOrSyncChange(prev, next)) {
+      setState(() {});
+    }
+  }
 
   void _initCatalogCaches() {
     _catalogProfiles = buildCatalogProfileOptions(
@@ -1854,6 +1926,8 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
   @override
   void initState() {
     super.initState();
+    _lastSyncState = CloudSyncService.instance.state.value;
+    CloudSyncService.instance.state.addListener(_onSyncStateChanged);
     _initCatalogCaches();
     final init = widget.initialSystem;
     _systemId = init?.id ?? 'cust_sys_${DateTime.now().millisecondsSinceEpoch}';
@@ -2020,6 +2094,7 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
 
   @override
   void dispose() {
+    CloudSyncService.instance.state.removeListener(_onSyncStateChanged);
     _brandTitleCtrl.dispose();
     _priceBrandKeyCtrl.dispose();
     _systemTitleCtrl.dispose();
@@ -2054,14 +2129,20 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
     return cat.brands;
   }
 
+  static double _parseFiniteOr(String raw, double fallback, {double min = 0.0}) {
+    final v = double.tryParse(raw.trim());
+    if (v == null || !v.isFinite) return fallback;
+    return v < min ? min : v;
+  }
+
   Map<String, double> _testVariables() {
-    final w = double.tryParse(_testWCtrl.text.trim()) ?? 2000.0;
-    final h = double.tryParse(_testHCtrl.text.trim()) ?? 2050.0;
+    final w = _parseFiniteOr(_testWCtrl.text, 2000.0, min: 1.0);
+    final h = _parseFiniteOr(_testHCtrl.text, 2050.0, min: 1.0);
     final safeH = h < 100.0 ? 100.0 : h;
-    final aux = double.tryParse(_testAuxCtrl.text.trim()) ?? 1650.0;
-    final sl = double.tryParse(_testSlCtrl.text.trim()) ?? 0.0;
-    final sr = double.tryParse(_testSrCtrl.text.trim()) ?? 0.0;
-    final th = double.tryParse(_testThCtrl.text.trim()) ?? 0.0;
+    final aux = _parseFiniteOr(_testAuxCtrl.text, 1650.0, min: 0.0);
+    final sl = _parseFiniteOr(_testSlCtrl.text, 0.0, min: 0.0);
+    final sr = _parseFiniteOr(_testSrCtrl.text, 0.0, min: 0.0);
+    final th = _parseFiniteOr(_testThCtrl.text, 0.0, min: 0.0);
     final nl = sl > 0
         ? (int.tryParse(_testNlCtrl.text.trim()) ?? 1).clamp(1, 99).toDouble()
         : 0.0;
@@ -2077,7 +2158,7 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
       'W1': w,
       'W2': aux,
       'H1': aux,
-      'H_t': (safeH - aux).clamp(100.0, safeH),
+      'H_t': (safeH - aux).clamp(100.0, safeH).toDouble(),
       'W_f': 800.0,
       'N': 2.0,
       'DripLen': w,
@@ -4009,6 +4090,17 @@ class _FormulaOverrideEditorScreenState
   Map<String, CustomPriceOverride> _priceOverrides = const {};
   Map<String, CustomMaterialRateOverride> _matOverrides = const {};
   bool _saving = false;
+  late CloudSyncState _lastSyncState;
+
+  void _onSyncStateChanged() {
+    if (!mounted) return;
+    final next = CloudSyncService.instance.state.value;
+    final prev = _lastSyncState;
+    _lastSyncState = next;
+    if (CloudSyncService.didAuthOrSyncChange(prev, next)) {
+      setState(() {});
+    }
+  }
 
   bool _hasActiveOverride = false;
   bool _didMutate = false;
@@ -4091,6 +4183,8 @@ class _FormulaOverrideEditorScreenState
   @override
   void initState() {
     super.initState();
+    _lastSyncState = CloudSyncService.instance.state.value;
+    CloudSyncService.instance.state.addListener(_onSyncStateChanged);
     _initCatalogCaches();
     _hasActiveOverride =
         SeedRepository.instance.getFormulaOverride(widget.pattern.id) != null;
@@ -4157,6 +4251,7 @@ class _FormulaOverrideEditorScreenState
 
   @override
   void dispose() {
+    CloudSyncService.instance.state.removeListener(_onSyncStateChanged);
     _testWCtrl.dispose();
     _testHCtrl.dispose();
     _testH1Ctrl.dispose();
@@ -4173,17 +4268,21 @@ class _FormulaOverrideEditorScreenState
   }
 
   Map<String, double> _testVars() {
-    final w = double.tryParse(_testWCtrl.text.trim()) ?? 2000.0;
-    final rawH = double.tryParse(_testHCtrl.text.trim()) ?? 2100.0;
-    final h = rawH < 0.0 ? 0.0 : rawH;
-    final h1 = double.tryParse(_testH1Ctrl.text.trim()) ?? (h - 400.0);
+    final rawW = double.tryParse(_testWCtrl.text.trim());
+    final w = (rawW != null && rawW.isFinite && rawW > 0) ? rawW : 2000.0;
+    final rawH = double.tryParse(_testHCtrl.text.trim());
+    final h = (rawH != null && rawH.isFinite && rawH >= 0.0) ? rawH : 2100.0;
+    final rawH1 = double.tryParse(_testH1Ctrl.text.trim());
+    final h1 = (rawH1 != null && rawH1.isFinite && rawH1 >= 0.0)
+        ? rawH1
+        : math.max(0.0, h - 400.0);
     return {
       'W': w,
       'H': h,
       'W1': w,
       'W2': w,
       'H1': h1,
-      'H_t': (h - h1).clamp(0.0, h),
+      'H_t': (h - h1).clamp(0.0, h).toDouble(),
       'W_f': w * 0.35,
       'N': (widget.pattern.foldingTotalPanels ?? 2).toDouble(),
     };

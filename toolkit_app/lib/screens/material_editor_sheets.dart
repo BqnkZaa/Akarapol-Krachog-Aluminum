@@ -1055,7 +1055,7 @@ class _AluminumCutEditorBodyState extends State<_AluminumCutEditorBody> {
     } else {
       final len = double.tryParse(_lenCtrl.text.trim()) ?? 0.0;
       final qty = (int.tryParse(_qtyCtrl.text.trim()) ?? 1).clamp(1, 9999);
-      if (len <= 0) return;
+      if (!len.isFinite || len <= 0 || len > 100000) return;
       Navigator.pop(
         context,
         AluminumCutEditResult.saveCut(
@@ -1475,7 +1475,16 @@ class _GlassItemEditorBodyState extends State<_GlassItemEditorBody> {
     if (!_siteCut) {
       w = double.tryParse(_wCtrl.text.trim());
       h = double.tryParse(_hCtrl.text.trim());
-      if (w == null || w <= 0 || h == null || h <= 0) return;
+      if (w == null ||
+          !w.isFinite ||
+          w <= 0 ||
+          w > 100000 ||
+          h == null ||
+          !h.isFinite ||
+          h <= 0 ||
+          h > 100000) {
+        return;
+      }
     }
     Navigator.pop(
       context,
@@ -1739,11 +1748,15 @@ class _HardwareItemEditorBodyState extends State<_HardwareItemEditorBody> {
     final effName = nm.isEmpty ? cd : nm;
     final rawQty = _qtyCtrl.text.trim();
     final parsedQty = rawQty.isEmpty ? null : int.tryParse(rawQty);
-    final parsedDec = (parsedQty == null && rawQty.isNotEmpty)
+    final rawDec = (parsedQty == null && rawQty.isNotEmpty)
         ? double.tryParse(rawQty)
         : null;
+    final parsedDec = (rawDec != null && rawDec.isFinite && rawDec > 0 && rawDec <= 999999)
+        ? rawDec
+        : null;
+    final safeQty = (parsedQty != null && parsedQty > 0) ? parsedQty.clamp(1, 999999) : null;
     final unit = _unitCtrl.text.trim().isEmpty
-        ? (parsedQty == null && parsedDec == null ? 'ตามหน้างาน' : 'ชิ้น')
+        ? (safeQty == null && parsedDec == null ? 'ตามหน้างาน' : 'ชิ้น')
         : _unitCtrl.text.trim();
     Navigator.pop(
       context,
@@ -1751,8 +1764,8 @@ class _HardwareItemEditorBodyState extends State<_HardwareItemEditorBody> {
         AggregatedHardwareItem(
           code: cd,
           name: effName,
-          numericQty: parsedQty != null && parsedQty > 0 ? parsedQty : null,
-          decimalQty: parsedDec != null && parsedDec > 0 ? parsedDec : null,
+          numericQty: safeQty,
+          decimalQty: parsedDec,
           unitOrNote: unit,
         ),
       ),

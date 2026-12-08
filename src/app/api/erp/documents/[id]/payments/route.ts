@@ -71,6 +71,26 @@ export async function POST(
         if (doc.status === "CANCELLED") {
           throw new ApiHttpError(400, "ไม่สามารถบันทึกรับชำระเงินสำหรับเอกสารที่ถูกยกเลิกแล้วได้");
         }
+        if (doc.status === "COMPLETED") {
+          throw new ApiHttpError(400, "เอกสารนี้ชำระเงินครบถ้วนแล้ว ไม่สามารถรับชำระซ้ำได้");
+        }
+
+        const existingPayments = await tx.erpDocumentPayment.findMany({
+          where: { documentId: id },
+          select: { amount: true },
+        });
+        const alreadyPaid = round2(existingPayments.reduce((acc, p) => acc + p.amount, 0));
+        const grandTotal = round2(parseFiniteNumber(doc.grandTotal, 0));
+        const remaining = round2(Math.max(0, grandTotal - alreadyPaid));
+        if (grandTotal > 0 && remaining <= 0.01) {
+          throw new ApiHttpError(400, "เอกสารนี้ชำระเงินครบตามยอดสุทธิแล้ว");
+        }
+        if (grandTotal > 0 && round2(alreadyPaid + amount) > grandTotal + 0.01) {
+          throw new ApiHttpError(
+            400,
+            `ยอดรับชำระ (${amount.toFixed(2)}) เกินยอดค้างชำระคงเหลือ (${remaining.toFixed(2)})`
+          );
+        }
 
         const payment = await tx.erpDocumentPayment.create({
           data: {
@@ -87,12 +107,7 @@ export async function POST(
           },
         });
 
-        const allPayments = await tx.erpDocumentPayment.findMany({
-          where: { documentId: id },
-          select: { amount: true },
-        });
-        const newPaid = round2(allPayments.reduce((acc, p) => acc + p.amount, 0));
-        const grandTotal = round2(parseFiniteNumber(doc.grandTotal, 0));
+        const newPaid = round2(alreadyPaid + amount);
         const nextStatus = newPaid >= grandTotal - 0.01 ? "COMPLETED" : "PARTIAL";
 
         const updated = await tx.erpDocument.update({
@@ -195,7 +210,17 @@ export async function DELETE(
           },
         });
 
-        if (doc.docType !== "QT") {
+        if (doc.docType === "QT") {
+          await syncParentQtStatus({ rootQtId: doc.id, parentDocId: null }, tx);
+          const refreshedQt = await tx.erpDocument.findUnique({
+            where: { id },
+            include: {
+              items: { orderBy: { sortOrder: "asc" } },
+              payments: { orderBy: { paymentDate: "asc" } },
+            },
+          });
+          return { updated: refreshedQt ?? updated, newPaid };
+        } else {
           await syncParentQtStatus(doc, tx);
         }
 

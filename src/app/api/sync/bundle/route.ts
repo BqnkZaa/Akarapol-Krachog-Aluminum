@@ -29,6 +29,7 @@ import {
   normalizeStockTxnType,
 } from "@/lib/erp-inventory";
 import {
+  ApiHttpError,
   parseOptionalNonNegativeFloat,
   parseOptionalPositiveInt,
   sanitizeCompanyForRole,
@@ -36,6 +37,26 @@ import {
 } from "@/lib/erp-api-helpers";
 
 export const dynamic = "force-dynamic";
+
+function isPrismaUniqueConflict(err: unknown): boolean {
+  return (
+    typeof err === "object" &&
+    err !== null &&
+    "code" in err &&
+    (err as { code?: unknown }).code === "P2002"
+  );
+}
+
+function parseStringIdList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return Array.from(
+    new Set(
+      raw
+        .map((x) => (typeof x === "string" ? x.trim() : ""))
+        .filter((x) => x.length > 0)
+    )
+  );
+}
 
 const MAX_GZIP_DECOMPRESSED_BYTES = 30 * 1024 * 1024;
 const MAX_PROJECT_PAGE_BYTES = 1_200_000;
@@ -193,6 +214,7 @@ export async function POST(request: Request) {
     const appliedProjectIds: string[] = [];
     const rejectedProjectIds: string[] = [];
     const appliedStockTxnIds: string[] = [];
+    const rejectedStockTxnIds: string[] = [];
     const rekeyedNumbers: Record<string, string> = {};
     const rekeyedDocIds: string[] = [];
     const reconciledDocIds: string[] = [];
@@ -201,6 +223,11 @@ export async function POST(request: Request) {
     const rekeyedRunIds: string[] = [];
     const rekeyedStkIds: string[] = [];
     const touchedInventoryItemIds: string[] = [];
+    const staleContactIds: string[] = [];
+    const staleEmployeeIds: string[] = [];
+    const staleFormulaIds: string[] = [];
+    const staleSystemIds: string[] = [];
+    const stalePriceKeys: string[] = [];
 
     // 1. Projects (all roles can push field measurements; STAFF cannot overwrite pricing/costs,
     //    cannot soft-delete projects, and cannot mutate QUOTED/COMPLETED projects)
@@ -210,117 +237,144 @@ export async function POST(request: Request) {
         const p = raw;
         const id = String(p.id ?? "").trim();
         if (!id) continue;
-        const existing = await prisma.erpSyncProject.findUnique({
-          where: { id },
-          select: { updatedAt: true, status: true, deletedAt: true },
-        });
         const incomingDeletedAt = parseIsoOrNull(p.deletedAt);
-
-        if (!canOffice) {
-          // If a STAFF user deleted a local-only project that never existed on the server,
-          // acknowledge it as applied so the local soft-delete tombstone can be purged cleanly.
-          if (!existing && incomingDeletedAt !== null) {
-            if (!appliedProjectIds.includes(id)) {
-              appliedProjectIds.push(id);
-            }
-            continue;
-          }
-          // STAFF RBAC: cannot soft-delete existing server projects and cannot mutate QUOTED/COMPLETED/deleted projects
-          if (
-            incomingDeletedAt !== null ||
-            (existing &&
-              (existing.deletedAt !== null ||
-                existing.status === "QUOTED" ||
-                existing.status === "COMPLETED"))
-          ) {
-            if (!rejectedProjectIds.includes(id)) {
-              rejectedProjectIds.push(id);
-            }
-            continue;
-          }
-        }
-
-        if (!isIncomingNewer(p.updatedAt, existing?.updatedAt ?? null)) continue;
-
         const rawItemsJson =
           typeof p.itemsJson === "string" ? p.itemsJson : JSON.stringify(p.itemsJson ?? []);
 
-        if (!canOffice) {
-
-          const staffFieldData = {
-            localDeviceId: p.localDeviceId ? String(p.localDeviceId) : null,
-            name: String(p.name ?? "โปรเจกต์หน้างาน"),
-            note: String(p.note ?? ""),
-            customerName: String(p.customerName ?? ""),
-            customerPhone: String(p.customerPhone ?? ""),
-            customerAddress: String(p.customerAddress ?? ""),
-            customerContactId: p.customerContactId ? String(p.customerContactId) : null,
-            itemsJson: sanitizeItemsJsonForStaff(rawItemsJson),
-          };
-
-          if (existing) {
-            // Preserve all server pricing/cost columns, status, deletedAt, and createdById
-            await prisma.erpSyncProject.update({
+        const projOutcome = await prisma.$transaction(
+          async (tx) => {
+            await tx.$executeRaw`
+              SELECT pg_advisory_xact_lock(hashtext(${`erp_proj:${id}`})::bigint)
+            `;
+            const existing = await tx.erpSyncProject.findUnique({
               where: { id },
-              data: staffFieldData,
+              select: { updatedAt: true, status: true, deletedAt: true },
             });
-          } else {
-            await prisma.erpSyncProject.create({
-              data: {
-                id,
-                ...staffFieldData,
-                status: "DRAFT",
-                pricingConfigJson: "{}",
-                costSummaryJson: "{}",
-                materialCost: 0,
-                glassCost: 0,
-                hardwareCost: 0,
-                laborCost: 0,
-                profitPercent: 25,
-                sellingSubtotal: 0,
-                vatEnabled: true,
-                grandTotal: 0,
-                deletedAt: null,
-                createdById: user.id,
-              },
-            });
-          }
-        } else {
-          const officeData = {
-            localDeviceId: p.localDeviceId ? String(p.localDeviceId) : null,
-            name: String(p.name ?? "โปรเจกต์หน้างาน"),
-            note: String(p.note ?? ""),
-            customerName: String(p.customerName ?? ""),
-            customerPhone: String(p.customerPhone ?? ""),
-            customerAddress: String(p.customerAddress ?? ""),
-            customerContactId: p.customerContactId ? String(p.customerContactId) : null,
-            itemsJson: rawItemsJson,
-            deletedAt: incomingDeletedAt,
-            status: String(p.status ?? "DRAFT"),
-            pricingConfigJson:
-              typeof p.pricingConfigJson === "string"
-                ? p.pricingConfigJson
-                : JSON.stringify(p.pricingConfigJson ?? {}),
-            costSummaryJson:
-              typeof p.costSummaryJson === "string"
-                ? p.costSummaryJson
-                : JSON.stringify(p.costSummaryJson ?? {}),
-            materialCost: round2(Math.max(0, parseFiniteNumber(p.materialCost, 0))),
-            glassCost: round2(Math.max(0, parseFiniteNumber(p.glassCost, 0))),
-            hardwareCost: round2(Math.max(0, parseFiniteNumber(p.hardwareCost, 0))),
-            laborCost: round2(Math.max(0, parseFiniteNumber(p.laborCost, 0))),
-            profitPercent: round2(Math.max(0, parseFiniteNumber(p.profitPercent, 25))),
-            sellingSubtotal: round2(Math.max(0, parseFiniteNumber(p.sellingSubtotal, 0))),
-            vatEnabled: p.vatEnabled !== false,
-            grandTotal: round2(Math.max(0, parseFiniteNumber(p.grandTotal, 0))),
-          };
 
-          await prisma.erpSyncProject.upsert({
-            where: { id },
-            create: { id, ...officeData, createdById: user.id },
-            update: officeData,
-          });
+            if (!canOffice) {
+              // If a STAFF user deleted a local-only project that never existed on the server,
+              // acknowledge it as applied so the local soft-delete tombstone can be purged cleanly.
+              if (!existing && incomingDeletedAt !== null) {
+                return "ack_deleted_local" as const;
+              }
+              // STAFF RBAC: cannot soft-delete existing server projects and cannot mutate QUOTED/COMPLETED/deleted projects
+              if (
+                incomingDeletedAt !== null ||
+                (existing &&
+                  (existing.deletedAt !== null ||
+                    existing.status === "QUOTED" ||
+                    existing.status === "COMPLETED"))
+              ) {
+                return "rejected" as const;
+              }
+            }
+
+            if (!isIncomingNewer(p.updatedAt, existing?.updatedAt ?? null)) {
+              return existing ? ("lww_stale" as const) : ("skipped" as const);
+            }
+
+            if (!canOffice) {
+              const staffFieldData = {
+                localDeviceId: p.localDeviceId ? String(p.localDeviceId) : null,
+                name: String(p.name ?? "โปรเจกต์หน้างาน"),
+                note: String(p.note ?? ""),
+                customerName: String(p.customerName ?? ""),
+                customerPhone: String(p.customerPhone ?? ""),
+                customerAddress: String(p.customerAddress ?? ""),
+                customerContactId: p.customerContactId ? String(p.customerContactId) : null,
+                itemsJson: sanitizeItemsJsonForStaff(rawItemsJson),
+              };
+
+              if (existing) {
+                // Atomic status/deletedAt guard prevents TOCTOU against concurrent Web conversion/delete
+                const updated = await tx.erpSyncProject.updateMany({
+                  where: {
+                    id,
+                    deletedAt: null,
+                    status: { notIn: ["QUOTED", "COMPLETED"] },
+                  },
+                  data: staffFieldData,
+                });
+                if (updated.count === 0) {
+                  return "rejected" as const;
+                }
+              } else {
+                await tx.erpSyncProject.create({
+                  data: {
+                    id,
+                    ...staffFieldData,
+                    status: "DRAFT",
+                    pricingConfigJson: "{}",
+                    costSummaryJson: "{}",
+                    materialCost: 0,
+                    glassCost: 0,
+                    hardwareCost: 0,
+                    laborCost: 0,
+                    profitPercent: 25,
+                    sellingSubtotal: 0,
+                    vatEnabled: true,
+                    grandTotal: 0,
+                    deletedAt: null,
+                    createdById: user.id,
+                  },
+                });
+              }
+            } else {
+              const officeData = {
+                localDeviceId: p.localDeviceId ? String(p.localDeviceId) : null,
+                name: String(p.name ?? "โปรเจกต์หน้างาน"),
+                note: String(p.note ?? ""),
+                customerName: String(p.customerName ?? ""),
+                customerPhone: String(p.customerPhone ?? ""),
+                customerAddress: String(p.customerAddress ?? ""),
+                customerContactId: p.customerContactId ? String(p.customerContactId) : null,
+                itemsJson: rawItemsJson,
+                deletedAt: incomingDeletedAt,
+                status: String(p.status ?? "DRAFT"),
+                pricingConfigJson:
+                  typeof p.pricingConfigJson === "string"
+                    ? p.pricingConfigJson
+                    : JSON.stringify(p.pricingConfigJson ?? {}),
+                costSummaryJson:
+                  typeof p.costSummaryJson === "string"
+                    ? p.costSummaryJson
+                    : JSON.stringify(p.costSummaryJson ?? {}),
+                materialCost: round2(Math.max(0, parseFiniteNumber(p.materialCost, 0))),
+                glassCost: round2(Math.max(0, parseFiniteNumber(p.glassCost, 0))),
+                hardwareCost: round2(Math.max(0, parseFiniteNumber(p.hardwareCost, 0))),
+                laborCost: round2(Math.max(0, parseFiniteNumber(p.laborCost, 0))),
+                profitPercent: round2(Math.max(0, parseFiniteNumber(p.profitPercent, 25))),
+                sellingSubtotal: round2(Math.max(0, parseFiniteNumber(p.sellingSubtotal, 0))),
+                vatEnabled: p.vatEnabled !== false,
+                grandTotal: round2(Math.max(0, parseFiniteNumber(p.grandTotal, 0))),
+              };
+
+              await tx.erpSyncProject.upsert({
+                where: { id },
+                create: { id, ...officeData, createdById: user.id },
+                update: officeData,
+              });
+            }
+
+            return "applied" as const;
+          },
+          { maxWait: 10000, timeout: 15000 }
+        );
+
+        if (projOutcome === "ack_deleted_local") {
+          if (!appliedProjectIds.includes(id)) {
+            appliedProjectIds.push(id);
+          }
+          continue;
         }
+        if (projOutcome === "rejected" || projOutcome === "lww_stale") {
+          if (!rejectedProjectIds.includes(id)) {
+            rejectedProjectIds.push(id);
+          }
+          continue;
+        }
+        if (projOutcome === "skipped") continue;
+
         appliedCounts.projects++;
         if (!appliedProjectIds.includes(id)) {
           appliedProjectIds.push(id);
@@ -336,7 +390,10 @@ export async function POST(request: Request) {
         const patternId = String(f.patternId ?? "").trim();
         if (!patternId) continue;
         const existing = await prisma.erpFormulaOverride.findUnique({ where: { patternId }, select: { updatedAt: true } });
-        if (!isIncomingNewer(f.updatedAt, existing?.updatedAt ?? null)) continue;
+        if (!isIncomingNewer(f.updatedAt, existing?.updatedAt ?? null)) {
+          if (existing && !staleFormulaIds.includes(patternId)) staleFormulaIds.push(patternId);
+          continue;
+        }
 
         await prisma.erpFormulaOverride.upsert({
           where: { patternId },
@@ -363,7 +420,10 @@ export async function POST(request: Request) {
         const id = String(s.id ?? "").trim();
         if (!id) continue;
         const existing = await prisma.erpCustomSystem.findUnique({ where: { id }, select: { updatedAt: true } });
-        if (!isIncomingNewer(s.updatedAt, existing?.updatedAt ?? null)) continue;
+        if (!isIncomingNewer(s.updatedAt, existing?.updatedAt ?? null)) {
+          if (existing && !staleSystemIds.includes(id)) staleSystemIds.push(id);
+          continue;
+        }
 
         const profileImagesJsonValue =
           s.profileImagesJson !== undefined
@@ -423,7 +483,10 @@ export async function POST(request: Request) {
         const key = String(p.key ?? "").trim();
         if (!key) continue;
         const existing = await prisma.erpPriceOverride.findUnique({ where: { key }, select: { updatedAt: true } });
-        if (!isIncomingNewer(p.updatedAt, existing?.updatedAt ?? null)) continue;
+        if (!isIncomingNewer(p.updatedAt, existing?.updatedAt ?? null)) {
+          if (existing && !stalePriceKeys.includes(key)) stalePriceKeys.push(key);
+          continue;
+        }
 
         await prisma.erpPriceOverride.upsert({
           where: { key },
@@ -453,7 +516,10 @@ export async function POST(request: Request) {
         const id = String(c.id ?? "").trim();
         if (!id) continue;
         const existing = await prisma.erpContact.findUnique({ where: { id }, select: { updatedAt: true } });
-        if (!isIncomingNewer(c.updatedAt, existing?.updatedAt ?? null)) continue;
+        if (!isIncomingNewer(c.updatedAt, existing?.updatedAt ?? null)) {
+          if (existing && !staleContactIds.includes(id)) staleContactIds.push(id);
+          continue;
+        }
 
         const data = {
           contactType: String(c.contactType ?? "CUSTOMER"),
@@ -580,197 +646,233 @@ export async function POST(request: Request) {
           : null;
         const rootQtId = d.rootQtId ? String(d.rootQtId) : null;
 
-        const txOutcome = await prisma.$transaction(
-          async (tx) => {
-            // Serialize concurrent sync pushes (including new-doc creates) per document ID
-            await tx.$executeRaw`
-              SELECT pg_advisory_xact_lock(hashtext(${`erp_doc:${id}`})::bigint)
-            `;
-
-            const existing = await tx.erpDocument.findUnique({
-              where: { id },
-              select: { updatedAt: true, showStamp: true, parentDocId: true, rootQtId: true },
-            });
-            if (!isIncomingNewer(d.updatedAt, existing?.updatedAt ?? null)) {
-              return {
-                skipped: true as const,
-                reconciled: false,
-                parentSyncRef: null,
-                rekeyedFrom: null as string | null,
-                finalDocNumber: incomingDocNumber,
-              };
+        let txOutcome:
+          | {
+              skipped: true;
+              lwwStale: boolean;
+              reconciled: false;
+              parentSyncRef: null;
+              rekeyedFrom: null;
+              finalDocNumber: string;
             }
-
-            let existingPaySum = 0;
-            if (existing) {
-              // Also lock the document row FOR UPDATE so concurrent Web payments/PATCH serialize cleanly
-              await tx.$queryRaw`
-                SELECT id FROM "erp_documents" WHERE id = ${id} FOR UPDATE
-              `;
-              const existingPayments = await tx.erpDocumentPayment.findMany({
-                where: { documentId: id },
-                select: { amount: true },
-              });
-              existingPaySum = round2(
-                existingPayments.reduce((acc, p) => acc + p.amount, 0)
-              );
+          | {
+              skipped: false;
+              lwwStale: false;
+              reconciled: boolean;
+              parentSyncRef: { rootQtId: string | null; parentDocId: string | null } | null;
+              rekeyedFrom: string | null;
+              finalDocNumber: string;
             }
+          | null = null;
 
-            let finalDocNumber = incomingDocNumber;
-            let rekeyedFrom: string | null = null;
-            const conflict = await tx.erpDocument.findUnique({
-              where: { docNumber: finalDocNumber },
-              select: { id: true },
-            });
-            if (conflict && conflict.id !== id) {
-              rekeyedFrom = finalDocNumber;
-              finalDocNumber = await nextDocNumber(docType, issueDate, tx);
-            }
+        for (let docAttempt = 0; docAttempt < 3; docAttempt++) {
+          try {
+            txOutcome = await prisma.$transaction(
+              async (tx) => {
+                // Serialize concurrent sync pushes (including new-doc creates) per document ID
+                await tx.$executeRaw`
+                  SELECT pg_advisory_xact_lock(hashtext(${`erp_doc:${id}`})::bigint)
+                `;
 
-            let effectivePaid = incomingPaid;
-            let effectiveStatus = rawStatus;
-            let deltaPayAmount = 0;
-
-            if (docType === "RC") {
-              if (incomingDeletedAt === null && rawStatus !== "CANCELLED") {
-                effectiveStatus = "COMPLETED";
-                effectivePaid = calc.grandTotal;
-              } else {
-                effectivePaid = 0;
-              }
-            } else if (isPayableNonRc) {
-              if (incomingDeletedAt === null && rawStatus !== "CANCELLED") {
-                effectivePaid = Math.max(incomingPaid, existingPaySum);
-                if (incomingPaid > existingPaySum + 0.005) {
-                  deltaPayAmount = round2(incomingPaid - existingPaySum);
+                const existing = await tx.erpDocument.findUnique({
+                  where: { id },
+                  select: { updatedAt: true, showStamp: true, parentDocId: true, rootQtId: true },
+                });
+                if (!isIncomingNewer(d.updatedAt, existing?.updatedAt ?? null)) {
+                  return {
+                    skipped: true as const,
+                    lwwStale: Boolean(existing),
+                    reconciled: false as const,
+                    parentSyncRef: null,
+                    rekeyedFrom: null,
+                    finalDocNumber: incomingDocNumber,
+                  };
                 }
-                if (effectivePaid > 0.005) {
-                  effectiveStatus =
-                    effectivePaid >= calc.grandTotal - 0.01 ? "COMPLETED" : "PARTIAL";
+
+                let existingPaySum = 0;
+                if (existing) {
+                  // Also lock the document row FOR UPDATE so concurrent Web payments/PATCH serialize cleanly
+                  await tx.$queryRaw`
+                    SELECT id FROM "erp_documents" WHERE id = ${id} FOR UPDATE
+                  `;
+                  const existingPayments = await tx.erpDocumentPayment.findMany({
+                    where: { documentId: id },
+                    select: { amount: true },
+                  });
+                  existingPaySum = round2(
+                    existingPayments.reduce((acc, p) => acc + p.amount, 0)
+                  );
                 }
-              } else {
-                effectivePaid = existingPaySum;
-              }
-            }
 
-            const docData = {
-              docType,
-              docNumber: finalDocNumber,
-              issueDate,
-              dueDate: String(d.dueDate ?? ""),
-              referenceNo: String(d.referenceNo ?? ""),
-              parentDocId,
-              rootQtId,
-              projectId: validProjectId,
-              contactId: validContactId,
-              customerName: String(d.customerName ?? ""),
-              customerTaxId: String(d.customerTaxId ?? ""),
-              customerBranch: String(d.customerBranch ?? "สำนักงานใหญ่"),
-              customerAddress: String(d.customerAddress ?? ""),
-              customerPhone: String(d.customerPhone ?? ""),
-              projectName: String(d.projectName ?? ""),
-              installmentNo: parseOptionalPositiveInt(d.installmentNo),
-              installmentTotal: parseOptionalPositiveInt(d.installmentTotal),
-              installmentLabel: String(d.installmentLabel ?? ""),
-              installmentPercent: parseOptionalNonNegativeFloat(d.installmentPercent),
-              vatMode: String(d.vatMode ?? "EXCLUDE_VAT"),
-              vatRate: docVatRate,
-              discountType: String(d.discountType ?? "AMOUNT"),
-              discountValue: docDiscountValue,
-              discountAmount: calc.discountAmount,
-              subtotal: calc.subtotal,
-              afterDiscount: calc.afterDiscount,
-              priceBeforeVat: calc.priceBeforeVat,
-              vatAmount: calc.vatAmount,
-              grandTotal: calc.grandTotal,
-              whtEnabled: Boolean(d.whtEnabled),
-              whtRate: docWhtRate,
-              whtAmount: calc.whtAmount,
-              netPayable: calc.netPayable,
-              bahtText: calc.bahtText,
-              showStamp:
-                d.showStamp !== undefined
-                  ? Boolean(d.showStamp)
-                  : (existing?.showStamp ?? true),
-              notes: String(d.notes ?? ""),
-              paymentTerms: String(d.paymentTerms ?? ""),
-              internalRemark: String(d.internalRemark ?? ""),
-              deletedAt: incomingDeletedAt,
-              status: effectiveStatus,
-              paidAmount: effectivePaid,
-            };
+                let finalDocNumber = incomingDocNumber;
+                let rekeyedFrom: string | null = null;
+                const conflict = await tx.erpDocument.findUnique({
+                  where: { docNumber: finalDocNumber },
+                  select: { id: true },
+                });
+                if ((conflict && conflict.id !== id) || docAttempt > 0) {
+                  rekeyedFrom = incomingDocNumber;
+                  finalDocNumber = await nextDocNumber(docType, issueDate, tx);
+                }
 
-            await tx.erpDocument.upsert({
-              where: { id },
-              create: { id, ...docData, createdById: user.id },
-              update: docData,
-            });
-            await tx.erpDocumentItem.deleteMany({ where: { documentId: id } });
-            if (rawItems.length > 0) {
-              await tx.erpDocumentItem.createMany({
-                data: rawItems.map((it, idx) => ({
-                  documentId: id,
-                  sortOrder: idx,
-                  itemCode: String(it.itemCode ?? ""),
-                  description: String(it.description ?? ""),
-                  subText: String(it.subText ?? ""),
-                  imageUrl: normalizeWebImageUrl(
-                    typeof it.imageUrl === "string" ? it.imageUrl : ""
-                  ),
-                  quantity: Math.max(0, parseFiniteNumber(it.quantity, 0)),
-                  unit: String(it.unit ?? "ชุด"),
-                  unitPrice: Math.max(0, parseFiniteNumber(it.unitPrice, 0)),
-                  discount: Math.max(0, parseFiniteNumber(it.discount, 0)),
-                  lineTotal: calc.itemTotals[idx] ?? 0,
-                })),
-              });
-            }
+                let effectivePaid = incomingPaid;
+                let effectiveStatus = rawStatus;
+                let deltaPayAmount = 0;
 
-            if (deltaPayAmount > 0.005) {
-              await tx.erpDocumentPayment.create({
-                data: {
-                  documentId: id,
-                  paymentDate: todayBangkokIso(),
-                  amount: deltaPayAmount,
-                  whtDeducted: 0,
-                  netReceived: deltaPayAmount,
-                  paymentMethod: "OTHER",
-                  bankAccount: "",
-                  referenceNo: "",
-                  note: "รับเงินจากแอปมือถือ (Sync)",
-                  createdById: user.id,
-                },
-              });
-            }
-
-            await syncDocSequenceForward(docType, finalDocNumber, tx);
-
-            const parentSyncRef =
-              docType !== "QT"
-                ? {
-                    rootQtId: rootQtId ?? existing?.rootQtId ?? null,
-                    parentDocId: parentDocId ?? existing?.parentDocId ?? null,
+                if (docType === "RC") {
+                  if (incomingDeletedAt === null && rawStatus !== "CANCELLED") {
+                    effectiveStatus = "COMPLETED";
+                    effectivePaid = calc.grandTotal;
+                  } else {
+                    effectivePaid = 0;
                   }
-                : null;
-            if (parentSyncRef && (parentSyncRef.rootQtId || parentSyncRef.parentDocId)) {
-              await syncParentQtStatus(parentSyncRef, tx);
+                } else if (isPayableNonRc) {
+                  if (incomingDeletedAt === null && rawStatus !== "CANCELLED") {
+                    effectivePaid = Math.max(incomingPaid, existingPaySum);
+                    if (incomingPaid > existingPaySum + 0.005) {
+                      deltaPayAmount = round2(incomingPaid - existingPaySum);
+                    }
+                    if (effectivePaid > 0.005) {
+                      effectiveStatus =
+                        effectivePaid >= calc.grandTotal - 0.01 ? "COMPLETED" : "PARTIAL";
+                    }
+                  } else {
+                    effectivePaid = existingPaySum;
+                  }
+                }
+
+                const docData = {
+                  docType,
+                  docNumber: finalDocNumber,
+                  issueDate,
+                  dueDate: String(d.dueDate ?? ""),
+                  referenceNo: String(d.referenceNo ?? ""),
+                  parentDocId,
+                  rootQtId,
+                  projectId: validProjectId,
+                  contactId: validContactId,
+                  customerName: String(d.customerName ?? ""),
+                  customerTaxId: String(d.customerTaxId ?? ""),
+                  customerBranch: String(d.customerBranch ?? "สำนักงานใหญ่"),
+                  customerAddress: String(d.customerAddress ?? ""),
+                  customerPhone: String(d.customerPhone ?? ""),
+                  projectName: String(d.projectName ?? ""),
+                  installmentNo: parseOptionalPositiveInt(d.installmentNo),
+                  installmentTotal: parseOptionalPositiveInt(d.installmentTotal),
+                  installmentLabel: String(d.installmentLabel ?? ""),
+                  installmentPercent: parseOptionalNonNegativeFloat(d.installmentPercent),
+                  vatMode: String(d.vatMode ?? "EXCLUDE_VAT"),
+                  vatRate: docVatRate,
+                  discountType: String(d.discountType ?? "AMOUNT"),
+                  discountValue: docDiscountValue,
+                  discountAmount: calc.discountAmount,
+                  subtotal: calc.subtotal,
+                  afterDiscount: calc.afterDiscount,
+                  priceBeforeVat: calc.priceBeforeVat,
+                  vatAmount: calc.vatAmount,
+                  grandTotal: calc.grandTotal,
+                  whtEnabled: Boolean(d.whtEnabled),
+                  whtRate: docWhtRate,
+                  whtAmount: calc.whtAmount,
+                  netPayable: calc.netPayable,
+                  bahtText: calc.bahtText,
+                  showStamp:
+                    d.showStamp !== undefined
+                      ? Boolean(d.showStamp)
+                      : (existing?.showStamp ?? true),
+                  notes: String(d.notes ?? ""),
+                  paymentTerms: String(d.paymentTerms ?? ""),
+                  internalRemark: String(d.internalRemark ?? ""),
+                  deletedAt: incomingDeletedAt,
+                  status: effectiveStatus,
+                  paidAmount: effectivePaid,
+                };
+
+                await tx.erpDocument.upsert({
+                  where: { id },
+                  create: { id, ...docData, createdById: user.id },
+                  update: docData,
+                });
+                await tx.erpDocumentItem.deleteMany({ where: { documentId: id } });
+                if (rawItems.length > 0) {
+                  await tx.erpDocumentItem.createMany({
+                    data: rawItems.map((it, idx) => ({
+                      documentId: id,
+                      sortOrder: idx,
+                      itemCode: String(it.itemCode ?? ""),
+                      description: String(it.description ?? ""),
+                      subText: String(it.subText ?? ""),
+                      imageUrl: normalizeWebImageUrl(
+                        typeof it.imageUrl === "string" ? it.imageUrl : ""
+                      ),
+                      quantity: Math.max(0, parseFiniteNumber(it.quantity, 0)),
+                      unit: String(it.unit ?? "ชุด"),
+                      unitPrice: Math.max(0, parseFiniteNumber(it.unitPrice, 0)),
+                      discount: Math.max(0, parseFiniteNumber(it.discount, 0)),
+                      lineTotal: calc.itemTotals[idx] ?? 0,
+                    })),
+                  });
+                }
+
+                if (deltaPayAmount > 0.005) {
+                  await tx.erpDocumentPayment.create({
+                    data: {
+                      documentId: id,
+                      paymentDate: todayBangkokIso(),
+                      amount: deltaPayAmount,
+                      whtDeducted: 0,
+                      netReceived: deltaPayAmount,
+                      paymentMethod: "OTHER",
+                      bankAccount: "",
+                      referenceNo: "",
+                      note: "รับเงินจากแอปมือถือ (Sync)",
+                      createdById: user.id,
+                    },
+                  });
+                }
+
+                await syncDocSequenceForward(docType, finalDocNumber, tx);
+
+                const parentSyncRef =
+                  docType !== "QT"
+                    ? {
+                        rootQtId: rootQtId ?? existing?.rootQtId ?? null,
+                        parentDocId: parentDocId ?? existing?.parentDocId ?? null,
+                      }
+                    : null;
+                if (parentSyncRef && (parentSyncRef.rootQtId || parentSyncRef.parentDocId)) {
+                  await syncParentQtStatus(parentSyncRef, tx);
+                }
+
+                return {
+                  skipped: false as const,
+                  lwwStale: false as const,
+                  reconciled:
+                    Math.abs(effectivePaid - incomingPaid) > 0.005 ||
+                    effectiveStatus !== rawStatus ||
+                    deltaPayAmount > 0.005,
+                  parentSyncRef,
+                  rekeyedFrom,
+                  finalDocNumber,
+                };
+              },
+              { maxWait: 10000, timeout: 15000 }
+            );
+            break;
+          } catch (docErr) {
+            if (isPrismaUniqueConflict(docErr) && docAttempt < 2) {
+              continue;
             }
+            throw docErr;
+          }
+        }
 
-            return {
-              skipped: false as const,
-              reconciled:
-                Math.abs(effectivePaid - incomingPaid) > 0.005 ||
-                effectiveStatus !== rawStatus ||
-                deltaPayAmount > 0.005,
-              parentSyncRef,
-              rekeyedFrom,
-              finalDocNumber,
-            };
-          },
-          { maxWait: 10000, timeout: 15000 }
-        );
-
-        if (txOutcome.skipped) continue;
+        if (!txOutcome || txOutcome.skipped) {
+          if (txOutcome?.lwwStale && !reconciledDocIds.includes(id)) {
+            reconciledDocIds.push(id);
+          }
+          continue;
+        }
         if (txOutcome.rekeyedFrom) {
           rekeyedNumbers[txOutcome.rekeyedFrom] = txOutcome.finalDocNumber;
           rekeyedDocIds.push(id);
@@ -810,26 +912,12 @@ export async function POST(request: Request) {
         if (!isPlainObject(raw)) continue;
         const e = raw;
         const id = String(e.id ?? "").trim();
-        let expNumber = String(e.expNumber ?? "").trim();
+        const incomingExpNumber = String(e.expNumber ?? "").trim();
         const rawExpenseDate = typeof e.expenseDate === "string" ? e.expenseDate.trim() : "";
         const expenseDate = rawExpenseDate || todayBangkokIso();
-        if (!id || !expNumber) continue;
-        const existing = await prisma.erpExpense.findUnique({ where: { id }, select: { updatedAt: true } });
-        if (!isIncomingNewer(e.updatedAt, existing?.updatedAt ?? null)) continue;
-
-        const conflict = await prisma.erpExpense.findUnique({
-          where: { expNumber },
-          select: { id: true },
-        });
-        if (conflict && conflict.id !== id) {
-          const oldNum = expNumber;
-          expNumber = await nextDocNumber("EXP", expenseDate);
-          rekeyedNumbers[oldNum] = expNumber;
-          rekeyedExpIds.push(id);
-        }
+        if (!id || !incomingExpNumber) continue;
 
         const validVendorContactId = await resolveExistingContactId(e.vendorContactId);
-
         const expVatMode = String(e.vatMode ?? "NO_VAT");
         const expVatRate = Math.max(0, parseFiniteNumber(e.vatRate, 7));
         const expWhtRate = Math.max(0, parseFiniteNumber(e.whtRate, 0));
@@ -851,35 +939,79 @@ export async function POST(request: Request) {
           whtRate: expWhtRate,
         });
 
-        const data = {
-          expNumber,
-          expenseDate,
-          vendorContactId: validVendorContactId,
-          vendorName: String(e.vendorName ?? ""),
-          vendorTaxId: String(e.vendorTaxId ?? ""),
-          vendorAddress: String(e.vendorAddress ?? ""),
-          category: String(e.category ?? "ค่าวัสดุอุปกรณ์"),
-          description: String(e.description ?? ""),
-          referenceNo: String(e.referenceNo ?? ""),
-          vatMode: expVatMode,
-          vatRate: expVatRate,
-          amountBeforeVat: calc.amountBeforeVat,
-          vatAmount: calc.vatAmount,
-          totalAmount: calc.totalAmount,
-          whtRate: expWhtRate,
-          whtAmount: calc.whtAmount,
-          netPaid: calc.netPaid,
-          paymentMethod: String(e.paymentMethod ?? "TRANSFER"),
-          status: String(e.status ?? "PAID"),
-          note: String(e.note ?? ""),
-          deletedAt: parseIsoOrNull(e.deletedAt),
-        };
-        await prisma.erpExpense.upsert({
-          where: { id },
-          create: { id, ...data, createdById: user.id },
-          update: data,
-        });
-        await syncDocSequenceForward("EXP", expNumber);
+        let expOutcome: { skipped: boolean; lwwStale: boolean; rekeyedFrom: string | null; finalNum: string } | null = null;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            expOutcome = await prisma.$transaction(
+              async (tx) => {
+                await tx.$executeRaw`
+                  SELECT pg_advisory_xact_lock(hashtext(${`erp_exp:${id}`})::bigint)
+                `;
+                const existing = await tx.erpExpense.findUnique({ where: { id }, select: { updatedAt: true } });
+                if (!isIncomingNewer(e.updatedAt, existing?.updatedAt ?? null)) {
+                  return { skipped: true, lwwStale: Boolean(existing), rekeyedFrom: null, finalNum: incomingExpNumber };
+                }
+
+                let finalNum = incomingExpNumber;
+                let rekeyedFrom: string | null = null;
+                const conflict = await tx.erpExpense.findUnique({
+                  where: { expNumber: finalNum },
+                  select: { id: true },
+                });
+                if ((conflict && conflict.id !== id) || attempt > 0) {
+                  rekeyedFrom = incomingExpNumber;
+                  finalNum = await nextDocNumber("EXP", expenseDate, tx);
+                }
+
+                const data = {
+                  expNumber: finalNum,
+                  expenseDate,
+                  vendorContactId: validVendorContactId,
+                  vendorName: String(e.vendorName ?? ""),
+                  vendorTaxId: String(e.vendorTaxId ?? ""),
+                  vendorAddress: String(e.vendorAddress ?? ""),
+                  category: String(e.category ?? "ค่าวัสดุอุปกรณ์"),
+                  description: String(e.description ?? ""),
+                  referenceNo: String(e.referenceNo ?? ""),
+                  vatMode: expVatMode,
+                  vatRate: expVatRate,
+                  amountBeforeVat: calc.amountBeforeVat,
+                  vatAmount: calc.vatAmount,
+                  totalAmount: calc.totalAmount,
+                  whtRate: expWhtRate,
+                  whtAmount: calc.whtAmount,
+                  netPaid: calc.netPaid,
+                  paymentMethod: String(e.paymentMethod ?? "TRANSFER"),
+                  status: String(e.status ?? "PAID"),
+                  note: String(e.note ?? ""),
+                  deletedAt: parseIsoOrNull(e.deletedAt),
+                };
+                await tx.erpExpense.upsert({
+                  where: { id },
+                  create: { id, ...data, createdById: user.id },
+                  update: data,
+                });
+                await syncDocSequenceForward("EXP", finalNum, tx);
+                return { skipped: false, lwwStale: false, rekeyedFrom, finalNum };
+              },
+              { maxWait: 10000, timeout: 15000 }
+            );
+            break;
+          } catch (expErr) {
+            if (isPrismaUniqueConflict(expErr) && attempt < 2) continue;
+            throw expErr;
+          }
+        }
+        if (!expOutcome || expOutcome.skipped) {
+          if (expOutcome?.lwwStale && !rekeyedExpIds.includes(id)) {
+            rekeyedExpIds.push(id);
+          }
+          continue;
+        }
+        if (expOutcome.rekeyedFrom) {
+          rekeyedNumbers[expOutcome.rekeyedFrom] = expOutcome.finalNum;
+          if (!rekeyedExpIds.includes(id)) rekeyedExpIds.push(id);
+        }
         knownExpenseIds.add(id);
         appliedCounts.expenses++;
       }
@@ -890,23 +1022,10 @@ export async function POST(request: Request) {
         if (!isPlainObject(raw)) continue;
         const w = raw;
         const id = String(w.id ?? "").trim();
-        let certNumber = String(w.certNumber ?? "").trim();
+        const incomingCertNumber = String(w.certNumber ?? "").trim();
         const rawPayDate = typeof w.paymentDate === "string" ? w.paymentDate.trim() : "";
         const paymentDate = rawPayDate || todayBangkokIso();
-        if (!id || !certNumber) continue;
-        const existing = await prisma.erpWhtCertificate.findUnique({ where: { id }, select: { updatedAt: true } });
-        if (!isIncomingNewer(w.updatedAt, existing?.updatedAt ?? null)) continue;
-
-        const conflict = await prisma.erpWhtCertificate.findUnique({
-          where: { certNumber },
-          select: { id: true },
-        });
-        if (conflict && conflict.id !== id) {
-          const oldNum = certNumber;
-          certNumber = await nextDocNumber("WT", paymentDate);
-          rekeyedNumbers[oldNum] = certNumber;
-          rekeyedWhtIds.push(id);
-        }
+        if (!id || !incomingCertNumber) continue;
 
         const [validPayeeContactId, validLinkedExpenseId] = await Promise.all([
           resolveExistingContactId(w.payeeContactId),
@@ -925,34 +1044,78 @@ export async function POST(request: Request) {
           ? round2(Math.max(0, Number(w.whtAmount)))
           : round2(amountPaid * (whtRate / 100));
 
-        const data = {
-          certNumber,
-          bookNo: String(w.bookNo ?? ""),
-          seqNo: String(w.seqNo ?? ""),
-          formType: String(w.formType ?? "PND3"),
-          payeeContactId: validPayeeContactId,
-          payeeName: String(w.payeeName ?? ""),
-          payeeTaxId: String(w.payeeTaxId ?? ""),
-          payeeAddress: String(w.payeeAddress ?? ""),
-          paymentDate,
-          incomeTypeCode: String(w.incomeTypeCode ?? "40_8_SERVICE"),
-          incomeDescription: String(w.incomeDescription ?? "ค่าจ้างทำของ / ค่าบริการติดตั้ง"),
-          amountPaid,
-          whtRate,
-          whtAmount,
-          bahtText: thaiBahtText(whtAmount),
-          payerCondition: String(w.payerCondition ?? "WITHHOLD"),
-          linkedExpenseId: validLinkedExpenseId,
-          status: String(w.status ?? "ISSUED"),
-          note: String(w.note ?? ""),
-          deletedAt: parseIsoOrNull(w.deletedAt),
-        };
-        await prisma.erpWhtCertificate.upsert({
-          where: { id },
-          create: { id, ...data, createdById: user.id },
-          update: data,
-        });
-        await syncDocSequenceForward("WT", certNumber);
+        let whtOutcome: { skipped: boolean; lwwStale: boolean; rekeyedFrom: string | null; finalNum: string } | null = null;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            whtOutcome = await prisma.$transaction(
+              async (tx) => {
+                await tx.$executeRaw`
+                  SELECT pg_advisory_xact_lock(hashtext(${`erp_wht:${id}`})::bigint)
+                `;
+                const existing = await tx.erpWhtCertificate.findUnique({ where: { id }, select: { updatedAt: true } });
+                if (!isIncomingNewer(w.updatedAt, existing?.updatedAt ?? null)) {
+                  return { skipped: true, lwwStale: Boolean(existing), rekeyedFrom: null, finalNum: incomingCertNumber };
+                }
+
+                let finalNum = incomingCertNumber;
+                let rekeyedFrom: string | null = null;
+                const conflict = await tx.erpWhtCertificate.findUnique({
+                  where: { certNumber: finalNum },
+                  select: { id: true },
+                });
+                if ((conflict && conflict.id !== id) || attempt > 0) {
+                  rekeyedFrom = incomingCertNumber;
+                  finalNum = await nextDocNumber("WT", paymentDate, tx);
+                }
+
+                const data = {
+                  certNumber: finalNum,
+                  bookNo: String(w.bookNo ?? ""),
+                  seqNo: String(w.seqNo ?? ""),
+                  formType: String(w.formType ?? "PND3"),
+                  payeeContactId: validPayeeContactId,
+                  payeeName: String(w.payeeName ?? ""),
+                  payeeTaxId: String(w.payeeTaxId ?? ""),
+                  payeeAddress: String(w.payeeAddress ?? ""),
+                  paymentDate,
+                  incomeTypeCode: String(w.incomeTypeCode ?? "40_8_SERVICE"),
+                  incomeDescription: String(w.incomeDescription ?? "ค่าจ้างทำของ / ค่าบริการติดตั้ง"),
+                  amountPaid,
+                  whtRate,
+                  whtAmount,
+                  bahtText: thaiBahtText(whtAmount),
+                  payerCondition: String(w.payerCondition ?? "WITHHOLD"),
+                  linkedExpenseId: validLinkedExpenseId,
+                  status: String(w.status ?? "ISSUED"),
+                  note: String(w.note ?? ""),
+                  deletedAt: parseIsoOrNull(w.deletedAt),
+                };
+                await tx.erpWhtCertificate.upsert({
+                  where: { id },
+                  create: { id, ...data, createdById: user.id },
+                  update: data,
+                });
+                await syncDocSequenceForward("WT", finalNum, tx);
+                return { skipped: false, lwwStale: false, rekeyedFrom, finalNum };
+              },
+              { maxWait: 10000, timeout: 15000 }
+            );
+            break;
+          } catch (whtErr) {
+            if (isPrismaUniqueConflict(whtErr) && attempt < 2) continue;
+            throw whtErr;
+          }
+        }
+        if (!whtOutcome || whtOutcome.skipped) {
+          if (whtOutcome?.lwwStale && !rekeyedWhtIds.includes(id)) {
+            rekeyedWhtIds.push(id);
+          }
+          continue;
+        }
+        if (whtOutcome.rekeyedFrom) {
+          rekeyedNumbers[whtOutcome.rekeyedFrom] = whtOutcome.finalNum;
+          if (!rekeyedWhtIds.includes(id)) rekeyedWhtIds.push(id);
+        }
         appliedCounts.whtCerts++;
       }
     }
@@ -963,72 +1126,100 @@ export async function POST(request: Request) {
         if (!isPlainObject(raw)) continue;
         const emp = raw;
         const id = String(emp.id ?? "").trim();
-        let empCode = String(emp.empCode ?? "").trim();
-        if (!id || !empCode) continue;
-        const existing = await prisma.erpEmployee.findUnique({ where: { id }, select: { updatedAt: true } });
-        if (!isIncomingNewer(emp.updatedAt, existing?.updatedAt ?? null)) continue;
-
+        const incomingEmpCode = String(emp.empCode ?? "").trim();
+        if (!id || !incomingEmpCode) continue;
         const incomingDeletedAt = parseIsoOrNull(emp.deletedAt);
-        if (incomingDeletedAt && !empCode.includes("__DEL_")) {
-          empCode = `${empCode}__DEL_${Date.now().toString(36).toUpperCase()}`;
-        }
 
-        const baseEmpCode = empCode;
-        for (let attempt = 0; attempt < 25; attempt++) {
-          const codeConflict = await prisma.erpEmployee.findUnique({
-            where: { empCode },
-            select: { id: true, deletedAt: true },
-          });
-          if (!codeConflict || codeConflict.id === id) break;
+        let empOutcome: { skipped: boolean; lwwStale: boolean } | null = null;
+        for (let outerAttempt = 0; outerAttempt < 3; outerAttempt++) {
+          try {
+            empOutcome = await prisma.$transaction(
+              async (tx) => {
+                await tx.$executeRaw`
+                  SELECT pg_advisory_xact_lock(hashtext(${`erp_emp:${id}`})::bigint)
+                `;
+                const existing = await tx.erpEmployee.findUnique({ where: { id }, select: { updatedAt: true } });
+                if (!isIncomingNewer(emp.updatedAt, existing?.updatedAt ?? null)) {
+                  return { skipped: true, lwwStale: Boolean(existing) };
+                }
 
-          // If conflicting row is a legacy soft-deleted employee, free its empCode instead of mangling active employee
-          if (codeConflict.deletedAt && !incomingDeletedAt) {
-            const freed = `${baseEmpCode}__DEL_${Date.now().toString(36).toUpperCase()}_${attempt}`;
-            await prisma.erpEmployee.update({
-              where: { id: codeConflict.id },
-              data: { empCode: freed },
-            });
+                let empCode = incomingEmpCode;
+                if (incomingDeletedAt && !empCode.includes("__DEL_")) {
+                  empCode = `${empCode}__DEL_${Date.now().toString(36).toUpperCase()}`;
+                }
+
+                const baseEmpCode = empCode;
+                for (let attempt = outerAttempt; attempt < 25; attempt++) {
+                  const codeConflict = await tx.erpEmployee.findUnique({
+                    where: { empCode },
+                    select: { id: true, deletedAt: true },
+                  });
+                  if (!codeConflict || codeConflict.id === id) break;
+
+                  // If conflicting row is a legacy soft-deleted employee, free its empCode instead of mangling active employee
+                  if (codeConflict.deletedAt && !incomingDeletedAt) {
+                    const freed = `${baseEmpCode}__DEL_${Date.now().toString(36).toUpperCase()}_${attempt}`;
+                    await tx.erpEmployee.update({
+                      where: { id: codeConflict.id },
+                      data: { empCode: freed },
+                    });
+                    break;
+                  }
+
+                  if (attempt === 0) {
+                    empCode = `${baseEmpCode}-${id.slice(-3).toUpperCase()}`;
+                  } else if (attempt < 15) {
+                    empCode = `${baseEmpCode}-${id.slice(-4).toUpperCase()}-${attempt}`;
+                  } else {
+                    empCode = `${baseEmpCode}-${Date.now().toString(36).toUpperCase()}-${attempt}`;
+                  }
+                }
+
+                const data = {
+                  empCode,
+                  fullName: String(emp.fullName ?? ""),
+                  nickname: String(emp.nickname ?? ""),
+                  idCardNo: String(emp.idCardNo ?? ""),
+                  department: String(emp.department ?? "ประกอบติดตั้ง"),
+                  position: String(emp.position ?? "ช่างอลูมิเนียม"),
+                  phone: String(emp.phone ?? ""),
+                  wageType: String(emp.wageType ?? "DAILY"),
+                  baseWageRate: round2(Math.max(0, parseFiniteNumber(emp.baseWageRate, 500))),
+                  paymentMethod: String(emp.paymentMethod ?? "TRANSFER"),
+                  bankName: String(emp.bankName ?? ""),
+                  bankAccountNo: String(emp.bankAccountNo ?? ""),
+                  ssoEnabled: emp.ssoEnabled !== false,
+                  isActive: incomingDeletedAt ? false : emp.isActive !== false,
+                  startDate: String(emp.startDate ?? ""),
+                  note: String(emp.note ?? ""),
+                  deletedAt: incomingDeletedAt,
+                };
+                await tx.erpEmployee.upsert({
+                  where: { id },
+                  create: { id, ...data },
+                  update: data,
+                });
+                return { skipped: false, lwwStale: false };
+              },
+              { maxWait: 10000, timeout: 15000 }
+            );
             break;
-          }
-
-          if (attempt === 0) {
-            empCode = `${baseEmpCode}-${id.slice(-3).toUpperCase()}`;
-          } else if (attempt < 15) {
-            empCode = `${baseEmpCode}-${id.slice(-4).toUpperCase()}-${attempt}`;
-          } else {
-            empCode = `${baseEmpCode}-${Date.now().toString(36).toUpperCase()}-${attempt}`;
+          } catch (empErr) {
+            if (isPrismaUniqueConflict(empErr) && outerAttempt < 2) continue;
+            throw empErr;
           }
         }
-
-        const data = {
-          empCode,
-          fullName: String(emp.fullName ?? ""),
-          nickname: String(emp.nickname ?? ""),
-          idCardNo: String(emp.idCardNo ?? ""),
-          department: String(emp.department ?? "ประกอบติดตั้ง"),
-          position: String(emp.position ?? "ช่างอลูมิเนียม"),
-          phone: String(emp.phone ?? ""),
-          wageType: String(emp.wageType ?? "DAILY"),
-          baseWageRate: round2(Math.max(0, parseFiniteNumber(emp.baseWageRate, 500))),
-          paymentMethod: String(emp.paymentMethod ?? "TRANSFER"),
-          bankName: String(emp.bankName ?? ""),
-          bankAccountNo: String(emp.bankAccountNo ?? ""),
-          ssoEnabled: emp.ssoEnabled !== false,
-          isActive: incomingDeletedAt ? false : emp.isActive !== false,
-          startDate: String(emp.startDate ?? ""),
-          note: String(emp.note ?? ""),
-          deletedAt: incomingDeletedAt,
-        };
-        await prisma.erpEmployee.upsert({
-          where: { id },
-          create: { id, ...data },
-          update: data,
-        });
+        if (!empOutcome || empOutcome.skipped) {
+          if (empOutcome?.lwwStale && !staleEmployeeIds.includes(id)) {
+            staleEmployeeIds.push(id);
+          }
+          continue;
+        }
         appliedCounts.employees++;
       }
     }
 
-    // Two-way Payroll Runs push from Android APK (P1-3)
+    // Two-way Payroll Runs push from Android APK (P1-3) — serialized per run ID with P2002 retry
     if (canPayroll && Array.isArray(mutations.payrollRuns)) {
       const companyCfg = await prisma.erpCompanyProfile.findUnique({ where: { id: "default" } });
       const ssoRate = companyCfg?.ssoRatePercent ?? 5;
@@ -1038,26 +1229,14 @@ export async function POST(request: Request) {
         if (!isPlainObject(raw)) continue;
         const run = raw;
         const id = String(run.id ?? "").trim();
-        let runCode = String(run.runCode ?? "").trim();
+        const incomingRunCode = String(run.runCode ?? "").trim();
         const rawPeriodEnd = typeof run.periodEnd === "string" ? run.periodEnd.trim() : "";
         const periodEnd = rawPeriodEnd || todayBangkokIso();
-        if (!id || !runCode) continue;
-        const existing = await prisma.erpPayrollRun.findUnique({ where: { id }, select: { updatedAt: true } });
-        if (!isIncomingNewer(run.updatedAt, existing?.updatedAt ?? null)) continue;
+        if (!id || !incomingRunCode) continue;
 
-        const codeConflict = await prisma.erpPayrollRun.findUnique({ where: { runCode }, select: { id: true } });
-        if (codeConflict && codeConflict.id !== id) {
-          const oldCode = runCode;
-          runCode = await nextDocNumber("PR", periodEnd);
-          rekeyedNumbers[oldCode] = runCode;
-          rekeyedRunIds.push(id);
-        }
-
-        const priorMonthlySso = await getPriorMonthlySsoMap(periodEnd, id);
         const rawItems = Array.isArray(run.items)
           ? run.items.filter((it): it is JsonRecord => isPlainObject(it))
           : [];
-        // Deduplicate by employeeId (last entry wins) before summing totals & createMany
         const dedupedByEmp = new Map<string, JsonRecord>();
         for (const it of rawItems) {
           const empId = String(it.employeeId ?? "").trim();
@@ -1065,137 +1244,179 @@ export async function POST(request: Request) {
           dedupedByEmp.set(empId, it);
         }
 
-        let totalGross = 0;
-        let totalAdditions = 0;
-        let totalDeductions = 0;
-        let totalSso = 0;
-        let totalNetPay = 0;
+        let runOutcome: { skipped: boolean; lwwStale: boolean; rekeyedFrom: string | null; finalCode: string } | null = null;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            runOutcome = await prisma.$transaction(
+              async (tx) => {
+                await tx.$executeRaw`
+                  SELECT pg_advisory_xact_lock(hashtext(${`erp_pr:${id}`})::bigint)
+                `;
+                const existing = await tx.erpPayrollRun.findUnique({ where: { id }, select: { updatedAt: true } });
+                if (!isIncomingNewer(run.updatedAt, existing?.updatedAt ?? null)) {
+                  return { skipped: true, lwwStale: Boolean(existing), rekeyedFrom: null, finalCode: incomingRunCode };
+                }
 
-        const computedItems: Array<{
-          employeeId: string;
-          empCode: string;
-          employeeName: string;
-          nickname: string;
-          department: string;
-          wageType: string;
-          paymentMethod: string;
-          bankName: string;
-          bankAccountNo: string;
-          workDays: number;
-          wageRate: number;
-          basePay: number;
-          otAmount: number;
-          allowanceAmount: number;
-          otherAddAmount: number;
-          advanceDeduct: number;
-          absenceDeduct: number;
-          otherDeduct: number;
-          ssoEnabled: boolean;
-          ssoManualOverride: boolean;
-          ssoEmployee: number;
-          ssoEmployer: number;
-          grossPay: number;
-          netPay: number;
-          note: string;
-        }> = [];
-        for (const [empId, it] of dedupedByEmp.entries()) {
-          const empExists = await prisma.erpEmployee.findUnique({ where: { id: empId }, select: { id: true } });
-          if (!empExists) continue;
+                let runCode = incomingRunCode;
+                let rekeyedFrom: string | null = null;
+                const codeConflict = await tx.erpPayrollRun.findUnique({ where: { runCode }, select: { id: true } });
+                if ((codeConflict && codeConflict.id !== id) || attempt > 0) {
+                  rekeyedFrom = incomingRunCode;
+                  runCode = await nextDocNumber("PR", periodEnd, tx);
+                }
 
-          const workDays = Math.max(0, parseFiniteNumber(it.workDays, 0));
-          const wageRate = Math.max(0, parseFiniteNumber(it.wageRate, 0));
-          const otAmount = Math.max(0, parseFiniteNumber(it.otAmount, 0));
-          const allowanceAmount = Math.max(0, parseFiniteNumber(it.allowanceAmount, 0));
-          const otherAddAmount = Math.max(0, parseFiniteNumber(it.otherAddAmount, 0));
-          const advanceDeduct = Math.max(0, parseFiniteNumber(it.advanceDeduct, 0));
-          const absenceDeduct = Math.max(0, parseFiniteNumber(it.absenceDeduct, 0));
-          const otherDeduct = Math.max(0, parseFiniteNumber(it.otherDeduct, 0));
-          const ssoManualAmount = Math.max(0, parseFiniteNumber(it.ssoEmployee, 0));
-          const remainingMonthlyCap = Math.max(0, round2(monthlyCap - (priorMonthlySso[empId] || 0)));
+                const priorMonthlySso = await getPriorMonthlySsoMap(periodEnd, id, tx);
 
-          const calc = calculatePayrollItem({
-            wageType: String(it.wageType ?? "DAILY"),
-            workDays,
-            wageRate,
-            otAmount,
-            allowanceAmount,
-            otherAddAmount,
-            advanceDeduct,
-            absenceDeduct,
-            otherDeduct,
-            ssoEnabled: it.ssoEnabled !== false,
-            ssoRatePercent: ssoRate,
-            ssoCapForRun: remainingMonthlyCap,
-            ssoManualOverride: Boolean(it.ssoManualOverride),
-            ssoManualAmount,
-          });
-          totalGross = round2(totalGross + calc.grossPay);
-          totalAdditions = round2(totalAdditions + calc.totalAdditions);
-          totalDeductions = round2(totalDeductions + calc.totalDeductions);
-          totalSso = round2(totalSso + calc.ssoEmployee);
-          totalNetPay = round2(totalNetPay + calc.netPay);
-          computedItems.push({
-            employeeId: empId,
-            empCode: String(it.empCode ?? ""),
-            employeeName: String(it.employeeName ?? ""),
-            nickname: String(it.nickname ?? ""),
-            department: String(it.department ?? ""),
-            wageType: String(it.wageType ?? "DAILY"),
-            paymentMethod: it.paymentMethod === "CASH" ? "CASH" : "TRANSFER",
-            bankName: String(it.bankName ?? ""),
-            bankAccountNo: String(it.bankAccountNo ?? ""),
-            workDays,
-            wageRate,
-            basePay: calc.basePay,
-            otAmount,
-            allowanceAmount,
-            otherAddAmount,
-            advanceDeduct,
-            absenceDeduct,
-            otherDeduct,
-            ssoEnabled: it.ssoEnabled !== false,
-            ssoManualOverride: Boolean(it.ssoManualOverride),
-            ssoEmployee: calc.ssoEmployee,
-            ssoEmployer: calc.ssoEmployer,
-            grossPay: calc.grossPay,
-            netPay: calc.netPay,
-            note: String(it.note ?? ""),
-          });
-        }
+                let totalGross = 0;
+                let totalAdditions = 0;
+                let totalDeductions = 0;
+                let totalSso = 0;
+                let totalNetPay = 0;
 
-        const runData = {
-          runCode,
-          title: String(run.title ?? runCode),
-          cycleType: String(run.cycleType ?? "SECOND_HALF"),
-          periodStart: String(run.periodStart ?? periodEnd),
-          periodEnd,
-          payDate: String(run.payDate ?? periodEnd),
-          paymentChannel: String(run.paymentChannel ?? "ALL"),
-          status: String(run.status ?? "DRAFT"),
-          totalGross,
-          totalAdditions,
-          totalDeductions,
-          totalSso,
-          totalNetPay,
-          note: String(run.note ?? ""),
-          deletedAt: parseIsoOrNull(run.deletedAt),
-        };
+                const computedItems: Array<{
+                  employeeId: string;
+                  empCode: string;
+                  employeeName: string;
+                  nickname: string;
+                  department: string;
+                  wageType: string;
+                  paymentMethod: string;
+                  bankName: string;
+                  bankAccountNo: string;
+                  workDays: number;
+                  wageRate: number;
+                  basePay: number;
+                  otAmount: number;
+                  allowanceAmount: number;
+                  otherAddAmount: number;
+                  advanceDeduct: number;
+                  absenceDeduct: number;
+                  otherDeduct: number;
+                  ssoEnabled: boolean;
+                  ssoManualOverride: boolean;
+                  ssoEmployee: number;
+                  ssoEmployer: number;
+                  grossPay: number;
+                  netPay: number;
+                  note: string;
+                }> = [];
 
-        await prisma.$transaction(async (tx) => {
-          await tx.erpPayrollRun.upsert({
-            where: { id },
-            create: { id, ...runData, createdById: user.id },
-            update: runData,
-          });
-          await tx.erpPayrollItem.deleteMany({ where: { payrollRunId: id } });
-          if (computedItems.length > 0) {
-            await tx.erpPayrollItem.createMany({
-              data: computedItems.map((ci) => ({ payrollRunId: id, ...ci })),
-              skipDuplicates: true,
-            });
+                for (const [empId, it] of dedupedByEmp.entries()) {
+                  const empExists = await tx.erpEmployee.findUnique({ where: { id: empId }, select: { id: true } });
+                  if (!empExists) continue;
+
+                  const workDays = Math.max(0, parseFiniteNumber(it.workDays, 0));
+                  const wageRate = Math.max(0, parseFiniteNumber(it.wageRate, 0));
+                  const otAmount = Math.max(0, parseFiniteNumber(it.otAmount, 0));
+                  const allowanceAmount = Math.max(0, parseFiniteNumber(it.allowanceAmount, 0));
+                  const otherAddAmount = Math.max(0, parseFiniteNumber(it.otherAddAmount, 0));
+                  const advanceDeduct = Math.max(0, parseFiniteNumber(it.advanceDeduct, 0));
+                  const absenceDeduct = Math.max(0, parseFiniteNumber(it.absenceDeduct, 0));
+                  const otherDeduct = Math.max(0, parseFiniteNumber(it.otherDeduct, 0));
+                  const ssoManualAmount = Math.max(0, parseFiniteNumber(it.ssoEmployee, 0));
+                  const remainingMonthlyCap = Math.max(0, round2(monthlyCap - (priorMonthlySso[empId] || 0)));
+
+                  const calc = calculatePayrollItem({
+                    wageType: String(it.wageType ?? "DAILY"),
+                    workDays,
+                    wageRate,
+                    otAmount,
+                    allowanceAmount,
+                    otherAddAmount,
+                    advanceDeduct,
+                    absenceDeduct,
+                    otherDeduct,
+                    ssoEnabled: it.ssoEnabled !== false,
+                    ssoRatePercent: ssoRate,
+                    ssoCapForRun: remainingMonthlyCap,
+                    ssoManualOverride: Boolean(it.ssoManualOverride),
+                    ssoManualAmount,
+                  });
+                  totalGross = round2(totalGross + calc.grossPay);
+                  totalAdditions = round2(totalAdditions + calc.totalAdditions);
+                  totalDeductions = round2(totalDeductions + calc.totalDeductions);
+                  totalSso = round2(totalSso + calc.ssoEmployee);
+                  totalNetPay = round2(totalNetPay + calc.netPay);
+                  computedItems.push({
+                    employeeId: empId,
+                    empCode: String(it.empCode ?? ""),
+                    employeeName: String(it.employeeName ?? ""),
+                    nickname: String(it.nickname ?? ""),
+                    department: String(it.department ?? ""),
+                    wageType: String(it.wageType ?? "DAILY"),
+                    paymentMethod: it.paymentMethod === "CASH" ? "CASH" : "TRANSFER",
+                    bankName: String(it.bankName ?? ""),
+                    bankAccountNo: String(it.bankAccountNo ?? ""),
+                    workDays,
+                    wageRate,
+                    basePay: calc.basePay,
+                    otAmount,
+                    allowanceAmount,
+                    otherAddAmount,
+                    advanceDeduct,
+                    absenceDeduct,
+                    otherDeduct,
+                    ssoEnabled: it.ssoEnabled !== false,
+                    ssoManualOverride: Boolean(it.ssoManualOverride),
+                    ssoEmployee: calc.ssoEmployee,
+                    ssoEmployer: calc.ssoEmployer,
+                    grossPay: calc.grossPay,
+                    netPay: calc.netPay,
+                    note: String(it.note ?? ""),
+                  });
+                }
+
+                const runData = {
+                  runCode,
+                  title: String(run.title ?? runCode),
+                  cycleType: String(run.cycleType ?? "SECOND_HALF"),
+                  periodStart: String(run.periodStart ?? periodEnd),
+                  periodEnd,
+                  payDate: String(run.payDate ?? periodEnd),
+                  paymentChannel: String(run.paymentChannel ?? "ALL"),
+                  status: String(run.status ?? "DRAFT"),
+                  totalGross,
+                  totalAdditions,
+                  totalDeductions,
+                  totalSso,
+                  totalNetPay,
+                  note: String(run.note ?? ""),
+                  deletedAt: parseIsoOrNull(run.deletedAt),
+                };
+
+                await tx.erpPayrollRun.upsert({
+                  where: { id },
+                  create: { id, ...runData, createdById: user.id },
+                  update: runData,
+                });
+                await tx.erpPayrollItem.deleteMany({ where: { payrollRunId: id } });
+                if (computedItems.length > 0) {
+                  await tx.erpPayrollItem.createMany({
+                    data: computedItems.map((ci) => ({ payrollRunId: id, ...ci })),
+                    skipDuplicates: true,
+                  });
+                }
+                await syncDocSequenceForward("PR", runCode, tx);
+                return { skipped: false, lwwStale: false, rekeyedFrom, finalCode: runCode };
+              },
+              { maxWait: 10000, timeout: 20000 }
+            );
+            break;
+          } catch (runErr) {
+            if (isPrismaUniqueConflict(runErr) && attempt < 2) continue;
+            throw runErr;
           }
-          await syncDocSequenceForward("PR", runCode, tx);
-        });
+        }
+        if (!runOutcome || runOutcome.skipped) {
+          if (runOutcome?.lwwStale && !rekeyedRunIds.includes(id)) {
+            rekeyedRunIds.push(id);
+          }
+          continue;
+        }
+        if (runOutcome.rekeyedFrom) {
+          rekeyedNumbers[runOutcome.rekeyedFrom] = runOutcome.finalCode;
+          if (!rekeyedRunIds.includes(id)) rekeyedRunIds.push(id);
+        }
         appliedCounts.payrollRuns++;
       }
     }
@@ -1248,64 +1469,91 @@ export async function POST(request: Request) {
         if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
         const it = raw as JsonRecord;
         const id = String(it.id ?? "").trim();
-        let skuCode = String(it.skuCode ?? "").trim().toUpperCase();
-        if (!id || !skuCode) continue;
+        const incomingSkuCode = String(it.skuCode ?? "").trim().toUpperCase();
+        if (!id || !incomingSkuCode) continue;
 
-        const existing = await prisma.erpInventoryItem.findUnique({
-          where: { id },
-          select: { updatedAt: true, isCustom: true },
-        });
-        if (!isIncomingNewer(it.updatedAt, existing?.updatedAt ?? null)) continue;
+        let invOutcome: { skipped: boolean; lwwStale: boolean } | null = null;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            invOutcome = await prisma.$transaction(
+              async (tx) => {
+                await tx.$executeRaw`
+                  SELECT pg_advisory_xact_lock(hashtext(${`erp_inv:${id}`})::bigint)
+                `;
+                const existing = await tx.erpInventoryItem.findUnique({
+                  where: { id },
+                  select: { updatedAt: true, isCustom: true },
+                });
+                if (!isIncomingNewer(it.updatedAt, existing?.updatedAt ?? null)) {
+                  return { skipped: true, lwwStale: Boolean(existing) };
+                }
 
-        const incomingDeletedAt = parseIsoOrNull(it.deletedAt);
-        const allowDelete = existing ? existing.isCustom : Boolean(it.isCustom);
-        const effectiveDeletedAt = allowDelete ? incomingDeletedAt : null;
+                let skuCode = incomingSkuCode;
+                const incomingDeletedAt = parseIsoOrNull(it.deletedAt);
+                const allowDelete = existing ? existing.isCustom : Boolean(it.isCustom);
+                const effectiveDeletedAt = allowDelete ? incomingDeletedAt : null;
 
-        if (effectiveDeletedAt && !skuCode.includes("__DEL_")) {
-          skuCode = `${skuCode}__DEL_${Date.now().toString(36).toUpperCase()}`;
-        }
+                if (effectiveDeletedAt && !skuCode.includes("__DEL_")) {
+                  skuCode = `${skuCode}__DEL_${Date.now().toString(36).toUpperCase()}`;
+                }
 
-        const skuConflict = await prisma.erpInventoryItem.findUnique({
-          where: { skuCode },
-          select: { id: true },
-        });
-        if (skuConflict && skuConflict.id !== id) {
-          const oldSku = skuCode;
-          skuCode = `${skuCode}-${id.slice(-4).toUpperCase()}`;
-          const skuConflict2 = await prisma.erpInventoryItem.findUnique({
-            where: { skuCode },
-            select: { id: true },
-          });
-          if (skuConflict2 && skuConflict2.id !== id) {
-            skuCode = `${oldSku}-${Date.now().toString(36).toUpperCase()}`;
+                const skuConflict = await tx.erpInventoryItem.findUnique({
+                  where: { skuCode },
+                  select: { id: true },
+                });
+                if ((skuConflict && skuConflict.id !== id) || attempt > 0) {
+                  const oldSku = skuCode;
+                  skuCode = `${skuCode}-${id.slice(-4).toUpperCase()}${attempt > 0 ? `-${attempt}` : ""}`;
+                  const skuConflict2 = await tx.erpInventoryItem.findUnique({
+                    where: { skuCode },
+                    select: { id: true },
+                  });
+                  if (skuConflict2 && skuConflict2.id !== id) {
+                    skuCode = `${oldSku}-${Date.now().toString(36).toUpperCase()}-${attempt}`;
+                  }
+                }
+
+                const metaData = {
+                  skuCode,
+                  rateKey: String(it.rateKey ?? ""),
+                  name: String(it.name ?? skuCode),
+                  brand: String(it.brand ?? "OTHER"),
+                  subCategory: String(it.subCategory ?? "ทั่วไป"),
+                  colorNote: String(it.colorNote ?? ""),
+                  unit: String(it.unit ?? "ชิ้น"),
+                  unitCost: round2(Math.max(0, parseFiniteNumber(it.unitCost, 0))),
+                  minStock: round2(Math.max(0, parseFiniteNumber(it.minStock, 0))),
+                  location: String(it.location ?? ""),
+                  imageUrl: normalizeWebImageUrl(
+                    typeof it.imageUrl === "string" ? it.imageUrl : ""
+                  ),
+                  isCustom: existing ? existing.isCustom : Boolean(it.isCustom),
+                  isActive: effectiveDeletedAt ? false : it.isActive !== false,
+                  note: String(it.note ?? ""),
+                  deletedAt: effectiveDeletedAt,
+                };
+
+                await tx.erpInventoryItem.upsert({
+                  where: { id },
+                  create: { id, ...metaData, qtyOnHand: 0 },
+                  update: metaData,
+                });
+                return { skipped: false, lwwStale: false };
+              },
+              { maxWait: 10000, timeout: 15000 }
+            );
+            break;
+          } catch (invErr) {
+            if (isPrismaUniqueConflict(invErr) && attempt < 2) continue;
+            throw invErr;
           }
         }
-
-        const metaData = {
-          skuCode,
-          rateKey: String(it.rateKey ?? ""),
-          name: String(it.name ?? skuCode),
-          brand: String(it.brand ?? "OTHER"),
-          subCategory: String(it.subCategory ?? "ทั่วไป"),
-          colorNote: String(it.colorNote ?? ""),
-          unit: String(it.unit ?? "ชิ้น"),
-          unitCost: round2(Math.max(0, parseFiniteNumber(it.unitCost, 0))),
-          minStock: round2(Math.max(0, parseFiniteNumber(it.minStock, 0))),
-          location: String(it.location ?? ""),
-          imageUrl: normalizeWebImageUrl(
-            typeof it.imageUrl === "string" ? it.imageUrl : ""
-          ),
-          isCustom: existing ? existing.isCustom : Boolean(it.isCustom),
-          isActive: effectiveDeletedAt ? false : it.isActive !== false,
-          note: String(it.note ?? ""),
-          deletedAt: effectiveDeletedAt,
-        };
-
-        await prisma.erpInventoryItem.upsert({
-          where: { id },
-          create: { id, ...metaData, qtyOnHand: 0 },
-          update: metaData,
-        });
+        if (!invOutcome || invOutcome.skipped) {
+          if (invOutcome?.lwwStale && !touchedInventoryItemIds.includes(id)) {
+            touchedInventoryItemIds.push(id);
+          }
+          continue;
+        }
         appliedCounts.inventoryItems++;
         if (!touchedInventoryItemIds.includes(id)) {
           touchedInventoryItemIds.push(id);
@@ -1327,21 +1575,33 @@ export async function POST(request: Request) {
         if (!id || !itemId) continue;
 
         const rawTxnType = String(t.txnType ?? "").trim().toUpperCase();
-        if (!["IN", "OUT", "ADJUST", "RETURN"].includes(rawTxnType)) continue;
+        if (!["IN", "OUT", "ADJUST", "RETURN"].includes(rawTxnType)) {
+          if (!rejectedStockTxnIds.includes(id)) rejectedStockTxnIds.push(id);
+          continue;
+        }
         const txnType = normalizeStockTxnType(rawTxnType);
 
         // RBAC: STAFF may only push OUT or RETURN movements
-        if (!canOffice && txnType !== "OUT" && txnType !== "RETURN") continue;
+        if (!canOffice && txnType !== "OUT" && txnType !== "RETURN") {
+          if (!rejectedStockTxnIds.includes(id)) rejectedStockTxnIds.push(id);
+          continue;
+        }
 
         const rawDelta = parseFiniteNumber(t.qtyDelta, Number.NaN);
-        if (!Number.isFinite(rawDelta)) continue;
+        if (!Number.isFinite(rawDelta)) {
+          if (!rejectedStockTxnIds.includes(id)) rejectedStockTxnIds.push(id);
+          continue;
+        }
         const qtyDelta =
           txnType === "IN" || txnType === "RETURN"
             ? round2(Math.abs(rawDelta))
             : txnType === "OUT"
             ? round2(-Math.abs(rawDelta))
             : round2(rawDelta);
-        if (qtyDelta === 0 && txnType !== "ADJUST") continue;
+        if (qtyDelta === 0 && txnType !== "ADJUST") {
+          if (!rejectedStockTxnIds.includes(id)) rejectedStockTxnIds.push(id);
+          continue;
+        }
 
         const rawUnitCost = canOffice ? parseFiniteNumber(t.unitCost, Number.NaN) : Number.NaN;
         const unitCost =
@@ -1350,50 +1610,76 @@ export async function POST(request: Request) {
             : undefined;
         const updateUnitCost = canOffice ? Boolean(t.updateUnitCost) : false;
 
-        try {
-          const res = await prisma.$transaction((tx) =>
-            applyStockMovementTx(tx, {
-              id,
-              txnNumber:
-                typeof t.txnNumber === "string" && t.txnNumber.trim()
-                  ? t.txnNumber.trim()
-                  : undefined,
-              itemId,
-              txnType,
-              qtyDelta,
-              unitCost,
-              updateUnitCost,
-              refType: normalizeStockRefType(t.refType),
-              refId: t.refId ? String(t.refId) : null,
-              refNumber: String(t.refNumber ?? ""),
-              note: String(t.note ?? ""),
-              actorName: String(t.actorName ?? user.displayName),
-              transactedAt:
-                typeof t.transactedAt === "string" && t.transactedAt.trim()
-                  ? t.transactedAt.trim()
-                  : todayBangkokIso(),
-              createdById: user.id,
-            })
-          );
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            const res = await prisma.$transaction((tx) =>
+              applyStockMovementTx(tx, {
+                id,
+                txnNumber:
+                  attempt === 0 && typeof t.txnNumber === "string" && t.txnNumber.trim()
+                    ? t.txnNumber.trim()
+                    : undefined,
+                itemId,
+                txnType,
+                qtyDelta,
+                unitCost,
+                updateUnitCost,
+                refType: normalizeStockRefType(t.refType),
+                refId: t.refId ? String(t.refId) : null,
+                refNumber: String(t.refNumber ?? ""),
+                note: String(t.note ?? ""),
+                actorName: String(t.actorName ?? user.displayName),
+                transactedAt:
+                  typeof t.transactedAt === "string" && t.transactedAt.trim()
+                    ? t.transactedAt.trim()
+                    : todayBangkokIso(),
+                createdById: user.id,
+              })
+            );
 
-          if (!appliedStockTxnIds.includes(id)) {
-            appliedStockTxnIds.push(id);
-          }
-          if (!res.skipped) {
-            appliedCounts.stockTransactions++;
-            if (!touchedInventoryItemIds.includes(itemId)) {
-              touchedInventoryItemIds.push(itemId);
+            if (!appliedStockTxnIds.includes(id)) {
+              appliedStockTxnIds.push(id);
             }
-            if (res.rekeyedFrom) {
-              rekeyedNumbers[res.rekeyedFrom] = res.transaction.txnNumber;
-              rekeyedStkIds.push(res.transaction.id);
+            if (!res.skipped) {
+              appliedCounts.stockTransactions++;
+              if (!touchedInventoryItemIds.includes(itemId)) {
+                touchedInventoryItemIds.push(itemId);
+              }
+              if (res.rekeyedFrom) {
+                rekeyedNumbers[res.rekeyedFrom] = res.transaction.txnNumber;
+                rekeyedStkIds.push(res.transaction.id);
+              }
             }
+            break;
+          } catch (stkErr) {
+            if (isPrismaUniqueConflict(stkErr) && attempt < 2) {
+              continue;
+            }
+            if (stkErr instanceof ApiHttpError && stkErr.status === 404) {
+              if (!rejectedStockTxnIds.includes(id)) {
+                rejectedStockTxnIds.push(id);
+              }
+            }
+            console.warn("[api/sync/bundle] Skipping stockTransaction:", id, stkErr);
+            break;
           }
-        } catch (stkErr) {
-          console.warn("[api/sync/bundle] Skipping stockTransaction:", id, stkErr);
         }
       }
     }
+
+    const pushForceDeltaIds = {
+      formulaOverrides: staleFormulaIds,
+      customSystems: staleSystemIds,
+      priceOverrides: stalePriceKeys,
+      contacts: staleContactIds,
+      documents: Array.from(new Set([...rekeyedDocIds, ...reconciledDocIds])),
+      expenses: rekeyedExpIds,
+      whtCerts: rekeyedWhtIds,
+      employees: staleEmployeeIds,
+      payrollRuns: rekeyedRunIds,
+      inventoryItems: touchedInventoryItemIds,
+      stockTransactions: rekeyedStkIds,
+    };
 
     // Fast-path pushOnly batch mode: skip Pull Delta queries completely
     if (body.pushOnly === true) {
@@ -1406,6 +1692,8 @@ export async function POST(request: Request) {
         appliedProjectIds,
         rejectedProjectIds,
         appliedStockTxnIds,
+        rejectedStockTxnIds,
+        forceDeltaIds: pushForceDeltaIds,
         rekeyedNumbers,
       });
     }
@@ -1473,6 +1761,7 @@ export async function POST(request: Request) {
         appliedProjectIds,
         rejectedProjectIds,
         appliedStockTxnIds,
+        rejectedStockTxnIds,
         rekeyedNumbers,
         delta: {
           projects: pageProjects,
@@ -1494,15 +1783,49 @@ export async function POST(request: Request) {
     // Page 1: pull non-project entities + first byte-budgeted page of projects
     await ensureHardwareInventorySeeded();
 
+    const reqForceDelta: JsonRecord =
+      body.forceDeltaIds && typeof body.forceDeltaIds === "object" && !Array.isArray(body.forceDeltaIds)
+        ? (body.forceDeltaIds as JsonRecord)
+        : {};
+    const mergeForceIds = (local: string[], key: string) =>
+      Array.from(new Set([...local, ...parseStringIdList(reqForceDelta[key])]));
+
+    const forceFormulaIds = mergeForceIds(staleFormulaIds, "formulaOverrides");
+    const forceSystemIds = mergeForceIds(staleSystemIds, "customSystems");
+    const forcePriceKeys = mergeForceIds(stalePriceKeys, "priceOverrides");
+    const forceContactIds = mergeForceIds(staleContactIds, "contacts");
+    const forceDeltaDocIds = mergeForceIds(
+      Array.from(new Set([...rekeyedDocIds, ...reconciledDocIds])),
+      "documents"
+    );
+    const forceExpIds = mergeForceIds(rekeyedExpIds, "expenses");
+    const forceWhtIds = mergeForceIds(rekeyedWhtIds, "whtCerts");
+    const forceEmpIds = mergeForceIds(staleEmployeeIds, "employees");
+    const forceRunIds = mergeForceIds(rekeyedRunIds, "payrollRuns");
+    const forceInvIds = mergeForceIds(touchedInventoryItemIds, "inventoryItems");
+    const forceStkIds = mergeForceIds(rekeyedStkIds, "stockTransactions");
+
+    const formulaWhere =
+      sinceDate && forceFormulaIds.length > 0
+        ? { OR: [updatedFilter, { patternId: { in: forceFormulaIds } }] }
+        : updatedFilter;
+    const sysWhere =
+      sinceDate && forceSystemIds.length > 0
+        ? { OR: [updatedFilter, { id: { in: forceSystemIds } }] }
+        : updatedFilter;
+    const priceWhere =
+      sinceDate && forcePriceKeys.length > 0
+        ? { OR: [updatedFilter, { key: { in: forcePriceKeys } }] }
+        : updatedFilter;
     const invWhere =
-      sinceDate && touchedInventoryItemIds.length > 0
-        ? { OR: [updatedFilter, { id: { in: touchedInventoryItemIds } }] }
+      sinceDate && forceInvIds.length > 0
+        ? { OR: [updatedFilter, { id: { in: forceInvIds } }] }
         : updatedFilter;
     const stkWhere = sinceDate
       ? {
           OR: [
             { createdAt: { gt: sinceDate } },
-            ...(rekeyedStkIds.length > 0 ? [{ id: { in: rekeyedStkIds } }] : []),
+            ...(forceStkIds.length > 0 ? [{ id: { in: forceStkIds } }] : []),
           ],
         }
       : {};
@@ -1529,10 +1852,10 @@ export async function POST(request: Request) {
             orderBy: { id: "asc" },
           })
         : Promise.resolve([] as SyncProjectRow[]),
-      prisma.erpFormulaOverride.findMany({ where: updatedFilter }),
-      prisma.erpCustomSystem.findMany({ where: updatedFilter }),
+      prisma.erpFormulaOverride.findMany({ where: formulaWhere }),
+      prisma.erpCustomSystem.findMany({ where: sysWhere }),
       canOffice
-        ? prisma.erpPriceOverride.findMany({ where: updatedFilter })
+        ? prisma.erpPriceOverride.findMany({ where: priceWhere })
         : Promise.resolve([]),
       prisma.erpInventoryItem.findMany({
         where: invWhere,
@@ -1563,27 +1886,34 @@ export async function POST(request: Request) {
       }
     }
 
-    const forceDeltaDocIds = Array.from(new Set([...rekeyedDocIds, ...reconciledDocIds]));
+    const contactWhere =
+      forceContactIds.length > 0 && sinceDate
+        ? { OR: [updatedFilter, { id: { in: forceContactIds } }] }
+        : updatedFilter;
     const docWhere =
       forceDeltaDocIds.length > 0 && sinceDate
         ? { OR: [updatedFilter, { id: { in: forceDeltaDocIds } }] }
         : updatedFilter;
     const expWhere =
-      rekeyedExpIds.length > 0 && sinceDate
-        ? { OR: [updatedFilter, { id: { in: rekeyedExpIds } }] }
+      forceExpIds.length > 0 && sinceDate
+        ? { OR: [updatedFilter, { id: { in: forceExpIds } }] }
         : updatedFilter;
     const whtWhere =
-      rekeyedWhtIds.length > 0 && sinceDate
-        ? { OR: [updatedFilter, { id: { in: rekeyedWhtIds } }] }
+      forceWhtIds.length > 0 && sinceDate
+        ? { OR: [updatedFilter, { id: { in: forceWhtIds } }] }
+        : updatedFilter;
+    const empWhere =
+      forceEmpIds.length > 0 && sinceDate
+        ? { OR: [updatedFilter, { id: { in: forceEmpIds } }] }
         : updatedFilter;
     const runWhere =
-      rekeyedRunIds.length > 0 && sinceDate
-        ? { OR: [updatedFilter, { id: { in: rekeyedRunIds } }] }
+      forceRunIds.length > 0 && sinceDate
+        ? { OR: [updatedFilter, { id: { in: forceRunIds } }] }
         : updatedFilter;
 
     const [contacts, documents, expenses, whtCerts] = canOffice
       ? await Promise.all([
-          prisma.erpContact.findMany({ where: updatedFilter, orderBy: { updatedAt: "desc" } }),
+          prisma.erpContact.findMany({ where: contactWhere, orderBy: { updatedAt: "desc" } }),
           prisma.erpDocument.findMany({
             where: docWhere,
             include: { items: { orderBy: { sortOrder: "asc" } }, payments: { orderBy: { paymentDate: "asc" } } },
@@ -1596,7 +1926,7 @@ export async function POST(request: Request) {
 
     const [employees, payrollRuns] = canPayroll
       ? await Promise.all([
-          prisma.erpEmployee.findMany({ where: updatedFilter, orderBy: { empCode: "asc" } }),
+          prisma.erpEmployee.findMany({ where: empWhere, orderBy: { empCode: "asc" } }),
           prisma.erpPayrollRun.findMany({
             where: runWhere,
             include: { items: { orderBy: { empCode: "asc" } } },
@@ -1617,6 +1947,7 @@ export async function POST(request: Request) {
       appliedProjectIds,
       rejectedProjectIds,
       appliedStockTxnIds,
+      rejectedStockTxnIds,
       rekeyedNumbers,
       delta: {
         projects: pageProjects,

@@ -148,9 +148,9 @@ class ErpWht50TawiPdfGenerator {
     final descLines = PdfFonts.splitLinesForMultiPage(
       cert.incomeDescription.trim(),
       supportedRunes: fonts.supportedRunes,
-      maxCharsPerChunk: 180,
+      maxCharsPerChunk: 70,
     );
-    const maxInlineDescLines = 16;
+    const maxInlineDescLines = 10;
     final inlineDescLines = descLines.take(maxInlineDescLines).toList();
     final overflowDescLines = descLines.length > maxInlineDescLines
         ? descLines.sublist(maxInlineDescLines)

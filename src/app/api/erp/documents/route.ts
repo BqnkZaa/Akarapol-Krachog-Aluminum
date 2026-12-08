@@ -149,10 +149,24 @@ export async function POST(request: Request) {
     const manualDocNumber =
       body.docNumber && String(body.docNumber).trim() ? String(body.docNumber).trim() : null;
 
+    const ALLOWED_DOC_STATUSES = new Set([
+      "DRAFT",
+      "PENDING",
+      "APPROVED",
+      "PARTIAL",
+      "COMPLETED",
+      "CANCELLED",
+    ]);
     const rawStatus =
-      body.status !== undefined && String(body.status).trim()
+      body.status !== undefined && body.status !== null && String(body.status).trim()
         ? String(body.status).trim().toUpperCase()
         : "";
+    if (rawStatus && !ALLOWED_DOC_STATUSES.has(rawStatus)) {
+      return NextResponse.json(
+        { error: `สถานะเอกสารไม่ถูกต้อง (${rawStatus})` },
+        { status: 400 }
+      );
+    }
     const initialStatus =
       docType === "RC"
         ? rawStatus === "CANCELLED"

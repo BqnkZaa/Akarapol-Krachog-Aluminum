@@ -644,11 +644,12 @@ class AppDatabase {
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
     if (markProjectPending) {
+      final nextUpdatedAt = await _nextMonotonicProjectUpdatedAt(db, projectId);
       await db.update(
         'projects',
         {
           'sync_status': 'pending',
-          'updated_at': DateTime.now().toUtc().toIso8601String(),
+          'updated_at': nextUpdatedAt,
         },
         where: 'id = ?',
         whereArgs: [projectId],
@@ -1789,16 +1790,42 @@ class AppDatabase {
     });
   }
 
+  /// Returns a monotonic UTC ISO timestamp strictly greater than any existing
+  /// `updated_at` on [projectId], preventing device clock skew from generating
+  /// LWW-stale local edits that would bounce on sync.
+  Future<String> _nextMonotonicProjectUpdatedAt(
+    DatabaseExecutor db,
+    int projectId,
+  ) async {
+    final nowUtc = DateTime.now().toUtc();
+    final rows = await db.query(
+      'projects',
+      columns: ['updated_at'],
+      where: 'id = ?',
+      whereArgs: [projectId],
+      limit: 1,
+    );
+    if (rows.isNotEmpty) {
+      final raw = rows.first['updated_at'] as String?;
+      final parsed = raw != null ? DateTime.tryParse(raw)?.toUtc() : null;
+      if (parsed != null && !nowUtc.isAfter(parsed)) {
+        return parsed.add(const Duration(milliseconds: 1)).toIso8601String();
+      }
+    }
+    return nowUtc.toIso8601String();
+  }
+
   Future<void> updateProjectMeta(int projectId,
       {required String name, required String note}) async {
     final db = await database;
+    final nextUpdatedAt = await _nextMonotonicProjectUpdatedAt(db, projectId);
     await db.update(
       'projects',
       {
         'name': name,
         'note': note,
         'sync_status': 'pending',
-        'updated_at': DateTime.now().toUtc().toIso8601String(),
+        'updated_at': nextUpdatedAt,
       },
       where: 'id = ?',
       whereArgs: [projectId],
@@ -1827,7 +1854,7 @@ class AppDatabase {
     }
     // P0-3: Keep a soft-delete tombstone if synced/logged-in so cloud deletion propagates across devices
     if (cloudId.isNotEmpty && (session != null || sessionCorruptOrExpired)) {
-      final now = DateTime.now().toUtc().toIso8601String();
+      final now = await _nextMonotonicProjectUpdatedAt(db, projectId);
       await db.update(
         'projects',
         {'deleted_at': now, 'sync_status': 'pending', 'updated_at': now},
@@ -1863,11 +1890,12 @@ class AppDatabase {
       hardware: item.hardware,
     );
     final id = await db.insert('project_items', toInsert.toMap());
+    final nextUpdatedAt = await _nextMonotonicProjectUpdatedAt(db, item.projectId);
     await db.update(
       'projects',
       {
         'sync_status': 'pending',
-        'updated_at': DateTime.now().toUtc().toIso8601String(),
+        'updated_at': nextUpdatedAt,
       },
       where: 'id = ?',
       whereArgs: [item.projectId],
@@ -1894,14 +1922,16 @@ class AppDatabase {
       whereArgs: [itemId],
     );
     if (rows.isNotEmpty) {
+      final pid = rows.first['project_id'] as int;
+      final nextUpdatedAt = await _nextMonotonicProjectUpdatedAt(db, pid);
       await db.update(
         'projects',
         {
           'sync_status': 'pending',
-          'updated_at': DateTime.now().toUtc().toIso8601String(),
+          'updated_at': nextUpdatedAt,
         },
         where: 'id = ?',
-        whereArgs: [rows.first['project_id']],
+        whereArgs: [pid],
       );
     }
   }
@@ -1923,11 +1953,12 @@ class AppDatabase {
       where: 'id = ?',
       whereArgs: [itemId],
     );
+    final nextUpdatedAt = await _nextMonotonicProjectUpdatedAt(db, projectId);
     await db.update(
       'projects',
       {
         'sync_status': 'pending',
-        'updated_at': DateTime.now().toUtc().toIso8601String(),
+        'updated_at': nextUpdatedAt,
       },
       where: 'id = ?',
       whereArgs: [projectId],
@@ -1963,11 +1994,12 @@ class AppDatabase {
       where: 'id = ?',
       whereArgs: [item.id],
     );
+    final nextUpdatedAt = await _nextMonotonicProjectUpdatedAt(db, item.projectId);
     await db.update(
       'projects',
       {
         'sync_status': 'pending',
-        'updated_at': DateTime.now().toUtc().toIso8601String(),
+        'updated_at': nextUpdatedAt,
       },
       where: 'id = ?',
       whereArgs: [item.projectId],
@@ -1977,11 +2009,12 @@ class AppDatabase {
   Future<void> deleteProjectItem(int itemId, int projectId) async {
     final db = await database;
     await db.delete('project_items', where: 'id = ?', whereArgs: [itemId]);
+    final nextUpdatedAt = await _nextMonotonicProjectUpdatedAt(db, projectId);
     await db.update(
       'projects',
       {
         'sync_status': 'pending',
-        'updated_at': DateTime.now().toUtc().toIso8601String(),
+        'updated_at': nextUpdatedAt,
       },
       where: 'id = ?',
       whereArgs: [projectId],
@@ -2090,10 +2123,21 @@ class AppDatabase {
         (map['token'] != null && map['token'] is! String) ||
         (map['userId'] != null && map['userId'] is! String) ||
         (map['serverUrl'] != null && map['serverUrl'] is! String) ||
+        (map['email'] != null && map['email'] is! String) ||
+        (map['displayName'] != null && map['displayName'] is! String) ||
+        (map['expiresAt'] != null && map['expiresAt'] is! String) ||
         (map['canViewPayroll'] != null && map['canViewPayroll'] is! bool)) {
       throw const FormatException('Corrupted cloud_session_v1: invalid field types');
     }
-    return CloudSession.fromJson(map);
+    final rawToken = (map['token'] as String?)?.trim() ?? '';
+    if (rawToken.isEmpty) {
+      throw const FormatException('Corrupted cloud_session_v1: missing or empty token');
+    }
+    try {
+      return CloudSession.fromJson(map);
+    } catch (e) {
+      throw FormatException('Corrupted cloud_session_v1 payload: $e');
+    }
   }
 
   Future<CloudSession?> getCloudSession() async {
@@ -2200,6 +2244,15 @@ class AppDatabase {
     await db.update(
       'erp_stock_transactions',
       {'sync_status': 'synced'},
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
+  Future<void> deleteStockTransaction(String id) async {
+    final db = await database;
+    await db.delete(
+      'erp_stock_transactions',
       where: 'id = ?',
       whereArgs: [id],
     );
@@ -2575,9 +2628,39 @@ class AppDatabase {
     return rows.map(ErpDocumentModel.fromDbMap).toList();
   }
 
+  Future<ErpDocumentModel?> getErpDocument(
+    String id, {
+    bool includeDeleted = false,
+  }) async {
+    final db = await database;
+    final rows = await db.query(
+      'erp_documents',
+      where: includeDeleted ? 'id = ?' : 'id = ? AND deleted_at IS NULL',
+      whereArgs: [id],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return ErpDocumentModel.fromDbMap(rows.first);
+  }
+
   Future<void> upsertErpDocument(ErpDocumentModel doc) async {
     final db = await database;
     await db.insert('erp_documents', doc.toDbMap(), conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  Future<void> upsertErpDocumentWithOptionalContact(
+    ErpDocumentModel doc,
+    ErpContactModel? newContact,
+  ) async {
+    final db = await database;
+    if (newContact == null) {
+      await db.insert('erp_documents', doc.toDbMap(), conflictAlgorithm: ConflictAlgorithm.replace);
+      return;
+    }
+    await db.transaction((txn) async {
+      await txn.insert('erp_documents', doc.toDbMap(), conflictAlgorithm: ConflictAlgorithm.replace);
+      await txn.insert('erp_contacts', newContact.toMap(), conflictAlgorithm: ConflictAlgorithm.replace);
+    });
   }
 
   // --- ERP Employees ---
@@ -2904,6 +2987,13 @@ class AppDatabase {
             ? rawRef
             : 'MANUAL';
 
+    if (!qtyDelta.isFinite) {
+      throw ArgumentError('จำนวนสต็อกต้องเป็นตัวเลขที่ถูกต้อง');
+    }
+    if (unitCost != null && (!unitCost.isFinite || unitCost < 0)) {
+      throw ArgumentError('ต้นทุนต่อหน่วยต้องเป็นตัวเลขที่ไม่ติดลบ');
+    }
+
     final double signedDelta;
     if (normType == 'IN' || normType == 'RETURN') {
       signedDelta = _roundStock2(qtyDelta.abs());
@@ -2911,6 +3001,9 @@ class AppDatabase {
       signedDelta = _roundStock2(-qtyDelta.abs());
     } else {
       signedDelta = _roundStock2(qtyDelta);
+    }
+    if (signedDelta == 0 && normType != 'ADJUST') {
+      throw ArgumentError('จำนวนเคลื่อนไหวสต็อกต้องมากกว่า 0');
     }
 
     final dateStr = (transactedAt != null &&
@@ -3025,11 +3118,13 @@ class AppDatabase {
         );
         await txn.delete(
           'app_flags',
-          where: 'flag_key IN (?, ?, ?)',
+          where: 'flag_key IN (?, ?, ?, ?, ?)',
           whereArgs: [
             'dirty_price_override_keys_v1',
             'dirty_company_profile_discounts_v1',
             'company_profile_discounts_updated_at_v1',
+            'dirty_formula_override_ids_v1',
+            'dirty_custom_system_ids_v1',
           ],
         );
       } else {
@@ -3082,6 +3177,8 @@ class AppDatabase {
       _cachedMaterialRates = {};
       _cachedProjectPricingConfigs = {};
       _cachedDirtyPriceKeys = {};
+      _cachedDirtyFormulaIds = {};
+      _cachedDirtyCustomSystemIds = {};
       _cachedCompanyDiscountsDirty = false;
     } else {
       _cachedCustomPrices = null;

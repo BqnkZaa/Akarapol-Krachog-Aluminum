@@ -42,7 +42,12 @@ export async function POST(
     let parsedItems: Array<Record<string, unknown>> = [];
     try {
       const raw = JSON.parse(project.itemsJson);
-      if (Array.isArray(raw)) parsedItems = raw;
+      if (Array.isArray(raw)) {
+        parsedItems = raw.filter(
+          (x): x is Record<string, unknown> =>
+            Boolean(x) && typeof x === "object" && !Array.isArray(x)
+        );
+      }
     } catch {
       parsedItems = [];
     }
@@ -111,7 +116,10 @@ export async function POST(
         const patternId = String(item.patternId ?? item.pattern_id ?? "");
         const location = String(item.installLocation ?? item.install_location ?? "").trim();
         const sizeRows = Array.isArray(item.sizeRows)
-          ? (item.sizeRows as Array<Record<string, unknown>>)
+          ? (item.sizeRows as unknown[]).filter(
+              (r): r is Record<string, unknown> =>
+                Boolean(r) && typeof r === "object" && !Array.isArray(r)
+            )
           : [];
         const sizeRowsSets = sizeRows.reduce(
           (s, r) => s + (Number(r.sets ?? r.qty ?? 1) || 1),

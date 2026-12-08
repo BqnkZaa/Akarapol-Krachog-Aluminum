@@ -48,6 +48,31 @@ class CategorySelectScreen extends StatefulWidget {
 }
 
 class _CategorySelectScreenState extends State<CategorySelectScreen> {
+  late CloudSyncState _lastSyncState;
+
+  @override
+  void initState() {
+    super.initState();
+    _lastSyncState = CloudSyncService.instance.state.value;
+    CloudSyncService.instance.state.addListener(_onSyncStateChanged);
+  }
+
+  @override
+  void dispose() {
+    CloudSyncService.instance.state.removeListener(_onSyncStateChanged);
+    super.dispose();
+  }
+
+  void _onSyncStateChanged() {
+    if (!mounted) return;
+    final next = CloudSyncService.instance.state.value;
+    final prev = _lastSyncState;
+    _lastSyncState = next;
+    if (CloudSyncService.didAuthOrSyncChange(prev, next)) {
+      setState(() {});
+    }
+  }
+
   Future<void> _openStudio() async {
     if (_isStaffLoggedIn()) {
       showToolkitSnackBar(context, 'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น');
@@ -220,6 +245,31 @@ class BrandSelectScreen extends StatefulWidget {
 }
 
 class _BrandSelectScreenState extends State<BrandSelectScreen> {
+  late CloudSyncState _lastSyncState;
+
+  @override
+  void initState() {
+    super.initState();
+    _lastSyncState = CloudSyncService.instance.state.value;
+    CloudSyncService.instance.state.addListener(_onSyncStateChanged);
+  }
+
+  @override
+  void dispose() {
+    CloudSyncService.instance.state.removeListener(_onSyncStateChanged);
+    super.dispose();
+  }
+
+  void _onSyncStateChanged() {
+    if (!mounted) return;
+    final next = CloudSyncService.instance.state.value;
+    final prev = _lastSyncState;
+    _lastSyncState = next;
+    if (CloudSyncService.didAuthOrSyncChange(prev, next)) {
+      setState(() {});
+    }
+  }
+
   CategoryDef get _activeCategory {
     final merged = CatalogDefinitions.mergedCategories();
     return merged.firstWhere(
@@ -1517,22 +1567,29 @@ class _SizeAndSpecInputScreenState extends State<SizeAndSpecInputScreen> {
       final h = double.tryParse(hTxt);
       final qty = int.tryParse(r.qtyCtrl.text.trim()) ?? 1;
 
-      if (w == null || w <= 0 || h == null || h <= 0) {
+      if (w == null ||
+          !w.isFinite ||
+          w <= 0 ||
+          w > 100000 ||
+          h == null ||
+          !h.isFinite ||
+          h <= 0 ||
+          h > 100000) {
         showToolkitSnackBar(
           context,
-          'กรุณากรอกความกว้างและความสูงให้ถูกต้อง (มม.)',
+          'กรุณากรอกความกว้างและความสูงให้ถูกต้อง (1–100,000 มม.)',
         );
         return;
       }
-      if (qty <= 0) {
-        showToolkitSnackBar(context, 'จำนวนชุดต้องมากกว่า 0');
+      if (qty <= 0 || qty > 9999) {
+        showToolkitSnackBar(context, 'จำนวนชุดต้องอยู่ระหว่าง 1–9,999 ชุด');
         return;
       }
 
       double? auxVal;
       if (_needsAuxField) {
         auxVal = double.tryParse(auxTxt);
-        if (auxVal == null || auxVal <= 0) {
+        if (auxVal == null || !auxVal.isFinite || auxVal <= 0 || auxVal > 100000) {
           final lbl = _pattern.tableMode == InputTableMode.cornerW1W2
               ? 'ความกว้างฝั่งขวา W2'
               : (_pattern.auxLabel ?? 'ค่า H1');
@@ -1566,11 +1623,20 @@ class _SizeAndSpecInputScreenState extends State<SizeAndSpecInputScreen> {
           heightMm: h,
           auxMm: auxVal,
           qty: qty,
-          leftSideWidthMm: (leftW != null && leftW > 0) ? leftW : null,
+          leftSideWidthMm:
+              (leftW != null && leftW.isFinite && leftW > 0 && leftW <= 100000)
+                  ? leftW
+                  : null,
           leftSideCols: r.leftCols,
-          rightSideWidthMm: (rightW != null && rightW > 0) ? rightW : null,
+          rightSideWidthMm:
+              (rightW != null && rightW.isFinite && rightW > 0 && rightW <= 100000)
+                  ? rightW
+                  : null,
           rightSideCols: r.rightCols,
-          topTransomHeightMm: (topH != null && topH > 0) ? topH : null,
+          topTransomHeightMm:
+              (topH != null && topH.isFinite && topH > 0 && topH <= 100000)
+                  ? topH
+                  : null,
           topTransomCols: r.topCols,
           topTransomFullWidth: r.topFullWidth,
         ),
@@ -1584,7 +1650,10 @@ class _SizeAndSpecInputScreenState extends State<SizeAndSpecInputScreen> {
 
     double? dripLen;
     if (_showsDripTrayLength && _dripLenCtrl.text.trim().isNotEmpty) {
-      dripLen = double.tryParse(_dripLenCtrl.text.trim());
+      final parsedDrip = double.tryParse(_dripLenCtrl.text.trim());
+      if (parsedDrip != null && parsedDrip.isFinite && parsedDrip > 0 && parsedDrip <= 100000) {
+        dripLen = parsedDrip;
+      }
     }
 
     final output = ParametricSystemResolver.calculate(
@@ -3141,12 +3210,12 @@ class _SupplementalLightsElevationPainter extends CustomPainter {
       math.max(10, size.height - padY * 2),
     );
 
-    final hasL = leftW > 0;
-    final hasR = rightW > 0;
-    final hasT = topH > 0;
+    final hasL = leftW.isFinite && leftW > 0;
+    final hasR = rightW.isFinite && rightW > 0;
+    final hasT = topH.isFinite && topH > 0;
 
-    final effMainW = mainW > 0 ? mainW : 1800.0;
-    final effMainH = mainH > 0 ? mainH : 2200.0;
+    final effMainW = (mainW.isFinite && mainW > 0) ? mainW : 1800.0;
+    final effMainH = (mainH.isFinite && mainH > 0) ? mainH : 2200.0;
     final effLW = hasL ? leftW : 0.0;
     final effRW = hasR ? rightW : 0.0;
     final effTH = hasT ? topH : 0.0;

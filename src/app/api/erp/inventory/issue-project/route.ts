@@ -11,18 +11,13 @@ import {
   matchHardwareToInventory,
   StockTxnType,
 } from "@/lib/erp-inventory";
-import { parseJsonBody } from "@/lib/erp-api-helpers";
+import {
+  ApiHttpError,
+  mapPrismaErrorResponse,
+  parseJsonBody,
+} from "@/lib/erp-api-helpers";
 
 export const dynamic = "force-dynamic";
-
-class ApiHttpError extends Error {
-  constructor(
-    public status: number,
-    message: string
-  ) {
-    super(message);
-  }
-}
 
 export async function GET(request: Request) {
   const auth = await requireApiAuth(request);
@@ -204,6 +199,25 @@ export async function POST(request: Request) {
     await ensureHardwareInventorySeeded();
 
     const rawTransactions = await prisma.$transaction(async (tx) => {
+      // Pre-lock all distinct existing itemIds in deterministic ascending order to prevent 40P01 deadlocks
+      const sortedItemIds = Array.from(
+        new Set(
+          validLines
+            .filter((l) => !Boolean(l.createNew))
+            .map((l) => String(l.itemId ?? "").trim())
+            .filter(Boolean)
+        )
+      ).sort();
+      if (sortedItemIds.length > 0) {
+        await tx.$queryRaw`
+          SELECT id
+          FROM "erp_inventory_items"
+          WHERE id = ANY(${sortedItemIds}::text[]) AND "deletedAt" IS NULL
+          ORDER BY id ASC
+          FOR UPDATE
+        `;
+      }
+
       const createdTxns: Array<
         Awaited<ReturnType<typeof applyStockMovementTx>>["transaction"]
       > = [];
@@ -328,6 +342,10 @@ export async function POST(request: Request) {
     if (err instanceof ApiHttpError) {
       return NextResponse.json({ error: err.message }, { status: err.status });
     }
+    const mapped = mapPrismaErrorResponse(err, {
+      p2002: "รหัสอุปกรณ์ (SKU) ซ้ำกับที่มีอยู่ในระบบ กรุณาลองใหม่อีกครั้ง",
+    });
+    if (mapped) return mapped;
     console.error("[api/erp/inventory/issue-project] POST error:", err);
     return NextResponse.json(
       { error: "บันทึกการเบิก/คืนอุปกรณ์ตามโปรเจกต์ไม่สำเร็จ" },

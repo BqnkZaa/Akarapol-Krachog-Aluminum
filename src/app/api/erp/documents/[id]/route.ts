@@ -71,8 +71,29 @@ export async function PATCH(
   const body = parsed.body;
 
   try {
+    const ALLOWED_DOC_STATUSES = new Set([
+      "DRAFT",
+      "PENDING",
+      "APPROVED",
+      "PARTIAL",
+      "COMPLETED",
+      "CANCELLED",
+    ]);
+    let validatedStatus: string | undefined;
+    if (body.status !== undefined) {
+      const normalized =
+        body.status !== null ? String(body.status).trim().toUpperCase() : "";
+      if (!normalized || !ALLOWED_DOC_STATUSES.has(normalized)) {
+        return NextResponse.json(
+          { error: `สถานะเอกสารไม่ถูกต้อง (${normalized || "ว่าง"})` },
+          { status: 400 }
+        );
+      }
+      validatedStatus = normalized;
+    }
+
     const metadataPatch = {
-      ...(body.status !== undefined && { status: String(body.status).trim().toUpperCase() }),
+      ...(validatedStatus !== undefined && { status: validatedStatus }),
       ...(body.issueDate !== undefined && { issueDate: String(body.issueDate) }),
       ...(body.dueDate !== undefined && { dueDate: String(body.dueDate) }),
       ...(body.referenceNo !== undefined && { referenceNo: String(body.referenceNo) }),
@@ -136,20 +157,34 @@ export async function PATCH(
 
         // Quick status / metadata-only update (e.g. toggling showStamp or status without changing financial totals)
         if (!hasFinancialChange) {
+          const effectivePaid =
+            existing.payments.length > 0
+              ? round2(existing.payments.reduce((acc, p) => acc + p.amount, 0))
+              : existing.paidAmount;
           const nextStatus =
             metadataPatch.status !== undefined ? metadataPatch.status : existing.status;
-          const rcOverride =
-            existing.docType === "RC"
-              ? nextStatus === "CANCELLED"
+
+          let statusPaidOverride: { status?: string; paidAmount?: number } = {};
+          if (existing.docType === "RC") {
+            statusPaidOverride =
+              nextStatus === "CANCELLED"
                 ? { status: "CANCELLED", paidAmount: 0 }
-                : { status: "COMPLETED", paidAmount: existing.grandTotal }
-              : {};
+                : { status: "COMPLETED", paidAmount: existing.grandTotal };
+          } else if (nextStatus !== "CANCELLED" && effectivePaid > 0.001) {
+            statusPaidOverride = {
+              status:
+                effectivePaid >= existing.grandTotal - 0.01
+                  ? "COMPLETED"
+                  : "PARTIAL",
+              paidAmount: effectivePaid,
+            };
+          }
 
           const updated = await tx.erpDocument.update({
             where: { id },
             data: {
               ...metadataPatch,
-              ...rcOverride,
+              ...statusPaidOverride,
             },
             include: {
               items: { orderBy: { sortOrder: "asc" } },
@@ -217,7 +252,7 @@ export async function PATCH(
             ? round2(existing.payments.reduce((acc, p) => acc + p.amount, 0))
             : existing.paidAmount;
         const baseStatus =
-          body.status !== undefined ? String(body.status).trim().toUpperCase() : existing.status;
+          validatedStatus !== undefined ? validatedStatus : existing.status;
         let computedStatus = baseStatus;
         let resolvedPaidAmount = effectivePaid;
 

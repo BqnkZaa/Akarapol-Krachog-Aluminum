@@ -136,11 +136,11 @@ export default function ErpCloudPricesPage() {
   function openEditRow(r: PriceRow) {
     setEditingRow(r);
     setKind(r.kind);
-    setBrand(r.brand || "ICONIQ");
+    setBrand(r.brand);
     setCode(r.code);
     setName(r.name);
-    setThickness(r.thickness || "1.2 มม.");
-    setColor(r.color || "อบดำ (8816)");
+    setThickness(r.thickness);
+    setColor(r.color);
     setUnit(r.unit || (r.kind === "PROFILE" ? "เส้น" : r.kind === "GLASS" ? "ตร.ม." : "ชิ้น"));
     setStockM(r.stockM || 6.4);
     setPrice(r.price);
@@ -162,44 +162,51 @@ export default function ErpCloudPricesPage() {
       const preserveExisting = editingRow !== null && editingRow.kind === kind;
 
       if (kind === "PROFILE") {
+        const effBrand = preserveExisting ? editingRow.brand : brand.trim();
+        const effCode = preserveExisting ? editingRow.code : cleanCode;
+        const effThickness = preserveExisting ? editingRow.thickness : thickness.trim();
+        const effColor = preserveExisting ? editingRow.color : color.trim();
         const skuKey = preserveExisting
           ? editingRow.rateKey
-          : `${brand.trim()}|${cleanCode}|${thickness.trim()}|${color.trim()}`;
+          : `${effBrand}|${effCode}|${effThickness}|${effColor}`;
         key = preserveExisting ? editingRow.key : `PROFILE::${skuKey}`;
         payload = {
           skuKey,
-          brand: brand.trim(),
-          code: cleanCode,
+          brand: effBrand,
+          code: effCode,
           name: cleanName,
-          thickness: thickness.trim(),
-          color: color.trim(),
+          thickness: effThickness,
+          color: effColor,
           stockM,
           pricePerBar: price,
           inStock: preserveExisting ? editingRow.inStock : true,
         };
       } else if (kind === "GLASS") {
-        const rateKey = preserveExisting ? editingRow.rateKey : `GLASS|${cleanName}`;
+        const effName = preserveExisting ? editingRow.name : cleanName;
+        const rateKey = preserveExisting ? editingRow.rateKey : `GLASS|${effName}`;
         key = preserveExisting ? editingRow.key : `GLASS::${rateKey}`;
         payload = {
           rateKey,
           category: "GLASS",
           code: cleanCode,
-          name: cleanName,
+          name: effName,
           unit: unit.trim() || "ตร.ม.",
           price,
         };
       } else {
+        const effCode = preserveExisting ? editingRow.code : cleanCode;
+        const effName = preserveExisting ? editingRow.name : cleanName;
         const rateKey = preserveExisting
           ? editingRow.rateKey
-          : cleanCode
-          ? `HW|${cleanCode}|${cleanName}`
-          : `HW||${cleanName}`;
+          : effCode
+          ? `HW|${effCode}|${effName}`
+          : `HW||${effName}`;
         key = preserveExisting ? editingRow.key : `HARDWARE::${rateKey}`;
         payload = {
           rateKey,
           category: "HARDWARE",
-          code: cleanCode,
-          name: cleanName,
+          code: effCode,
+          name: effName,
           unit: unit.trim() || "ชิ้น",
           price,
         };

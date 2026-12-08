@@ -1810,6 +1810,8 @@ class PricingEngine {
     ProfitBaseMode profitBaseMode = ProfitBaseMode.materialOnly,
     Map<String, double>? brandProfileDiscounts,
   }) {
+    final safeWastePct =
+        wastePercent.isFinite ? wastePercent.clamp(0.0, 200.0).toDouble() : 0.0;
     final lines = <ProfileCostLine>[];
     final effectiveColors = <String>{};
     final effectiveSpecThicks = <String>{};
@@ -1856,8 +1858,6 @@ class PricingEngine {
               sku.brand,
               discounts: brandProfileDiscounts,
             );
-      final safeWastePct =
-          wastePercent.isFinite ? wastePercent.clamp(0.0, 200.0).toDouble() : 0.0;
       final barPrice = applyProfileDiscount(
         sku,
         discounts: brandProfileDiscounts,
@@ -1919,7 +1919,7 @@ class PricingEngine {
             : '';
         final w = g.widthMm ?? 0.0;
         final h = g.heightMm ?? 0.0;
-        if (g.siteCut || w <= 0 || h <= 0) {
+        if (g.siteCut || !w.isFinite || !h.isFinite || w <= 0 || h <= 0) {
           if (entry.fallbackOpeningSqM > 0) {
             final estSqM = entry.fallbackOpeningSqM;
             final cost = round2(estSqM * rate);
@@ -1966,7 +1966,11 @@ class PricingEngine {
       }
     } else {
       final siteCutItems = glasses
-          .where((g) => g.siteCut || (g.widthMm ?? 0) <= 0 || (g.heightMm ?? 0) <= 0)
+          .where((g) {
+            final gw = g.widthMm ?? 0.0;
+            final gh = g.heightMm ?? 0.0;
+            return g.siteCut || !gw.isFinite || !gh.isFinite || gw <= 0 || gh <= 0;
+          })
           .toList();
       final totalSitePanels =
           siteCutItems.fold<int>(0, (s, g) => s + g.totalPanels);
@@ -1974,7 +1978,7 @@ class PricingEngine {
       for (final g in glasses) {
         final w = g.widthMm ?? 0.0;
         final h = g.heightMm ?? 0.0;
-        if (g.siteCut || w <= 0 || h <= 0) {
+        if (g.siteCut || !w.isFinite || !h.isFinite || w <= 0 || h <= 0) {
           if (fallbackOpeningAreaSqM > 0 && totalSitePanels > 0) {
             final estSqM =
                 fallbackOpeningAreaSqM * (g.totalPanels / totalSitePanels);
@@ -2096,7 +2100,7 @@ class PricingEngine {
 
     return PricingSummary(
       mode: mode,
-      wastePercent: wastePercent,
+      wastePercent: safeWastePct,
       selectedThickness: resolvedSelectedThickness,
       selectedColor: resolvedSelectedColor,
       lines: lines,

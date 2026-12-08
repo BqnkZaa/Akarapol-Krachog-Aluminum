@@ -72,12 +72,13 @@ export async function POST(request: Request) {
       for (const raw of body.formulaOverrides) {
         if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
         const f = raw as Record<string, unknown>;
-        if (!f.patternId) continue;
+        const patternId = String(f.patternId ?? "").trim();
+        if (!patternId) continue;
         const deletedAt = f.deleted ? new Date() : null;
         await prisma.erpFormulaOverride.upsert({
-          where: { patternId: String(f.patternId) },
+          where: { patternId },
           create: {
-            patternId: String(f.patternId),
+            patternId,
             formulaJson: typeof f.formulaJson === "string" ? f.formulaJson : JSON.stringify(f.formulaJson ?? {}),
             updatedById: auth.user.id,
             deletedAt,
@@ -96,7 +97,8 @@ export async function POST(request: Request) {
       for (const raw of body.customSystems) {
         if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
         const s = raw as Record<string, unknown>;
-        if (!s.id) continue;
+        const sysId = String(s.id ?? "").trim();
+        if (!sysId) continue;
         const deletedAt = s.deleted ? new Date() : null;
         const formulaJson = typeof s.formulaJson === "string" ? s.formulaJson : JSON.stringify(s.formulaJson ?? {});
         const profileImagesJsonValue =
@@ -106,9 +108,9 @@ export async function POST(request: Request) {
               : JSON.stringify(s.profileImagesJson ?? {})
             : undefined;
         await prisma.erpCustomSystem.upsert({
-          where: { id: String(s.id) },
+          where: { id: sysId },
           create: {
-            id: String(s.id),
+            id: sysId,
             categoryId:
               typeof s.categoryId === "string" && s.categoryId.trim() && s.categoryId.trim() !== "custom"
                 ? s.categoryId.trim()
@@ -167,19 +169,21 @@ export async function POST(request: Request) {
       for (const raw of body.priceOverrides) {
         if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
         const p = raw as Record<string, unknown>;
-        if (!p.key || !p.kind) continue;
+        const priceKey = String(p.key ?? "").trim();
+        const priceKind = String(p.kind ?? "").trim();
+        if (!priceKey || !priceKind) continue;
         const deletedAt = p.deleted ? new Date() : null;
         await prisma.erpPriceOverride.upsert({
-          where: { key: String(p.key) },
+          where: { key: priceKey },
           create: {
-            key: String(p.key),
-            kind: String(p.kind),
+            key: priceKey,
+            kind: priceKind,
             payloadJson: typeof p.payloadJson === "string" ? p.payloadJson : JSON.stringify(p.payloadJson ?? {}),
             updatedById: auth.user.id,
             deletedAt,
           },
           update: {
-            kind: String(p.kind),
+            kind: priceKind,
             payloadJson: typeof p.payloadJson === "string" ? p.payloadJson : JSON.stringify(p.payloadJson ?? {}),
             updatedById: auth.user.id,
             deletedAt,

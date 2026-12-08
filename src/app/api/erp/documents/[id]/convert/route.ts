@@ -114,6 +114,24 @@ export async function POST(
           if (source.docType !== "QT") {
             throw new ApiHttpError(400, "การแบ่งจ่ายหลายงวดรองรับเฉพาะใบเสนอราคา (QT) เท่านั้น");
           }
+          if (source.status === "COMPLETED") {
+            throw new ApiHttpError(409, "ใบเสนอราคานี้ปิดรายการแล้ว ไม่สามารถแบ่งงวดซ้ำได้");
+          }
+          const existingSplitChildren = await tx.erpDocument.findFirst({
+            where: {
+              deletedAt: null,
+              status: { not: "CANCELLED" },
+              docType: { in: ["BL", "TIV", "RC"] },
+              OR: [{ parentDocId: source.id }, { rootQtId: source.id }],
+            },
+            select: { id: true, docNumber: true },
+          });
+          if (existingSplitChildren) {
+            throw new ApiHttpError(
+              409,
+              `ใบเสนอราคานี้มีเอกสารปลายทางที่ใช้งานอยู่แล้ว (${existingSplitChildren.docNumber}) กรุณายกเลิกฉบับเดิมก่อนแบ่งงวดใหม่`
+            );
+          }
 
         const rootQtId =
           source.rootQtId || (source.docType === "QT" ? source.id : source.parentDocId || source.id);
@@ -267,6 +285,48 @@ export async function POST(
         );
       }
 
+      if (targetType === "BL" || targetType === "TIV" || targetType === "RC") {
+        const activeChildren = await tx.erpDocument.findMany({
+          where: {
+            deletedAt: null,
+            status: { not: "CANCELLED" },
+            parentDocId: source.id,
+            docType: { in: ["BL", "TIV", "RC"] },
+          },
+          select: { id: true, docType: true, docNumber: true },
+        });
+        if (targetType === "RC") {
+          const existingRc = activeChildren.find((c) => c.docType === "RC");
+          if (existingRc) {
+            throw new ApiHttpError(
+              409,
+              `เอกสารนี้มีใบเสร็จรับเงินที่ใช้งานอยู่แล้ว (${existingRc.docNumber})`
+            );
+          }
+          if (source.docType === "QT" || source.docType === "BL" || source.docType === "INV") {
+            const existingStep = activeChildren.find(
+              (c) => c.docType === "TIV" || c.docType === "BL"
+            );
+            if (existingStep) {
+              throw new ApiHttpError(
+                409,
+                `เอกสารนี้ถูกแปลงเป็น ${existingStep.docNumber} แล้ว กรุณาออกใบเสร็จรับเงินจากเอกสารล่าสุด`
+              );
+            }
+          }
+        } else {
+          if (source.status === "COMPLETED") {
+            throw new ApiHttpError(409, "เอกสารต้นทางปิดรายการแล้ว ไม่สามารถแปลงซ้ำได้");
+          }
+          if (activeChildren.length > 0) {
+            throw new ApiHttpError(
+              409,
+              `เอกสารนี้มีเอกสารปลายทางที่ใช้งานอยู่แล้ว (${activeChildren[0].docNumber}) กรุณายกเลิกฉบับเดิมก่อนแปลงใหม่`
+            );
+          }
+        }
+      }
+
       const rootQtId =
         source.rootQtId || (source.docType === "QT" ? source.id : source.parentDocId || source.id);
 
@@ -332,12 +392,15 @@ export async function POST(
       });
 
       // Never close source document when issuing Credit Note (CN) or Debit Note (DN)
-      const shouldCloseSource =
+      const shouldUpdateSource =
         targetType !== "CN" &&
         targetType !== "DN" &&
-        (source.docType === "QT" || source.docType === "BL" || targetType === "RC");
+        (source.docType === "QT" ||
+          source.docType === "BL" ||
+          source.docType === "INV" ||
+          targetType === "RC");
 
-      if (shouldCloseSource) {
+      if (shouldUpdateSource) {
         let nextSourcePaid = source.paidAmount;
         if (targetType === "RC") {
           const alreadyPaid = round2(source.payments.reduce((acc, p) => acc + p.amount, 0));
@@ -364,10 +427,14 @@ export async function POST(
           }
         }
 
+        // Keep QT in PARTIAL until its child BL/TIV completes (matching syncParentQtStatus & Mode A split)
+        const nextSourceStatus =
+          source.docType === "QT" && targetType !== "RC" ? "PARTIAL" : "COMPLETED";
+
         await tx.erpDocument.update({
           where: { id: source.id },
           data: {
-            status: "COMPLETED",
+            status: nextSourceStatus,
             ...(targetType === "RC" ? { paidAmount: nextSourcePaid } : {}),
           },
         });
