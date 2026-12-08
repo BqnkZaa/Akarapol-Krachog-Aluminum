@@ -1444,6 +1444,7 @@ class _HardwarePriceEditDialog extends StatefulWidget {
 class _HardwarePriceEditDialogState extends State<_HardwarePriceEditDialog> {
   late final TextEditingController _ctrl;
   bool _saving = false;
+  String? _errorText;
 
   @override
   void initState() {
@@ -1462,70 +1463,144 @@ class _HardwarePriceEditDialogState extends State<_HardwarePriceEditDialog> {
   @override
   Widget build(BuildContext context) {
     final item = widget.item;
-    return AlertDialog(
-      title: Text(
-          item.code.isNotEmpty ? '${item.code} · ${item.brand}' : item.name),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            '${item.name}\nหมวด: ${item.subCategory.isNotEmpty ? item.subCategory : 'อุปกรณ์ทั่วไป'} · หน่วย: ${item.unit}',
-            style: const TextStyle(
-                fontSize: 12.5, color: ToolkitColors.slateMuted),
+    return PopScope(
+      canPop: !_saving,
+      child: AlertDialog(
+        title: Text(
+            item.code.isNotEmpty ? '${item.code} · ${item.brand}' : item.name),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '${item.name}\nหมวด: ${item.subCategory.isNotEmpty ? item.subCategory : 'อุปกรณ์ทั่วไป'} · หน่วย: ${item.unit}',
+                style: const TextStyle(
+                    fontSize: 12.5, color: ToolkitColors.slateMuted),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _ctrl,
+                enabled: !_saving,
+                autofocus: true,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                onChanged: (_) {
+                  if (_errorText != null) {
+                    setState(() => _errorText = null);
+                  }
+                },
+                decoration: InputDecoration(
+                  labelText: 'ราคาต่อ ${item.unit} (บาท)',
+                  border: const OutlineInputBorder(),
+                  isDense: true,
+                ),
+              ),
+              if (_errorText != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  _errorText!,
+                  style: const TextStyle(
+                    color: Color(0xFFB91C1C),
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ],
           ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _ctrl,
-            autofocus: true,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: InputDecoration(
-              labelText: 'ราคาต่อ ${item.unit} (บาท)',
-              border: const OutlineInputBorder(),
-              isDense: true,
+        ),
+        actions: [
+          if (item.customPrice != null)
+            TextButton(
+              onPressed: _saving
+                  ? null
+                  : () async {
+                      setState(() {
+                        _saving = true;
+                        _errorText = null;
+                      });
+                      bool popped = false;
+                      try {
+                        await AppDatabase.instance
+                            .deleteCustomMaterialRate(item.rateKey);
+                        if (context.mounted &&
+                            ModalRoute.of(context)?.isCurrent == true) {
+                          popped = true;
+                          Navigator.pop(context, true);
+                        }
+                      } catch (e) {
+                        if (context.mounted) {
+                          final msg = 'คืนค่าราคาตั้งต้นไม่สำเร็จ: $e';
+                          setState(() => _errorText = msg);
+                          if (ScaffoldMessenger.maybeOf(context) != null) {
+                            showToolkitSnackBar(context, msg);
+                          }
+                        }
+                      } finally {
+                        if (mounted && !popped) {
+                          setState(() => _saving = false);
+                        }
+                      }
+                    },
+              child: const Text('คืนค่าราคาตั้งต้น'),
             ),
-          ),
-        ],
-      ),
-      actions: [
-        if (item.customPrice != null)
           TextButton(
+            onPressed: _saving ? null : () => Navigator.pop(context, false),
+            child: const Text('ยกเลิก'),
+          ),
+          FilledButton(
             onPressed: _saving
                 ? null
                 : () async {
-                    setState(() => _saving = true);
-                    await AppDatabase.instance
-                        .deleteCustomMaterialRate(item.rateKey);
-                    if (context.mounted) Navigator.pop(context, true);
+                    final val = double.tryParse(
+                      _ctrl.text.replaceAll(',', '').trim(),
+                    );
+                    if (val == null || !val.isFinite || val <= 0) {
+                      setState(() {
+                        _errorText = 'กรุณากรอกราคาเป็นตัวเลขที่มากกว่า 0';
+                      });
+                      return;
+                    }
+                    setState(() {
+                      _saving = true;
+                      _errorText = null;
+                    });
+                    bool popped = false;
+                    try {
+                      await AppDatabase.instance.upsertCustomMaterialRate(
+                        CustomMaterialRateOverride(
+                          rateKey: item.rateKey,
+                          category: 'HARDWARE',
+                          code: item.code,
+                          name: item.name,
+                          unit: item.unit,
+                          price: val,
+                        ),
+                      );
+                      if (context.mounted &&
+                          ModalRoute.of(context)?.isCurrent == true) {
+                        popped = true;
+                        Navigator.pop(context, true);
+                      }
+                    } catch (e) {
+                      if (context.mounted) {
+                        final msg = 'บันทึกราคาไม่สำเร็จ: $e';
+                        setState(() => _errorText = msg);
+                        if (ScaffoldMessenger.maybeOf(context) != null) {
+                          showToolkitSnackBar(context, msg);
+                        }
+                      }
+                    } finally {
+                      if (mounted && !popped) {
+                        setState(() => _saving = false);
+                      }
+                    }
                   },
-            child: const Text('คืนค่าราคาตั้งต้น'),
+            child: Text(_saving ? 'กำลังบันทึก...' : 'บันทึกราคา'),
           ),
-        TextButton(
-          onPressed: _saving ? null : () => Navigator.pop(context, false),
-          child: const Text('ยกเลิก'),
-        ),
-        FilledButton(
-          onPressed: _saving
-              ? null
-              : () async {
-                  final val = double.tryParse(_ctrl.text.trim());
-                  if (val == null || val < 0) return;
-                  setState(() => _saving = true);
-                  await AppDatabase.instance.upsertCustomMaterialRate(
-                    CustomMaterialRateOverride(
-                      rateKey: item.rateKey,
-                      category: 'HARDWARE',
-                      code: item.code,
-                      name: item.name,
-                      unit: item.unit,
-                      price: val,
-                    ),
-                  );
-                  if (context.mounted) Navigator.pop(context, true);
-                },
-          child: const Text('บันทึกราคา'),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }

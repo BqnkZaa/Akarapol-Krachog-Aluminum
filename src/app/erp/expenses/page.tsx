@@ -12,6 +12,7 @@ interface ExpenseRow {
   id: string;
   expNumber: string;
   expenseDate: string;
+  vendorContactId?: string | null;
   vendorName: string;
   vendorTaxId: string;
   vendorAddress: string;
@@ -65,8 +66,20 @@ export default function ErpExpensesPage() {
         fetch("/api/erp/expenses"),
         fetch("/api/erp/contacts?type=VENDOR"),
       ]);
-      if (eRes.ok) setExpenses((await eRes.json()).expenses || []);
-      if (vRes.ok) setVendors((await vRes.json()).contacts || []);
+      let loadErr = "";
+      if (eRes.ok) {
+        setExpenses((await eRes.json()).expenses || []);
+      } else {
+        const d = await eRes.json().catch(() => ({}));
+        loadErr = d.error || "ไม่สามารถโหลดรายการค่าใช้จ่ายได้";
+      }
+      if (vRes.ok) {
+        setVendors((await vRes.json()).contacts || []);
+      } else if (!loadErr) {
+        const d = await vRes.json().catch(() => ({}));
+        loadErr = d.error || "ไม่สามารถโหลดรายชื่อคู่ค้าได้";
+      }
+      setError(loadErr);
     } catch {
       setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
     }
@@ -81,14 +94,22 @@ export default function ErpExpensesPage() {
     ])
       .then(async ([eRes, vRes]) => {
         if (!active) return;
+        let loadErr = "";
         if (eRes.ok) {
           const eData = await eRes.json();
           if (active) setExpenses(eData.expenses || []);
+        } else {
+          const d = await eRes.json().catch(() => ({}));
+          if (active) loadErr = d.error || "ไม่สามารถโหลดรายการค่าใช้จ่ายได้";
         }
         if (vRes.ok) {
           const vData = await vRes.json();
           if (active) setVendors(vData.contacts || []);
+        } else if (!loadErr) {
+          const d = await vRes.json().catch(() => ({}));
+          if (active) loadErr = d.error || "ไม่สามารถโหลดรายชื่อคู่ค้าได้";
         }
+        if (active) setError(loadErr);
       })
       .catch((err) => {
         if (!active || err?.name === "AbortError") return;
@@ -121,7 +142,7 @@ export default function ErpExpensesPage() {
   function openEdit(exp: ExpenseRow) {
     setEditingId(exp.id);
     setExpenseDate(exp.expenseDate);
-    setVendorContactId("");
+    setVendorContactId(exp.vendorContactId ?? "");
     setVendorName(exp.vendorName);
     setVendorTaxId(exp.vendorTaxId);
     setVendorAddress(exp.vendorAddress);
@@ -190,6 +211,7 @@ export default function ErpExpensesPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           formType: isJuristic ? "PND53" : "PND3",
+          payeeContactId: exp.vendorContactId || null,
           payeeName: exp.vendorName,
           payeeTaxId: exp.vendorTaxId,
           payeeAddress: exp.vendorAddress,
@@ -313,6 +335,9 @@ export default function ErpExpensesPage() {
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
               >
                 <option value="">-- พิมพ์ชื่อเอง --</option>
+                {vendorContactId && !vendors.some((v) => v.id === vendorContactId) && (
+                  <option value={vendorContactId}>{vendorName || "คู่ค้าเดิม"} (คู่ค้าเดิม)</option>
+                )}
                 {vendors.map((v) => (
                   <option key={v.id} value={v.id}>
                     {v.name}

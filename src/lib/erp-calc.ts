@@ -337,7 +337,14 @@ export function calculateExpenseTotals(input: CalcExpenseInput): CalcExpenseResu
 }
 
 export function csvEscape(value: unknown): string {
-  const str = value === null || value === undefined ? "" : String(value);
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? String(value) : "";
+  }
+  const raw = value === null || value === undefined ? "" : String(value);
+  const trimmedStart = raw.trimStart();
+  const isFormulaTrigger =
+    /^[=+\-@\t\r]/.test(raw) || /^[=+\-@]/.test(trimmedStart);
+  const str = isFormulaTrigger ? `'${raw}` : raw;
   if (/[",\r\n]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`;
   }

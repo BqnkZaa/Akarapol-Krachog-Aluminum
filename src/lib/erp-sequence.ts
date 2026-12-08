@@ -105,20 +105,16 @@ export async function nextDocNumber(
 
   const seqId = `${cleanType}-${yearMonth}`;
   for (let attempt = 0; attempt < 50; attempt++) {
-    const row = await db.erpDocSequence.upsert({
-      where: { id: seqId },
-      create: {
-        id: seqId,
-        docType: cleanType,
-        yearMonth,
-        lastSeq: 1,
-      },
-      update: {
-        lastSeq: { increment: 1 },
-      },
-    });
-
-    const padded = String(row.lastSeq).padStart(4, "0");
+    const rows = await db.$queryRaw<Array<{ lastSeq: number }>>`
+      INSERT INTO "erp_doc_sequences" ("id", "docType", "yearMonth", "lastSeq", "updatedAt")
+      VALUES (${seqId}, ${cleanType}, ${yearMonth}, 1, NOW())
+      ON CONFLICT ("id") DO UPDATE
+      SET "lastSeq" = "erp_doc_sequences"."lastSeq" + 1,
+          "updatedAt" = NOW()
+      RETURNING "lastSeq"
+    `;
+    const lastSeq = Number(rows[0]?.lastSeq ?? 1);
+    const padded = String(lastSeq).padStart(4, "0");
     const candidate = `${cleanType}${yearMonth}${padded}`;
     const exists = await docNumberExists(db, cleanType, candidate);
     if (!exists) {

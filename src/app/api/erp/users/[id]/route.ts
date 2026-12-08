@@ -96,15 +96,26 @@ export async function PATCH(
       },
     });
 
-    if (data.isActive === false || passwordReset) {
-      const currentTokenHash = isSelf && passwordReset ? await getCurrentSessionTokenHash(request) : null;
-      await prisma.erpSession.updateMany({
+    const roleChanged = updated.role !== existing.role;
+    const existingEffectivePayroll =
+      existing.role === "OWNER" || (existing.role === "OFFICE" && existing.canViewPayroll);
+    const updatedEffectivePayroll =
+      updated.role === "OWNER" || (updated.role === "OFFICE" && updated.canViewPayroll);
+    const payrollRevoked =
+      (existing.canViewPayroll && !updated.canViewPayroll) ||
+      (existingEffectivePayroll && !updatedEffectivePayroll);
+
+    if (data.isActive === false || roleChanged || payrollRevoked) {
+      await prisma.erpSession.deleteMany({
+        where: { userId: id },
+      });
+    } else if (passwordReset) {
+      const currentTokenHash = isSelf ? await getCurrentSessionTokenHash(request) : null;
+      await prisma.erpSession.deleteMany({
         where: {
           userId: id,
-          revokedAt: null,
           ...(currentTokenHash ? { tokenHash: { not: currentTokenHash } } : {}),
         },
-        data: { revokedAt: new Date() },
       });
     }
 

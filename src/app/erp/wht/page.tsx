@@ -11,6 +11,7 @@ interface WhtRow {
   id: string;
   certNumber: string;
   formType: string;
+  payeeContactId?: string | null;
   payeeName: string;
   payeeTaxId: string;
   payeeAddress: string;
@@ -21,6 +22,14 @@ interface WhtRow {
   whtRate: number;
   whtAmount: number;
   payerCondition: string;
+}
+
+function computeAutoWht(amountPaid: number, whtRate: number, payerCondition: string): number {
+  if (amountPaid <= 0 || whtRate <= 0) return 0;
+  if (payerCondition === "PAY_ALWAYS" && whtRate < 100) {
+    return round2((amountPaid * whtRate) / (100 - whtRate));
+  }
+  return round2(amountPaid * (whtRate / 100));
 }
 
 interface ContactOption {
@@ -52,6 +61,13 @@ export default function ErpWhtPage() {
   const [amountPaid, setAmountPaid] = useState(0);
   const [whtRate, setWhtRate] = useState(3);
   const [payerCondition, setPayerCondition] = useState("WITHHOLD");
+  const [originalEdit, setOriginalEdit] = useState<{
+    amountPaid: number;
+    whtRate: number;
+    payerCondition: string;
+    whtAmount: number;
+  } | null>(null);
+  const [whtAmountOverride, setWhtAmountOverride] = useState<number | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const reqSeqRef = useRef(0);
@@ -70,6 +86,7 @@ export default function ErpWhtPage() {
       if (wRes.ok) {
         const d = await wRes.json();
         if (seq !== reqSeqRef.current) return;
+        setError("");
         setCerts(d.certs || []);
       } else {
         const d = await wRes.json().catch(() => ({}));
@@ -95,14 +112,26 @@ export default function ErpWhtPage() {
           fetch("/api/erp/contacts", { signal: ac.signal }),
         ]);
         if (seq !== reqSeqRef.current) return;
+        let loadErr = "";
         if (wRes.ok) {
           const wData = await wRes.json();
           if (seq === reqSeqRef.current) setCerts(wData.certs || []);
+        } else {
+          const d = await wRes.json().catch(() => ({}));
+          if (seq === reqSeqRef.current) {
+            loadErr = d.error || "ไม่สามารถโหลดรายการหนังสือรับรอง 50 ทวิได้";
+          }
         }
         if (cRes.ok) {
           const cData = await cRes.json();
           if (seq === reqSeqRef.current) setContacts(cData.contacts || []);
+        } else if (!loadErr) {
+          const d = await cRes.json().catch(() => ({}));
+          if (seq === reqSeqRef.current) {
+            loadErr = d.error || "ไม่สามารถโหลดรายชื่อคู่ค้าได้";
+          }
         }
+        if (seq === reqSeqRef.current) setError(loadErr);
       } catch (err) {
         if ((err as { name?: string })?.name === "AbortError") return;
         if (seq !== reqSeqRef.current) return;
@@ -115,10 +144,25 @@ export default function ErpWhtPage() {
     };
   }, []);
 
-  const computedWht = round2(amountPaid * (whtRate / 100));
+  const autoWht = computeAutoWht(amountPaid, whtRate, payerCondition);
+  const baseFieldsUnchanged = Boolean(
+    editingId &&
+      originalEdit &&
+      Math.abs(amountPaid - originalEdit.amountPaid) < 0.0001 &&
+      Math.abs(whtRate - originalEdit.whtRate) < 0.0001 &&
+      payerCondition === originalEdit.payerCondition
+  );
+  const computedWht =
+    whtAmountOverride !== null
+      ? round2(Math.max(0, whtAmountOverride))
+      : baseFieldsUnchanged && originalEdit
+      ? originalEdit.whtAmount
+      : autoWht;
 
   function openNew() {
     setEditingId(null);
+    setOriginalEdit(null);
+    setWhtAmountOverride(null);
     setFormType("PND3");
     setPaymentDate(todayBangkokIso());
     setPayeeContactId("");
@@ -134,10 +178,29 @@ export default function ErpWhtPage() {
   }
 
   function populateFrom(c: WhtRow, asEdit: boolean) {
+    const cond = c.payerCondition || "WITHHOLD";
     setEditingId(asEdit ? c.id : null);
+    setOriginalEdit(
+      asEdit
+        ? {
+            amountPaid: c.amountPaid,
+            whtRate: c.whtRate,
+            payerCondition: cond,
+            whtAmount: c.whtAmount,
+          }
+        : null
+    );
+    if (!asEdit) {
+      const expectedAuto = computeAutoWht(c.amountPaid, c.whtRate, cond);
+      setWhtAmountOverride(
+        Math.abs(c.whtAmount - expectedAuto) > 0.005 ? c.whtAmount : null
+      );
+    } else {
+      setWhtAmountOverride(null);
+    }
     setFormType(c.formType);
     setPaymentDate(asEdit ? c.paymentDate : todayBangkokIso());
-    setPayeeContactId("");
+    setPayeeContactId(c.payeeContactId ?? "");
     setPayeeName(c.payeeName);
     setPayeeTaxId(c.payeeTaxId);
     setPayeeAddress(c.payeeAddress);
@@ -145,7 +208,7 @@ export default function ErpWhtPage() {
     setIncomeDescription(c.incomeDescription);
     setAmountPaid(c.amountPaid);
     setWhtRate(c.whtRate);
-    setPayerCondition(c.payerCondition || "WITHHOLD");
+    setPayerCondition(cond);
     setShowForm(true);
   }
 
@@ -157,27 +220,35 @@ export default function ErpWhtPage() {
     try {
       const url = editingId ? `/api/erp/wht/${editingId}` : "/api/erp/wht";
       const method = editingId ? "PATCH" : "POST";
+      const isMetadataOnlyEdit = Boolean(
+        editingId && baseFieldsUnchanged && whtAmountOverride === null
+      );
+      const payload: Record<string, unknown> = {
+        formType,
+        paymentDate,
+        payeeContactId: payeeContactId || null,
+        payeeName,
+        payeeTaxId,
+        payeeAddress,
+        incomeTypeCode,
+        incomeDescription,
+        amountPaid,
+        whtRate,
+        payerCondition,
+      };
+      if (!isMetadataOnlyEdit) {
+        payload.whtAmount = computedWht;
+      }
       const res = await fetch(url, {
         method,
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          formType,
-          paymentDate,
-          payeeContactId: payeeContactId || null,
-          payeeName,
-          payeeTaxId,
-          payeeAddress,
-          incomeTypeCode,
-          incomeDescription,
-          amountPaid,
-          whtRate,
-          whtAmount: computedWht,
-          payerCondition,
-        }),
+        body: JSON.stringify(payload),
       });
       if (res.ok) {
         setShowForm(false);
         setEditingId(null);
+        setOriginalEdit(null);
+        setWhtAmountOverride(null);
         setToast(editingId ? "แก้ไขหนังสือรับรอง 50 ทวิ เรียบร้อยแล้ว" : "ออกหนังสือรับรอง 50 ทวิ เรียบร้อยแล้ว");
         setTimeout(() => setToast(""), 3500);
         await loadCerts();
@@ -289,6 +360,9 @@ export default function ErpWhtPage() {
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
               >
                 <option value="">-- พิมพ์ชื่อผู้ถูกหักภาษีเอง --</option>
+                {payeeContactId && !contacts.some((c) => c.id === payeeContactId) && (
+                  <option value={payeeContactId}>{payeeName || "คู่ค้าเดิม"} (คู่ค้าเดิม)</option>
+                )}
                 {contacts.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
@@ -332,7 +406,10 @@ export default function ErpWhtPage() {
                   setIncomeTypeCode(e.target.value);
                   if (found) {
                     setIncomeDescription(found.label.replace(/^\d+\.\s*/, ""));
-                    if (found.defaultRate > 0) setWhtRate(found.defaultRate);
+                    if (found.defaultRate > 0) {
+                      setWhtRate(found.defaultRate);
+                      setWhtAmountOverride(null);
+                    }
                   }
                 }}
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
@@ -360,7 +437,10 @@ export default function ErpWhtPage() {
                 min="0"
                 step="0.01"
                 value={amountPaid}
-                onChange={(e) => setAmountPaid(Math.max(0, Number(e.target.value) || 0))}
+                onChange={(e) => {
+                  setAmountPaid(Math.max(0, Number(e.target.value) || 0));
+                  setWhtAmountOverride(null);
+                }}
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm text-right font-mono font-bold"
               />
             </div>
@@ -372,9 +452,10 @@ export default function ErpWhtPage() {
                 max="100"
                 step="0.5"
                 value={whtRate}
-                onChange={(e) =>
-                  setWhtRate(Math.max(0, Math.min(100, Number(e.target.value) || 0)))
-                }
+                onChange={(e) => {
+                  setWhtRate(Math.max(0, Math.min(100, Number(e.target.value) || 0)));
+                  setWhtAmountOverride(null);
+                }}
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm text-right font-mono"
               />
             </div>
@@ -382,13 +463,52 @@ export default function ErpWhtPage() {
               <label className="block text-xs font-semibold text-slate-600 mb-1">ผู้จ่ายเงิน</label>
               <select
                 value={payerCondition}
-                onChange={(e) => setPayerCondition(e.target.value)}
+                onChange={(e) => {
+                  setPayerCondition(e.target.value);
+                  setWhtAmountOverride(null);
+                }}
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
               >
                 <option value="WITHHOLD">(1) หัก ณ ที่จ่าย</option>
                 <option value="PAY_ALWAYS">(2) ออกให้ตลอดไป</option>
                 <option value="PAY_ONCE">(3) ออกให้ครั้งเดียว</option>
               </select>
+            </div>
+            <div className="md:col-span-3 flex flex-wrap items-end justify-between gap-3 rounded-xl bg-slate-50 border border-slate-200 px-4 py-3">
+              <div className="space-y-0.5">
+                <label className="block text-xs font-semibold text-slate-700">
+                  ภาษีที่หักและนำส่งไว้ (บาท) — แก้ไขยอดเองได้
+                </label>
+                <p className="text-[11px] text-slate-500">
+                  {payerCondition === "PAY_ALWAYS"
+                    ? "คำนวณแบบออกให้ตลอดไป: ยอดจ่าย × อัตรา ÷ (100 - อัตรา)"
+                    : "คำนวณอัตโนมัติ: ยอดจ่าย × อัตรา %"}
+                  {editingId && baseFieldsUnchanged && whtAmountOverride === null
+                    ? " · คงยอดภาษีเดิมจากใบรับรอง"
+                    : ""}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                {whtAmountOverride !== null && (
+                  <button
+                    type="button"
+                    onClick={() => setWhtAmountOverride(null)}
+                    className="text-xs font-semibold text-blue-700 hover:underline px-2 py-1"
+                  >
+                    ใช้ยอดคำนวณอัตโนมัติ (฿{formatMoney(autoWht)})
+                  </button>
+                )}
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={computedWht}
+                  onChange={(e) =>
+                    setWhtAmountOverride(Math.max(0, Number(e.target.value) || 0))
+                  }
+                  className="w-40 px-3 py-1.5 rounded-xl border border-blue-300 bg-white text-sm text-right font-mono font-bold text-blue-900"
+                />
+              </div>
             </div>
           </div>
 
@@ -402,6 +522,8 @@ export default function ErpWhtPage() {
                 onClick={() => {
                   setShowForm(false);
                   setEditingId(null);
+                  setOriginalEdit(null);
+                  setWhtAmountOverride(null);
                 }}
                 className="px-4 py-2 text-sm text-slate-600"
               >

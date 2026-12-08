@@ -207,19 +207,69 @@ export async function PATCH(
         })
       )
     );
-    const hasOverrideSelling =
-      body.overrideSellingSubtotal !== undefined &&
-      body.overrideSellingSubtotal !== null &&
-      typeof body.overrideSellingSubtotal !== "boolean" &&
-      (typeof body.overrideSellingSubtotal !== "string" ||
-        body.overrideSellingSubtotal.trim() !== "") &&
-      Number.isFinite(Number(body.overrideSellingSubtotal));
-    const sellingSubtotal = hasOverrideSelling
-      ? round2(Math.max(0, Number(body.overrideSellingSubtotal)))
-      : computedSelling;
-    const grandTotal = vatEnabled
-      ? round2(Math.max(0, sellingSubtotal * 1.07))
-      : sellingSubtotal;
+    const isFiniteNumericInput = (val: unknown): boolean =>
+      val !== undefined &&
+      val !== null &&
+      typeof val !== "boolean" &&
+      (typeof val !== "string" || val.trim() !== "") &&
+      Number.isFinite(Number(val));
+
+    const hasOverrideSelling = isFiniteNumericInput(body.overrideSellingSubtotal);
+    const hasExplicitSellingSubtotal = isFiniteNumericInput(body.sellingSubtotal);
+    const hasExplicitGrandTotal = isFiniteNumericInput(body.grandTotal);
+
+    const hasCostOrMarginInput =
+      body.materialCost !== undefined ||
+      body.glassCost !== undefined ||
+      body.hardwareCost !== undefined ||
+      body.laborCost !== undefined ||
+      body.profitPercent !== undefined ||
+      body.profitBaseMode !== undefined ||
+      body.pricingConfigJson !== undefined ||
+      body.costSummaryJson !== undefined ||
+      body.itemsJson !== undefined ||
+      body.overrideSellingSubtotal !== undefined ||
+      body.discountPercent !== undefined ||
+      body.discountAmount !== undefined;
+
+    const hasPricingInput =
+      hasCostOrMarginInput ||
+      body.sellingSubtotal !== undefined ||
+      body.grandTotal !== undefined ||
+      body.vatEnabled !== undefined;
+
+    // Preserve existing sellingSubtotal & grandTotal verbatim on metadata-only PATCH (e.g. status/note)
+    let sellingSubtotal = existing.sellingSubtotal;
+    let grandTotal = existing.grandTotal;
+
+    if (hasPricingInput) {
+      if (hasOverrideSelling) {
+        sellingSubtotal = round2(Math.max(0, Number(body.overrideSellingSubtotal)));
+        grandTotal = vatEnabled
+          ? round2(Math.max(0, sellingSubtotal * 1.07))
+          : sellingSubtotal;
+      } else if (hasExplicitSellingSubtotal) {
+        sellingSubtotal = round2(Math.max(0, Number(body.sellingSubtotal)));
+        grandTotal = hasExplicitGrandTotal
+          ? round2(Math.max(0, Number(body.grandTotal)))
+          : vatEnabled
+          ? round2(Math.max(0, sellingSubtotal * 1.07))
+          : sellingSubtotal;
+      } else if (hasCostOrMarginInput) {
+        sellingSubtotal = computedSelling;
+        grandTotal = hasExplicitGrandTotal
+          ? round2(Math.max(0, Number(body.grandTotal)))
+          : vatEnabled
+          ? round2(Math.max(0, sellingSubtotal * 1.07))
+          : sellingSubtotal;
+      } else if (hasExplicitGrandTotal) {
+        grandTotal = round2(Math.max(0, Number(body.grandTotal)));
+      } else if (body.vatEnabled !== undefined) {
+        grandTotal = vatEnabled
+          ? round2(Math.max(0, sellingSubtotal * 1.07))
+          : sellingSubtotal;
+      }
+    }
 
     const project = await prisma.erpSyncProject.update({
       where: { id },
@@ -235,6 +285,12 @@ export async function PATCH(
         ...(body.status !== undefined && { status: String(body.status) }),
         ...(body.itemsJson !== undefined && {
           itemsJson: typeof body.itemsJson === "string" ? body.itemsJson : JSON.stringify(body.itemsJson),
+        }),
+        ...(body.costSummaryJson !== undefined && {
+          costSummaryJson:
+            typeof body.costSummaryJson === "string"
+              ? body.costSummaryJson
+              : JSON.stringify(body.costSummaryJson),
         }),
         ...(shouldUpdatePricingCfg && {
           pricingConfigJson: JSON.stringify(mergedPricingCfg),

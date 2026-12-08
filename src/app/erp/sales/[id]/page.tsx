@@ -108,8 +108,14 @@ export default function SalesDocDetailPage() {
   const [doc, setDoc] = useState<DocDetail | null>(null);
   const [related, setRelated] = useState<RelatedDoc[]>([]);
   const [busy, setBusy] = useState(false);
-  const [toast, setToast] = useState("");
-  const [error, setError] = useState("");
+  const [toastState, setToastState] = useState<{ docId: string; message: string }>({
+    docId: "",
+    message: "",
+  });
+  const [errorState, setErrorState] = useState<{ docId: string; message: string }>({
+    docId: "",
+    message: "",
+  });
   const [loadErrorState, setLoadErrorState] = useState<{ docId: string; message: string }>({
     docId: "",
     message: "",
@@ -127,28 +133,63 @@ export default function SalesDocDetailPage() {
   const loadAbortRef = useRef<AbortController | null>(null);
   const discountTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const savedBadgeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingTotalsSaveRef = useRef<{ doc: DocDetail; seq: number } | null>(null);
+  const inFlightTotalsSaveRef = useRef<Promise<boolean> | null>(null);
 
+  const toast = toastState.docId === id ? toastState.message : "";
+  const error = errorState.docId === id ? errorState.message : "";
   const loadError = loadErrorState.docId === id ? loadErrorState.message : "";
   const totalsSaveStatus: FlowTotalsSaveStatus =
     totalsSaveState.docId === id ? totalsSaveState.status : "idle";
   const totalsSaveError = totalsSaveState.docId === id ? totalsSaveState.error : "";
 
-  // Split installment modal
-  const [showSplit, setShowSplit] = useState(false);
+  // Split installment modal (keyed by doc id so switching linked docs immediately closes it)
+  const [splitDrawerDocId, setSplitDrawerDocId] = useState<string | null>(null);
   const [splitTarget, setSplitTarget] = useState<"BL" | "TIV">("BL");
   const [installments, setInstallments] = useState([
     { label: "งวดที่ 1 — มัดจำก่อนผลิต", percent: 50 },
     { label: "งวดที่ 2 — ชำระวันส่งมอบและติดตั้งเสร็จ", percent: 50 },
   ]);
 
-  // Payment modal
-  const [showPay, setShowPay] = useState(false);
-  const [showPoReceive, setShowPoReceive] = useState(false);
+  // Payment & PO Receive modals (keyed by doc id)
+  const [payDrawerDocId, setPayDrawerDocId] = useState<string | null>(null);
+  const [poReceiveDrawerDocId, setPoReceiveDrawerDocId] = useState<string | null>(null);
   const [payDate, setPayDate] = useState(() => todayBangkokIso());
   const [payAmount, setPayAmount] = useState(0);
   const [payWht, setPayWht] = useState(0);
   const [payMethod, setPayMethod] = useState("TRANSFER");
   const [payRef, setPayRef] = useState("");
+
+  const showSplit = splitDrawerDocId === id;
+  const showPay = payDrawerDocId === id;
+  const showPoReceive = poReceiveDrawerDocId === id;
+
+  function setError(message: string) {
+    setErrorState({ docId: currentIdRef.current, message });
+  }
+
+  function setShowSplit(next: boolean | ((prev: boolean) => boolean)) {
+    const activeId = currentIdRef.current;
+    setSplitDrawerDocId((prev) => {
+      const curr = prev === activeId;
+      const resolved = typeof next === "function" ? next(curr) : next;
+      return resolved ? activeId : null;
+    });
+  }
+
+  function setShowPay(next: boolean | ((prev: boolean) => boolean)) {
+    const activeId = currentIdRef.current;
+    setPayDrawerDocId((prev) => {
+      const curr = prev === activeId;
+      const resolved = typeof next === "function" ? next(curr) : next;
+      return resolved ? activeId : null;
+    });
+  }
+
+  function setShowPoReceive(next: boolean) {
+    setPoReceiveDrawerDocId(next ? currentIdRef.current : null);
+  }
 
   function syncPaymentDefaults(targetDoc: DocDetail) {
     const remain = round2(Math.max(0, targetDoc.grandTotal - targetDoc.paidAmount));
@@ -216,6 +257,12 @@ export default function SalesDocDetailPage() {
       clearTimeout(savedBadgeTimerRef.current);
       savedBadgeTimerRef.current = null;
     }
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    pendingTotalsSaveRef.current = null;
+    inFlightTotalsSaveRef.current = null;
     saveSeqRef.current += 1;
     if (loadAbortRef.current) {
       loadAbortRef.current.abort();
@@ -229,6 +276,11 @@ export default function SalesDocDetailPage() {
       try {
         const res = await fetch(`/api/erp/documents/${id}`, { signal: ac.signal });
         if (seq !== loadSeqRef.current || id !== currentIdRef.current) return;
+        setSplitDrawerDocId(null);
+        setPayDrawerDocId(null);
+        setPoReceiveDrawerDocId(null);
+        setErrorState({ docId: id, message: "" });
+        setToastState({ docId: id, message: "" });
         if (res.ok) {
           const d = await res.json();
           if (seq !== loadSeqRef.current || id !== currentIdRef.current) return;
@@ -262,6 +314,8 @@ export default function SalesDocDetailPage() {
 
     return () => {
       ac.abort();
+      pendingTotalsSaveRef.current = null;
+      inFlightTotalsSaveRef.current = null;
       if (discountTimerRef.current) {
         clearTimeout(discountTimerRef.current);
         discountTimerRef.current = null;
@@ -270,68 +324,115 @@ export default function SalesDocDetailPage() {
         clearTimeout(savedBadgeTimerRef.current);
         savedBadgeTimerRef.current = null;
       }
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
     };
   }, [id]);
 
-  async function persistTotalsToServer(targetDoc: DocDetail, seq: number) {
-    if (seq !== saveSeqRef.current || targetDoc.id !== currentIdRef.current) return;
-    try {
-      const res = await fetch(`/api/erp/documents/${targetDoc.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          vatMode: targetDoc.vatMode,
-          vatRate: targetDoc.vatRate,
-          discountType: targetDoc.discountType,
-          discountValue: targetDoc.discountValue,
-          whtEnabled: targetDoc.whtEnabled,
-          whtRate: targetDoc.whtRate,
-          showStamp: targetDoc.showStamp,
-        }),
-      });
-      if (seq !== saveSeqRef.current || targetDoc.id !== currentIdRef.current) return;
-      const d = await res.json().catch(() => ({}));
-      if (seq !== saveSeqRef.current || targetDoc.id !== currentIdRef.current) return;
-      if (!res.ok) {
+  function persistTotalsToServer(targetDoc: DocDetail, seq: number): Promise<boolean> {
+    if (seq !== saveSeqRef.current || targetDoc.id !== currentIdRef.current) {
+      return Promise.resolve(true);
+    }
+    const task = (async (): Promise<boolean> => {
+      try {
+        const res = await fetch(`/api/erp/documents/${targetDoc.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            vatMode: targetDoc.vatMode,
+            vatRate: targetDoc.vatRate,
+            discountType: targetDoc.discountType,
+            discountValue: targetDoc.discountValue,
+            whtEnabled: targetDoc.whtEnabled,
+            whtRate: targetDoc.whtRate,
+            showStamp: targetDoc.showStamp,
+          }),
+        });
+        if (seq !== saveSeqRef.current || targetDoc.id !== currentIdRef.current) return true;
+        const d = await res.json().catch(() => ({}));
+        if (seq !== saveSeqRef.current || targetDoc.id !== currentIdRef.current) return true;
+        if (!res.ok) {
+          setTotalsSaveState({
+            docId: targetDoc.id,
+            status: "error",
+            error: d.error || "บันทึกไม่สำเร็จ",
+          });
+          await load(targetDoc.id);
+          return false;
+        }
+        if (d.document) {
+          latestDocRef.current = d.document;
+          setDoc(d.document);
+          syncPaymentDefaults(d.document);
+          setRelated((prev) =>
+            prev.map((r) =>
+              r.id === d.document.id
+                ? { ...r, grandTotal: d.document.grandTotal, status: d.document.status }
+                : r
+            )
+          );
+        }
+        setTotalsSaveState({ docId: targetDoc.id, status: "saved", error: "" });
+        if (savedBadgeTimerRef.current) clearTimeout(savedBadgeTimerRef.current);
+        savedBadgeTimerRef.current = setTimeout(() => {
+          if (targetDoc.id !== currentIdRef.current) return;
+          setTotalsSaveState((curr) =>
+            curr.docId === targetDoc.id && curr.status === "saved"
+              ? { docId: targetDoc.id, status: "idle", error: "" }
+              : curr
+          );
+        }, 2400);
+        return true;
+      } catch {
+        if (seq !== saveSeqRef.current || targetDoc.id !== currentIdRef.current) return true;
         setTotalsSaveState({
           docId: targetDoc.id,
           status: "error",
-          error: d.error || "บันทึกไม่สำเร็จ",
+          error: "เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ",
         });
         await load(targetDoc.id);
-        return;
+        return false;
       }
-      if (d.document) {
-        latestDocRef.current = d.document;
-        setDoc(d.document);
-        syncPaymentDefaults(d.document);
-        setRelated((prev) =>
-          prev.map((r) =>
-            r.id === d.document.id
-              ? { ...r, grandTotal: d.document.grandTotal, status: d.document.status }
-              : r
-          )
-        );
+    })();
+
+    inFlightTotalsSaveRef.current = task;
+    void task.finally(() => {
+      if (inFlightTotalsSaveRef.current === task) {
+        inFlightTotalsSaveRef.current = null;
       }
-      setTotalsSaveState({ docId: targetDoc.id, status: "saved", error: "" });
-      if (savedBadgeTimerRef.current) clearTimeout(savedBadgeTimerRef.current);
-      savedBadgeTimerRef.current = setTimeout(() => {
-        if (targetDoc.id !== currentIdRef.current) return;
-        setTotalsSaveState((curr) =>
-          curr.docId === targetDoc.id && curr.status === "saved"
-            ? { docId: targetDoc.id, status: "idle", error: "" }
-            : curr
-        );
-      }, 2400);
-    } catch {
-      if (seq !== saveSeqRef.current || targetDoc.id !== currentIdRef.current) return;
-      setTotalsSaveState({
-        docId: targetDoc.id,
-        status: "error",
-        error: "เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ",
-      });
-      await load(targetDoc.id);
+    });
+    return task;
+  }
+
+  async function flushPendingTotalsSave(): Promise<boolean> {
+    if (discountTimerRef.current) {
+      clearTimeout(discountTimerRef.current);
+      discountTimerRef.current = null;
     }
+    const pending = pendingTotalsSaveRef.current;
+    if (pending) {
+      pendingTotalsSaveRef.current = null;
+      const ok = await persistTotalsToServer(pending.doc, pending.seq);
+      if (!ok) return false;
+    }
+    if (inFlightTotalsSaveRef.current) {
+      const ok = await inFlightTotalsSaveRef.current;
+      if (!ok) return false;
+    }
+    if (pendingTotalsSaveRef.current) {
+      return flushPendingTotalsSave();
+    }
+    return true;
+  }
+
+  function hasPendingTotalsSave(): boolean {
+    return Boolean(
+      discountTimerRef.current ||
+        pendingTotalsSaveRef.current ||
+        inFlightTotalsSaveRef.current
+    );
   }
 
   function applyTotalsChange(
@@ -420,18 +521,58 @@ export default function SalesDocDetailPage() {
     setTotalsSaveState({ docId: optimisticDoc.id, status: "saving", error: "" });
 
     if (debounceMs > 0) {
+      pendingTotalsSaveRef.current = { doc: optimisticDoc, seq };
       discountTimerRef.current = setTimeout(() => {
         discountTimerRef.current = null;
-        void persistTotalsToServer(optimisticDoc, seq);
+        const pending = pendingTotalsSaveRef.current;
+        if (pending && pending.seq === seq) {
+          pendingTotalsSaveRef.current = null;
+          void persistTotalsToServer(pending.doc, pending.seq);
+        }
       }, debounceMs);
     } else {
+      pendingTotalsSaveRef.current = null;
       void persistTotalsToServer(optimisticDoc, seq);
     }
   }
 
   function notify(msg: string) {
-    setToast(msg);
-    setTimeout(() => setToast(""), 3500);
+    const targetId = currentIdRef.current;
+    setToastState({ docId: targetId, message: msg });
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => {
+      setToastState((curr) =>
+        curr.docId === targetId && curr.message === msg ? { docId: "", message: "" } : curr
+      );
+    }, 3500);
+  }
+
+  async function handlePrintClick(e: React.MouseEvent<HTMLAnchorElement>, printUrl: string) {
+    if (!hasPendingTotalsSave()) return;
+    e.preventDefault();
+    const printTab = window.open("", "_blank");
+    const flushed = await flushPendingTotalsSave();
+    if (!flushed) {
+      if (printTab) printTab.close();
+      setError("ไม่สามารถบันทึกส่วนลดหรือยอดรวมล่าสุดก่อนพิมพ์ได้ กรุณาลองใหม่");
+      return;
+    }
+    if (printTab) {
+      printTab.location.href = printUrl;
+    } else {
+      router.push(printUrl);
+    }
+  }
+
+  async function handleFlushBeforeNavigate(e: React.MouseEvent<HTMLAnchorElement>, targetUrl: string) {
+    if (!hasPendingTotalsSave()) return;
+    e.preventDefault();
+    const flushed = await flushPendingTotalsSave();
+    if (!flushed) {
+      setError("ไม่สามารถบันทึกส่วนลดหรือยอดรวมล่าสุดได้ กรุณาลองใหม่");
+      return;
+    }
+    router.push(targetUrl);
   }
 
   async function updateStatus(status: string) {
@@ -439,6 +580,11 @@ export default function SalesDocDetailPage() {
     setBusy(true);
     setError("");
     try {
+      const flushed = await flushPendingTotalsSave();
+      if (!flushed) {
+        setError("ไม่สามารถบันทึกส่วนลดหรือยอดรวมล่าสุดได้ กรุณาลองใหม่");
+        return;
+      }
       const res = await fetch(`/api/erp/documents/${id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -463,6 +609,11 @@ export default function SalesDocDetailPage() {
     setBusy(true);
     setError("");
     try {
+      const flushed = await flushPendingTotalsSave();
+      if (!flushed) {
+        setError("ไม่สามารถบันทึกส่วนลดหรือยอดรวมล่าสุดก่อนแปลงเอกสารได้ กรุณาลองใหม่");
+        return;
+      }
       const res = await fetch(`/api/erp/documents/${id}/convert`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -484,9 +635,24 @@ export default function SalesDocDetailPage() {
   async function handleSplitSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (busy) return;
+    const current = latestDocRef.current;
+    if (
+      !current ||
+      current.id !== id ||
+      current.docType !== "QT" ||
+      current.status === "CANCELLED" ||
+      current.status === "COMPLETED"
+    ) {
+      return;
+    }
     setBusy(true);
     setError("");
     try {
+      const flushed = await flushPendingTotalsSave();
+      if (!flushed) {
+        setError("ไม่สามารถบันทึกส่วนลดหรือยอดรวมล่าสุดก่อนแบ่งงวดได้ กรุณาลองใหม่");
+        return;
+      }
       const res = await fetch(`/api/erp/documents/${id}/convert`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -510,9 +676,24 @@ export default function SalesDocDetailPage() {
   async function handlePaymentSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (busy) return;
+    const current = latestDocRef.current;
+    if (
+      !current ||
+      current.id !== id ||
+      !["BL", "TIV", "INV"].includes(current.docType) ||
+      current.status === "CANCELLED" ||
+      current.status === "COMPLETED"
+    ) {
+      return;
+    }
     setBusy(true);
     setError("");
     try {
+      const flushed = await flushPendingTotalsSave();
+      if (!flushed) {
+        setError("ไม่สามารถบันทึกส่วนลดหรือยอดรวมล่าสุดก่อนรับชำระได้ กรุณาลองใหม่");
+        return;
+      }
       const res = await fetch(`/api/erp/documents/${id}/payments`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -588,6 +769,16 @@ export default function SalesDocDetailPage() {
   const sumSplitPct = round2(installments.reduce((acc, x) => acc + (Number(x.percent) || 0), 0));
   const hasLineDiscount = doc.items.some((it) => it.discount > 0);
   const hasItemImages = doc.items.some((it) => Boolean(normalizeWebImageUrl(it.imageUrl)));
+  const canSplit =
+    doc.docType === "QT" && doc.status !== "CANCELLED" && doc.status !== "COMPLETED";
+  const canPay =
+    ["BL", "TIV", "INV"].includes(doc.docType) &&
+    doc.status !== "CANCELLED" &&
+    doc.status !== "COMPLETED";
+  const canPoReceive = doc.docType === "PO" && doc.status !== "CANCELLED";
+  const printUrl = `/erp/print/document/${doc.id}`;
+  const editUrl = `/erp/sales/${doc.id}/edit`;
+  const duplicateUrl = `/erp/sales/new?duplicateFrom=${doc.id}`;
 
   return (
     <div className="space-y-6">
@@ -621,16 +812,18 @@ export default function SalesDocDetailPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Link
-            href={`/erp/print/document/${doc.id}`}
+          <a
+            href={printUrl}
             target="_blank"
+            rel="noopener noreferrer"
+            onClick={(e) => void handlePrintClick(e, printUrl)}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold"
           >
             <Printer className="w-4 h-4" />
             พิมพ์ A4 PDF (ต้นฉบับ / สำเนา)
-          </Link>
+          </a>
 
-          {doc.docType === "PO" && doc.status !== "CANCELLED" && (
+          {canPoReceive && (
             <button
               type="button"
               disabled={busy}
@@ -644,7 +837,8 @@ export default function SalesDocDetailPage() {
 
           {doc.status !== "CANCELLED" && (
             <Link
-              href={`/erp/sales/${doc.id}/edit`}
+              href={editUrl}
+              onClick={(e) => void handleFlushBeforeNavigate(e, editUrl)}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 text-xs font-semibold"
             >
               <Edit3 className="w-3.5 h-3.5" />
@@ -653,7 +847,8 @@ export default function SalesDocDetailPage() {
           )}
 
           <Link
-            href={`/erp/sales/new?duplicateFrom=${doc.id}`}
+            href={duplicateUrl}
+            onClick={(e) => void handleFlushBeforeNavigate(e, duplicateUrl)}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold"
           >
             <Copy className="w-3.5 h-3.5" />
@@ -673,15 +868,17 @@ export default function SalesDocDetailPage() {
                   อนุมัติ QT
                 </button>
               )}
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => setShowSplit((v) => !v)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
-              >
-                <Split className="w-4 h-4" />
-                แบ่งจ่าย / มัดจำหลายงวด
-              </button>
+              {canSplit && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setShowSplit((v) => !v)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
+                >
+                  <Split className="w-4 h-4" />
+                  แบ่งจ่าย / มัดจำหลายงวด
+                </button>
+              )}
               <button
                 type="button"
                 disabled={busy}
@@ -756,7 +953,7 @@ export default function SalesDocDetailPage() {
             </>
           )}
 
-          {(doc.docType === "BL" || doc.docType === "TIV") && doc.status !== "COMPLETED" && doc.status !== "CANCELLED" && (
+          {canPay && (
             <button
               type="button"
               onClick={() => setShowPay((v) => !v)}
@@ -795,7 +992,7 @@ export default function SalesDocDetailPage() {
       )}
 
       {/* Multi-Installment Split Drawer */}
-      {showSplit && (
+      {showSplit && canSplit && (
         <form onSubmit={handleSplitSubmit} className="bg-indigo-50/70 rounded-2xl border border-indigo-200 p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -932,7 +1129,7 @@ export default function SalesDocDetailPage() {
       )}
 
       {/* Payment Recording Drawer */}
-      {showPay && (
+      {showPay && canPay && (
         <form onSubmit={handlePaymentSubmit} className="bg-emerald-50/70 rounded-2xl border border-emerald-200 p-5 space-y-4">
           <h2 className="text-sm font-bold text-emerald-950">บันทึกการรับชำระเงิน — {doc.docNumber}</h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
@@ -1022,6 +1219,9 @@ export default function SalesDocDetailPage() {
                 <Link
                   key={r.id}
                   href={`/erp/sales/${r.id}`}
+                  onClick={(e) => {
+                    if (!active) void handleFlushBeforeNavigate(e, `/erp/sales/${r.id}`);
+                  }}
                   className={`px-3 py-2 rounded-xl border text-xs transition-all ${
                     active
                       ? "bg-blue-50 border-blue-600 ring-1 ring-blue-600 font-bold text-blue-900"
@@ -1224,7 +1424,7 @@ export default function SalesDocDetailPage() {
         </div>
       </div>
 
-      {showPoReceive && doc.docType === "PO" && (
+      {showPoReceive && canPoReceive && (
         <PoReceiveStockModal
           initialPoId={doc.id}
           onClose={() => setShowPoReceive(false)}

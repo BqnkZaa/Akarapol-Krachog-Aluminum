@@ -10,7 +10,7 @@
 import prisma from "@/lib/prisma";
 import { todayBangkokIso } from "@/lib/bangkok-date";
 import { parseFiniteNumber, round2 } from "@/lib/erp-calc";
-import { syncDocSequenceForward } from "@/lib/erp-sequence";
+import { nextDocNumber, syncDocSequenceForward } from "@/lib/erp-sequence";
 import hardwareCatalogSeedRaw from "@/data/hardware-catalog-seed.json";
 
 export interface HardwareCatalogSeedEntry {
@@ -333,42 +333,7 @@ export async function nextStockTxnNumberTx(
   tx: PrismaTxClient,
   isoDate?: string
 ): Promise<string> {
-  let yearMonth: string;
-  const match = isoDate ? /^(\d{4})-(\d{2})/.exec(isoDate) : null;
-  if (match) {
-    yearMonth = `${match[1]}${match[2]}`;
-  } else {
-    const d = todayIsoDate();
-    yearMonth = `${d.slice(0, 4)}${d.slice(5, 7)}`;
-  }
-
-  const seqId = `STK-${yearMonth}`;
-  for (let attempt = 0; attempt < 50; attempt++) {
-    const row = await tx.erpDocSequence.upsert({
-      where: { id: seqId },
-      create: {
-        id: seqId,
-        docType: "STK",
-        yearMonth,
-        lastSeq: 1,
-      },
-      update: {
-        lastSeq: { increment: 1 },
-      },
-    });
-
-    const padded = String(row.lastSeq).padStart(4, "0");
-    const candidate = `STK${yearMonth}${padded}`;
-    const exists = await tx.erpStockTransaction.findUnique({
-      where: { txnNumber: candidate },
-      select: { id: true },
-    });
-    if (!exists) {
-      return candidate;
-    }
-  }
-
-  return `STK${yearMonth}${Date.now().toString(36).toUpperCase().slice(-5)}`;
+  return nextDocNumber("STK", isoDate, tx);
 }
 
 async function syncStockSequenceForwardTx(

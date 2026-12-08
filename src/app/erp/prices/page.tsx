@@ -1,11 +1,12 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Plus, Trash2, Tag, CheckCircle2, CloudUpload } from "lucide-react";
+import { Plus, Trash2, Tag, CheckCircle2, CloudUpload, Edit3 } from "lucide-react";
 import { formatMoney } from "@/lib/erp-calc";
 
 interface PriceRow {
   key: string;
+  rateKey: string;
   kind: "PROFILE" | "GLASS" | "HARDWARE";
   brand: string;
   code: string;
@@ -15,6 +16,7 @@ interface PriceRow {
   unit: string;
   stockM: number;
   price: number;
+  inStock: boolean;
   updatedAt: string;
 }
 
@@ -22,6 +24,7 @@ export default function ErpCloudPricesPage() {
   const [rows, setRows] = useState<PriceRow[]>([]);
   const [tab, setTab] = useState<"ALL" | "PROFILE" | "GLASS" | "HARDWARE">("ALL");
   const [showNew, setShowNew] = useState(false);
+  const [editingRow, setEditingRow] = useState<PriceRow | null>(null);
   const [kind, setKind] = useState<"PROFILE" | "GLASS" | "HARDWARE">("PROFILE");
   const [brand, setBrand] = useState("ICONIQ");
   const [code, setCode] = useState("");
@@ -43,8 +46,13 @@ export default function ErpCloudPricesPage() {
     for (const p of overrides) {
       try {
         const obj = JSON.parse(p.payloadJson) as Record<string, unknown>;
+        const fallbackRateKey = p.key.includes("::")
+          ? p.key.split("::").slice(1).join("::")
+          : p.key;
+        const rateKey = String(obj.rateKey ?? obj.skuKey ?? fallbackRateKey);
         parsed.push({
           key: p.key,
+          rateKey,
           kind: (p.kind as PriceRow["kind"]) || "PROFILE",
           brand: String(obj.brand ?? ""),
           code: String(obj.code ?? ""),
@@ -54,6 +62,7 @@ export default function ErpCloudPricesPage() {
           unit: String(obj.unit ?? (p.kind === "PROFILE" ? "เส้น" : p.kind === "GLASS" ? "ตร.ม." : "ชิ้น")),
           stockM: Number(obj.stockM) || 6.4,
           price: Number(obj.pricePerBar ?? obj.price) || 0,
+          inStock: obj.inStock === undefined ? true : Boolean(obj.inStock),
           updatedAt: p.updatedAt,
         });
       } catch {
@@ -109,38 +118,89 @@ export default function ErpCloudPricesPage() {
     setTimeout(() => setToast(""), 3500);
   }
 
+  function openNewForm() {
+    setEditingRow(null);
+    setKind("PROFILE");
+    setBrand("ICONIQ");
+    setCode("");
+    setName("");
+    setThickness("1.2 มม.");
+    setColor("อบดำ (8816)");
+    setUnit("เส้น");
+    setStockM(6.4);
+    setPrice(0);
+    setError("");
+    setShowNew(true);
+  }
+
+  function openEditRow(r: PriceRow) {
+    setEditingRow(r);
+    setKind(r.kind);
+    setBrand(r.brand || "ICONIQ");
+    setCode(r.code);
+    setName(r.name);
+    setThickness(r.thickness || "1.2 มม.");
+    setColor(r.color || "อบดำ (8816)");
+    setUnit(r.unit || (r.kind === "PROFILE" ? "เส้น" : r.kind === "GLASS" ? "ตร.ม." : "ชิ้น"));
+    setStockM(r.stockM || 6.4);
+    setPrice(r.price);
+    setError("");
+    setShowNew(true);
+  }
+
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
-    if (!code.trim() && !name.trim()) return;
+    const cleanCode = code.trim();
+    const cleanName = name.trim() || cleanCode;
+    if (!cleanCode && !cleanName) return;
     if (saving) return;
     setSaving(true);
     setError("");
     try {
       let key = "";
       let payload: Record<string, unknown> = {};
+      const preserveExisting = editingRow !== null && editingRow.kind === kind;
+
       if (kind === "PROFILE") {
-        const skuKey = `${brand.trim()}|${code.trim()}|${thickness.trim()}|${color.trim()}`;
-        key = `PROFILE::${skuKey}`;
+        const skuKey = preserveExisting
+          ? editingRow.rateKey
+          : `${brand.trim()}|${cleanCode}|${thickness.trim()}|${color.trim()}`;
+        key = preserveExisting ? editingRow.key : `PROFILE::${skuKey}`;
         payload = {
           skuKey,
           brand: brand.trim(),
-          code: code.trim(),
-          name: name.trim() || code.trim(),
+          code: cleanCode,
+          name: cleanName,
           thickness: thickness.trim(),
           color: color.trim(),
           stockM,
           pricePerBar: price,
-          inStock: true,
+          inStock: preserveExisting ? editingRow.inStock : true,
         };
-      } else {
-        const rateKey = `${kind}|${code.trim() || name.trim()}`;
-        key = `${kind}::${rateKey}`;
+      } else if (kind === "GLASS") {
+        const rateKey = preserveExisting ? editingRow.rateKey : `GLASS|${cleanName}`;
+        key = preserveExisting ? editingRow.key : `GLASS::${rateKey}`;
         payload = {
           rateKey,
-          category: kind,
-          code: code.trim(),
-          name: name.trim() || code.trim(),
-          unit: unit.trim() || (kind === "GLASS" ? "ตร.ม." : "ชิ้น"),
+          category: "GLASS",
+          code: cleanCode,
+          name: cleanName,
+          unit: unit.trim() || "ตร.ม.",
+          price,
+        };
+      } else {
+        const rateKey = preserveExisting
+          ? editingRow.rateKey
+          : cleanCode
+          ? `HW|${cleanCode}|${cleanName}`
+          : `HW||${cleanName}`;
+        key = preserveExisting ? editingRow.key : `HARDWARE::${rateKey}`;
+        payload = {
+          rateKey,
+          category: "HARDWARE",
+          code: cleanCode,
+          name: cleanName,
+          unit: unit.trim() || "ชิ้น",
           price,
         };
       }
@@ -154,10 +214,15 @@ export default function ErpCloudPricesPage() {
       });
       if (res.ok) {
         setShowNew(false);
+        setEditingRow(null);
         setCode("");
         setName("");
         setPrice(0);
-        notify("บันทึกราคาขึ้นคลาวด์แล้ว — แอป Android ทุกเครื่องจะอัปเดตราคาอัตโนมัติเมื่อซิงค์");
+        notify(
+          preserveExisting
+            ? "อัปเดตราคาคลาวด์แล้ว — แอป Android ทุกเครื่องจะอัปเดตราคาอัตโนมัติเมื่อซิงค์"
+            : "บันทึกราคาขึ้นคลาวด์แล้ว — แอป Android ทุกเครื่องจะอัปเดตราคาอัตโนมัติเมื่อซิงค์"
+        );
         await load();
       } else {
         const d = await res.json().catch(() => ({}));
@@ -184,6 +249,10 @@ export default function ErpCloudPricesPage() {
         setError(d.error || "ลบรายการราคาไม่สำเร็จ");
         return;
       }
+      if (editingRow?.key === r.key) {
+        setEditingRow(null);
+        setShowNew(false);
+      }
       notify("ลบราคากำหนดเองแล้ว (แอปทุกเครื่องจะกลับใช้ราคามาตรฐานเมื่อซิงค์)");
       await load();
     } catch {
@@ -206,7 +275,13 @@ export default function ErpCloudPricesPage() {
         </div>
         <button
           type="button"
-          onClick={() => setShowNew((v) => !v)}
+          onClick={() => {
+            if (showNew && !editingRow) {
+              setShowNew(false);
+            } else {
+              openNewForm();
+            }
+          }}
           className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold shadow-sm"
         >
           <Plus className="w-4 h-4" />
@@ -228,21 +303,29 @@ export default function ErpCloudPricesPage() {
 
       {showNew && (
         <form onSubmit={handleSave} className="bg-white rounded-2xl border border-emerald-200 p-6 space-y-4 shadow-sm">
-          <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-            <CloudUpload className="w-4 h-4 text-emerald-600" />
-            ตั้งราคาวัสดุกำหนดเอง (Override)
-          </h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <CloudUpload className="w-4 h-4 text-emerald-600" />
+              {editingRow ? "แก้ไขราคาวัสดุคลาวด์ (Override)" : "ตั้งราคาวัสดุกำหนดเอง (Override)"}
+            </h2>
+            {editingRow && (
+              <span className="text-[11px] font-mono text-slate-500 bg-slate-100 px-2 py-0.5 rounded">
+                Key: {editingRow.rateKey}
+              </span>
+            )}
+          </div>
           <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">หมวดวัสดุ</label>
               <select
                 value={kind}
+                disabled={Boolean(editingRow)}
                 onChange={(e) => {
                   const k = e.target.value as PriceRow["kind"];
                   setKind(k);
                   setUnit(k === "PROFILE" ? "เส้น" : k === "GLASS" ? "ตร.ม." : "ชิ้น");
                 }}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white font-semibold"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white font-semibold disabled:bg-slate-100 disabled:text-slate-500"
               >
                 <option value="PROFILE">เส้นอลูมิเนียม (บาท/เส้น)</option>
                 <option value="GLASS">กระจก (บาท/ตร.ม.)</option>
@@ -261,7 +344,9 @@ export default function ErpCloudPricesPage() {
               </div>
             )}
             <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">รหัสสินค้า / รหัสเส้น *</label>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                {kind === "PROFILE" ? "รหัสเส้น *" : "รหัสสินค้า (ถ้ามี)"}
+              </label>
               <input
                 required={kind === "PROFILE"}
                 value={code}
@@ -337,7 +422,14 @@ export default function ErpCloudPricesPage() {
           </div>
 
           <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setShowNew(false)} className="px-4 py-2 text-sm text-slate-600">
+            <button
+              type="button"
+              onClick={() => {
+                setShowNew(false);
+                setEditingRow(null);
+              }}
+              className="px-4 py-2 text-sm text-slate-600"
+            >
               ยกเลิก
             </button>
             <button
@@ -345,7 +437,7 @@ export default function ErpCloudPricesPage() {
               disabled={saving}
               className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold"
             >
-              {saving ? "กำลังบันทึก..." : "บันทึกขึ้นคลาวด์"}
+              {saving ? "กำลังบันทึก..." : editingRow ? "บันทึกการแก้ไข" : "บันทึกขึ้นคลาวด์"}
             </button>
           </div>
         </form>
@@ -413,11 +505,20 @@ export default function ErpCloudPricesPage() {
                   <td className="px-4 py-3 text-right font-mono font-bold text-emerald-700">
                     ฿{formatMoney(r.price)}/{r.unit}
                   </td>
-                  <td className="px-4 py-3 text-right">
+                  <td className="px-4 py-3 text-right whitespace-nowrap space-x-1">
+                    <button
+                      type="button"
+                      onClick={() => openEditRow(r)}
+                      title="แก้ไขราคา"
+                      className="p-1.5 rounded-lg text-blue-700 hover:bg-blue-50"
+                    >
+                      <Edit3 className="w-4 h-4" />
+                    </button>
                     <button
                       type="button"
                       disabled={deletingKey === r.key}
                       onClick={() => handleDelete(r)}
+                      title="ลบ"
                       className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 disabled:opacity-40"
                     >
                       <Trash2 className="w-4 h-4" />

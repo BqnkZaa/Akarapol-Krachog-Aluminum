@@ -323,6 +323,7 @@ Future<void> openProjectStockIssueSheet(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
+    enableDrag: false,
     builder: (_) => _ProjectStockIssueSheet(
       project: project,
       projectRefId: projectRefId,
@@ -367,6 +368,7 @@ Future<void> openPoStockReceiveSheet(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
+    enableDrag: false,
     builder: (_) => _PoStockReceiveSheet(
       po: po,
       inventory: inventory,
@@ -395,6 +397,8 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
 
   CloudSession? _session;
   bool _sessionLoaded = false;
+  bool _sessionFailed = false;
+  String? _loadError;
   List<ErpInventoryItemModel> _items = [];
   List<ErpStockTxnModel> _txns = [];
   bool _loading = true;
@@ -406,7 +410,9 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
   String _ledgerTypeFilter = 'ALL'; // ALL | IN | OUT | ADJUST | RETURN
 
   bool get _canOffice =>
-      _sessionLoaded && (_session == null || _session!.canAccessOffice);
+      _sessionLoaded &&
+      !_sessionFailed &&
+      (_session == null || _session!.canAccessOffice);
   String get _actorName => _session?.displayName ?? 'ผู้ใช้แอป';
 
   @override
@@ -425,34 +431,66 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
   }
 
   Future<void> _initAndLoad() async {
-    final db = AppDatabase.instance;
-    await db.ensureHardwareInventorySeeded(
-      SeedRepository.instance.visibleHardwareRates,
-    );
+    try {
+      final db = AppDatabase.instance;
+      await db.ensureHardwareInventorySeeded(
+        SeedRepository.instance.visibleHardwareRates,
+      );
+    } catch (_) {
+      // Continue to _reload() so RBAC and data/error UI always resolve.
+    }
     await _reload();
   }
 
   Future<void> _reload() async {
+    if (mounted && (_loadError != null || !_sessionLoaded)) {
+      setState(() {
+        _loading = true;
+        _loadError = null;
+      });
+    }
+    CloudSession? nextSession = _session;
+    bool nextSessionFailed = false;
+    List<ErpInventoryItemModel> nextItems = _items;
+    List<ErpStockTxnModel> nextTxns = _txns;
+    String? nextError;
     try {
       final db = AppDatabase.instance;
-      final results = await Future.wait<Object?>([
-        db.getCloudSession(),
-        db.listErpInventoryItems(),
-        db.listErpStockTransactions(limit: 300),
-      ]);
-      if (!mounted) return;
-      setState(() {
-        _session = results[0] as CloudSession?;
-        _sessionLoaded = true;
-        _items = results[1] as List<ErpInventoryItemModel>;
-        _txns = results[2] as List<ErpStockTxnModel>;
-        _loading = false;
-      });
-    } catch (_) {
+      // 1. Resolve RBAC session FIRST in its own try/catch — fail CLOSED on error.
+      try {
+        nextSession = await db.getCloudSession();
+      } catch (e) {
+        nextSession = null;
+        nextSessionFailed = true;
+        nextItems = const [];
+        nextTxns = const [];
+        nextError = 'ตรวจสอบสิทธิ์การเข้าถึงไม่สำเร็จ: $e';
+      }
+      // 2. Load inventory & ledger separately so DB errors never reset _session to null.
+      if (!nextSessionFailed) {
+        try {
+          final results = await Future.wait<Object?>([
+            db.listErpInventoryItems(),
+            db.listErpStockTransactions(limit: 300),
+          ]);
+          nextItems = results[0] as List<ErpInventoryItemModel>;
+          nextTxns = results[1] as List<ErpStockTxnModel>;
+        } catch (e) {
+          nextError = 'โหลดข้อมูลคลังสต็อกไม่สำเร็จ: $e';
+        }
+      }
+    } finally {
       if (mounted) {
         setState(() {
+          _session = nextSession;
+          _sessionFailed = nextSessionFailed;
           _sessionLoaded = true;
+          _loadError = nextError;
           _loading = false;
+          if (nextError == null || nextSessionFailed) {
+            _items = nextItems;
+            _txns = nextTxns;
+          }
         });
       }
     }
@@ -533,7 +571,9 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
     ErpInventoryItemModel item,
     String initialType,
   ) async {
-    if (_loading || !_sessionLoaded) return;
+    if (_loading || !_sessionLoaded || _sessionFailed || _loadError != null) {
+      return;
+    }
     final saved = await showDialog<bool>(
       context: context,
       builder: (_) => _QuickStockMoveDialog(
@@ -549,11 +589,14 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
   }
 
   Future<void> _openItemDetailSheet(ErpInventoryItemModel item) async {
-    if (_loading || !_sessionLoaded) return;
+    if (_loading || !_sessionLoaded || _sessionFailed || _loadError != null) {
+      return;
+    }
     await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
+      enableDrag: false,
       builder: (_) => _InventoryItemDetailSheet(
         item: item,
         canOffice: _canOffice,
@@ -565,11 +608,12 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
   }
 
   Future<void> _openCreateCustomSkuSheet() async {
-    if (_loading || !_canOffice) return;
+    if (_loading || _loadError != null || !_canOffice) return;
     final created = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
+      enableDrag: false,
       builder: (_) => _CreateCustomSkuSheet(
         existingItems: _items,
         actorName: _actorName,
@@ -581,7 +625,7 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
   }
 
   Future<void> _pickPoAndReceive() async {
-    if (_loading || !_canOffice) return;
+    if (_loading || _loadError != null || !_canOffice) return;
     final allPos = await AppDatabase.instance.listErpDocuments(poOnly: true);
     final pos = allPos.where((d) => d.status != 'CANCELLED').toList();
     if (!mounted) return;
@@ -608,7 +652,9 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
   }
 
   Future<void> _pickProjectAndIssue() async {
-    if (_loading || !_sessionLoaded) return;
+    if (_loading || !_sessionLoaded || _sessionFailed || _loadError != null) {
+      return;
+    }
     final projects = await AppDatabase.instance.listProjects();
     if (!mounted) return;
     if (projects.isEmpty) {
@@ -717,7 +763,9 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
   }
 
   Future<void> _handleExportAction(String action) async {
-    if (_loading || !_sessionLoaded) return;
+    if (_loading || !_sessionLoaded || _sessionFailed || _loadError != null) {
+      return;
+    }
     if (action == 'csv_stock') {
       final csv = buildInventoryStockCsv(_items, canSeeCost: _canOffice);
       await Clipboard.setData(ClipboardData(text: csv));
@@ -1636,7 +1684,7 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
                   )
                 : const Icon(Icons.sync_rounded),
           ),
-          if (!_loading && _canOffice)
+          if (!_loading && _loadError == null && _canOffice)
             IconButton(
               key: const ValueKey('inv_btn_add_sku'),
               tooltip: 'เพิ่มอุปกรณ์ใหม่',
@@ -1644,7 +1692,7 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
               icon: const Icon(Icons.add_box_outlined),
             ),
           PopupMenuButton<String>(
-            enabled: !_loading,
+            enabled: !_loading && _loadError == null,
             tooltip: 'ส่งออกข้อมูล',
             icon: const Icon(Icons.download_outlined),
             onSelected: _handleExportAction,
@@ -1684,22 +1732,84 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
-          : Column(
-              children: [
-                _buildKpiBar(),
-                _buildQuickActionBar(),
-                Expanded(
-                  child: TabBarView(
-                    controller: _tabCtrl,
-                    children: [
-                      _buildStockListTab(),
-                      _buildLowStockTab(),
-                      _buildStockCardTab(),
-                    ],
+          : _loadError != null
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: Container(
+                      constraints: const BoxConstraints(maxWidth: 420),
+                      padding: const EdgeInsets.all(20),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: ToolkitColors.cardBorder),
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFEF2F2),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: const Icon(
+                              Icons.error_outline_rounded,
+                              color: Color(0xFFDC2626),
+                              size: 28,
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          const Text(
+                            'ไม่สามารถโหลดข้อมูลคลังสต็อกได้',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 15.5,
+                              color: ToolkitColors.slateDark,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            _loadError!,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontSize: 13,
+                              height: 1.45,
+                              color: ToolkitColors.slateMuted,
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                          FilledButton.icon(
+                            onPressed: _reload,
+                            style: FilledButton.styleFrom(
+                              backgroundColor: ToolkitColors.royalBlue,
+                              foregroundColor: Colors.white,
+                            ),
+                            icon: const Icon(Icons.refresh_rounded, size: 18),
+                            label: const Text('ลองใหม่'),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
+                )
+              : Column(
+                  children: [
+                    _buildKpiBar(),
+                    _buildQuickActionBar(),
+                    Expanded(
+                      child: TabBarView(
+                        controller: _tabCtrl,
+                        children: [
+                          _buildStockListTab(),
+                          _buildLowStockTab(),
+                          _buildStockCardTab(),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
-              ],
-            ),
     );
   }
 }
@@ -2044,14 +2154,50 @@ class _InventoryItemDetailSheetState extends State<_InventoryItemDetailSheet> {
   }
 
   Future<void> _loadLedger() async {
-    final db = AppDatabase.instance;
-    final fresh = await db.getErpInventoryItem(_item.id);
-    final txns = await db.listErpStockTransactions(itemId: _item.id, limit: 100);
-    if (!mounted) return;
-    setState(() {
-      if (fresh != null) _item = fresh;
-      _txns = txns;
-    });
+    try {
+      final db = AppDatabase.instance;
+      final fresh = await db.getErpInventoryItem(_item.id);
+      final txns =
+          await db.listErpStockTransactions(itemId: _item.id, limit: 100);
+      if (!mounted) return;
+      setState(() {
+        if (fresh != null) {
+          final prev = _item;
+          final prevNameText = prev.name;
+          final prevMinText =
+              prev.minStock > 0 ? _fmtStockQty(prev.minStock) : '';
+          final prevLocText = prev.location;
+          final prevCostText =
+              prev.unitCost > 0 ? prev.unitCost.toStringAsFixed(2) : '';
+          final prevNoteText = prev.note;
+
+          _item = fresh;
+
+          if (_nameCtrl.text == prevNameText) {
+            _nameCtrl.text = fresh.name;
+          }
+          if (_minCtrl.text == prevMinText) {
+            _minCtrl.text =
+                fresh.minStock > 0 ? _fmtStockQty(fresh.minStock) : '';
+          }
+          if (_locCtrl.text == prevLocText) {
+            _locCtrl.text = fresh.location;
+          }
+          // Always refresh _costCtrl when DB unitCost changed (e.g. right after
+          // "+ รับเข้า" updated unitCost) or when not manually edited, so a
+          // subsequent metadata save never reverts unitCost to a stale value.
+          final costChanged = (fresh.unitCost - prev.unitCost).abs() > 1e-6;
+          if (costChanged || _costCtrl.text == prevCostText) {
+            _costCtrl.text =
+                fresh.unitCost > 0 ? fresh.unitCost.toStringAsFixed(2) : '';
+          }
+          if (_noteCtrl.text == prevNoteText) {
+            _noteCtrl.text = fresh.note;
+          }
+        }
+        _txns = txns;
+      });
+    } catch (_) {}
   }
 
   Future<void> _saveMetadata() async {
@@ -2064,6 +2210,10 @@ class _InventoryItemDetailSheetState extends State<_InventoryItemDetailSheet> {
       });
       return;
     }
+    final rawMinText = _minCtrl.text;
+    final rawCostText = _costCtrl.text;
+    final cleanLoc = _locCtrl.text.trim();
+    final cleanNote = _noteCtrl.text.trim();
     setState(() {
       _saving = true;
       _statusError = null;
@@ -2073,15 +2223,22 @@ class _InventoryItemDetailSheetState extends State<_InventoryItemDetailSheet> {
       // Re-fetch fresh item from SQLite so concurrent qtyOnHand updates aren't overwritten
       final db = AppDatabase.instance;
       final fresh = await db.getErpInventoryItem(_item.id) ?? _item;
-      final nextMin = math.max(0.0, _parseStockNum(_minCtrl.text) ?? 0.0);
-      final nextCost = math.max(0.0, _parseStockNum(_costCtrl.text) ?? fresh.unitCost);
+      if (!mounted) return;
+      final parsedMin = _parseStockNum(rawMinText);
+      final nextMin = (parsedMin != null && parsedMin.isFinite)
+          ? math.max(0.0, parsedMin)
+          : 0.0;
+      final parsedCost = _parseStockNum(rawCostText);
+      final nextCost = (parsedCost != null && parsedCost.isFinite)
+          ? math.max(0.0, parsedCost)
+          : fresh.unitCost;
 
       final updated = fresh.copyWith(
         name: cleanName,
         minStock: nextMin,
-        location: _locCtrl.text.trim(),
+        location: cleanLoc,
         unitCost: widget.canOffice ? nextCost : fresh.unitCost,
-        note: _noteCtrl.text.trim(),
+        note: cleanNote,
         updatedAt: DateTime.now().toUtc().toIso8601String(),
         syncStatus: 'pending',
       );
@@ -2091,6 +2248,10 @@ class _InventoryItemDetailSheetState extends State<_InventoryItemDetailSheet> {
       if (!mounted) return;
       setState(() {
         _item = updated;
+        _minCtrl.text =
+            updated.minStock > 0 ? _fmtStockQty(updated.minStock) : '';
+        _costCtrl.text =
+            updated.unitCost > 0 ? updated.unitCost.toStringAsFixed(2) : '';
         _saving = false;
         _statusSuccess = 'บันทึกข้อมูลอุปกรณ์เรียบร้อย';
       });
@@ -2265,7 +2426,7 @@ class _InventoryItemDetailSheetState extends State<_InventoryItemDetailSheet> {
                                         actorName: widget.actorName,
                                       ),
                                     );
-                                    if (ok == true) {
+                                    if (ok == true && mounted) {
                                       _dirty = true;
                                       await _loadLedger();
                                     }
@@ -2293,7 +2454,7 @@ class _InventoryItemDetailSheetState extends State<_InventoryItemDetailSheet> {
                                       actorName: widget.actorName,
                                     ),
                                   );
-                                  if (ok == true) {
+                                  if (ok == true && mounted) {
                                     _dirty = true;
                                     await _loadLedger();
                                   }
@@ -2862,8 +3023,10 @@ class _ProjectStockIssueSheet extends StatefulWidget {
 class _ProjectStockIssueSheetState extends State<_ProjectStockIssueSheet> {
   String _mode = 'OUT'; // OUT | RETURN
   final _noteCtrl = TextEditingController();
+  late final List<ErpInventoryItemModel> _knownInventory;
   late List<_EditableBomIssueLine> _lines;
   bool _saving = false;
+  bool _committedAny = false;
   String? _errorText;
 
   bool get _canOffice =>
@@ -2872,6 +3035,7 @@ class _ProjectStockIssueSheetState extends State<_ProjectStockIssueSheet> {
   @override
   void initState() {
     super.initState();
+    _knownInventory = List<ErpInventoryItemModel>.from(widget.inventory);
     final priorByItem = <String, double>{};
     for (final t in widget.priorTxns) {
       // OUT has negative qtyDelta, RETURN has positive qtyDelta -> net issued = -sum(qtyDelta)
@@ -2943,11 +3107,12 @@ class _ProjectStockIssueSheetState extends State<_ProjectStockIssueSheet> {
   }
 
   Future<void> _addExtraInventoryItem() async {
+    if (_saving) return;
     final picked = await showModalBottomSheet<ErpInventoryItemModel>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      builder: (_) => _InventorySearchPickerSheet(items: widget.inventory),
+      builder: (_) => _InventorySearchPickerSheet(items: _knownInventory),
     );
     if (picked == null || !mounted) return;
     setState(() {
@@ -2971,7 +3136,8 @@ class _ProjectStockIssueSheetState extends State<_ProjectStockIssueSheet> {
     if (_saving) return;
     final db = AppDatabase.instance;
     final actorName = widget.session?.displayName ?? 'ผู้ใช้แอป';
-    final existingItems = List<ErpInventoryItemModel>.from(widget.inventory);
+    final customNote = _noteCtrl.text.trim();
+    final mode = _mode;
     int recordedCount = 0;
 
     setState(() {
@@ -2981,15 +3147,15 @@ class _ProjectStockIssueSheetState extends State<_ProjectStockIssueSheet> {
     try {
       for (final line in _lines) {
         if (!line.selected) continue;
-        final qty = _parseStockNum(line.qtyCtrl.text) ?? 0.0;
-        if (qty <= 0) continue;
+        final qty = _parseStockNum(line.qtyCtrl.text);
+        if (qty == null || !qty.isFinite || qty <= 0) continue;
 
         ErpInventoryItemModel? target = line.matchedItem;
         if (target == null) {
           if (!line.createNewIfUnmatched || !_canOffice) continue;
           final sku = line.code.isNotEmpty
               ? line.code.toUpperCase()
-              : _generateNextLocalCustomSku(existingItems);
+              : _generateNextLocalCustomSku(_knownInventory);
           final newItem = ErpInventoryItemModel(
             id: db.generateLocalId('hwc'),
             skuCode: sku,
@@ -3002,23 +3168,30 @@ class _ProjectStockIssueSheetState extends State<_ProjectStockIssueSheet> {
             syncStatus: 'pending',
           );
           await db.upsertErpInventoryItem(newItem);
-          existingItems.add(newItem);
+          _knownInventory.add(newItem);
+          // Mark SKU created immediately so retries never create duplicate SKUs.
+          line.matchedItem = newItem;
+          line.createNewIfUnmatched = false;
+          _committedAny = true;
           target = newItem;
         }
 
         await db.recordLocalStockMovement(
           itemId: target.id,
-          txnType: _mode,
-          qtyDelta: _mode == 'RETURN' ? qty.abs() : -qty.abs(),
+          txnType: mode,
+          qtyDelta: mode == 'RETURN' ? qty.abs() : -qty.abs(),
           refType: 'PROJECT',
           refId: widget.projectRefId,
           refNumber: widget.project.name,
-          note: _noteCtrl.text.trim().isNotEmpty
-              ? _noteCtrl.text.trim()
-              : (_mode == 'RETURN' ? 'คืนอุปกรณ์จากหน้างาน' : 'เบิกอุปกรณ์ตาม BOM โครงการ'),
+          note: customNote.isNotEmpty
+              ? customNote
+              : (mode == 'RETURN' ? 'คืนอุปกรณ์จากหน้างาน' : 'เบิกอุปกรณ์ตาม BOM โครงการ'),
           actorName: actorName,
           transactedAt: _todayIsoDate(),
         );
+        // Mark line completed immediately so retries never double-move committed lines.
+        line.selected = false;
+        _committedAny = true;
         recordedCount++;
       }
 
@@ -3037,17 +3210,22 @@ class _ProjectStockIssueSheetState extends State<_ProjectStockIssueSheet> {
       if (ScaffoldMessenger.maybeOf(context) != null) {
         showToolkitSnackBar(
           context,
-          '${_mode == 'RETURN' ? 'คืนอุปกรณ์เข้าคลัง' : 'เบิกตัดสต็อกตามโปรเจกต์'} $recordedCount รายการเรียบร้อย',
+          '${mode == 'RETURN' ? 'คืนอุปกรณ์เข้าคลัง' : 'เบิกตัดสต็อกตามโปรเจกต์'} $recordedCount รายการเรียบร้อย',
         );
       }
       if (ModalRoute.of(context)?.isCurrent == true) {
         Navigator.pop(context, true);
       }
     } catch (e) {
+      if (_committedAny) {
+        CloudSyncService.instance.syncNow();
+      }
       if (mounted) {
         setState(() {
           _saving = false;
-          _errorText = 'เกิดข้อผิดพลาด: $e';
+          _errorText = recordedCount > 0
+              ? 'บันทึกแล้ว $recordedCount รายการ แต่รายการถัดไปไม่สำเร็จ: $e (กดยืนยันอีกครั้งเพื่อทำเฉพาะรายการที่เหลือ)'
+              : 'เกิดข้อผิดพลาด: $e';
         });
       }
     }
@@ -3093,7 +3271,8 @@ class _ProjectStockIssueSheetState extends State<_ProjectStockIssueSheet> {
                   ),
                   IconButton(
                     icon: const Icon(Icons.close_rounded),
-                    onPressed: _saving ? null : () => Navigator.pop(context, false),
+                    onPressed:
+                        _saving ? null : () => Navigator.pop(context, _committedAny),
                   ),
                 ],
               ),
@@ -3122,12 +3301,12 @@ class _ProjectStockIssueSheetState extends State<_ProjectStockIssueSheet> {
                 ChoiceChip(
                   label: const Text('เบิกออก (-)', style: TextStyle(fontSize: 12)),
                   selected: _mode == 'OUT',
-                  onSelected: (_) => setState(() => _mode = 'OUT'),
+                  onSelected: _saving ? null : (_) => setState(() => _mode = 'OUT'),
                 ),
                 ChoiceChip(
                   label: const Text('คืนคลัง (+)', style: TextStyle(fontSize: 12)),
                   selected: _mode == 'RETURN',
-                  onSelected: (_) => setState(() => _mode = 'RETURN'),
+                  onSelected: _saving ? null : (_) => setState(() => _mode = 'RETURN'),
                 ),
                 OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
@@ -3135,7 +3314,7 @@ class _ProjectStockIssueSheetState extends State<_ProjectStockIssueSheet> {
                     minimumSize: Size.zero,
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   ),
-                  onPressed: _addExtraInventoryItem,
+                  onPressed: _saving ? null : _addExtraInventoryItem,
                   icon: const Icon(Icons.add_rounded, size: 16),
                   label: const Text('เพิ่มอุปกรณ์อื่น', style: TextStyle(fontSize: 12)),
                 ),
@@ -3173,10 +3352,11 @@ class _ProjectStockIssueSheetState extends State<_ProjectStockIssueSheet> {
                               Checkbox(
                                 value: l.selected,
                                 visualDensity: VisualDensity.compact,
-                                onChanged: (!_canOffice && l.matchedItem == null)
-                                    ? null
-                                    : (v) =>
-                                        setState(() => l.selected = v ?? false),
+                                onChanged:
+                                    (_saving || (!_canOffice && l.matchedItem == null))
+                                        ? null
+                                        : (v) =>
+                                            setState(() => l.selected = v ?? false),
                               ),
                               Expanded(
                                 child: Column(
@@ -3220,26 +3400,28 @@ class _ProjectStockIssueSheetState extends State<_ProjectStockIssueSheet> {
                                             ),
                                           ),
                                           InkWell(
-                                            onTap: () async {
-                                              final picked =
-                                                  await showModalBottomSheet<
-                                                      ErpInventoryItemModel>(
-                                                context: context,
-                                                isScrollControlled: true,
-                                                useSafeArea: true,
-                                                builder: (_) =>
-                                                    _InventorySearchPickerSheet(
-                                                  items: widget.inventory,
-                                                ),
-                                              );
-                                              if (picked != null && mounted) {
-                                                setState(() {
-                                                  l.matchedItem = picked;
-                                                  l.createNewIfUnmatched = false;
-                                                  l.selected = true;
-                                                });
-                                              }
-                                            },
+                                            onTap: _saving
+                                                ? null
+                                                : () async {
+                                                    final picked =
+                                                        await showModalBottomSheet<
+                                                            ErpInventoryItemModel>(
+                                                      context: context,
+                                                      isScrollControlled: true,
+                                                      useSafeArea: true,
+                                                      builder: (_) =>
+                                                          _InventorySearchPickerSheet(
+                                                        items: _knownInventory,
+                                                      ),
+                                                    );
+                                                    if (picked != null && mounted) {
+                                                      setState(() {
+                                                        l.matchedItem = picked;
+                                                        l.createNewIfUnmatched = false;
+                                                        l.selected = true;
+                                                      });
+                                                    }
+                                                  },
                                             child: const Text(
                                               'เลือกจากคลัง',
                                               style: TextStyle(
@@ -3387,13 +3569,16 @@ class _PoStockReceiveSheet extends StatefulWidget {
 class _PoStockReceiveSheetState extends State<_PoStockReceiveSheet> {
   final _noteCtrl = TextEditingController();
   bool _updateUnitCost = true;
+  late final List<ErpInventoryItemModel> _knownInventory;
   late List<_EditablePoReceiveLine> _lines;
   bool _saving = false;
+  bool _committedAny = false;
   String? _errorText;
 
   @override
   void initState() {
     super.initState();
+    _knownInventory = List<ErpInventoryItemModel>.from(widget.inventory);
     final priorByItem = <String, double>{};
     for (final t in widget.priorTxns) {
       if (t.qtyDelta > 0) {
@@ -3440,7 +3625,8 @@ class _PoStockReceiveSheetState extends State<_PoStockReceiveSheet> {
     }
     final db = AppDatabase.instance;
     final actorName = widget.session?.displayName ?? 'ผู้ใช้แอป';
-    final existingItems = List<ErpInventoryItemModel>.from(widget.inventory);
+    final customNote = _noteCtrl.text.trim();
+    final updateUnitCost = _updateUnitCost;
     int count = 0;
 
     setState(() {
@@ -3450,9 +3636,12 @@ class _PoStockReceiveSheetState extends State<_PoStockReceiveSheet> {
     try {
       for (final line in _lines) {
         if (!line.selected) continue;
-        final qty = _parseStockNum(line.qtyCtrl.text) ?? 0.0;
-        if (qty <= 0) continue;
-        final unitCost = _parseStockNum(line.costCtrl.text) ?? line.poLine.unitPrice;
+        final qty = _parseStockNum(line.qtyCtrl.text);
+        if (qty == null || !qty.isFinite || qty <= 0) continue;
+        final parsedCost = _parseStockNum(line.costCtrl.text);
+        final unitCost = (parsedCost != null && parsedCost.isFinite)
+            ? math.max(0.0, parsedCost)
+            : math.max(0.0, line.poLine.unitPrice);
 
         ErpInventoryItemModel? target = line.matchedItem;
         if (target == null) {
@@ -3460,11 +3649,11 @@ class _PoStockReceiveSheetState extends State<_PoStockReceiveSheet> {
           final rawCode = line.poLine.itemCode.trim().toUpperCase();
           final hasGoodCode = rawCode.length >= 3 && !RegExp(r'^\d{1,2}$').hasMatch(rawCode);
           final sku = hasGoodCode &&
-                  !existingItems.any(
+                  !_knownInventory.any(
                     (i) => normalizeInventorySkuKey(i.skuCode) == rawCode,
                   )
               ? rawCode
-              : _generateNextLocalCustomSku(existingItems);
+              : _generateNextLocalCustomSku(_knownInventory);
           final newItem = ErpInventoryItemModel(
             id: db.generateLocalId('hwc'),
             skuCode: sku,
@@ -3478,7 +3667,11 @@ class _PoStockReceiveSheetState extends State<_PoStockReceiveSheet> {
             syncStatus: 'pending',
           );
           await db.upsertErpInventoryItem(newItem);
-          existingItems.add(newItem);
+          _knownInventory.add(newItem);
+          // Mark SKU created immediately so retries never create duplicate SKUs.
+          line.matchedItem = newItem;
+          line.createNewIfUnmatched = false;
+          _committedAny = true;
           target = newItem;
         }
 
@@ -3487,16 +3680,19 @@ class _PoStockReceiveSheetState extends State<_PoStockReceiveSheet> {
           txnType: 'IN',
           qtyDelta: qty.abs(),
           unitCost: unitCost,
-          updateUnitCost: _updateUnitCost && unitCost > 0,
+          updateUnitCost: updateUnitCost && unitCost > 0,
           refType: 'PO',
           refId: widget.po.id,
           refNumber: widget.po.docNumber,
-          note: _noteCtrl.text.trim().isNotEmpty
-              ? _noteCtrl.text.trim()
+          note: customNote.isNotEmpty
+              ? customNote
               : 'รับสินค้าเข้าคลังจาก ${widget.po.docNumber}',
           actorName: actorName,
           transactedAt: _todayIsoDate(),
         );
+        // Mark line completed immediately so retries never double-receive committed lines.
+        line.selected = false;
+        _committedAny = true;
         count++;
       }
 
@@ -3522,10 +3718,15 @@ class _PoStockReceiveSheetState extends State<_PoStockReceiveSheet> {
         Navigator.pop(context, true);
       }
     } catch (e) {
+      if (_committedAny) {
+        CloudSyncService.instance.syncNow();
+      }
       if (mounted) {
         setState(() {
           _saving = false;
-          _errorText = 'รับเข้าสต็อกไม่สำเร็จ: $e';
+          _errorText = count > 0
+              ? 'รับเข้าสต็อกแล้ว $count รายการ แต่รายการถัดไปไม่สำเร็จ: $e (กดยืนยันอีกครั้งเพื่อทำเฉพาะรายการที่เหลือ)'
+              : 'รับเข้าสต็อกไม่สำเร็จ: $e';
         });
       }
     }
@@ -3573,7 +3774,8 @@ class _PoStockReceiveSheetState extends State<_PoStockReceiveSheet> {
                   ),
                   IconButton(
                     icon: const Icon(Icons.close_rounded),
-                    onPressed: _saving ? null : () => Navigator.pop(context, false),
+                    onPressed:
+                        _saving ? null : () => Navigator.pop(context, _committedAny),
                   ),
                 ],
               ),
@@ -3603,7 +3805,8 @@ class _PoStockReceiveSheetState extends State<_PoStockReceiveSheet> {
                 'อัปเดตต้นทุน/หน่วยของคลังตามราคาในใบ PO',
                 style: TextStyle(fontSize: 12.5),
               ),
-              onChanged: (v) => setState(() => _updateUnitCost = v ?? true),
+              onChanged:
+                  _saving ? null : (v) => setState(() => _updateUnitCost = v ?? true),
             ),
             Flexible(
               child: ListView.separated(
@@ -3628,8 +3831,10 @@ class _PoStockReceiveSheetState extends State<_PoStockReceiveSheet> {
                             Checkbox(
                               value: l.selected,
                               visualDensity: VisualDensity.compact,
-                              onChanged: (v) =>
-                                  setState(() => l.selected = v ?? false),
+                              onChanged: _saving
+                                  ? null
+                                  : (v) =>
+                                      setState(() => l.selected = v ?? false),
                             ),
                             Expanded(
                               child: Column(
@@ -3668,26 +3873,28 @@ class _PoStockReceiveSheetState extends State<_PoStockReceiveSheet> {
                                         ),
                                       ),
                                       InkWell(
-                                        onTap: () async {
-                                          final picked =
-                                              await showModalBottomSheet<
-                                                  ErpInventoryItemModel>(
-                                            context: context,
-                                            isScrollControlled: true,
-                                            useSafeArea: true,
-                                            builder: (_) =>
-                                                _InventorySearchPickerSheet(
-                                              items: widget.inventory,
-                                            ),
-                                          );
-                                          if (picked != null && mounted) {
-                                            setState(() {
-                                              l.matchedItem = picked;
-                                              l.createNewIfUnmatched = false;
-                                              l.selected = true;
-                                            });
-                                          }
-                                        },
+                                        onTap: _saving
+                                            ? null
+                                            : () async {
+                                                final picked =
+                                                    await showModalBottomSheet<
+                                                        ErpInventoryItemModel>(
+                                                  context: context,
+                                                  isScrollControlled: true,
+                                                  useSafeArea: true,
+                                                  builder: (_) =>
+                                                      _InventorySearchPickerSheet(
+                                                    items: _knownInventory,
+                                                  ),
+                                                );
+                                                if (picked != null && mounted) {
+                                                  setState(() {
+                                                    l.matchedItem = picked;
+                                                    l.createNewIfUnmatched = false;
+                                                    l.selected = true;
+                                                  });
+                                                }
+                                              },
                                         child: const Text(
                                           'เปลี่ยนรายการ',
                                           style: TextStyle(

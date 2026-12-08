@@ -25,15 +25,22 @@ class _CloudAuthAndSyncScreenState extends State<CloudAuthAndSyncScreen> {
   }
 
   Future<void> _init() async {
-    final url = await AppDatabase.instance.getCloudServerUrl();
-    final session = await AppDatabase.instance.getCloudSession();
-    if (!mounted) return;
-    _serverCtrl.text = url;
-    if (session != null) {
-      _emailCtrl.text = session.email;
-    }
-    await CloudSyncService.instance.refreshStateFromLocal();
-    if (mounted) setState(() {});
+    try {
+      final url = await AppDatabase.instance.getCloudServerUrl();
+      final session = await AppDatabase.instance.getCloudSession();
+      if (!mounted) return;
+      if (_serverCtrl.text.isEmpty) {
+        _serverCtrl.text = url;
+      }
+      if (session != null && _emailCtrl.text.isEmpty) {
+        _emailCtrl.text = session.email;
+      }
+      // Preserve an active in-flight sync UI state (syncing/progressMessage).
+      if (!CloudSyncService.instance.state.value.syncing) {
+        await CloudSyncService.instance.refreshStateFromLocal();
+      }
+      if (mounted) setState(() {});
+    } catch (_) {}
   }
 
   @override
@@ -305,7 +312,7 @@ class _CloudAuthAndSyncScreenState extends State<CloudAuthAndSyncScreen> {
                       ),
                       const SizedBox(height: 16),
                       ElevatedButton.icon(
-                        onPressed: _busy ? null : _doLogin,
+                        onPressed: (_busy || syncState.syncing) ? null : _doLogin,
                         style: ElevatedButton.styleFrom(
                           backgroundColor: ToolkitColors.royalBlue,
                           foregroundColor: Colors.white,
@@ -313,7 +320,7 @@ class _CloudAuthAndSyncScreenState extends State<CloudAuthAndSyncScreen> {
                           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                         ),
-                        icon: _busy
+                        icon: (_busy || syncState.syncing)
                             ? const SizedBox(
                                 width: 18,
                                 height: 18,

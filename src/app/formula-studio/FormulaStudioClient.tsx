@@ -99,9 +99,12 @@ type StudioSystem = {
   brandId: string;
   brandTitle: string;
   priceBrandKey: string;
+  brandLogoPath?: string | null;
   systemTitle: string;
   patternTitle: string;
   patternSubtitle: string;
+  patternImagePath?: string | null;
+  profileImagesJson?: string;
   dimMode: DimMode;
   enabled: boolean;
   cuts: CutSpec[];
@@ -109,6 +112,7 @@ type StudioSystem = {
   hardware: HardwareSpec[];
   createdAt: string;
   updatedAt: string;
+  localOnly?: boolean;
 };
 
 type BuiltinTablePayload = {
@@ -149,6 +153,7 @@ type BuiltinOverrideRecord = {
   glasses: GlassSpec[];
   hardware: HardwareSpec[];
   updatedAt: string;
+  localOnly?: boolean;
 };
 
 const STORAGE_KEY = "akkaraphon_pc_formula_studio_v1";
@@ -573,17 +578,29 @@ function toAppCustomSystemJson(sys: StudioSystem) {
       ? "MARKET"
       : (sys.priceBrandKey.trim().toUpperCase() || "CUSTOM");
 
+  let parsedProfileImagePaths: Record<string, unknown> = {};
+  if (typeof sys.profileImagesJson === "string" && sys.profileImagesJson.trim()) {
+    try {
+      const parsed = JSON.parse(sys.profileImagesJson) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        parsedProfileImagePaths = parsed as Record<string, unknown>;
+      }
+    } catch {
+      parsedProfileImagePaths = {};
+    }
+  }
+
   return {
     id: sys.id,
     categoryId: sys.categoryId,
     brandId: effectiveBrandId,
     brandTitle: effectiveBrandTitle || "ชุดโปรไฟล์ใหม่",
     priceBrandKey: effectivePriceKey,
-    brandLogoPath: null,
+    brandLogoPath: sys.brandLogoPath ?? null,
     systemTitle: sys.systemTitle.trim() || "บานเลื่อน",
     patternTitle: sys.patternTitle.trim() || "รูปแบบบานใหม่",
     patternSubtitle: sys.patternSubtitle.trim(),
-    patternImagePath: null,
+    patternImagePath: sys.patternImagePath ?? null,
     tableMode,
     auxType,
     auxLabel,
@@ -630,7 +647,7 @@ function toAppCustomSystemJson(sys: StudioSystem) {
           qtyText: h.qtyText.trim() || "1 ชิ้น",
         })),
     },
-    profileImagePaths: {},
+    profileImagePaths: parsedProfileImagePaths,
     enabled: sys.enabled,
     createdAt: sys.createdAt,
     updatedAt: new Date().toISOString(),
@@ -709,15 +726,45 @@ function fromAppCustomSystemJson(raw: Record<string, unknown>): StudioSystem {
   else if (raw.auxType === "refHeightH1" || raw.auxType === "transomHeightHt")
     dimMode = "WH_H1";
 
+  const brandLogoPath =
+    "brandLogoPath" in raw
+      ? raw.brandLogoPath === null
+        ? null
+        : typeof raw.brandLogoPath === "string"
+        ? raw.brandLogoPath
+        : undefined
+      : undefined;
+  const patternImagePath =
+    "patternImagePath" in raw
+      ? raw.patternImagePath === null
+        ? null
+        : typeof raw.patternImagePath === "string"
+        ? raw.patternImagePath
+        : undefined
+      : undefined;
+  let profileImagesJson: string | undefined;
+  if (typeof raw.profileImagesJson === "string") {
+    profileImagesJson = raw.profileImagesJson;
+  } else if (
+    raw.profileImagePaths &&
+    typeof raw.profileImagePaths === "object" &&
+    !Array.isArray(raw.profileImagePaths)
+  ) {
+    profileImagesJson = JSON.stringify(raw.profileImagePaths);
+  }
+
   return {
     id: String(raw.id ?? `cust_pc_${Date.now()}`),
     categoryId: String(raw.categoryId ?? "cat2_pattana"),
     brandId: String(raw.brandId ?? "cust_brand"),
     brandTitle: String(raw.brandTitle ?? "ชุดโปรไฟล์ใหม่"),
     priceBrandKey: String(raw.priceBrandKey ?? "CUSTOM"),
+    ...(brandLogoPath !== undefined ? { brandLogoPath } : {}),
     systemTitle: String(raw.systemTitle ?? "บานเลื่อน"),
     patternTitle: String(raw.patternTitle ?? "รูปแบบบานใหม่"),
     patternSubtitle: String(raw.patternSubtitle ?? ""),
+    ...(patternImagePath !== undefined ? { patternImagePath } : {}),
+    ...(profileImagesJson !== undefined ? { profileImagesJson } : {}),
     dimMode,
     enabled: raw.enabled === undefined ? true : Boolean(raw.enabled),
     cuts,
@@ -908,6 +955,8 @@ export default function FormulaStudioClient({
   const [cloudUser, setCloudUser] = useState<{ displayName: string; role: string } | null>(null);
   const [cloudSyncing, setCloudSyncing] = useState(false);
   const [cloudLastSynced, setCloudLastSynced] = useState<string | null>(null);
+  const [cloudError, setCloudError] = useState<string | null>(null);
+  const [deletingKey, setDeletingKey] = useState<string | null>(null);
   const cloudBootPulledRef = useRef(false);
 
   const showToast = (msg: string) => {
@@ -919,56 +968,79 @@ export default function FormulaStudioClient({
 
   const handlePullFromCloud = async (silent = false) => {
     setCloudSyncing(true);
+    if (!silent) setCloudError(null);
     try {
       const res = await fetch("/api/erp/formulas");
       if (!res.ok) {
-        if (!silent) showToast("กรุณาเข้าสู่ระบบ ERP ก่อนดึงสูตรจากคลาวด์");
+        const d = await res.json().catch(() => ({}));
+        if (!silent) {
+          const msg =
+            d.error ||
+            (res.status === 401
+              ? "กรุณาเข้าสู่ระบบ ERP ก่อนดึงสูตรจากคลาวด์"
+              : "ดึงสูตรจากคลาวด์ไม่สำเร็จ");
+          setCloudError(msg);
+          showToast(msg);
+        }
         return;
       }
       const data = await res.json();
-      if (Array.isArray(data.formulaOverrides) && data.formulaOverrides.length > 0) {
+      setCloudError(null);
+
+      if (Array.isArray(data.formulaOverrides)) {
+        const pulledOverrides: Record<string, BuiltinOverrideRecord> = {};
+        for (const row of data.formulaOverrides) {
+          try {
+            const parsed = JSON.parse(row.formulaJson) as Record<string, unknown>;
+            const rec = fromAppFormulaOverrideJson({
+              patternId: row.patternId,
+              formulaTable: parsed.formulaTable ?? parsed,
+              updatedAt: row.updatedAt,
+            });
+            if (rec) pulledOverrides[rec.patternId] = { ...rec, localOnly: false };
+          } catch {
+            // skip invalid row
+          }
+        }
         setBuiltinOverrides((prev) => {
-          const next = { ...prev };
-          for (const row of data.formulaOverrides) {
-            try {
-              const parsed = JSON.parse(row.formulaJson) as Record<string, unknown>;
-              const rec = fromAppFormulaOverrideJson({
-                patternId: row.patternId,
-                formulaTable: parsed.formulaTable ?? parsed,
-                updatedAt: row.updatedAt,
-              });
-              if (rec) next[rec.patternId] = rec;
-            } catch {
-              // skip invalid row
+          const next: Record<string, BuiltinOverrideRecord> = { ...pulledOverrides };
+          for (const [k, v] of Object.entries(prev)) {
+            if (v.localOnly === true && !next[k]) {
+              next[k] = v;
             }
           }
           return next;
         });
       }
-      if (Array.isArray(data.customSystems) && data.customSystems.length > 0) {
+
+      if (Array.isArray(data.customSystems)) {
         const pulledSystems: StudioSystem[] = [];
         for (const s of data.customSystems) {
           try {
             const ft = JSON.parse(s.formulaJson);
-            pulledSystems.push(
-              fromAppCustomSystemJson({
+            pulledSystems.push({
+              ...fromAppCustomSystemJson({
                 ...s,
                 formulaTable: ft.formulaTable ?? ft,
-              })
-            );
+              }),
+              localOnly: false,
+            });
           } catch {
             // skip invalid row
           }
         }
-        if (pulledSystems.length > 0) {
-          setSystems((prev) => {
-            const map = new Map<string, StudioSystem>();
-            for (const p of prev) map.set(p.id, p);
-            for (const c of pulledSystems) map.set(c.id, c);
-            return Array.from(map.values());
-          });
-        }
+        const pulledIds = new Set(pulledSystems.map((c) => c.id));
+        setSystems((prev) => {
+          const unsavedLocalDrafts = prev.filter(
+            (p) =>
+              p.localOnly === true &&
+              !(p.id === STARTER_ID && p.updatedAt === STARTER_TS) &&
+              !pulledIds.has(p.id)
+          );
+          return [...pulledSystems, ...unsavedLocalDrafts];
+        });
       }
+
       setCloudLastSynced(new Date().toLocaleTimeString("th-TH"));
       if (!silent) {
         showToast(
@@ -976,7 +1048,11 @@ export default function FormulaStudioClient({
         );
       }
     } catch {
-      if (!silent) showToast("เชื่อมต่อคลาวด์ไม่สำเร็จ กรุณาลองใหม่");
+      if (!silent) {
+        const msg = "เชื่อมต่อคลาวด์ไม่สำเร็จ กรุณาลองใหม่";
+        setCloudError(msg);
+        showToast(msg);
+      }
     } finally {
       setCloudSyncing(false);
     }
@@ -989,6 +1065,7 @@ export default function FormulaStudioClient({
       return;
     }
     setCloudSyncing(true);
+    setCloudError(null);
     try {
       const formulaOverrides = Object.values(builtinOverrides).map((ov) => ({
         patternId: ov.patternId,
@@ -1004,13 +1081,18 @@ export default function FormulaStudioClient({
             brandId: appObj.brandId,
             brandTitle: appObj.brandTitle,
             priceBrandKey: appObj.priceBrandKey,
+            ...(sys.brandLogoPath !== undefined ? { brandLogoPath: sys.brandLogoPath } : {}),
             systemTitle: appObj.systemTitle,
             patternTitle: appObj.patternTitle,
             patternSubtitle: appObj.patternSubtitle,
+            ...(sys.patternImagePath !== undefined ? { patternImagePath: sys.patternImagePath } : {}),
             tableMode: appObj.tableMode,
             auxType: appObj.auxType,
             auxLabel: appObj.auxLabel,
             formulaJson: JSON.stringify(appObj.formulaTable),
+            ...(sys.profileImagesJson !== undefined
+              ? { profileImagesJson: sys.profileImagesJson }
+              : {}),
             enabled: appObj.enabled,
           };
         });
@@ -1025,15 +1107,33 @@ export default function FormulaStudioClient({
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        showToast(data.error || "บันทึกสูตรขึ้นคลาวด์ไม่สำเร็จ");
+        const msg = data.error || "บันทึกสูตรขึ้นคลาวด์ไม่สำเร็จ";
+        setCloudError(msg);
+        showToast(msg);
         return;
       }
+
+      const savedOverrideIds = new Set(formulaOverrides.map((f) => f.patternId));
+      const savedSystemIds = new Set(customSystemsPayload.map((s) => s.id));
+      setBuiltinOverrides((prev) => {
+        const next: Record<string, BuiltinOverrideRecord> = {};
+        for (const [k, v] of Object.entries(prev)) {
+          next[k] = savedOverrideIds.has(k) ? { ...v, localOnly: false } : v;
+        }
+        return next;
+      });
+      setSystems((prev) =>
+        prev.map((s) => (savedSystemIds.has(s.id) ? { ...s, localOnly: false } : s))
+      );
+
       setCloudLastSynced(new Date().toLocaleTimeString("th-TH"));
       showToast(
         `บันทึกขึ้นคลาวด์แล้ว (สูตรเดิม ${data.saved.formulaCount} แบบ, สูตรใหม่ ${data.saved.systemCount} ชุด) — แอปทุกเครื่องจะซิงค์อัตโนมัติ`
       );
     } catch {
-      showToast("เชื่อมต่อคลาวด์ไม่สำเร็จ กรุณาลองใหม่");
+      const msg = "เชื่อมต่อคลาวด์ไม่สำเร็จ กรุณาลองใหม่";
+      setCloudError(msg);
+      showToast(msg);
     } finally {
       setCloudSyncing(false);
     }
@@ -1045,9 +1145,9 @@ export default function FormulaStudioClient({
         const saved = window.localStorage.getItem(STORAGE_KEY);
         if (saved) {
           const parsed = JSON.parse(saved) as StudioSystem[];
-          if (Array.isArray(parsed) && parsed.length > 0) {
+          if (Array.isArray(parsed)) {
             setSystems(parsed);
-            setActiveId(parsed[0].id);
+            setActiveId(parsed[0]?.id ?? "");
           }
         }
       } catch {
@@ -1333,34 +1433,123 @@ export default function FormulaStudioClient({
       };
       setBuiltinOverrides((prev) => ({
         ...prev,
-        [activeBuiltin.id]: record,
+        [activeBuiltin.id]: {
+          ...record,
+          localOnly: prev[activeBuiltin.id] ? prev[activeBuiltin.id].localOnly : true,
+        },
       }));
       return;
     }
     setSystems((prev) =>
-      prev.map((item) =>
-        item.id === activeSystem.id
-          ? { ...updater(item), updatedAt: new Date().toISOString() }
-          : item
-      )
+      prev.map((item) => {
+        if (item.id !== activeSystem.id) return item;
+        const wasUntouchedStarter =
+          item.id === STARTER_ID && item.updatedAt === STARTER_TS;
+        return {
+          ...updater(item),
+          ...(wasUntouchedStarter ? { localOnly: true } : {}),
+          updatedAt: new Date().toISOString(),
+        };
+      })
     );
   };
 
-  const resetActiveBuiltinToFactory = () => {
-    if (!activeBuiltin) return;
+  const resetActiveBuiltinToFactory = async () => {
+    if (!activeBuiltin || deletingKey || cloudSyncing) return;
     const targetPatternId = activeBuiltin.id;
+    const targetTitle = activeBuiltin.title;
+    const existingOv = builtinOverrides[targetPatternId];
+    const shouldCallCloud =
+      !existingOv?.localOnly &&
+      Boolean(cloudUser && (cloudUser.role === "OWNER" || cloudUser.role === "OFFICE"));
+
+    if (shouldCallCloud) {
+      setDeletingKey(`formula:${targetPatternId}`);
+      setCloudError(null);
+      try {
+        const res = await fetch(
+          `/api/erp/formulas?kind=formula&id=${encodeURIComponent(targetPatternId)}`,
+          { method: "DELETE" }
+        );
+        if (!res.ok) {
+          const d = await res.json().catch(() => ({}));
+          const msg = d.error || "คืนค่าสูตรเดิมบนคลาวด์ไม่สำเร็จ กรุณาลองใหม่";
+          setCloudError(msg);
+          showToast(msg);
+          return;
+        }
+      } catch {
+        const msg = "ไม่สามารถเชื่อมต่อคลาวด์เพื่อคืนค่าสูตรได้ กรุณาลองใหม่";
+        setCloudError(msg);
+        showToast(msg);
+        return;
+      } finally {
+        setDeletingKey(null);
+      }
+    }
+
     setBuiltinOverrides((prev) => {
       const next = { ...prev };
       delete next[targetPatternId];
       return next;
     });
-    if (cloudUser && (cloudUser.role === "OWNER" || cloudUser.role === "OFFICE")) {
-      void fetch(
-        `/api/erp/formulas?kind=formula&id=${encodeURIComponent(targetPatternId)}`,
-        { method: "DELETE" }
-      ).catch(() => {});
+    showToast(`คืนค่าสูตรมาตรฐานโรงงานของ "${targetTitle}" แล้ว`);
+  };
+
+  const handleDeleteCustomSystem = async (sys: StudioSystem) => {
+    if (deletingKey || cloudSyncing) return;
+    const targetSysId = sys.id;
+    const isStarter = sys.id === STARTER_ID && sys.updatedAt === STARTER_TS;
+    const shouldCallCloud =
+      !isStarter &&
+      !sys.localOnly &&
+      Boolean(cloudUser && (cloudUser.role === "OWNER" || cloudUser.role === "OFFICE"));
+
+    if (shouldCallCloud) {
+      setDeletingKey(`system:${targetSysId}`);
+      setCloudError(null);
+      try {
+        const res = await fetch(
+          `/api/erp/formulas?kind=system&id=${encodeURIComponent(targetSysId)}`,
+          { method: "DELETE" }
+        );
+        if (!res.ok) {
+          const d = await res.json().catch(() => ({}));
+          const msg = d.error || "ลบชุดสูตรบนคลาวด์ไม่สำเร็จ กรุณาลองใหม่";
+          setCloudError(msg);
+          showToast(msg);
+          return;
+        }
+      } catch {
+        const msg = "ไม่สามารถเชื่อมต่อคลาวด์เพื่อลบชุดสูตรได้ กรุณาลองใหม่";
+        setCloudError(msg);
+        showToast(msg);
+        return;
+      } finally {
+        setDeletingKey(null);
+      }
     }
-    showToast(`คืนค่าสูตรมาตรฐานโรงงานของ "${activeBuiltin.title}" แล้ว`);
+
+    const remaining = systems.filter((x) => x.id !== targetSysId);
+    setSystems(remaining);
+    if (activeId === targetSysId) {
+      setActiveId(remaining[0]?.id ?? "");
+    }
+    showToast(`ลบชุดสูตร "${sys.patternTitle || targetSysId}" แล้ว`);
+  };
+
+  const createCustomSystemFromPreset = (
+    preset: "swing_double" | "sliding_2" | "with_lights",
+    toastMsg?: string
+  ) => {
+    const next: StudioSystem = {
+      ...makeStarterSystem(preset),
+      localOnly: true,
+    };
+    setSystems((prev) => [next, ...prev]);
+    setActiveId(next.id);
+    setCustomSubInputOpen(false);
+    if (toastMsg) showToast(toastMsg);
   };
 
   const cloneActiveBuiltinToCustom = () => {
@@ -1372,6 +1561,7 @@ export default function FormulaStudioClient({
       patternTitle: `${activeBuiltin.title} (คัดลอกใหม่)`,
       createdAt: now,
       updatedAt: now,
+      localOnly: true,
     };
     setSystems((prev) =>
       isUntouchedStarter ? [cloned] : [cloned, ...prev]
@@ -1433,6 +1623,10 @@ export default function FormulaStudioClient({
   };
 
   const handleCopyJson = async (scope: "all" | "single") => {
+    if (scope === "single" && !activeSystem) {
+      showToast("ยังไม่มีชุดสูตรที่เปิดอยู่");
+      return;
+    }
     const jsonStr = buildBackupJsonString(scope);
     const ovCount = Object.keys(builtinOverrides).length;
     const sysCount = ovCount > 0 && isUntouchedStarter ? 0 : systems.length;
@@ -1525,7 +1719,7 @@ export default function FormulaStudioClient({
             : prev;
         const byId = new Map(base.map((s) => [s.id, s]));
         for (const item of incomingSystems) {
-          byId.set(item.id, item);
+          byId.set(item.id, { ...item, localOnly: true });
         }
         return Array.from(byId.values());
       });
@@ -1536,7 +1730,7 @@ export default function FormulaStudioClient({
       setBuiltinOverrides((prev) => {
         const next = { ...prev };
         for (const ov of incomingOverrides) {
-          next[ov.patternId] = ov;
+          next[ov.patternId] = { ...ov, localOnly: true };
         }
         return next;
       });
@@ -1765,7 +1959,20 @@ export default function FormulaStudioClient({
       )}
 
       {/* Main 2-Pane Workspace */}
-      <main className="max-w-[1440px] mx-auto px-4 sm:px-6 py-6">
+      <main className="max-w-[1440px] mx-auto px-4 sm:px-6 py-6 space-y-4">
+        {cloudError && (
+          <div className="flex items-center justify-between gap-3 rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-sm font-semibold text-red-700">
+            <span>{cloudError}</span>
+            <button
+              type="button"
+              onClick={() => setCloudError(null)}
+              className="p-1 rounded-lg text-red-500 hover:bg-red-100 cursor-pointer"
+              aria-label="ปิดข้อความแจ้งเตือน"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* LEFT SIDEBAR: Mode Switcher + Built-in 540 Browser / Custom Systems List + Quick Guide */}
           <aside className="lg:col-span-3 space-y-4 lg:sticky lg:top-20">
@@ -1956,13 +2163,9 @@ export default function FormulaStudioClient({
                 </h2>
                 <button
                   type="button"
-                  onClick={() => {
-                    const next = makeStarterSystem("sliding_2");
-                    setSystems((prev) => [next, ...prev]);
-                    setActiveId(next.id);
-                    setCustomSubInputOpen(false);
-                    showToast("เพิ่มชุดสูตรใหม่แล้ว");
-                  }}
+                  onClick={() =>
+                    createCustomSystemFromPreset("sliding_2", "เพิ่มชุดสูตรใหม่แล้ว")
+                  }
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 text-[#0F2557] text-xs font-semibold hover:bg-blue-100 cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
@@ -1974,22 +2177,14 @@ export default function FormulaStudioClient({
               <div className="flex flex-wrap gap-1.5">
                 <button
                   type="button"
-                  onClick={() => {
-                    const s = makeStarterSystem("swing_double");
-                    setSystems((prev) => [s, ...prev]);
-                    setActiveId(s.id);
-                  }}
+                  onClick={() => createCustomSystemFromPreset("swing_double")}
                   className="text-[11px] px-2 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium cursor-pointer"
                 >
                   + ต้นแบบบานเปิดคู่
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    const s = makeStarterSystem("with_lights");
-                    setSystems((prev) => [s, ...prev]);
-                    setActiveId(s.id);
-                  }}
+                  onClick={() => createCustomSystemFromPreset("with_lights")}
                   className="text-[11px] px-2 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium cursor-pointer"
                 >
                   + ต้นแบบมีช่องแสง
@@ -1997,93 +2192,79 @@ export default function FormulaStudioClient({
               </div>
 
               <div className="space-y-2 max-h-[340px] overflow-y-auto pr-1">
-                {systems.map((sys) => {
-                  const isActive = sys.id === activeSystem?.id;
-                  return (
-                    <div
-                      key={sys.id}
-                      onClick={() => {
-                        setActiveId(sys.id);
-                        setCustomSubInputOpen(false);
-                      }}
-                      className={`p-3 rounded-lg border transition-all cursor-pointer ${
-                        isActive
-                          ? "bg-blue-50/70 border-[#0F2557] ring-1 ring-[#0F2557]/20"
-                          : "bg-white border-slate-200 hover:border-slate-300"
-                      }`}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <p className="text-xs font-bold text-slate-900 truncate">
-                            {sys.patternTitle || "(ยังไม่ตั้งชื่อ)"}
-                          </p>
-                          <p className="text-[11px] text-[#0F2557] truncate mt-0.5">
-                            {sys.brandTitle} · {sys.systemTitle}
-                          </p>
-                          <p className="text-[11px] text-slate-500 mt-1">
-                            เส้น {sys.cuts.length} · กระจก {sys.glasses.length}{" "}
-                            · อุปกรณ์ {sys.hardware.length}
-                          </p>
-                        </div>
-                        <div className="flex items-center gap-0.5 shrink-0">
-                          <button
-                            type="button"
-                            title="คัดลอกชุดนี้เพิ่มอีก 1 ชุด"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              const copy: StudioSystem = {
-                                ...structuredClone(sys),
-                                id: `cust_pc_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
-                                patternTitle: `${sys.patternTitle} (สำเนา)`,
-                                createdAt: new Date().toISOString(),
-                                updatedAt: new Date().toISOString(),
-                              };
-                              setSystems((prev) => [copy, ...prev]);
-                              setActiveId(copy.id);
-                            }}
-                            className="p-1 text-slate-400 hover:text-[#0F2557] rounded cursor-pointer"
-                          >
-                            <CopyPlus className="w-3.5 h-3.5" />
-                          </button>
-                          {systems.length > 1 && (
+                {systems.length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-slate-200 p-4 text-center text-xs text-slate-500">
+                    ยังไม่มีชุดสูตรกำหนดเอง กดปุ่ม &quot;สร้างใหม่&quot; ด้านบนเพื่อเริ่มต้น
+                  </div>
+                ) : (
+                  systems.map((sys) => {
+                    const isActive = sys.id === activeSystem?.id;
+                    const isDeleting = deletingKey === `system:${sys.id}`;
+                    return (
+                      <div
+                        key={sys.id}
+                        onClick={() => {
+                          setActiveId(sys.id);
+                          setCustomSubInputOpen(false);
+                        }}
+                        className={`p-3 rounded-lg border transition-all cursor-pointer ${
+                          isActive
+                            ? "bg-blue-50/70 border-[#0F2557] ring-1 ring-[#0F2557]/20"
+                            : "bg-white border-slate-200 hover:border-slate-300"
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-slate-900 truncate">
+                              {sys.patternTitle || "(ยังไม่ตั้งชื่อ)"}
+                            </p>
+                            <p className="text-[11px] text-[#0F2557] truncate mt-0.5">
+                              {sys.brandTitle} · {sys.systemTitle}
+                            </p>
+                            <p className="text-[11px] text-slate-500 mt-1">
+                              เส้น {sys.cuts.length} · กระจก {sys.glasses.length}{" "}
+                              · อุปกรณ์ {sys.hardware.length}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-0.5 shrink-0">
+                            <button
+                              type="button"
+                              title="คัดลอกชุดนี้เพิ่มอีก 1 ชุด"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                const copy: StudioSystem = {
+                                  ...structuredClone(sys),
+                                  id: `cust_pc_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+                                  patternTitle: `${sys.patternTitle} (สำเนา)`,
+                                  createdAt: new Date().toISOString(),
+                                  updatedAt: new Date().toISOString(),
+                                  localOnly: true,
+                                };
+                                setSystems((prev) => [copy, ...prev]);
+                                setActiveId(copy.id);
+                              }}
+                              className="p-1 text-slate-400 hover:text-[#0F2557] rounded cursor-pointer"
+                            >
+                              <CopyPlus className="w-3.5 h-3.5" />
+                            </button>
                             <button
                               type="button"
                               title="ลบชุดสูตรนี้"
+                              disabled={isDeleting || cloudSyncing}
                               onClick={(e) => {
                                 e.stopPropagation();
-                                const targetSysId = sys.id;
-                                const isStarter =
-                                  sys.id === STARTER_ID && sys.updatedAt === STARTER_TS;
-                                setSystems((prev) => {
-                                  const next = prev.filter(
-                                    (x) => x.id !== targetSysId
-                                  );
-                                  if (activeId === targetSysId && next[0]) {
-                                    setActiveId(next[0].id);
-                                  }
-                                  return next;
-                                });
-                                if (
-                                  !isStarter &&
-                                  cloudUser &&
-                                  (cloudUser.role === "OWNER" || cloudUser.role === "OFFICE")
-                                ) {
-                                  void fetch(
-                                    `/api/erp/formulas?kind=system&id=${encodeURIComponent(targetSysId)}`,
-                                    { method: "DELETE" }
-                                  ).catch(() => {});
-                                }
+                                void handleDeleteCustomSystem(sys);
                               }}
-                              className="p-1 text-slate-400 hover:text-red-600 rounded cursor-pointer"
+                              className="p-1 text-slate-400 hover:text-red-600 disabled:opacity-40 rounded cursor-pointer"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
-                          )}
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })
+                )}
               </div>
             </div>
             )}
@@ -2116,8 +2297,9 @@ export default function FormulaStudioClient({
               </ol>
               <button
                 type="button"
+                disabled={!activeSystem}
                 onClick={() => handleCopyJson("single")}
-                className="w-full py-2 px-3 rounded-lg bg-white/15 hover:bg-white/25 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                className="w-full py-2 px-3 rounded-lg bg-white/15 hover:bg-white/25 disabled:opacity-40 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:cursor-not-allowed"
               >
                 <Copy className="w-3.5 h-3.5" />
                 <span>คัดลอก JSON เฉพาะชุดที่เปิดอยู่</span>
@@ -2129,6 +2311,51 @@ export default function FormulaStudioClient({
           {workspaceMode === "builtins" && builtinsLoading && (
             <section className="lg:col-span-9 bg-white border border-slate-200 rounded-xl p-10 text-center text-sm text-slate-500">
               กำลังโหลดตารางสูตรมาตรฐานทั้ง 700 แบบจากระบบ...
+            </section>
+          )}
+          {workspaceMode === "custom" && !activeSystem && (
+            <section className="lg:col-span-9 bg-white border border-slate-200 rounded-xl p-12 text-center space-y-4 shadow-xs">
+              <div className="w-12 h-12 rounded-2xl bg-blue-50 text-[#0F2557] flex items-center justify-center mx-auto">
+                <Layers className="w-6 h-6" />
+              </div>
+              <div className="space-y-1 max-w-md mx-auto">
+                <h2 className="text-base font-bold text-slate-900">
+                  ยังไม่มีชุดสูตรกำหนดเองในรายการ
+                </h2>
+                <p className="text-xs text-slate-500 leading-relaxed">
+                  คุณสามารถสร้างชุดโปรไฟล์หรือรูปแบบบานใหม่ เพื่อทดสอบระยะตัดคำนวณและซิงค์ขึ้นคลาวด์ไปยังแอป Android ได้ทันที
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() =>
+                    createCustomSystemFromPreset("sliding_2", "สร้างชุดสูตรใหม่แล้ว")
+                  }
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#0F2557] hover:bg-[#17357A] text-white text-xs font-semibold shadow-xs cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>สร้างชุดสูตรใหม่</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    createCustomSystemFromPreset("swing_double", "สร้างจากต้นแบบบานเปิดคู่แล้ว")
+                  }
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold cursor-pointer"
+                >
+                  <span>+ ต้นแบบบานเปิดคู่</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    createCustomSystemFromPreset("with_lights", "สร้างจากต้นแบบมีช่องแสงแล้ว")
+                  }
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold cursor-pointer"
+                >
+                  <span>+ ต้นแบบมีช่องแสง</span>
+                </button>
+              </div>
             </section>
           )}
           {activeSystem && (
@@ -2169,11 +2396,16 @@ export default function FormulaStudioClient({
                       {activeBuiltinIsEdited && (
                         <button
                           type="button"
-                          onClick={resetActiveBuiltinToFactory}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-amber-300 bg-amber-50 text-amber-800 text-xs font-semibold hover:bg-amber-100 cursor-pointer"
+                          disabled={deletingKey === `formula:${activeBuiltin.id}` || cloudSyncing}
+                          onClick={() => void resetActiveBuiltinToFactory()}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-amber-300 bg-amber-50 text-amber-800 text-xs font-semibold hover:bg-amber-100 disabled:opacity-50 cursor-pointer"
                         >
                           <RotateCcw className="w-3.5 h-3.5" />
-                          <span>คืนค่าสูตรเดิมโรงงาน</span>
+                          <span>
+                            {deletingKey === `formula:${activeBuiltin.id}`
+                              ? "กำลังคืนค่า..."
+                              : "คืนค่าสูตรเดิมโรงงาน"}
+                          </span>
                         </button>
                       )}
                       <button

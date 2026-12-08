@@ -59,6 +59,7 @@ export default function ErpSettingsPage() {
   const [company, setCompany] = useState<CompanyProfile | null>(null);
   const [profileDiscounts, setProfileDiscounts] = useState<Record<string, number>>({});
   const [users, setUsers] = useState<UserRow[]>([]);
+  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [userBusy, setUserBusy] = useState(false);
   const [toast, setToast] = useState("");
@@ -74,29 +75,53 @@ export default function ErpSettingsPage() {
   const [resetPasswordVal, setResetPasswordVal] = useState("");
 
   async function loadAll() {
+    setLoading(true);
     setError("");
     try {
       const [cRes, uRes] = await Promise.all([
         fetch("/api/erp/company"),
         fetch("/api/erp/users"),
       ]);
+      const errs: string[] = [];
       if (cRes.ok) {
         const cData = await cRes.json();
-        setCompany({
-          ...cData.company,
-          stampUrl: cData.company.stampUrl ?? "",
-          signatureUrl: cData.company.signatureUrl ?? "",
-        });
-        setProfileDiscounts(parseProfileDiscountsJson(cData.company.profileDiscountsJson));
+        if (cData?.company) {
+          setCompany({
+            ...cData.company,
+            stampUrl: cData.company.stampUrl ?? "",
+            signatureUrl: cData.company.signatureUrl ?? "",
+          });
+          setProfileDiscounts(parseProfileDiscountsJson(cData.company.profileDiscountsJson));
+        } else {
+          errs.push("ไม่พบข้อมูลบริษัทในระบบ");
+        }
+      } else {
+        const d = await cRes.json().catch(() => ({}));
+        errs.push(
+          d.error ||
+            (cRes.status === 403
+              ? "บัญชีนี้ไม่มีสิทธิ์เข้าถึงข้อมูลบริษัท"
+              : "ไม่สามารถโหลดข้อมูลบริษัทได้")
+        );
       }
       if (uRes.ok) {
         const uData = await uRes.json();
         setUsers(uData.users || []);
-      } else if (uRes.status === 403) {
-        setError("หน้านี้สำหรับบัญชีเจ้าของกิจการ (OWNER) เท่านั้น");
+      } else {
+        const d = await uRes.json().catch(() => ({}));
+        errs.push(
+          uRes.status === 403
+            ? "หน้านี้สำหรับบัญชีเจ้าของกิจการ (OWNER) เท่านั้น"
+            : d.error || "ไม่สามารถโหลดรายชื่อบัญชีผู้ใช้ได้"
+        );
+      }
+      if (errs.length > 0) {
+        setError(errs[0]);
       }
     } catch {
       setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -109,27 +134,50 @@ export default function ErpSettingsPage() {
     ])
       .then(async ([cRes, uRes]) => {
         if (!active) return;
+        const errs: string[] = [];
         if (cRes.ok) {
           const cData = await cRes.json();
           if (!active) return;
-          setCompany({
-            ...cData.company,
-            stampUrl: cData.company.stampUrl ?? "",
-            signatureUrl: cData.company.signatureUrl ?? "",
-          });
-          setProfileDiscounts(parseProfileDiscountsJson(cData.company.profileDiscountsJson));
+          if (cData?.company) {
+            setCompany({
+              ...cData.company,
+              stampUrl: cData.company.stampUrl ?? "",
+              signatureUrl: cData.company.signatureUrl ?? "",
+            });
+            setProfileDiscounts(parseProfileDiscountsJson(cData.company.profileDiscountsJson));
+          } else {
+            errs.push("ไม่พบข้อมูลบริษัทในระบบ");
+          }
+        } else {
+          const d = await cRes.json().catch(() => ({}));
+          if (!active) return;
+          errs.push(
+            d.error ||
+              (cRes.status === 403
+                ? "บัญชีนี้ไม่มีสิทธิ์เข้าถึงข้อมูลบริษัท"
+                : "ไม่สามารถโหลดข้อมูลบริษัทได้")
+          );
         }
         if (uRes.ok) {
           const uData = await uRes.json();
           if (!active) return;
           setUsers(uData.users || []);
-        } else if (uRes.status === 403) {
-          setError("หน้านี้สำหรับบัญชีเจ้าของกิจการ (OWNER) เท่านั้น");
+        } else {
+          const d = await uRes.json().catch(() => ({}));
+          if (!active) return;
+          errs.push(
+            uRes.status === 403
+              ? "หน้านี้สำหรับบัญชีเจ้าของกิจการ (OWNER) เท่านั้น"
+              : d.error || "ไม่สามารถโหลดรายชื่อบัญชีผู้ใช้ได้"
+          );
         }
+        setError(errs.length > 0 ? errs[0] : "");
+        setLoading(false);
       })
       .catch((err) => {
         if (!active || err?.name === "AbortError") return;
         setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+        setLoading(false);
       });
     return () => {
       active = false;
@@ -369,6 +417,23 @@ export default function ErpSettingsPage() {
       {error && (
         <div className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-sm font-semibold text-red-700">
           {error}
+        </div>
+      )}
+
+      {tab === "company" && !company && (
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-10 text-center space-y-3">
+          <p className="text-sm text-slate-500">
+            {loading ? "กำลังโหลดข้อมูลบริษัท..." : "ไม่สามารถแสดงข้อมูลบริษัทได้"}
+          </p>
+          {!loading && (
+            <button
+              type="button"
+              onClick={() => void loadAll()}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold"
+            >
+              ลองโหลดใหม่
+            </button>
+          )}
         </div>
       )}
 

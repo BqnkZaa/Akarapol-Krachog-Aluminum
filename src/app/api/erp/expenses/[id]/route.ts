@@ -39,12 +39,37 @@ export async function PATCH(
         ? Math.max(0, parseFiniteNumber(body.amount, fallbackAmount))
         : fallbackAmount;
 
+    let vendorContactIdPatch: { vendorContactId: string | null } | undefined;
+    if (body.vendorContactId !== undefined) {
+      const rawVendorId =
+        body.vendorContactId === null ? "" : String(body.vendorContactId).trim();
+      if (!rawVendorId) {
+        vendorContactIdPatch = { vendorContactId: null };
+      } else {
+        const contact = await prisma.erpContact.findFirst({
+          where: {
+            id: rawVendorId,
+            ...(rawVendorId !== existing.vendorContactId ? { deletedAt: null } : {}),
+          },
+          select: { id: true },
+        });
+        if (!contact) {
+          return NextResponse.json(
+            { error: "ไม่พบข้อมูลผู้รับเงิน / คู่ค้าที่ระบุ" },
+            { status: 400 }
+          );
+        }
+        vendorContactIdPatch = { vendorContactId: contact.id };
+      }
+    }
+
     const calc = calculateExpenseTotals({ amount, vatMode, vatRate, whtRate });
 
     const expense = await prisma.erpExpense.update({
       where: { id },
       data: {
         ...(body.expenseDate !== undefined && { expenseDate: String(body.expenseDate) }),
+        ...(vendorContactIdPatch ?? {}),
         ...(body.vendorName !== undefined && { vendorName: String(body.vendorName) }),
         ...(body.vendorTaxId !== undefined && { vendorTaxId: String(body.vendorTaxId) }),
         ...(body.vendorAddress !== undefined && { vendorAddress: String(body.vendorAddress) }),

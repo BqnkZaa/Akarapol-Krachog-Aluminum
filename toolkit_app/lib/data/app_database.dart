@@ -44,16 +44,26 @@ class CustomPriceOverride {
         'updated_at': updatedAt ?? DateTime.now().toUtc().toIso8601String(),
       };
 
+  static double _safeStockM(num? raw) {
+    final v = raw?.toDouble() ?? 6.4;
+    return (v.isFinite && v > 0.0) ? v : 6.4;
+  }
+
+  static double _safeNonNegPrice(num? raw) {
+    final v = raw?.toDouble() ?? 0.0;
+    return (v.isFinite && v >= 0.0) ? v : 0.0;
+  }
+
   factory CustomPriceOverride.fromMap(Map<String, dynamic> m) =>
-       CustomPriceOverride(
+      CustomPriceOverride(
         skuKey: m['sku_key'] as String,
         brand: m['brand'] as String,
         code: m['code'] as String,
         name: m['name'] as String? ?? '',
         thickness: m['thickness'] as String,
         color: m['color'] as String,
-        stockM: (m['stock_m'] as num?)?.toDouble() ?? 6.4,
-        pricePerBar: (m['price_per_bar'] as num).toDouble(),
+        stockM: _safeStockM(m['stock_m'] as num?),
+        pricePerBar: _safeNonNegPrice(m['price_per_bar'] as num?),
         inStock: (m['in_stock'] as int? ?? 1) == 1,
       );
 
@@ -64,8 +74,8 @@ class CustomPriceOverride {
         'name': name,
         'thickness': thickness,
         'color': color,
-        'stockM': stockM,
-        'pricePerBar': pricePerBar,
+        'stockM': _safeStockM(stockM),
+        'pricePerBar': _safeNonNegPrice(pricePerBar),
         'inStock': inStock,
       };
 
@@ -77,8 +87,8 @@ class CustomPriceOverride {
         name: j['name'] as String? ?? '',
         thickness: j['thickness'] as String,
         color: j['color'] as String,
-        stockM: (j['stockM'] as num?)?.toDouble() ?? 6.4,
-        pricePerBar: (j['pricePerBar'] as num).toDouble(),
+        stockM: _safeStockM(j['stockM'] as num?),
+        pricePerBar: _safeNonNegPrice(j['pricePerBar'] as num?),
         inStock: j['inStock'] as bool? ?? true,
       );
 }
@@ -100,6 +110,11 @@ class CustomMaterialRateOverride {
     required this.price,
   });
 
+  static double _safeNonNegPrice(num? raw) {
+    final v = raw?.toDouble() ?? 0.0;
+    return (v.isFinite && v >= 0.0) ? v : 0.0;
+  }
+
   Map<String, dynamic> toMap({String? updatedAt}) => {
         'rate_key': rateKey,
         'category': category,
@@ -117,7 +132,7 @@ class CustomMaterialRateOverride {
         code: m['code'] as String? ?? '',
         name: m['name'] as String? ?? '',
         unit: m['unit'] as String? ?? 'ชิ้น',
-        price: (m['price'] as num).toDouble(),
+        price: _safeNonNegPrice(m['price'] as num?),
       );
 
   Map<String, dynamic> toJson() => {
@@ -126,7 +141,7 @@ class CustomMaterialRateOverride {
         'code': code,
         'name': name,
         'unit': unit,
-        'price': price,
+        'price': _safeNonNegPrice(price),
       };
 
   factory CustomMaterialRateOverride.fromJson(Map<String, dynamic> j) =>
@@ -136,7 +151,7 @@ class CustomMaterialRateOverride {
         code: j['code'] as String? ?? '',
         name: j['name'] as String? ?? '',
         unit: j['unit'] as String? ?? 'ชิ้น',
-        price: (j['price'] as num).toDouble(),
+        price: _safeNonNegPrice(j['price'] as num?),
       );
 }
 
@@ -963,6 +978,22 @@ class AppDatabase {
     );
   }
 
+  static bool _isValidOverridePrice(double price) =>
+      price.isFinite && price >= 0.0;
+
+  static CustomPriceOverride _sanitizeProfileOverride(CustomPriceOverride ov) =>
+      CustomPriceOverride(
+        skuKey: ov.skuKey,
+        brand: ov.brand,
+        code: ov.code,
+        name: ov.name,
+        thickness: ov.thickness,
+        color: ov.color,
+        stockM: (ov.stockM.isFinite && ov.stockM > 0.0) ? ov.stockM : 6.4,
+        pricePerBar: ov.pricePerBar,
+        inStock: ov.inStock,
+      );
+
   // --- Custom Aluminum Profile Prices ---
   Future<Map<String, CustomPriceOverride>> getAllCustomPrices() async {
     if (_cachedCustomPrices != null) {
@@ -972,6 +1003,8 @@ class AppDatabase {
     final rows = await db.query('custom_prices');
     final map = <String, CustomPriceOverride>{};
     for (final r in rows) {
+      final rawPrice = (r['price_per_bar'] as num?)?.toDouble();
+      if (rawPrice == null || !_isValidOverridePrice(rawPrice)) continue;
       final item = CustomPriceOverride.fromMap(r);
       map[item.skuKey] = item;
     }
@@ -1090,6 +1123,8 @@ class AppDatabase {
     String? updatedAt,
     bool markDirty = true,
   }) async {
+    if (!_isValidOverridePrice(override.pricePerBar)) return;
+    final clean = _sanitizeProfileOverride(override);
     final db = await database;
     if (markDirty) {
       await _getDirtyPriceKeys();
@@ -1097,27 +1132,31 @@ class AppDatabase {
     final batch = db.batch();
     batch.insert(
       'custom_prices',
-      override.toMap(updatedAt: updatedAt),
+      clean.toMap(updatedAt: updatedAt),
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
     if (markDirty) {
-      _queueDirtyPriceKeyInBatch(batch, ['PROFILE::${override.skuKey}']);
+      _queueDirtyPriceKeyInBatch(batch, ['PROFILE::${clean.skuKey}']);
     }
     await batch.commit(noResult: true);
-    _cachedCustomPrices?[override.skuKey] = override;
+    _cachedCustomPrices?[clean.skuKey] = clean;
   }
 
   Future<void> upsertCustomPricesBatch(
     List<CustomPriceOverride> items, {
     bool markDirty = true,
   }) async {
-    if (items.isEmpty) return;
+    final validItems = items
+        .where((item) => _isValidOverridePrice(item.pricePerBar))
+        .map(_sanitizeProfileOverride)
+        .toList();
+    if (validItems.isEmpty) return;
     final db = await database;
     if (markDirty) {
       await _getDirtyPriceKeys();
     }
     final batch = db.batch();
-    for (final item in items) {
+    for (final item in validItems) {
       batch.insert(
         'custom_prices',
         item.toMap(),
@@ -1126,7 +1165,10 @@ class AppDatabase {
       _cachedCustomPrices?[item.skuKey] = item;
     }
     if (markDirty) {
-      _queueDirtyPriceKeyInBatch(batch, items.map((e) => 'PROFILE::${e.skuKey}'));
+      _queueDirtyPriceKeyInBatch(
+        batch,
+        validItems.map((e) => 'PROFILE::${e.skuKey}'),
+      );
     }
     await batch.commit(noResult: true);
   }
@@ -1202,6 +1244,7 @@ class AppDatabase {
       return true;
     }).toList();
 
+    if (!percentDelta.isFinite || !flatBahtDelta.isFinite) return 0;
     if (targets.isEmpty) return 0;
 
     final db = await database;
@@ -1209,19 +1252,26 @@ class AppDatabase {
     final batch = db.batch();
     final dirtyKeys = <String>[];
     for (final s in targets) {
+      if (!s.effectivePrice.isFinite) continue;
       final rawNext =
           s.effectivePrice * (1.0 + percentDelta / 100.0) + flatBahtDelta;
-      final nextPrice = ((rawNext < 0 ? 0.0 : rawNext) * 100.0).round() / 100.0;
-      final ov = CustomPriceOverride(
-        skuKey: s.skuKey,
-        brand: s.brand,
-        code: s.code,
-        name: s.name,
-        thickness: s.thickness,
-        color: s.color,
-        stockM: s.stockM,
-        pricePerBar: nextPrice,
-        inStock: s.inStock,
+      if (!rawNext.isFinite || rawNext.abs() > 9e13) continue;
+      final clamped = rawNext < 0 ? 0.0 : rawNext;
+      final scaled = clamped * 100.0;
+      if (!scaled.isFinite) continue;
+      final nextPrice = scaled.round() / 100.0;
+      final ov = _sanitizeProfileOverride(
+        CustomPriceOverride(
+          skuKey: s.skuKey,
+          brand: s.brand,
+          code: s.code,
+          name: s.name,
+          thickness: s.thickness,
+          color: s.color,
+          stockM: s.stockM,
+          pricePerBar: nextPrice,
+          inStock: s.inStock,
+        ),
       );
       batch.insert(
         'custom_prices',
@@ -1231,9 +1281,10 @@ class AppDatabase {
       _cachedCustomPrices?[ov.skuKey] = ov;
       dirtyKeys.add('PROFILE::${ov.skuKey}');
     }
+    if (dirtyKeys.isEmpty) return 0;
     _queueDirtyPriceKeyInBatch(batch, dirtyKeys);
     await batch.commit(noResult: true);
-    return targets.length;
+    return dirtyKeys.length;
   }
 
   // --- Custom Material Rates (Glass & Hardware) ---
@@ -1247,6 +1298,8 @@ class AppDatabase {
     final rows = await db.query('custom_material_rates');
     final map = <String, CustomMaterialRateOverride>{};
     for (final r in rows) {
+      final rawPrice = (r['price'] as num?)?.toDouble();
+      if (rawPrice == null || !_isValidOverridePrice(rawPrice)) continue;
       final item = CustomMaterialRateOverride.fromMap(r);
       map[item.rateKey] = item;
     }
@@ -1259,6 +1312,7 @@ class AppDatabase {
     String? updatedAt,
     bool markDirty = true,
   }) async {
+    if (!_isValidOverridePrice(override.price)) return;
     final db = await database;
     if (markDirty) {
       await _getDirtyPriceKeys();
@@ -1285,8 +1339,16 @@ class AppDatabase {
 
     final profRows = await db.query('custom_prices');
     for (final r in profRows) {
+      final rawSkuKey = r['sku_key'] as String? ?? '';
+      final syncKey = 'PROFILE::$rawSkuKey';
+      final rawPrice = (r['price_per_bar'] as num?)?.toDouble();
+      if (rawSkuKey.isEmpty ||
+          rawPrice == null ||
+          !_isValidOverridePrice(rawPrice)) {
+        if (rawSkuKey.isNotEmpty) seenDirty.add(syncKey);
+        continue;
+      }
       final ov = CustomPriceOverride.fromMap(r);
-      final syncKey = 'PROFILE::${ov.skuKey}';
       if (!fullPush && !dirtyKeys.contains(syncKey)) continue;
       seenDirty.add(syncKey);
       final rawUpd = r['updated_at'] as String?;
@@ -1302,8 +1364,17 @@ class AppDatabase {
 
     final matRows = await db.query('custom_material_rates');
     for (final r in matRows) {
+      final rawRateKey = r['rate_key'] as String? ?? '';
+      final rawCat = r['category'] as String? ?? 'HARDWARE';
+      final syncKey = '$rawCat::$rawRateKey';
+      final rawPrice = (r['price'] as num?)?.toDouble();
+      if (rawRateKey.isEmpty ||
+          rawPrice == null ||
+          !_isValidOverridePrice(rawPrice)) {
+        if (rawRateKey.isNotEmpty) seenDirty.add(syncKey);
+        continue;
+      }
       final ov = CustomMaterialRateOverride.fromMap(r);
-      final syncKey = '${ov.category}::${ov.rateKey}';
       if (!fullPush && !dirtyKeys.contains(syncKey)) continue;
       seenDirty.add(syncKey);
       final rawUpd = r['updated_at'] as String?;
@@ -1384,13 +1455,20 @@ class AppDatabase {
   Future<({int profilesImported, int materialsImported})>
       importPricesBackupJson(String rawJson) async {
     final decoded = jsonDecode(rawJson) as Map<String, dynamic>;
-    final profList = (decoded['profileOverrides'] as List<dynamic>? ?? [])
-        .map((e) => CustomPriceOverride.fromJson(e as Map<String, dynamic>))
-        .toList();
-    final matList = (decoded['materialOverrides'] as List<dynamic>? ?? [])
-        .map((e) =>
-            CustomMaterialRateOverride.fromJson(e as Map<String, dynamic>))
-        .toList();
+    final profList = <CustomPriceOverride>[];
+    for (final e in (decoded['profileOverrides'] as List<dynamic>? ?? [])) {
+      if (e is! Map<String, dynamic>) continue;
+      final rawPrice = (e['pricePerBar'] as num?)?.toDouble();
+      if (rawPrice == null || !_isValidOverridePrice(rawPrice)) continue;
+      profList.add(CustomPriceOverride.fromJson(e));
+    }
+    final matList = <CustomMaterialRateOverride>[];
+    for (final e in (decoded['materialOverrides'] as List<dynamic>? ?? [])) {
+      if (e is! Map<String, dynamic>) continue;
+      final rawPrice = (e['price'] as num?)?.toDouble();
+      if (rawPrice == null || !_isValidOverridePrice(rawPrice)) continue;
+      matList.add(CustomMaterialRateOverride.fromJson(e));
+    }
 
     final db = await database;
     final dirtyKeys = <String>[];
@@ -2519,8 +2597,11 @@ class AppDatabase {
   // =========================================================================
 
   static double _roundStock2(double v) {
-    if (v.isNaN || v.isInfinite) return 0.0;
-    return (v * 100.0).round() / 100.0;
+    if (!v.isFinite || v.abs() > 9e13) return 0.0;
+    final scaled = v * 100.0;
+    if (!scaled.isFinite) return 0.0;
+    final res = scaled.round() / 100.0;
+    return res == 0.0 ? 0.0 : res;
   }
 
   static String _todayLocalIsoDate() {
@@ -2847,11 +2928,16 @@ class AppDatabase {
         'erp_payroll_runs',
         'erp_expenses',
         'erp_wht_certs',
-        'erp_inventory_items',
         'erp_stock_transactions',
       ]) {
         await txn.delete(table, where: "sync_status = 'synced'");
       }
+      // Preserve synced inventory items still referenced by unsynced local stock transactions
+      await txn.delete(
+        'erp_inventory_items',
+        where:
+            "sync_status = 'synced' AND id NOT IN (SELECT DISTINCT item_id FROM erp_stock_transactions WHERE sync_status != 'synced' AND item_id IS NOT NULL)",
+      );
 
       if (!preserveUnsyncedLocalPricing) {
         await txn.delete('custom_prices');

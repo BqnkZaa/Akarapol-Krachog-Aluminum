@@ -133,6 +133,71 @@ class CatalogDefinitions {
     return null;
   }
 
+  static int _matchSubSystemIndex(
+    List<SubSystemDef> systems,
+    String sysTitle,
+  ) {
+    final lowerTitle = sysTitle.trim().toLowerCase();
+    final exactIdx = systems.indexWhere(
+      (s) => s.title.trim().toLowerCase() == lowerTitle,
+    );
+    if (exactIdx >= 0) return exactIdx;
+    return systems.indexWhere(
+      (s) => s.subTabs.any(
+        (t) =>
+            t.title.trim().toLowerCase() == lowerTitle ||
+            '${s.title.trim()} (${t.title.trim()})'.toLowerCase() == lowerTitle,
+      ),
+    );
+  }
+
+  static SubSystemDef _appendCustomPatternToSubSystem(
+    SubSystemDef existing,
+    PatternCardDef pat,
+  ) {
+    if (existing.subTabs.isEmpty) {
+      return SubSystemDef(
+        id: existing.id,
+        title: existing.title,
+        subtitle: existing.subtitle,
+        enabled: true,
+        patterns: [...existing.patterns, pat],
+      );
+    }
+    final customTabId = '${existing.id}_custom';
+    final nextSubTabs = List<SubSystemDef>.from(existing.subTabs);
+    final customTabIdx = nextSubTabs.indexWhere((t) => t.id == customTabId);
+    if (customTabIdx >= 0) {
+      final cur = nextSubTabs[customTabIdx];
+      final nextPatterns = [...cur.patterns, pat];
+      nextSubTabs[customTabIdx] = SubSystemDef(
+        id: cur.id,
+        title: 'แบบกำหนดเอง (${nextPatterns.length})',
+        subtitle: cur.subtitle,
+        enabled: true,
+        patterns: nextPatterns,
+      );
+    } else {
+      nextSubTabs.add(
+        SubSystemDef(
+          id: customTabId,
+          title: 'แบบกำหนดเอง (1)',
+          subtitle: 'ชุดโปรไฟล์ที่เพิ่มเอง',
+          enabled: true,
+          patterns: [pat],
+        ),
+      );
+    }
+    return SubSystemDef(
+      id: existing.id,
+      title: existing.title,
+      subtitle: existing.subtitle,
+      enabled: true,
+      patterns: existing.patterns,
+      subTabs: nextSubTabs,
+    );
+  }
+
   /// Merges built-in categories with any user-created [CustomProfileSystem]s.
   static List<CategoryDef> mergedCategories([
     List<CustomProfileSystem>? customOverride,
@@ -152,18 +217,11 @@ class CatalogDefinitions {
           final sysTitle = cs.systemTitle.trim().isEmpty
               ? 'ชุดตลาดเพิ่มเติม'
               : cs.systemTitle.trim();
-          final idx = nextSystems.indexWhere(
-            (s) => s.title.trim().toLowerCase() == sysTitle.toLowerCase(),
-          );
+          final idx = _matchSubSystemIndex(nextSystems, sysTitle);
           if (idx >= 0) {
-            final existing = nextSystems[idx];
-            nextSystems[idx] = SubSystemDef(
-              id: existing.id,
-              title: existing.title,
-              subtitle: existing.subtitle,
-              enabled: true,
-              patterns: [...existing.patterns, pat],
-              subTabs: existing.subTabs,
+            nextSystems[idx] = _appendCustomPatternToSubSystem(
+              nextSystems[idx],
+              pat,
             );
           } else {
             nextSystems.add(
@@ -213,18 +271,11 @@ class CatalogDefinitions {
             );
           } else {
             final nextSys = List<SubSystemDef>.from(existingB.systems);
-            final sIdx = nextSys.indexWhere(
-              (s) => s.title.trim().toLowerCase() == sysTitle.toLowerCase(),
-            );
+            final sIdx = _matchSubSystemIndex(nextSys, sysTitle);
             if (sIdx >= 0) {
-              final exSys = nextSys[sIdx];
-              nextSys[sIdx] = SubSystemDef(
-                id: exSys.id,
-                title: exSys.title,
-                subtitle: exSys.subtitle,
-                enabled: true,
-                patterns: [...exSys.patterns, pat],
-                subTabs: exSys.subTabs,
+              nextSys[sIdx] = _appendCustomPatternToSubSystem(
+                nextSys[sIdx],
+                pat,
               );
             } else {
               nextSys.add(

@@ -637,6 +637,14 @@ class PricingEngine {
       for (final r in mergedGlassRates) {
         if (r.rateKey == expKey) return r;
       }
+      if (expKey.toUpperCase().startsWith('GLASS|')) {
+        final expPayload = expKey.substring(6).trim().toUpperCase();
+        if (expPayload.isNotEmpty) {
+          for (final r in mergedGlassRates) {
+            if (r.code.trim().toUpperCase() == expPayload) return r;
+          }
+        }
+      }
     }
     final gType = glassType?.trim() ?? '';
     final gThick = glassThick?.trim() ?? '';
@@ -1428,13 +1436,90 @@ class PricingEngine {
     required String category,
   }) {
     final map = <String, MaterialRateItem>{};
+    final consumedOverrideKeys = <String>{};
+
+    // Index legacy/Web alias keys (`HARDWARE|<code>`, `HW|<code>`, `GLASS|<code>`)
+    // so cloud overrides update matching seed rows in-place instead of appending
+    // duplicates that stay shadowed behind factory seed rows.
+    final aliasByCode = <String, CustomMaterialRateOverride>{};
+    final aliasByName = <String, CustomMaterialRateOverride>{};
+    for (final ov in overrides.values) {
+      if (ov.category != category) continue;
+      final rk = ov.rateKey.trim();
+      final rkUpper = rk.toUpperCase();
+      final ovCodeUpper = ov.code.trim().toUpperCase();
+      final ovNameLower = ov.name.trim().toLowerCase();
+
+      if (category == 'HARDWARE') {
+        final isLegacyHwAlias = rkUpper.startsWith('HARDWARE|') ||
+            (rkUpper.startsWith('HW|') && rk.indexOf('|', 3) < 0);
+        if (isLegacyHwAlias) {
+          final pipeIdx = rk.indexOf('|');
+          final keyPayload = pipeIdx >= 0 ? rk.substring(pipeIdx + 1).trim() : '';
+          final payloadUpper = keyPayload.toUpperCase();
+          final payloadLower = keyPayload.toLowerCase();
+          if (ovCodeUpper.isNotEmpty) {
+            aliasByCode.putIfAbsent(ovCodeUpper, () => ov);
+          }
+          if (payloadUpper.isNotEmpty) {
+            aliasByCode.putIfAbsent(payloadUpper, () => ov);
+          }
+          if (ovCodeUpper.isEmpty && ovNameLower.isNotEmpty) {
+            aliasByName.putIfAbsent(ovNameLower, () => ov);
+          }
+          if (ovCodeUpper.isEmpty && payloadLower.isNotEmpty) {
+            aliasByName.putIfAbsent(payloadLower, () => ov);
+          }
+        }
+      } else if (category == 'GLASS') {
+        if (rkUpper.startsWith('GLASS|')) {
+          final keyPayload = rk.substring(6).trim();
+          final payloadUpper = keyPayload.toUpperCase();
+          if (ovCodeUpper.isNotEmpty) {
+            aliasByCode.putIfAbsent(ovCodeUpper, () => ov);
+          }
+          if (payloadUpper.isNotEmpty) {
+            aliasByCode.putIfAbsent(payloadUpper, () => ov);
+          }
+          if (ovNameLower.isNotEmpty) {
+            aliasByName.putIfAbsent(ovNameLower, () => ov);
+          }
+        }
+      }
+    }
+
     for (final r in seedRates) {
       if (r.category != category) continue;
-      final ov = overrides[r.rateKey];
-      map[r.rateKey] = ov != null ? r.withOverride(ov.price) : r;
+      final exactOv = overrides[r.rateKey];
+      CustomMaterialRateOverride? matchedOv;
+      final seedCodeUpper = r.code.trim().toUpperCase();
+      final seedNameLower = r.name.trim().toLowerCase();
+
+      if (exactOv != null && exactOv.category == category) {
+        matchedOv = exactOv;
+        consumedOverrideKeys.add(exactOv.rateKey);
+        if (seedCodeUpper.isNotEmpty && aliasByCode.containsKey(seedCodeUpper)) {
+          consumedOverrideKeys.add(aliasByCode[seedCodeUpper]!.rateKey);
+        }
+      } else {
+        CustomMaterialRateOverride? aliasOv;
+        if (seedCodeUpper.isNotEmpty) {
+          aliasOv = aliasByCode[seedCodeUpper];
+        }
+        aliasOv ??= aliasByName[seedNameLower];
+        if (aliasOv != null) {
+          matchedOv = aliasOv;
+          consumedOverrideKeys.add(aliasOv.rateKey);
+        }
+      }
+
+      map[r.rateKey] = matchedOv != null ? r.withOverride(matchedOv.price) : r;
     }
+
     for (final ov in overrides.values) {
-      if (ov.category == category && !map.containsKey(ov.rateKey)) {
+      if (ov.category == category &&
+          !map.containsKey(ov.rateKey) &&
+          !consumedOverrideKeys.contains(ov.rateKey)) {
         final upCode = ov.code.trim().toUpperCase();
         String inferredBrand = '';
         if (category == 'HARDWARE') {
@@ -1513,8 +1598,15 @@ class PricingEngine {
       if (r.rateKey == exactKey) return r;
     }
     if (cleanCode.isNotEmpty) {
+      final cleanCodeUpper = cleanCode.toUpperCase();
+      final legacyHwKey = 'HARDWARE|$cleanCodeUpper';
+      final shortHwKey = 'HW|$cleanCodeUpper';
       for (final r in mergedHwRates) {
-        if (r.code.trim().toUpperCase() == cleanCode.toUpperCase()) return r;
+        final rkUpper = r.rateKey.trim().toUpperCase();
+        if (rkUpper == legacyHwKey || rkUpper == shortHwKey) return r;
+      }
+      for (final r in mergedHwRates) {
+        if (r.code.trim().toUpperCase() == cleanCodeUpper) return r;
       }
     }
     for (final r in mergedHwRates) {

@@ -1819,6 +1819,7 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
   List<MaterialRateItem> _catalogHardware = const [];
   Map<String, CustomPriceOverride> _priceOverrides = const {};
   Map<String, CustomMaterialRateOverride> _matOverrides = const {};
+  bool _saving = false;
 
   void _initCatalogCaches() {
     _catalogProfiles = buildCatalogProfileOptions(
@@ -2124,6 +2125,7 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
   }
 
   Future<void> _saveSystem() async {
+    if (_saving) return;
     if (_isStaffLoggedIn()) {
       showToolkitSnackBar(context, 'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น');
       return;
@@ -2151,202 +2153,213 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
       return;
     }
 
-    final rawBrandKey = _categoryId == 'cat1_market'
-        ? 'MARKET'
-        : (_priceBrandKeyCtrl.text.trim().isEmpty
-            ? 'CUSTOM'
-            : _priceBrandKeyCtrl.text.trim().toUpperCase());
+    setState(() => _saving = true);
+    try {
+      final rawBrandKey = _categoryId == 'cat1_market'
+          ? 'MARKET'
+          : (_priceBrandKeyCtrl.text.trim().isEmpty
+              ? 'CUSTOM'
+              : _priceBrandKeyCtrl.text.trim().toUpperCase());
 
-    final resolvedBrandId = _selectedBrandPreset != '__NEW__'
-        ? _selectedBrandPreset
-        : (widget.initialSystem?.brandId.startsWith('cust_brand_') == true
-            ? widget.initialSystem!.brandId
-            : 'cust_brand_${rawBrandKey.toLowerCase()}');
+      final resolvedBrandId = _selectedBrandPreset != '__NEW__'
+          ? _selectedBrandPreset
+          : (widget.initialSystem?.brandId.startsWith('cust_brand_') == true
+              ? widget.initialSystem!.brandId
+              : 'cust_brand_${rawBrandKey.toLowerCase()}');
 
-    final cutSpecs = <CutPieceSpec>[];
-    final profImgMap = <String, String>{};
-    final priceBatch = <CustomPriceOverride>[];
+      final cutSpecs = <CutPieceSpec>[];
+      final profImgMap = <String, String>{};
+      final priceBatch = <CustomPriceOverride>[];
 
-    for (final c in _cuts) {
-      final code = c.codeCtrl.text.trim();
-      if (code.isEmpty) continue;
-      final name =
-          c.nameCtrl.text.trim().isEmpty ? code : c.nameCtrl.text.trim();
-      final qty = (int.tryParse(c.qtyCtrl.text.trim()) ?? 1).clamp(1, 999);
-      final stockMm =
-          (int.tryParse(c.stockMmCtrl.text.trim()) ?? 6400).clamp(1000, 12000);
-      final formula = c.formulaCtrl.text.trim().isEmpty
-          ? 'วัดตามจริง'
-          : c.formulaCtrl.text.trim();
+      for (final c in _cuts) {
+        final code = c.codeCtrl.text.trim();
+        if (code.isEmpty) continue;
+        final name =
+            c.nameCtrl.text.trim().isEmpty ? code : c.nameCtrl.text.trim();
+        final qty = (int.tryParse(c.qtyCtrl.text.trim()) ?? 1).clamp(1, 999);
+        final stockMm =
+            (int.tryParse(c.stockMmCtrl.text.trim()) ?? 6400).clamp(1000, 12000);
+        final formula = c.formulaCtrl.text.trim().isEmpty
+            ? 'วัดตามจริง'
+            : c.formulaCtrl.text.trim();
 
-      final qtyFormula = c.qtyFormulaCtrl.text.trim();
-      cutSpecs.add(
-        CutPieceSpec(
-          section: c.section,
-          code: code,
-          name: name,
-          stockMm: stockMm,
-          qty: qty,
-          qtyText: qtyFormula.isNotEmpty ? '$qtyFormula ชิ้น' : '$qty ชิ้น',
-          angle: c.angle,
-          formula: formula,
-          qtyFormula: qtyFormula.isNotEmpty ? qtyFormula : null,
-        ),
-      );
+        final qtyFormula = c.qtyFormulaCtrl.text.trim();
+        cutSpecs.add(
+          CutPieceSpec(
+            section: c.section,
+            code: code,
+            name: name,
+            stockMm: stockMm,
+            qty: qty,
+            qtyText: qtyFormula.isNotEmpty ? '$qtyFormula ชิ้น' : '$qty ชิ้น',
+            angle: c.angle,
+            formula: formula,
+            qtyFormula: qtyFormula.isNotEmpty ? qtyFormula : null,
+          ),
+        );
 
-      if (c.imagePath != null && c.imagePath!.trim().isNotEmpty) {
-        profImgMap[code] = c.imagePath!.trim();
-      }
+        if (c.imagePath != null && c.imagePath!.trim().isNotEmpty) {
+          profImgMap[code] = c.imagePath!.trim();
+        }
 
-      final initPrice = double.tryParse(c.initPriceCtrl.text.trim());
-      final existsInCatalog = SeedRepository.instance.allCatalogPrices.any(
-        (s) =>
-            s.brand.trim().toUpperCase() == rawBrandKey &&
-            s.code.trim().toUpperCase() == code.toUpperCase(),
-      );
-      if (initPrice != null &&
-          initPrice > 0 &&
-          (!existsInCatalog || c.userEditedInitPrice)) {
-        for (final col in const [
-          'ตัวดิบ MILL',
-          'ชุบขาว',
-          'อบขาว (8911)',
-          'อบดำ (8816)',
-          'เทาซาฮาร่า (8820)',
-          'ลายไม้ (15656 / 15659)',
-        ]) {
-          priceBatch.add(
-            CustomPriceOverride(
-              skuKey: '$rawBrandKey|$code|1.2 มม.|$col',
-              brand: rawBrandKey,
-              code: code,
-              name: name,
-              thickness: '1.2 มม.',
-              color: col,
-              stockM: stockMm / 1000.0,
-              pricePerBar: initPrice,
-            ),
-          );
+        final initPrice = double.tryParse(c.initPriceCtrl.text.trim());
+        final existsInCatalog = SeedRepository.instance.allCatalogPrices.any(
+          (s) =>
+              s.brand.trim().toUpperCase() == rawBrandKey &&
+              s.code.trim().toUpperCase() == code.toUpperCase(),
+        );
+        if (initPrice != null &&
+            initPrice > 0 &&
+            (!existsInCatalog || c.userEditedInitPrice)) {
+          for (final col in const [
+            'ตัวดิบ MILL',
+            'ชุบขาว',
+            'อบขาว (8911)',
+            'อบดำ (8816)',
+            'เทาซาฮาร่า (8820)',
+            'ลายไม้ (15656 / 15659)',
+          ]) {
+            priceBatch.add(
+              CustomPriceOverride(
+                skuKey: '$rawBrandKey|$code|1.2 มม.|$col',
+                brand: rawBrandKey,
+                code: code,
+                name: name,
+                thickness: '1.2 มม.',
+                color: col,
+                stockM: stockMm / 1000.0,
+                pricePerBar: initPrice,
+              ),
+            );
+          }
         }
       }
-    }
 
-    final glassSpecs = <GlassPieceSpec>[];
-    for (final g in _glasses) {
-      final name = g.nameCtrl.text.trim();
-      if (name.isEmpty) continue;
-      final qty = (int.tryParse(g.qtyCtrl.text.trim()) ?? 1).clamp(1, 99);
-      final qtyFormula = g.qtyFormulaCtrl.text.trim();
-      glassSpecs.add(
-        GlassPieceSpec(
-          name: name,
-          qty: qty,
-          qtyText: qtyFormula.isNotEmpty ? '$qtyFormula แผ่น' : '$qty แผ่น',
-          siteCut: g.siteCut,
-          wFormula: g.siteCut ? '' : g.wFormulaCtrl.text.trim(),
-          hFormula: g.siteCut ? '' : g.hFormulaCtrl.text.trim(),
-          qtyFormula: qtyFormula.isNotEmpty ? qtyFormula : null,
-        ),
-      );
-    }
+      final glassSpecs = <GlassPieceSpec>[];
+      for (final g in _glasses) {
+        final name = g.nameCtrl.text.trim();
+        if (name.isEmpty) continue;
+        final qty = (int.tryParse(g.qtyCtrl.text.trim()) ?? 1).clamp(1, 99);
+        final qtyFormula = g.qtyFormulaCtrl.text.trim();
+        glassSpecs.add(
+          GlassPieceSpec(
+            name: name,
+            qty: qty,
+            qtyText: qtyFormula.isNotEmpty ? '$qtyFormula แผ่น' : '$qty แผ่น',
+            siteCut: g.siteCut,
+            wFormula: g.siteCut ? '' : g.wFormulaCtrl.text.trim(),
+            hFormula: g.siteCut ? '' : g.hFormulaCtrl.text.trim(),
+            qtyFormula: qtyFormula.isNotEmpty ? qtyFormula : null,
+          ),
+        );
+      }
 
-    final hwSpecs = <HardwareItemSpec>[];
-    for (final h in _hardware) {
-      final name = h.nameCtrl.text.trim();
-      final code = h.codeCtrl.text.trim();
-      if (name.isEmpty && code.isEmpty) continue;
-      final effName = name.isEmpty ? code : name;
-      final qt = h.qtyTextCtrl.text.trim().isEmpty
-          ? '1 ชิ้น'
-          : h.qtyTextCtrl.text.trim();
-      hwSpecs.add(
-        HardwareItemSpec(
-          code: code,
-          name: effName,
-          qtyText: qt,
-        ),
-      );
+      final hwSpecs = <HardwareItemSpec>[];
+      for (final h in _hardware) {
+        final name = h.nameCtrl.text.trim();
+        final code = h.codeCtrl.text.trim();
+        if (name.isEmpty && code.isEmpty) continue;
+        final effName = name.isEmpty ? code : name;
+        final qt = h.qtyTextCtrl.text.trim().isEmpty
+            ? '1 ชิ้น'
+            : h.qtyTextCtrl.text.trim();
+        hwSpecs.add(
+          HardwareItemSpec(
+            code: code,
+            name: effName,
+            qtyText: qt,
+          ),
+        );
 
-      final uPrice = double.tryParse(h.unitPriceCtrl.text.trim());
-      if (uPrice != null && uPrice >= 0) {
-        final existingCatalogHw = code.isNotEmpty
-            ? _catalogHardware
-                .where(
-                    (r) => r.code.trim().toUpperCase() == code.toUpperCase())
-                .firstOrNull
-            : null;
-        final isUnchangedCatalogPrice = existingCatalogHw != null &&
-            (existingCatalogHw.effectivePrice - uPrice).abs() < 0.01;
-        if (!isUnchangedCatalogPrice) {
-          final m = RegExp(r'^(\d+)\s*(.*)$').firstMatch(qt);
-          final unit = m != null && m.group(2)!.trim().isNotEmpty
-              ? m.group(2)!.trim()
-              : (existingCatalogHw?.unit ?? 'ชิ้น');
-          final rKey = existingCatalogHw?.rateKey ??
-              (code.isNotEmpty ? 'HW|$code|$effName' : 'HW||$effName');
-          await AppDatabase.instance.upsertCustomMaterialRate(
-            CustomMaterialRateOverride(
-              rateKey: rKey,
-              category: 'HARDWARE',
-              code: code,
-              name: existingCatalogHw?.name ?? effName,
-              unit: unit,
-              price: uPrice,
-            ),
-          );
+        final uPrice = double.tryParse(h.unitPriceCtrl.text.trim());
+        if (uPrice != null && uPrice >= 0) {
+          final existingCatalogHw = code.isNotEmpty
+              ? _catalogHardware
+                  .where((r) =>
+                      r.code.trim().toUpperCase() == code.toUpperCase())
+                  .firstOrNull
+              : null;
+          final isUnchangedCatalogPrice = existingCatalogHw != null &&
+              (existingCatalogHw.effectivePrice - uPrice).abs() < 0.01;
+          if (!isUnchangedCatalogPrice) {
+            final m = RegExp(r'^(\d+)\s*(.*)$').firstMatch(qt);
+            final unit = m != null && m.group(2)!.trim().isNotEmpty
+                ? m.group(2)!.trim()
+                : (existingCatalogHw?.unit ?? 'ชิ้น');
+            final rKey = existingCatalogHw?.rateKey ??
+                (code.isNotEmpty ? 'HW|$code|$effName' : 'HW||$effName');
+            await AppDatabase.instance.upsertCustomMaterialRate(
+              CustomMaterialRateOverride(
+                rateKey: rKey,
+                category: 'HARDWARE',
+                code: code,
+                name: existingCatalogHw?.name ?? effName,
+                unit: unit,
+                price: uPrice,
+              ),
+            );
+          }
         }
       }
+
+      if (priceBatch.isNotEmpty) {
+        await AppDatabase.instance.upsertCustomPricesBatch(priceBatch);
+      }
+
+      final tableMode = _dimMode == 'CORNER_W1W2'
+          ? InputTableMode.cornerW1W2
+          : InputTableMode.standardMultiRow;
+      final auxType = _dimMode == 'WH_H1'
+          ? AuxDimensionType.refHeightH1
+          : AuxDimensionType.none;
+      final auxLabel = _dimMode == 'WH_H1' ? 'สูงบานหลัก H1 (มม.)' : null;
+
+      final now = DateTime.now();
+      final savedSys = CustomProfileSystem(
+        id: _systemId,
+        categoryId: _categoryId,
+        brandId: resolvedBrandId,
+        brandTitle: _categoryId == 'cat1_market' ? 'ชุดตลาด' : bTitle,
+        priceBrandKey: rawBrandKey,
+        brandLogoPath: _brandLogoPath,
+        systemTitle: sysTitle.isEmpty ? 'ชุดโปรไฟล์' : sysTitle,
+        patternTitle: patTitle,
+        patternSubtitle: _patternSubtitleCtrl.text.trim(),
+        patternImagePath: _patternImagePath,
+        tableMode: tableMode,
+        auxType: auxType,
+        auxLabel: auxLabel,
+        formulaTable: VerifiedFormulaTable(
+          key: _systemId,
+          header: patTitle,
+          cuts: cutSpecs,
+          glasses: glassSpecs,
+          hardware: hwSpecs,
+        ),
+        profileImagePaths: profImgMap,
+        enabled: widget.initialSystem?.enabled ?? true,
+        createdAt: widget.initialSystem?.createdAt ?? now,
+        updatedAt: now,
+      );
+
+      await AppDatabase.instance.upsertCustomProfileSystem(savedSys);
+      await SeedRepository.instance.reloadCustomSystems();
+
+      if (!mounted) return;
+      showToolkitSnackBar(
+        context,
+        'บันทึกชุดโปรไฟล์ "$patTitle" พร้อมซิงก์เข้าเมนูคำนวณแล้ว',
+      );
+      if (ModalRoute.of(context)?.isCurrent == true) {
+        Navigator.pop(context, savedSys);
+      }
+    } catch (e) {
+      if (mounted) {
+        showToolkitSnackBar(context, 'ไม่สามารถบันทึกชุดโปรไฟล์ได้: $e');
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
-
-    if (priceBatch.isNotEmpty) {
-      await AppDatabase.instance.upsertCustomPricesBatch(priceBatch);
-    }
-
-    final tableMode = _dimMode == 'CORNER_W1W2'
-        ? InputTableMode.cornerW1W2
-        : InputTableMode.standardMultiRow;
-    final auxType = _dimMode == 'WH_H1'
-        ? AuxDimensionType.refHeightH1
-        : AuxDimensionType.none;
-    final auxLabel = _dimMode == 'WH_H1' ? 'สูงบานหลัก H1 (มม.)' : null;
-
-    final now = DateTime.now();
-    final savedSys = CustomProfileSystem(
-      id: _systemId,
-      categoryId: _categoryId,
-      brandId: resolvedBrandId,
-      brandTitle: _categoryId == 'cat1_market' ? 'ชุดตลาด' : bTitle,
-      priceBrandKey: rawBrandKey,
-      brandLogoPath: _brandLogoPath,
-      systemTitle: sysTitle.isEmpty ? 'ชุดโปรไฟล์' : sysTitle,
-      patternTitle: patTitle,
-      patternSubtitle: _patternSubtitleCtrl.text.trim(),
-      patternImagePath: _patternImagePath,
-      tableMode: tableMode,
-      auxType: auxType,
-      auxLabel: auxLabel,
-      formulaTable: VerifiedFormulaTable(
-        key: _systemId,
-        header: patTitle,
-        cuts: cutSpecs,
-        glasses: glassSpecs,
-        hardware: hwSpecs,
-      ),
-      profileImagePaths: profImgMap,
-      enabled: widget.initialSystem?.enabled ?? true,
-      createdAt: widget.initialSystem?.createdAt ?? now,
-      updatedAt: now,
-    );
-
-    await AppDatabase.instance.upsertCustomProfileSystem(savedSys);
-    await SeedRepository.instance.reloadCustomSystems();
-
-    if (!mounted) return;
-    showToolkitSnackBar(
-      context,
-      'บันทึกชุดโปรไฟล์ "$patTitle" พร้อมซิงก์เข้าเมนูคำนวณแล้ว',
-    );
-    Navigator.pop(context, savedSys);
   }
 
   Future<void> _bulkCopyFromPattern(_PatternCopyScope scope) async {
@@ -2440,20 +2453,22 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
     final vars = _testVariables();
     final catBrands = _brandsForCategory(_categoryId);
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(isNew ? 'เพิ่มชุดโปรไฟล์ใหม่' : 'แก้ไขชุดโปรไฟล์'),
-        actions: [
-          TextButton.icon(
-            onPressed: _saveSystem,
-            icon: const Icon(Icons.check_circle_outline_rounded, size: 19),
-            label: const Text(
-              'บันทึก',
-              style: TextStyle(fontWeight: FontWeight.w800),
+    return PopScope(
+      canPop: !_saving,
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(isNew ? 'เพิ่มชุดโปรไฟล์ใหม่' : 'แก้ไขชุดโปรไฟล์'),
+          actions: [
+            TextButton.icon(
+              onPressed: _saving ? null : _saveSystem,
+              icon: const Icon(Icons.check_circle_outline_rounded, size: 19),
+              label: const Text(
+                'บันทึก',
+                style: TextStyle(fontWeight: FontWeight.w800),
+              ),
             ),
-          ),
-        ],
-      ),
+          ],
+        ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(14, 14, 14, 32),
         children: [
@@ -3238,7 +3253,7 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
                   borderRadius: BorderRadius.circular(14),
                 ),
               ),
-              onPressed: _saveSystem,
+              onPressed: _saving ? null : _saveSystem,
               icon: const Icon(Icons.save_outlined),
               label: const Text(
                 'บันทึกชุดโปรไฟล์ใหม่เข้าสู่ระบบคำนวณ',
@@ -3247,6 +3262,7 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
             ),
           ),
         ],
+      ),
       ),
     );
   }
@@ -3992,8 +4008,10 @@ class _FormulaOverrideEditorScreenState
   List<MaterialRateItem> _catalogHardware = const [];
   Map<String, CustomPriceOverride> _priceOverrides = const {};
   Map<String, CustomMaterialRateOverride> _matOverrides = const {};
+  bool _saving = false;
 
   bool _hasActiveOverride = false;
+  bool _didMutate = false;
   late String _tableKey;
   late String _tableHeader;
 
@@ -4172,6 +4190,7 @@ class _FormulaOverrideEditorScreenState
   }
 
   Future<void> _saveOverride() async {
+    if (_saving) return;
     if (_isStaffLoggedIn()) {
       showToolkitSnackBar(context, 'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น');
       return;
@@ -4245,52 +4264,75 @@ class _FormulaOverrideEditorScreenState
       return;
     }
 
-    final cleanedTable = SeedRepository.stripDynamicMosquitoItems(
-      VerifiedFormulaTable(
-        key: _tableKey,
-        header: _tableHeader,
-        cuts: cutSpecs,
-        glasses: glassSpecs,
-        hardware: hwSpecs,
-      ),
-    );
-    final ov = PatternFormulaOverride(
-      patternId: widget.pattern.id,
-      formulaTable: cleanedTable,
-      updatedAt: DateTime.now(),
-    );
+    setState(() => _saving = true);
+    try {
+      final cleanedTable = SeedRepository.stripDynamicMosquitoItems(
+        VerifiedFormulaTable(
+          key: _tableKey,
+          header: _tableHeader,
+          cuts: cutSpecs,
+          glasses: glassSpecs,
+          hardware: hwSpecs,
+        ),
+      );
+      final ov = PatternFormulaOverride(
+        patternId: widget.pattern.id,
+        formulaTable: cleanedTable,
+        updatedAt: DateTime.now(),
+      );
 
-    await AppDatabase.instance.saveFormulaOverride(ov);
-    await SeedRepository.instance.reloadFormulaOverrides();
-    if (!mounted) return;
-    showToolkitSnackBar(
-      context,
-      'บันทึกสูตรคำนวณใหม่สำหรับ "${widget.pattern.title}" เรียบร้อยแล้ว',
-    );
-    Navigator.pop(context, true);
+      await AppDatabase.instance.saveFormulaOverride(ov);
+      await SeedRepository.instance.reloadFormulaOverrides();
+      if (!mounted) return;
+      _didMutate = true;
+      showToolkitSnackBar(
+        context,
+        'บันทึกสูตรคำนวณใหม่สำหรับ "${widget.pattern.title}" เรียบร้อยแล้ว',
+      );
+      if (ModalRoute.of(context)?.isCurrent == true) {
+        Navigator.pop(context, true);
+      }
+    } catch (e) {
+      if (mounted) {
+        showToolkitSnackBar(context, 'ไม่สามารถบันทึกสูตรคำนวณได้: $e');
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   Future<void> _resetToFactory() async {
+    if (_saving) return;
     if (_isStaffLoggedIn()) {
       showToolkitSnackBar(context, 'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น');
       return;
     }
-    await AppDatabase.instance.deleteFormulaOverride(widget.pattern.id);
-    await SeedRepository.instance.reloadFormulaOverrides();
-    final factoryTable = SeedRepository.stripDynamicMosquitoItems(
-      ParametricSystemResolver.resolveFormulaTable(
-        pattern: widget.pattern,
-        selectedOptions: _baseFormulaOptions,
-        seed: SeedRepository.instance,
-        ignoreUserOverride: true,
-      ),
-    );
-    if (!mounted) return;
-    setState(() {
-      _hasActiveOverride = false;
-      _loadFromTable(factoryTable);
-    });
-    showToolkitSnackBar(context, 'คืนค่าสูตรคำนวณมาตรฐานโรงงานเรียบร้อยแล้ว');
+    setState(() => _saving = true);
+    try {
+      await AppDatabase.instance.deleteFormulaOverride(widget.pattern.id);
+      await SeedRepository.instance.reloadFormulaOverrides();
+      final factoryTable = SeedRepository.stripDynamicMosquitoItems(
+        ParametricSystemResolver.resolveFormulaTable(
+          pattern: widget.pattern,
+          selectedOptions: _baseFormulaOptions,
+          seed: SeedRepository.instance,
+          ignoreUserOverride: true,
+        ),
+      );
+      if (!mounted) return;
+      setState(() {
+        _hasActiveOverride = false;
+        _didMutate = true;
+        _loadFromTable(factoryTable);
+      });
+      showToolkitSnackBar(context, 'คืนค่าสูตรคำนวณมาตรฐานโรงงานเรียบร้อยแล้ว');
+    } catch (e) {
+      if (mounted) {
+        showToolkitSnackBar(context, 'ไม่สามารถคืนค่าสูตรมาตรฐานได้: $e');
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   Future<void> _pickHardwareFromCatalog() async {
@@ -4388,23 +4430,31 @@ class _FormulaOverrideEditorScreenState
       return _buildStaffRestrictedScaffold(context, 'แก้ไขสูตรคำนวณ');
     }
     final vars = _testVars();
-    return Scaffold(
-      backgroundColor: ToolkitColors.bgScaffold,
-      appBar: AppBar(
-        title: const Text('แก้ไขสูตรคำนวณ'),
-        actions: [
-          if (_hasActiveOverride)
-            TextButton.icon(
-              key: const ValueKey('btn_reset_formula_override'),
-              onPressed: _resetToFactory,
-              icon: const Icon(Icons.restore_rounded, size: 17),
-              label: const Text(
-                'คืนค่าสูตรเดิม',
-                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+    return PopScope(
+      canPop: !_saving && !_didMutate,
+      onPopInvokedWithResult: (didPop, result) {
+        if (didPop || _saving) return;
+        if (ModalRoute.of(context)?.isCurrent == true) {
+          Navigator.of(context).pop(_didMutate);
+        }
+      },
+      child: Scaffold(
+        backgroundColor: ToolkitColors.bgScaffold,
+        appBar: AppBar(
+          title: const Text('แก้ไขสูตรคำนวณ'),
+          actions: [
+            if (_hasActiveOverride)
+              TextButton.icon(
+                key: const ValueKey('btn_reset_formula_override'),
+                onPressed: _saving ? null : _resetToFactory,
+                icon: const Icon(Icons.restore_rounded, size: 17),
+                label: const Text(
+                  'คืนค่าสูตรเดิม',
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                ),
               ),
-            ),
-        ],
-      ),
+          ],
+        ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 14, 16, 32),
         children: [
@@ -4752,7 +4802,7 @@ class _FormulaOverrideEditorScreenState
                   borderRadius: BorderRadius.circular(14),
                 ),
               ),
-              onPressed: _saveOverride,
+              onPressed: _saving ? null : _saveOverride,
               icon: const Icon(Icons.save_outlined),
               label: const Text(
                 'บันทึกสูตรคำนวณนี้',
@@ -4761,6 +4811,7 @@ class _FormulaOverrideEditorScreenState
             ),
           ),
         ],
+      ),
       ),
     );
   }

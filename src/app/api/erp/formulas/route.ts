@@ -99,6 +99,12 @@ export async function POST(request: Request) {
         if (!s.id) continue;
         const deletedAt = s.deleted ? new Date() : null;
         const formulaJson = typeof s.formulaJson === "string" ? s.formulaJson : JSON.stringify(s.formulaJson ?? {});
+        const profileImagesJsonValue =
+          s.profileImagesJson !== undefined
+            ? typeof s.profileImagesJson === "string"
+              ? s.profileImagesJson
+              : JSON.stringify(s.profileImagesJson ?? {})
+            : undefined;
         await prisma.erpCustomSystem.upsert({
           where: { id: String(s.id) },
           create: {
@@ -116,7 +122,7 @@ export async function POST(request: Request) {
             auxType: String(s.auxType ?? "none"),
             auxLabel: s.auxLabel ? String(s.auxLabel) : null,
             formulaJson,
-            profileImagesJson: typeof s.profileImagesJson === "string" ? s.profileImagesJson : "{}",
+            profileImagesJson: profileImagesJsonValue ?? "{}",
             enabled: s.enabled !== false,
             updatedById: auth.user.id,
             deletedAt,
@@ -126,16 +132,22 @@ export async function POST(request: Request) {
             brandId: String(s.brandId ?? "custom"),
             brandTitle: String(s.brandTitle ?? "Custom"),
             priceBrandKey: String(s.priceBrandKey ?? "CUSTOM"),
-            brandLogoPath: s.brandLogoPath ? String(s.brandLogoPath) : null,
+            ...(s.brandLogoPath !== undefined && {
+              brandLogoPath: s.brandLogoPath ? String(s.brandLogoPath) : null,
+            }),
             systemTitle: String(s.systemTitle ?? "ระบบกำหนดเอง"),
             patternTitle: String(s.patternTitle ?? "รูปแบบกำหนดเอง"),
             patternSubtitle: String(s.patternSubtitle ?? ""),
-            patternImagePath: s.patternImagePath ? String(s.patternImagePath) : null,
+            ...(s.patternImagePath !== undefined && {
+              patternImagePath: s.patternImagePath ? String(s.patternImagePath) : null,
+            }),
             tableMode: String(s.tableMode ?? "standardMultiRow"),
             auxType: String(s.auxType ?? "none"),
             auxLabel: s.auxLabel ? String(s.auxLabel) : null,
             formulaJson,
-            profileImagesJson: typeof s.profileImagesJson === "string" ? s.profileImagesJson : "{}",
+            ...(profileImagesJsonValue !== undefined && {
+              profileImagesJson: profileImagesJsonValue,
+            }),
             enabled: s.enabled !== false,
             updatedById: auth.user.id,
             deletedAt,

@@ -437,7 +437,7 @@ class QuotationPdfGenerator {
                         descriptionCell(ln),
                         cellBox(
                           pw.Text(
-                            ln.sizeText,
+                            cleanText(ln.sizeText),
                             textAlign: pw.TextAlign.center,
                             style: const pw.TextStyle(fontSize: 8.4),
                           ),
@@ -526,7 +526,7 @@ class QuotationPdfGenerator {
                         descriptionCell(ln),
                         cellBox(
                           pw.Text(
-                            ln.sizeText,
+                            cleanText(ln.sizeText),
                             textAlign: pw.TextAlign.center,
                             style: const pw.TextStyle(fontSize: 8.6),
                           ),
@@ -593,7 +593,7 @@ class QuotationPdfGenerator {
                       border: pw.Border.all(color: borderGray, width: 0.6),
                     ),
                     child: pw.Text(
-                      'จำนวนเงินรวมทั้งสิ้น ($bahtWords)',
+                      cleanText('จำนวนเงินรวมทั้งสิ้น ($bahtWords)'),
                       style: pw.TextStyle(
                         fontSize: 9,
                         fontWeight: pw.FontWeight.bold,

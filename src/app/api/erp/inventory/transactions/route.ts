@@ -266,7 +266,9 @@ export async function POST(request: Request) {
       }
 
       return applied;
-    });
+    },
+    { maxWait: 10000, timeout: 15000 }
+    );
 
     await logAudit(
       auth.user.id,

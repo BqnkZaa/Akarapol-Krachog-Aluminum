@@ -153,6 +153,13 @@ class ParametricSystemResolver {
     );
   }
 
+  static double _safeClamp(double v, double lo, double hi) {
+    if (hi <= lo) return hi;
+    if (v.isNaN) return lo;
+    if (v.isInfinite) return v.isNegative ? lo : hi;
+    return v.clamp(lo, hi).toDouble();
+  }
+
   static Map<String, double> _buildVariables(
     PatternCardDef pattern,
     SizeRowInput row,
@@ -188,7 +195,9 @@ class ParametricSystemResolver {
     } else if (pattern.auxType == AuxDimensionType.sideFixWf) {
       if (pattern.baseFormulaKey.startsWith('alu_ext:iq:door:')) {
         final rawWf = aux > 0 ? aux : (w * 0.62);
-        vars['W_f'] = rawWf.clamp(300.0, (w - 200.0).clamp(300.0, w));
+        final safeW = w.isFinite && w > 0 ? w : 0.0;
+        final maxWf = _safeClamp(safeW - 200.0, 300.0, safeW);
+        vars['W_f'] = _safeClamp(rawWf, 300.0, maxWf);
       } else {
         vars['W_f'] = aux > 0 ? aux : (w * 0.35);
       }
@@ -358,13 +367,16 @@ class ParametricSystemResolver {
       required double zoneH,
       required int cols,
     }) {
-      if (zoneW <= 0 || zoneH <= 0) return;
+      if (!zoneW.isFinite || !zoneH.isFinite || zoneW <= 0 || zoneH <= 0) return;
       final safeCols = cols.clamp(1, 99);
-      final innerH = (zoneH - frameDed).clamp(50.0, zoneH);
-      final bayW = ((zoneW - frameDed - (safeCols - 1) * mullionThick) / safeCols)
-          .clamp(50.0, zoneW);
-      final glassW = (bayW - glassClearance).clamp(40.0, bayW);
-      final glassH = (innerH - glassClearance).clamp(40.0, innerH);
+      final innerH = _safeClamp(zoneH - frameDed, 50.0, zoneH);
+      final bayW = _safeClamp(
+        (zoneW - frameDed - (safeCols - 1) * mullionThick) / safeCols,
+        50.0,
+        zoneW,
+      );
+      final glassW = _safeClamp(bayW - glassClearance, 40.0, bayW);
+      final glassH = _safeClamp(innerH - glassClearance, 40.0, innerH);
       final section = 'ช่องแสงเสริม ($zoneLabel)';
 
       cuts.addAll([

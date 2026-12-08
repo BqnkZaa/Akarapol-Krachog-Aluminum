@@ -58,9 +58,17 @@ export async function POST(
 
     const rawIssueDate = typeof body.issueDate === "string" ? body.issueDate.trim() : "";
     const issueDate = rawIssueDate || todayBangkokIso();
-    const isInstallmentSplit = Array.isArray(body.installments) && body.installments.length > 0;
+    const isInstallmentSplit =
+      body.mode === "SPLIT" ||
+      (Array.isArray(body.installments) && body.installments.length > 0);
 
     if (isInstallmentSplit) {
+      if (!Array.isArray(body.installments) || body.installments.length === 0) {
+        return NextResponse.json(
+          { error: "กรุณาระบุรายการแบ่งงวดอย่างน้อย 1 งวด" },
+          { status: 400 }
+        );
+      }
       if (targetType !== "BL" && targetType !== "TIV") {
         return NextResponse.json(
           { error: "การแบ่งจ่ายหลายงวดรองรับเฉพาะใบวางบิล (BL) หรือใบกำกับภาษี (TIV) เท่านั้น" },
@@ -84,24 +92,28 @@ export async function POST(
         });
       }
 
-      const txResult = await prisma.$transaction(async (tx) => {
-        const locked = await tx.$queryRaw<Array<{ id: string }>>`
-          SELECT id FROM "erp_documents" WHERE id = ${id} AND "deletedAt" IS NULL FOR UPDATE
-        `;
-        if (locked.length === 0) {
-          throw new ApiHttpError(404, "ไม่พบเอกสารต้นทาง");
-        }
+      const txResult = await prisma.$transaction(
+        async (tx) => {
+          const locked = await tx.$queryRaw<Array<{ id: string }>>`
+            SELECT id FROM "erp_documents" WHERE id = ${id} AND "deletedAt" IS NULL FOR UPDATE
+          `;
+          if (locked.length === 0) {
+            throw new ApiHttpError(404, "ไม่พบเอกสารต้นทาง");
+          }
 
-        const source = await tx.erpDocument.findFirst({
-          where: { id, deletedAt: null },
-          include: { items: { orderBy: { sortOrder: "asc" } }, payments: true },
-        });
-        if (!source) {
-          throw new ApiHttpError(404, "ไม่พบเอกสารต้นทาง");
-        }
-        if (source.status === "CANCELLED") {
-          throw new ApiHttpError(400, "ไม่สามารถแปลงเอกสารที่ถูกยกเลิกแล้วได้");
-        }
+          const source = await tx.erpDocument.findFirst({
+            where: { id, deletedAt: null },
+            include: { items: { orderBy: { sortOrder: "asc" } }, payments: true },
+          });
+          if (!source) {
+            throw new ApiHttpError(404, "ไม่พบเอกสารต้นทาง");
+          }
+          if (source.status === "CANCELLED") {
+            throw new ApiHttpError(400, "ไม่สามารถแปลงเอกสารที่ถูกยกเลิกแล้วได้");
+          }
+          if (source.docType !== "QT") {
+            throw new ApiHttpError(400, "การแบ่งจ่ายหลายงวดรองรับเฉพาะใบเสนอราคา (QT) เท่านั้น");
+          }
 
         const rootQtId =
           source.rootQtId || (source.docType === "QT" ? source.id : source.parentDocId || source.id);
@@ -208,7 +220,9 @@ export async function POST(
         }
 
         return { sourceId: source.id, createdDocs };
-      });
+      },
+      { maxWait: 10000, timeout: 15000 }
+      );
 
       await logAudit(auth.user.id, "SPLIT_INSTALLMENTS", "DOCUMENT", txResult.sourceId, {
         targetType,
@@ -350,7 +364,9 @@ export async function POST(
       }
 
       return { sourceDocNumber: source.docNumber, created };
-    });
+    },
+    { maxWait: 10000, timeout: 15000 }
+    );
 
     await logAudit(auth.user.id, "CONVERT_DOCUMENT", "DOCUMENT", txResult.created.id, {
       from: txResult.sourceDocNumber,

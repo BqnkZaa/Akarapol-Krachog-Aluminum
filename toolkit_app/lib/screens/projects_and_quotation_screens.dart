@@ -71,6 +71,230 @@ Widget _buildStaffRestrictedScaffold(BuildContext context, String title) {
 
 final NumberFormat _moneyFmt = NumberFormat('#,##0.00', 'en_US');
 
+class _ProjectQuotationCostContext {
+  final PricingSummary? summary;
+  final double estimatedMaterialCost;
+  final List<double>? itemMaterialCosts;
+  final String? selectedThickness;
+  final String? selectedColor;
+  final String? selectedGlassKey;
+  final bool includeGlass;
+  final bool useItemOwnMaterialSpecs;
+  final double openingAreaSqM;
+  final double? profitPercent;
+  final ProfitBaseMode? profitBaseMode;
+  final LaborCostMode? laborMode;
+  final double? laborRate;
+
+  const _ProjectQuotationCostContext({
+    this.summary,
+    this.estimatedMaterialCost = 0.0,
+    this.itemMaterialCosts,
+    this.selectedThickness,
+    this.selectedColor,
+    this.selectedGlassKey,
+    this.includeGlass = true,
+    this.useItemOwnMaterialSpecs = true,
+    this.openingAreaSqM = 0.0,
+    this.profitPercent,
+    this.profitBaseMode,
+    this.laborMode,
+    this.laborRate,
+  });
+}
+
+Future<_ProjectQuotationCostContext> _computeProjectQuotationCostContext(
+  SavedProject proj,
+) async {
+  final openingArea = proj.totalOpeningAreaSqM;
+  if (proj.items.isEmpty) {
+    return _ProjectQuotationCostContext(openingAreaSqM: openingArea);
+  }
+  final ov = await AppDatabase.instance.getAllCustomPrices();
+  final matOv = await AppDatabase.instance.getAllCustomMaterialRates();
+  final projCfg = proj.id != null
+      ? await AppDatabase.instance.getProjectPricingConfig(proj.id!)
+      : null;
+  final shopDef = await AppDatabase.instance.getShopSelectionDefaults();
+  final markupDef = projCfg == null
+      ? await AppDatabase.instance.getPricingMarkupDefaults()
+      : null;
+  final useOwnSpecs = projCfg?.useItemOwnMaterialSpecs ??
+      shopDef.pricingUseItemOwnSpecs ??
+      true;
+  final groups = BinPacker.packProjectItems(
+    proj.items,
+    separateByItemMaterialSpec: useOwnSpecs,
+    catalog: SeedRepository.instance.allCatalogPrices,
+  );
+
+  String cleanSpec(String? raw) {
+    final t = (raw ?? '').trim();
+    if (t.isEmpty || t == 'ไม่ระบุ' || t == 'ตามรายการ') {
+      return '';
+    }
+    return t;
+  }
+
+  final itemColors = proj.items
+      .map((it) {
+        final p = cleanSpec(it.selectedOptions['pricing_alu_color']);
+        return p.isNotEmpty
+            ? p
+            : cleanSpec(it.selectedOptions['spec_alu_color']);
+      })
+      .where((c) => c.isNotEmpty)
+      .toList();
+  final distinctItemColors = itemColors.toSet();
+  final allItemsHaveColor =
+      proj.items.isNotEmpty && itemColors.length == proj.items.length;
+
+  final itemThicks = proj.items
+      .map((it) {
+        final p = cleanSpec(it.selectedOptions['pricing_alu_thick']);
+        if (p.isNotEmpty) return p;
+        final s = cleanSpec(it.selectedOptions['spec_alu_thick']);
+        if (s.isNotEmpty) return s;
+        final t = cleanSpec(it.selectedOptions['thickness']);
+        if (t.isNotEmpty) {
+          return t.endsWith('มม.') ? t : '$t มม.';
+        }
+        return '';
+      })
+      .where((t) => t.isNotEmpty)
+      .toList();
+
+  final prefColor = (useOwnSpecs &&
+          allItemsHaveColor &&
+          distinctItemColors.length == 1)
+      ? distinctItemColors.first
+      : ((projCfg != null && projCfg.selectedColor.isNotEmpty)
+          ? projCfg.selectedColor
+          : (itemColors.isNotEmpty ? itemColors.first : null));
+
+  final avail = PricingEngine.computeAvailability(
+    barGroups: groups,
+    ormCatalog: SeedRepository.instance.allCatalogPrices,
+    customOverrides: ov,
+    preferredColor: prefColor,
+  );
+  final mode = (projCfg?.modeName ?? shopDef.pricingMode) == 'fullBars'
+      ? PricingMode.fullBars
+      : PricingMode.actualLength;
+  final wastePct = projCfg?.wastePercent ??
+      shopDef.pricingWastePct ??
+      (mode == PricingMode.fullBars ? 0.0 : 20.0);
+  final prefThick = (projCfg != null && projCfg.selectedThickness.isNotEmpty)
+      ? projCfg.selectedThickness
+      : (itemThicks.isNotEmpty ? itemThicks.first : null);
+  final selThick = PricingEngine.pickBestAvailableThickness(
+    avail.availableThicknesses,
+    preferredThickness: prefThick,
+  );
+  final selColor = (prefColor != null && prefColor.isNotEmpty)
+      ? prefColor
+      : (avail.availableColors.contains('อบดำ (8816)')
+          ? 'อบดำ (8816)'
+          : (avail.availableColors.isNotEmpty
+              ? avail.availableColors.first
+              : 'อบดำ (8816)'));
+
+  final mergedGlass = PricingEngine.mergeMaterialRates(
+    SeedRepository.instance.glassRates,
+    matOv,
+    category: 'GLASS',
+  );
+  String? firstItemGlassKey;
+  for (final it in proj.items) {
+    final mg = PricingEngine.matchGlassRateFromSpec(
+      explicitGlassKey: it.selectedOptions['pricing_glass_key'],
+      glassType: it.selectedOptions['spec_glass_type'],
+      glassThick: it.selectedOptions['spec_glass_thick'],
+      mergedGlassRates: mergedGlass,
+    );
+    if (mg != null) {
+      firstItemGlassKey = mg.rateKey;
+      break;
+    }
+  }
+  final glassKey = (projCfg != null && projCfg.selectedGlassKey.isNotEmpty)
+      ? projCfg.selectedGlassKey
+      : (firstItemGlassKey ??
+          mergedGlass
+              .where((r) => r.rateKey == 'GLASS|กระจกใส 6 มม.')
+              .firstOrNull
+              ?.rateKey ??
+          (mergedGlass.isNotEmpty ? mergedGlass.first.rateKey : ''));
+  final glassRate = mergedGlass
+          .where((r) => r.rateKey == glassKey)
+          .firstOrNull
+          ?.effectivePrice ??
+      0.0;
+  final allGlasses =
+      proj.items.expand((it) => it.evaluatedSets.expand((s) => s.glasses)).toList();
+  final hasAnyHw = proj.items.any((it) => it.hardware.isNotEmpty);
+  final includeGlass = (projCfg?.includeGlass ?? true) && allGlasses.isNotEmpty;
+  final includeHardware = (projCfg?.includeHardware ?? true) && hasAnyHw;
+  final profitPct = projCfg?.profitPercent ?? markupDef?.profitPercent ?? 20.0;
+  final profitBaseMode = projCfg?.profitBaseMode ??
+      markupDef?.profitBaseMode ??
+      ProfitBaseMode.materialOnly;
+  final laborMode =
+      projCfg?.laborMode ?? markupDef?.laborMode ?? LaborCostMode.perSqM;
+  final laborRate = projCfg?.laborRate ?? markupDef?.laborRate ?? 0.0;
+
+  final summary = PricingEngine.evaluateProject(
+    items: proj.items,
+    mode: mode,
+    wastePercent: wastePct,
+    fallbackThickness: selThick,
+    fallbackColor: selColor,
+    ormCatalog: SeedRepository.instance.allCatalogPrices,
+    customOverrides: ov,
+    includeGlass: includeGlass,
+    fallbackGlassKey: glassKey,
+    fallbackGlassRatePerSqM: glassRate,
+    includeHardware: includeHardware,
+    glassCatalog: SeedRepository.instance.glassRates,
+    hardwareCatalog: SeedRepository.instance.hardwareRates,
+    materialOverrides: matOv,
+    useItemOwnMaterialSpecs: useOwnSpecs,
+    laborMode: laborMode,
+    laborRate: laborRate,
+    profitPercent: profitPct,
+    profitBaseMode: profitBaseMode,
+  );
+  final itemBreakdowns = PricingEngine.evaluateProjectItems(
+    items: proj.items,
+    projectSummary: summary,
+    ormCatalog: SeedRepository.instance.allCatalogPrices,
+    customOverrides: ov,
+    glassCatalog: SeedRepository.instance.glassRates,
+    hardwareCatalog: SeedRepository.instance.hardwareRates,
+    materialOverrides: matOv,
+    useItemOwnMaterialSpecs: useOwnSpecs,
+  );
+  final itemCosts = itemBreakdowns.length == proj.items.length
+      ? itemBreakdowns.map((b) => b.allocatedMaterialCost).toList()
+      : null;
+
+  return _ProjectQuotationCostContext(
+    summary: summary,
+    estimatedMaterialCost: summary.totalCost,
+    itemMaterialCosts: itemCosts,
+    selectedThickness: selThick,
+    selectedColor: selColor,
+    selectedGlassKey: glassKey,
+    includeGlass: includeGlass,
+    useItemOwnMaterialSpecs: useOwnSpecs,
+    openingAreaSqM: openingArea,
+    profitPercent: profitPct,
+    profitBaseMode: profitBaseMode,
+    laborMode: laborMode,
+    laborRate: laborRate,
+  );
+}
+
 // =============================================================================
 // Save Calculation Modal (บันทึกงานเข้าโปรเจกต์ — Exact 3 Fields)
 // =============================================================================
@@ -96,6 +320,7 @@ class _SaveToProjectDialogState extends State<SaveToProjectDialog> {
   late final TextEditingController _nameCtrl;
   final TextEditingController _noteCtrl = TextEditingController();
   bool _loading = true;
+  bool _saving = false;
 
   @override
   void initState() {
@@ -108,21 +333,27 @@ class _SaveToProjectDialogState extends State<SaveToProjectDialog> {
   }
 
   Future<void> _loadProjects() async {
-    final list = await AppDatabase.instance.listProjects();
-    if (!mounted) return;
-    setState(() {
-      _projects = list;
-      if (_destProjectId != null &&
-          !_projects.any((p) => p.id == _destProjectId)) {
-        _destProjectId = null;
-      }
-      if (_destProjectId != null) {
-        final sel = _projects.firstWhere((p) => p.id == _destProjectId);
-        _nameCtrl.text = sel.name;
-        _noteCtrl.text = sel.note;
-      }
-      _loading = false;
-    });
+    try {
+      final list = await AppDatabase.instance.listProjects();
+      if (!mounted) return;
+      setState(() {
+        _projects = list;
+        if (_destProjectId != null &&
+            !_projects.any((p) => p.id == _destProjectId)) {
+          _destProjectId = null;
+        }
+        if (_destProjectId != null) {
+          final sel = _projects.firstWhere((p) => p.id == _destProjectId);
+          _nameCtrl.text = sel.name;
+          _noteCtrl.text = sel.note;
+        }
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _loading = false);
+      showToolkitSnackBar(context, 'ไม่สามารถโหลดรายการโปรเจกต์ได้: $e');
+    }
   }
 
   @override
@@ -133,146 +364,164 @@ class _SaveToProjectDialogState extends State<SaveToProjectDialog> {
   }
 
   Future<void> _saveAndOpen() async {
-    int projectId;
-    if (_destProjectId == null) {
-      final pName = _nameCtrl.text.trim();
-      if (pName.isEmpty) {
-        showToolkitSnackBar(context, 'กรุณากรอกชื่อโปรเจกต์ / ลูกค้า');
-        return;
-      }
-      projectId = await AppDatabase.instance.createProject(
-        name: pName,
-        note: _noteCtrl.text.trim(),
-      );
-    } else {
-      projectId = _destProjectId!;
-      if (_noteCtrl.text.trim().isNotEmpty) {
-        await AppDatabase.instance.updateProjectMeta(
-          projectId,
-          name: _nameCtrl.text.trim().isEmpty
-              ? 'โปรเจกต์'
-              : _nameCtrl.text.trim(),
+    if (_saving || _loading) return;
+    if (_destProjectId == null && _nameCtrl.text.trim().isEmpty) {
+      showToolkitSnackBar(context, 'กรุณากรอกชื่อโปรเจกต์ / ลูกค้า');
+      return;
+    }
+    setState(() => _saving = true);
+    try {
+      int projectId;
+      if (_destProjectId == null) {
+        final pName = _nameCtrl.text.trim();
+        projectId = await AppDatabase.instance.createProject(
+          name: pName,
           note: _noteCtrl.text.trim(),
         );
+      } else {
+        projectId = _destProjectId!;
+        if (_noteCtrl.text.trim().isNotEmpty) {
+          await AppDatabase.instance.updateProjectMeta(
+            projectId,
+            name: _nameCtrl.text.trim().isEmpty
+                ? 'โปรเจกต์'
+                : _nameCtrl.text.trim(),
+            note: _noteCtrl.text.trim(),
+          );
+        }
       }
+
+      final item = SavedProjectItem(
+        projectId: projectId,
+        sortIndex: 0,
+        brandTitle: widget.output.brandTitle,
+        priceBrandKey: widget.output.priceBrandKey,
+        systemTitle: widget.output.systemTitle,
+        patternId: widget.output.patternId,
+        patternTitle: widget.output.patternTitle,
+        selectedOptions: widget.output.selectedOptions,
+        sizeRows: widget.sizeRows,
+        evaluatedSets: widget.output.sets,
+        hardware: widget.output.hardware,
+      );
+      await AppDatabase.instance.addProjectItem(item);
+
+      if (!mounted) return;
+      final nav = Navigator.of(context);
+      if (ModalRoute.of(context)?.isCurrent == true) {
+        nav.pop(); // close modal
+        nav.push(
+          MaterialPageRoute(builder: (_) => const MyProjectsScreen()),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        showToolkitSnackBar(context, 'ไม่สามารถบันทึกงานเข้าโปรเจกต์ได้: $e');
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
-
-    final item = SavedProjectItem(
-      projectId: projectId,
-      sortIndex: 0,
-      brandTitle: widget.output.brandTitle,
-      priceBrandKey: widget.output.priceBrandKey,
-      systemTitle: widget.output.systemTitle,
-      patternId: widget.output.patternId,
-      patternTitle: widget.output.patternTitle,
-      selectedOptions: widget.output.selectedOptions,
-      sizeRows: widget.sizeRows,
-      evaluatedSets: widget.output.sets,
-      hardware: widget.output.hardware,
-    );
-    await AppDatabase.instance.addProjectItem(item);
-
-    if (!mounted) return;
-    final nav = Navigator.of(context);
-    nav.pop(); // close modal
-    nav.push(
-      MaterialPageRoute(builder: (_) => const MyProjectsScreen()),
-    );
   }
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('บันทึกเข้าแฟ้มงานโปรเจกต์'),
-      content: _loading
-          ? const SizedBox(
-              height: 80,
-              child: Center(child: CircularProgressIndicator()),
-            )
-          : SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  DropdownButtonFormField<int?>(
-                    initialValue: _destProjectId,
-                    isExpanded: true,
-                    decoration: const InputDecoration(
-                      labelText: 'ปลายทาง',
-                      border: OutlineInputBorder(),
-                      isDense: true,
-                    ),
-                    items: [
-                      const DropdownMenuItem<int?>(
-                        value: null,
-                        child: Text(
-                          'สร้างโปรเจกต์ใหม่',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
+    return PopScope(
+      canPop: !_saving,
+      child: AlertDialog(
+        title: const Text('บันทึกเข้าแฟ้มงานโปรเจกต์'),
+        content: _loading
+            ? const SizedBox(
+                height: 80,
+                child: Center(child: CircularProgressIndicator()),
+              )
+            : SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    DropdownButtonFormField<int?>(
+                      initialValue: _destProjectId,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'ปลายทาง',
+                        border: OutlineInputBorder(),
+                        isDense: true,
                       ),
-                      ..._projects.map(
-                        (p) => DropdownMenuItem<int?>(
-                          value: p.id,
+                      items: [
+                        const DropdownMenuItem<int?>(
+                          value: null,
                           child: Text(
-                            p.name,
+                            'สร้างโปรเจกต์ใหม่',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
+                        ..._projects.map(
+                          (p) => DropdownMenuItem<int?>(
+                            value: p.id,
+                            child: Text(
+                              p.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ),
+                      ],
+                      onChanged: _saving
+                          ? null
+                          : (v) {
+                              setState(() {
+                                _destProjectId = v;
+                                if (v == null) {
+                                  _nameCtrl.text =
+                                      '${widget.output.patternTitle} (${widget.output.totalSetsCount} ชุด)';
+                                  _noteCtrl.clear();
+                                } else {
+                                  final sel =
+                                      _projects.firstWhere((e) => e.id == v);
+                                  _nameCtrl.text = sel.name;
+                                  _noteCtrl.text = sel.note;
+                                }
+                              });
+                            },
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _nameCtrl,
+                      enabled: !_saving && _destProjectId == null,
+                      decoration: const InputDecoration(
+                        labelText: 'ชื่อโปรเจกต์ / ลูกค้า *',
+                        border: OutlineInputBorder(),
+                        isDense: true,
                       ),
-                    ],
-                    onChanged: (v) {
-                      setState(() {
-                        _destProjectId = v;
-                        if (v == null) {
-                          _nameCtrl.text =
-                              '${widget.output.patternTitle} (${widget.output.totalSetsCount} ชุด)';
-                          _noteCtrl.clear();
-                        } else {
-                          final sel =
-                              _projects.firstWhere((e) => e.id == v);
-                          _nameCtrl.text = sel.name;
-                          _noteCtrl.text = sel.note;
-                        }
-                      });
-                    },
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: _nameCtrl,
-                    enabled: _destProjectId == null,
-                    decoration: const InputDecoration(
-                      labelText: 'ชื่อโปรเจกต์ / ลูกค้า *',
-                      border: OutlineInputBorder(),
-                      isDense: true,
                     ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: _noteCtrl,
-                    maxLines: 2,
-                    decoration: const InputDecoration(
-                      labelText: 'โน้ตเพิ่มเติม',
-                      border: OutlineInputBorder(),
-                      isDense: true,
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _noteCtrl,
+                      enabled: !_saving,
+                      maxLines: 2,
+                      decoration: const InputDecoration(
+                        labelText: 'โน้ตเพิ่มเติม',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('ยกเลิก'),
-        ),
-        FilledButton(
-          style: FilledButton.styleFrom(
-            backgroundColor: ToolkitColors.royalBlue,
+        actions: [
+          TextButton(
+            onPressed: _saving ? null : () => Navigator.pop(context),
+            child: const Text('ยกเลิก'),
           ),
-          onPressed: _loading ? null : _saveAndOpen,
-          child: const Text('บันทึกและเปิดแฟ้มงาน'),
-        ),
-      ],
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: ToolkitColors.royalBlue,
+            ),
+            onPressed: (_loading || _saving) ? null : _saveAndOpen,
+            child: const Text('บันทึกและเปิดแฟ้มงาน'),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -448,6 +697,7 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
   List<SavedQuotation> _quotations = [];
   bool _useItemOwnSpecs = true;
   bool _loading = true;
+  bool _pdfBusy = false;
 
   @override
   void initState() {
@@ -456,22 +706,37 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
   }
 
   Future<void> _reload() async {
-    final proj = await AppDatabase.instance.getProject(widget.projectId);
-    final qts =
-        await AppDatabase.instance.listQuotationsForProject(widget.projectId);
-    final projCfg =
-        await AppDatabase.instance.getProjectPricingConfig(widget.projectId);
-    final shopDef = await AppDatabase.instance.getShopSelectionDefaults();
-    final useOwnSpecs = projCfg?.useItemOwnMaterialSpecs ??
-        shopDef.pricingUseItemOwnSpecs ??
-        true;
-    if (!mounted) return;
-    setState(() {
-      _project = proj;
-      _quotations = qts;
-      _useItemOwnSpecs = useOwnSpecs;
-      _loading = false;
-    });
+    try {
+      final proj = await AppDatabase.instance.getProject(widget.projectId);
+      if (proj == null) {
+        if (!mounted) return;
+        setState(() {
+          _project = null;
+          _quotations = [];
+          _loading = false;
+        });
+        return;
+      }
+      final qts =
+          await AppDatabase.instance.listQuotationsForProject(widget.projectId);
+      final projCfg =
+          await AppDatabase.instance.getProjectPricingConfig(widget.projectId);
+      final shopDef = await AppDatabase.instance.getShopSelectionDefaults();
+      final useOwnSpecs = projCfg?.useItemOwnMaterialSpecs ??
+          shopDef.pricingUseItemOwnSpecs ??
+          true;
+      if (!mounted) return;
+      setState(() {
+        _project = proj;
+        _quotations = qts;
+        _useItemOwnSpecs = useOwnSpecs;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _loading = false);
+      showToolkitSnackBar(context, 'ไม่สามารถโหลดข้อมูลโปรเจกต์ได้: $e');
+    }
   }
 
   Future<void> _editProjectDialog() async {
@@ -562,12 +827,13 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
   }
 
   Future<void> _showExportPdfDialog() async {
+    if (_pdfBusy) return;
     final proj = _project;
     if (proj == null) return;
     final isStaff = _isStaffLoggedIn();
     bool s1 = true, s2 = true, s3 = true, s4 = true, showPrices = !isStaff;
 
-    await showDialog(
+    final opts = await showDialog<ProjectPdfOptions>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModal) => AlertDialog(
@@ -627,190 +893,15 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
               key: const ValueKey('btn_confirm_proj_pdf'),
               onPressed: (!s1 && !s2 && !s3 && !s4)
                   ? null
-                  : () async {
-                      Navigator.pop(ctx);
-                      final opts = ProjectPdfOptions(
-                        includeSummary: s1,
-                        includeCutList: s2,
-                        includeBarOpt: s3,
-                        includeBom: s4,
-                        includePrices: !isStaff && s4 && showPrices,
-                      );
-                      PricingSummary? projPricing;
-                      if (opts.includePrices) {
-                        final ov = await AppDatabase.instance.getAllCustomPrices();
-                        final matOv = await AppDatabase.instance
-                            .getAllCustomMaterialRates();
-                        final projCfg = proj.id != null
-                            ? await AppDatabase.instance
-                                .getProjectPricingConfig(proj.id!)
-                            : null;
-                        final shopDef = await AppDatabase.instance
-                            .getShopSelectionDefaults();
-                        final useOwnSpecs = projCfg?.useItemOwnMaterialSpecs ??
-                            shopDef.pricingUseItemOwnSpecs ??
-                            true;
-                        final groups = BinPacker.packProjectItems(
-                          proj.items,
-                          separateByItemMaterialSpec: useOwnSpecs,
-                          catalog: SeedRepository.instance.allCatalogPrices,
-                        );
-                        String cleanSpec(String? raw) {
-                          final t = (raw ?? '').trim();
-                          if (t.isEmpty || t == 'ไม่ระบุ' || t == 'ตามรายการ') {
-                            return '';
-                          }
-                          return t;
-                        }
-                        final itemColors = proj.items
-                            .map((it) {
-                              final p =
-                                  cleanSpec(it.selectedOptions['pricing_alu_color']);
-                              return p.isNotEmpty
-                                  ? p
-                                  : cleanSpec(
-                                      it.selectedOptions['spec_alu_color']);
-                            })
-                            .where((c) => c.isNotEmpty)
-                            .toList();
-                        final distinctItemColors = itemColors.toSet();
-                        final allItemsHaveColor = proj.items.isNotEmpty &&
-                            itemColors.length == proj.items.length;
-                        final itemThicks = proj.items
-                            .map((it) {
-                              final p =
-                                  cleanSpec(it.selectedOptions['pricing_alu_thick']);
-                              if (p.isNotEmpty) return p;
-                              final s =
-                                  cleanSpec(it.selectedOptions['spec_alu_thick']);
-                              if (s.isNotEmpty) return s;
-                              final t =
-                                  cleanSpec(it.selectedOptions['thickness']);
-                              if (t.isNotEmpty) {
-                                return t.endsWith('มม.') ? t : '$t มม.';
-                              }
-                              return '';
-                            })
-                            .where((t) => t.isNotEmpty)
-                            .toList();
-                        final prefColor = (useOwnSpecs &&
-                                allItemsHaveColor &&
-                                distinctItemColors.length == 1)
-                            ? distinctItemColors.first
-                            : ((projCfg != null &&
-                                    projCfg.selectedColor.isNotEmpty)
-                                ? projCfg.selectedColor
-                                : (itemColors.isNotEmpty
-                                    ? itemColors.first
-                                    : null));
-                        final avail = PricingEngine.computeAvailability(
-                          barGroups: groups,
-                          ormCatalog: SeedRepository.instance.allCatalogPrices,
-                          customOverrides: ov,
-                          preferredColor: prefColor,
-                        );
-                        final mode = (projCfg?.modeName ??
-                                    shopDef.pricingMode) ==
-                                'fullBars'
-                            ? PricingMode.fullBars
-                            : PricingMode.actualLength;
-                        final wastePct = projCfg?.wastePercent ??
-                            shopDef.pricingWastePct ??
-                            (mode == PricingMode.fullBars ? 0.0 : 20.0);
-                        final prefThick = (projCfg != null &&
-                                projCfg.selectedThickness.isNotEmpty)
-                            ? projCfg.selectedThickness
-                            : (itemThicks.isNotEmpty ? itemThicks.first : null);
-                        final selThick =
-                            PricingEngine.pickBestAvailableThickness(
-                          avail.availableThicknesses,
-                          preferredThickness: prefThick,
-                        );
-                        final selColor = (prefColor != null &&
-                                prefColor.isNotEmpty)
-                            ? prefColor
-                            : (avail.availableColors.contains('อบดำ (8816)')
-                                ? 'อบดำ (8816)'
-                                : (avail.availableColors.isNotEmpty
-                                    ? avail.availableColors.first
-                                    : 'อบดำ (8816)'));
-                        final mergedGlass = PricingEngine.mergeMaterialRates(
-                          SeedRepository.instance.glassRates,
-                          matOv,
-                          category: 'GLASS',
-                        );
-                        String? firstItemGlassKey;
-                        for (final it in proj.items) {
-                          final mg = PricingEngine.matchGlassRateFromSpec(
-                            explicitGlassKey:
-                                it.selectedOptions['pricing_glass_key'],
-                            glassType: it.selectedOptions['spec_glass_type'],
-                            glassThick: it.selectedOptions['spec_glass_thick'],
-                            mergedGlassRates: mergedGlass,
-                          );
-                          if (mg != null) {
-                            firstItemGlassKey = mg.rateKey;
-                            break;
-                          }
-                        }
-                        final glassKey = (projCfg != null &&
-                                projCfg.selectedGlassKey.isNotEmpty)
-                            ? projCfg.selectedGlassKey
-                            : (firstItemGlassKey ??
-                                mergedGlass
-                                    .where((r) =>
-                                        r.rateKey == 'GLASS|กระจกใส 6 มม.')
-                                    .firstOrNull
-                                    ?.rateKey ??
-                                (mergedGlass.isNotEmpty
-                                    ? mergedGlass.first.rateKey
-                                    : ''));
-                        final glassRate = mergedGlass
-                                .where((r) => r.rateKey == glassKey)
-                                .firstOrNull
-                                ?.effectivePrice ??
-                            0.0;
-                        final allGlasses = proj.items
-                            .expand(
-                                (it) => it.evaluatedSets.expand((s) => s.glasses))
-                            .toList();
-                        final hasAnyHw =
-                            proj.items.any((it) => it.hardware.isNotEmpty);
-                        projPricing = PricingEngine.evaluateProject(
-                          items: proj.items,
-                          mode: mode,
-                          wastePercent: wastePct,
-                          fallbackThickness: selThick,
-                          fallbackColor: selColor,
-                          ormCatalog: SeedRepository.instance.allCatalogPrices,
-                          customOverrides: ov,
-                          includeGlass:
-                              (projCfg?.includeGlass ?? true) &&
-                                  allGlasses.isNotEmpty,
-                          fallbackGlassKey: glassKey,
-                          fallbackGlassRatePerSqM: glassRate,
-                          includeHardware:
-                              (projCfg?.includeHardware ?? true) && hasAnyHw,
-                          glassCatalog: SeedRepository.instance.glassRates,
-                          hardwareCatalog: SeedRepository.instance.hardwareRates,
-                          materialOverrides: matOv,
-                          useItemOwnMaterialSpecs: useOwnSpecs,
-                        );
-                      }
-                      final bytes = await ProjectPdfGenerator.generate(
-                        proj,
-                        opts,
-                        pricingSummary: projPricing,
-                      );
-                      if (!mounted) return;
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => PdfPreviewAndShareScreen(
-                            title: 'เอกสารโครงการ Toolkit',
-                            fileName: ProjectPdfGenerator.suggestedFileName(),
-                            pdfBytes: bytes,
-                          ),
+                  : () {
+                      Navigator.pop(
+                        ctx,
+                        ProjectPdfOptions(
+                          includeSummary: s1,
+                          includeCutList: s2,
+                          includeBarOpt: s3,
+                          includeBom: s4,
+                          includePrices: !isStaff && s4 && showPrices,
                         ),
                       );
                     },
@@ -821,6 +912,40 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
         ),
       ),
     );
+    if (opts == null || !mounted || _pdfBusy) return;
+
+    setState(() => _pdfBusy = true);
+    try {
+      PricingSummary? projPricing;
+      if (opts.includePrices) {
+        final costCtx = await _computeProjectQuotationCostContext(proj);
+        projPricing = costCtx.summary;
+      }
+      final bytes = await ProjectPdfGenerator.generate(
+        proj,
+        opts,
+        pricingSummary: projPricing,
+      );
+      if (!mounted) return;
+      if (ModalRoute.of(context)?.isCurrent == true) {
+        await Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => PdfPreviewAndShareScreen(
+              title: 'เอกสารโครงการ Toolkit',
+              fileName: ProjectPdfGenerator.suggestedFileName(),
+              pdfBytes: bytes,
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        showToolkitSnackBar(context, 'ไม่สามารถสร้างไฟล์ PDF ได้: $e');
+      }
+    } finally {
+      if (mounted) setState(() => _pdfBusy = false);
+    }
   }
 
   @override
@@ -894,14 +1019,53 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
           // 4. ส่งออก PDF
           IconButton(
             tooltip: 'ส่งออก PDF โครงการ',
-            onPressed: proj == null ? null : _showExportPdfDialog,
+            onPressed: (proj == null || _pdfBusy) ? null : _showExportPdfDialog,
             icon: const Icon(Icons.picture_as_pdf_outlined),
           ),
         ],
       ),
-      body: _loading || proj == null
+      body: _loading
           ? const Center(child: CircularProgressIndicator())
-          : ListView(
+          : proj == null
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.folder_off_outlined,
+                          size: 52,
+                          color: ToolkitColors.slateMuted,
+                        ),
+                        const SizedBox(height: 12),
+                        const Text(
+                          'ไม่พบข้อมูลโปรเจกต์นี้ (อาจถูกลบออกจากระบบแล้ว)',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            color: ToolkitColors.slateDark,
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        FilledButton.icon(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: ToolkitColors.royalBlue,
+                          ),
+                          onPressed: () {
+                            if (Navigator.of(context).canPop()) {
+                              Navigator.of(context).pop();
+                            }
+                          },
+                          icon: const Icon(Icons.arrow_back_rounded, size: 18),
+                          label: const Text('ย้อนกลับ'),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              : ListView(
               padding: const EdgeInsets.all(14),
               children: [
                 // Quick Action: เบิก/ตัดสต็อกอุปกรณ์ตามโปรเจกต์
@@ -1195,7 +1359,11 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
                                     ),
                                   const SizedBox(height: 6),
                                   // Inline Quantity Stepper (กำหนดจำนวนชุดก่อนทำใบเสนอราคา)
-                                  Row(
+                                  Wrap(
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    spacing: 6,
+                                    runSpacing: 4,
                                     children: [
                                       const Text(
                                         'จำนวน:',
@@ -1205,32 +1373,35 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
                                           color: ToolkitColors.slateMuted,
                                         ),
                                       ),
-                                      const SizedBox(width: 6),
-                                      _CompactQtyStepper(
-                                        minusKey: ValueKey(
-                                            'proj_qty_minus_${it.id ?? idx}'),
-                                        valueKey: ValueKey(
-                                            'proj_qty_val_${it.id ?? idx}'),
-                                        plusKey: ValueKey(
-                                            'proj_qty_plus_${it.id ?? idx}'),
-                                        qty: it.totalUnits,
-                                        onMinus: it.sizeRows.length == 1 &&
-                                                it.totalUnits > 1
-                                            ? () => _applyItemQuantityUpdate(
-                                                  it,
-                                                  [it.sizeRows.first.qty - 1],
-                                                )
-                                            : (it.sizeRows.length > 1
-                                                ? () => _openItemQtyDialog(it)
-                                                : null),
-                                        onPlus: it.sizeRows.length == 1
-                                            ? () => _applyItemQuantityUpdate(
-                                                  it,
-                                                  [it.sizeRows.first.qty + 1],
-                                                )
-                                            : () => _openItemQtyDialog(it),
-                                        onTapNumber: () =>
-                                            _openItemQtyDialog(it),
+                                      FittedBox(
+                                        fit: BoxFit.scaleDown,
+                                        alignment: Alignment.centerLeft,
+                                        child: _CompactQtyStepper(
+                                          minusKey: ValueKey(
+                                              'proj_qty_minus_${it.id ?? idx}'),
+                                          valueKey: ValueKey(
+                                              'proj_qty_val_${it.id ?? idx}'),
+                                          plusKey: ValueKey(
+                                              'proj_qty_plus_${it.id ?? idx}'),
+                                          qty: it.totalUnits,
+                                          onMinus: it.sizeRows.length == 1 &&
+                                                  it.totalUnits > 1
+                                              ? () => _applyItemQuantityUpdate(
+                                                    it,
+                                                    [it.sizeRows.first.qty - 1],
+                                                  )
+                                              : (it.sizeRows.length > 1
+                                                  ? () => _openItemQtyDialog(it)
+                                                  : null),
+                                          onPlus: it.sizeRows.length == 1
+                                              ? () => _applyItemQuantityUpdate(
+                                                    it,
+                                                    [it.sizeRows.first.qty + 1],
+                                                  )
+                                              : () => _openItemQtyDialog(it),
+                                          onTapNumber: () =>
+                                              _openItemQtyDialog(it),
+                                        ),
                                       ),
                                     ],
                                   ),
@@ -2647,6 +2818,13 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
     }
 
     if (edit != null) {
+      final editItemMatCosts = _resolveItemMaterialCosts(
+        _workingProject,
+        isInit: true,
+      );
+      bool anyQtyDiffers = false;
+      double sumOrigMat = 0.0;
+      double sumScaledMat = 0.0;
       for (int i = 0; i < edit.lines.length; i++) {
         final e = edit.lines[i];
         final matchedSrc =
@@ -2656,6 +2834,18 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
             (patId != null
                 ? AluproImageRegistry.instance.resolvePatternAsset(patId)
                 : null);
+        final rawMat = i < editItemMatCosts.length ? editItemMatCosts[i] : 0.0;
+        double lineMat = rawMat;
+        if (rawMat > 0 && matchedSrc != null && matchedSrc.totalUnits > 0) {
+          sumOrigMat += rawMat;
+          if (e.qty != matchedSrc.totalUnits) {
+            anyQtyDiffers = true;
+            lineMat = PricingEngine.round2(
+              (rawMat / matchedSrc.totalUnits) * e.qty,
+            );
+          }
+          sumScaledMat += lineMat;
+        }
         _lines.add(
           _EditableQtLine(
             sourceItem: matchedSrc,
@@ -2666,10 +2856,16 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
             sizeText: e.sizeText,
             qty: e.qty,
             suggestedUnitPrice: e.unitPrice,
+            baseMaterialCost: lineMat,
             initialConfirmed: true,
             initialCustomizedSubtitle: true,
             initialEditedPrice: true,
           ),
+        );
+      }
+      if (anyQtyDiffers && sumOrigMat > 0 && _effectiveMaterialCost > 0) {
+        _effectiveMaterialCost = PricingEngine.round2(
+          _effectiveMaterialCost * (sumScaledMat / sumOrigMat),
         );
       }
       _lumpSumCtrl =
@@ -3210,7 +3406,10 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
         ),
       ),
     );
-    if (widget.editingQuotation != null && updated == true && mounted) {
+    if (widget.editingQuotation != null &&
+        updated == true &&
+        mounted &&
+        ModalRoute.of(context)?.isCurrent == true) {
       Navigator.pop(context, true);
     }
   }
@@ -4330,6 +4529,9 @@ class _QuotationPreviewScreenState extends State<QuotationPreviewScreen> {
   late SavedQuotation _qt;
   late bool _isSaved;
   bool _saving = false;
+  bool _didSaveOrUpdate = false;
+  bool _openingEdit = false;
+  bool _pdfActionBusy = false;
   Uint8List? _pdfBytes;
 
   @override
@@ -4343,12 +4545,49 @@ class _QuotationPreviewScreenState extends State<QuotationPreviewScreen> {
   }
 
   Future<void> _buildPdf() async {
-    final bytes = await QuotationPdfGenerator.generate(
-      quotation: _qt,
-      shopInfo: widget.shopInfo,
-    );
-    if (!mounted) return;
-    setState(() => _pdfBytes = bytes);
+    try {
+      final bytes = await QuotationPdfGenerator.generate(
+        quotation: _qt,
+        shopInfo: widget.shopInfo,
+      );
+      if (!mounted) return;
+      setState(() => _pdfBytes = bytes);
+    } catch (e) {
+      if (mounted) {
+        showToolkitSnackBar(context, 'ไม่สามารถสร้างตัวอย่าง PDF ได้: $e');
+      }
+    }
+  }
+
+  Future<void> _sharePdf(String fileName) async {
+    if (_pdfActionBusy || !_isSaved || _pdfBytes == null) return;
+    setState(() => _pdfActionBusy = true);
+    try {
+      await Printing.sharePdf(bytes: _pdfBytes!, filename: fileName);
+    } catch (e) {
+      if (mounted) {
+        showToolkitSnackBar(context, 'ไม่สามารถแชร์ PDF ได้: $e');
+      }
+    } finally {
+      if (mounted) setState(() => _pdfActionBusy = false);
+    }
+  }
+
+  Future<void> _printPdf(String fileName) async {
+    if (_pdfActionBusy || !_isSaved || _pdfBytes == null) return;
+    setState(() => _pdfActionBusy = true);
+    try {
+      await Printing.layoutPdf(
+        name: fileName,
+        onLayout: (_) async => _pdfBytes!,
+      );
+    } catch (e) {
+      if (mounted) {
+        showToolkitSnackBar(context, 'ไม่สามารถพิมพ์/บันทึก PDF ได้: $e');
+      }
+    } finally {
+      if (mounted) setState(() => _pdfActionBusy = false);
+    }
   }
 
   Future<void> _saveQuotationNow({bool asNewRevision = false}) async {
@@ -4460,6 +4699,7 @@ class _QuotationPreviewScreenState extends State<QuotationPreviewScreen> {
       setState(() {
         _qt = persisted;
         _isSaved = true;
+        _didSaveOrUpdate = true;
         _pdfBytes = bytes;
       });
       showToolkitSnackBar(
@@ -4468,38 +4708,67 @@ class _QuotationPreviewScreenState extends State<QuotationPreviewScreen> {
             ? 'อัปเดตใบเสนอราคา ${_qt.qtNumber} แล้ว'
             : 'บันทึกใบเสนอราคา ${_qt.qtNumber} แล้ว',
       );
+    } catch (e) {
+      if (mounted) {
+        showToolkitSnackBar(context, 'ไม่สามารถบันทึกใบเสนอราคาได้: $e');
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }
   }
 
   Future<void> _openEditSavedQuotation() async {
+    if (_openingEdit || _saving) return;
     if (_isStaffLoggedIn()) {
       showToolkitSnackBar(context, 'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น');
       return;
     }
-    final proj = await AppDatabase.instance.getProject(_qt.projectId);
-    if (!mounted) return;
-    final targetProj = proj ??
-        SavedProject(
-          id: _qt.projectId,
-          name: _qt.projectName,
-          createdAt: _qt.createdAt,
-          updatedAt: _qt.createdAt,
-        );
-    final updated = await Navigator.push<bool>(
-      context,
-      MaterialPageRoute(
-        builder: (_) => QuotationBuilderScreen(
-          project: targetProj,
-          shopInfo: widget.shopInfo,
-          estimatedAluminumCost: 0.0,
-          editingQuotation: _qt,
+    setState(() => _openingEdit = true);
+    try {
+      final proj = await AppDatabase.instance.getProject(_qt.projectId);
+      final targetProj = proj ??
+          SavedProject(
+            id: _qt.projectId,
+            name: _qt.projectName,
+            createdAt: _qt.createdAt,
+            updatedAt: _qt.createdAt,
+          );
+      final costCtx = await _computeProjectQuotationCostContext(targetProj);
+      if (!mounted) return;
+      final updated = await Navigator.push<bool>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => QuotationBuilderScreen(
+            project: targetProj,
+            shopInfo: widget.shopInfo,
+            estimatedAluminumCost: costCtx.estimatedMaterialCost,
+            itemMaterialCosts: costCtx.itemMaterialCosts,
+            initialAluminumThickness: costCtx.selectedThickness,
+            initialAluminumColor: costCtx.selectedColor,
+            initialGlassKey:
+                costCtx.includeGlass ? costCtx.selectedGlassKey : null,
+            useItemOwnMaterialSpecs: costCtx.useItemOwnMaterialSpecs,
+            openingAreaSqM: costCtx.openingAreaSqM,
+            initialProfitPercent: costCtx.profitPercent,
+            initialProfitBaseMode: costCtx.profitBaseMode,
+            initialLaborMode: costCtx.laborMode,
+            initialLaborRate: costCtx.laborRate,
+            editingQuotation: _qt,
+          ),
         ),
-      ),
-    );
-    if (updated == true && mounted) {
-      Navigator.pop(context, true);
+      );
+      if (updated == true && mounted) {
+        _didSaveOrUpdate = true;
+        if (ModalRoute.of(context)?.isCurrent == true) {
+          Navigator.pop(context, true);
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        showToolkitSnackBar(context, 'ไม่สามารถเปิดหน้าแก้ไขใบเสนอราคาได้: $e');
+      }
+    } finally {
+      if (mounted) setState(() => _openingEdit = false);
     }
   }
 
@@ -4510,195 +4779,200 @@ class _QuotationPreviewScreenState extends State<QuotationPreviewScreen> {
     }
     final fileName = '${_qt.qtNumber}.pdf';
     final isUpdatingExisting = widget.editingQuotationId != null;
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(_qt.qtNumber),
-        actions: [
-          if (!_isSaved)
-            IconButton(
-              tooltip: isUpdatingExisting
-                  ? 'บันทึกทับฉบับเดิม'
-                  : 'บันทึกใบเสนอราคา',
-              onPressed: _saving
-                  ? null
-                  : () => _saveQuotationNow(asNewRevision: false),
-              icon: const Icon(
-                Icons.check_circle_rounded,
-                color: ToolkitColors.successGreen,
+    return PopScope(
+      canPop: !_saving && !_didSaveOrUpdate,
+      onPopInvokedWithResult: (didPop, result) {
+        if (didPop || _saving) return;
+        if (ModalRoute.of(context)?.isCurrent == true) {
+          Navigator.of(context).pop(_didSaveOrUpdate);
+        }
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(_qt.qtNumber),
+          actions: [
+            if (!_isSaved)
+              IconButton(
+                tooltip: isUpdatingExisting
+                    ? 'บันทึกทับฉบับเดิม'
+                    : 'บันทึกใบเสนอราคา',
+                onPressed: _saving
+                    ? null
+                    : () => _saveQuotationNow(asNewRevision: false),
+                icon: const Icon(
+                  Icons.check_circle_rounded,
+                  color: ToolkitColors.successGreen,
+                ),
+              )
+            else
+              IconButton(
+                key: const ValueKey('qt_preview_edit_btn'),
+                tooltip: 'แก้ไขใบเสนอราคา',
+                onPressed: _openingEdit ? null : _openEditSavedQuotation,
+                icon: const Icon(Icons.edit_note_rounded),
               ),
-            )
-          else
             IconButton(
-              key: const ValueKey('qt_preview_edit_btn'),
-              tooltip: 'แก้ไขใบเสนอราคา',
-              onPressed: _openEditSavedQuotation,
-              icon: const Icon(Icons.edit_note_rounded),
+              tooltip: 'แชร์ PDF',
+              onPressed: (_isSaved && _pdfBytes != null && !_pdfActionBusy)
+                  ? () => _sharePdf(fileName)
+                  : null,
+              icon: const Icon(Icons.share_outlined),
             ),
-          IconButton(
-            tooltip: 'แชร์ PDF',
-            onPressed: (_isSaved && _pdfBytes != null)
-                ? () => Printing.sharePdf(bytes: _pdfBytes!, filename: fileName)
-                : null,
-            icon: const Icon(Icons.share_outlined),
-          ),
-          IconButton(
-            tooltip: 'พิมพ์ / บันทึก PDF',
-            onPressed: (_isSaved && _pdfBytes != null)
-                ? () => Printing.layoutPdf(
-                      name: fileName,
-                      onLayout: (_) async => _pdfBytes!,
-                    )
-                : null,
-            icon: const Icon(Icons.print_outlined),
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
-          // State 1 Warning Banner (Unsaved Preview)
-          if (!_isSaved)
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
-              color: const Color(0xFFFEF3C7),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      const Icon(
-                        Icons.info_outline_rounded,
-                        color: ToolkitColors.vipGoldText,
-                        size: 20,
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          isUpdatingExisting
-                              ? 'กำลังดูตัวอย่างฉบับแก้ไข กดบันทึกเพื่ออัปเดตเอกสารก่อนแชร์หรือพิมพ์'
-                              : 'กำลังดูตัวอย่าง กรุณาตรวจเอกสารแล้วกดบันทึกก่อนแชร์ บันทึก PDF หรือพิมพ์',
-                          style: const TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                            color: ToolkitColors.vipGoldText,
+            IconButton(
+              tooltip: 'พิมพ์ / บันทึก PDF',
+              onPressed: (_isSaved && _pdfBytes != null && !_pdfActionBusy)
+                  ? () => _printPdf(fileName)
+                  : null,
+              icon: const Icon(Icons.print_outlined),
+            ),
+          ],
+        ),
+        body: Column(
+          children: [
+            // State 1 Warning Banner (Unsaved Preview)
+            if (!_isSaved)
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                color: const Color(0xFFFEF3C7),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(
+                          Icons.info_outline_rounded,
+                          color: ToolkitColors.vipGoldText,
+                          size: 20,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            isUpdatingExisting
+                                ? 'กำลังดูตัวอย่างฉบับแก้ไข กดบันทึกเพื่ออัปเดตเอกสารก่อนแชร์หรือพิมพ์'
+                                : 'กำลังดูตัวอย่าง กรุณาตรวจเอกสารแล้วกดบันทึกก่อนแชร์ บันทึก PDF หรือพิมพ์',
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: ToolkitColors.vipGoldText,
+                            ),
                           ),
                         ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: [
-                      FilledButton(
-                        key: const ValueKey('qt_preview_save_btn'),
-                        style: FilledButton.styleFrom(
-                          backgroundColor: ToolkitColors.successGreen,
-                          visualDensity: VisualDensity.compact,
-                        ),
-                        onPressed: _saving
-                            ? null
-                            : () => _saveQuotationNow(asNewRevision: false),
-                        child: Text(
-                          isUpdatingExisting
-                              ? 'บันทึกทับฉบับเดิม'
-                              : 'บันทึกใบเสนอราคา',
-                        ),
-                      ),
-                      if (isUpdatingExisting)
-                        OutlinedButton(
-                          key: const ValueKey('qt_preview_save_rev_btn'),
-                          style: OutlinedButton.styleFrom(
-                            backgroundColor: Colors.white,
-                            foregroundColor: ToolkitColors.deepNavy,
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        FilledButton(
+                          key: const ValueKey('qt_preview_save_btn'),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: ToolkitColors.successGreen,
                             visualDensity: VisualDensity.compact,
                           ),
                           onPressed: _saving
                               ? null
-                              : () => _saveQuotationNow(asNewRevision: true),
-                          child: const Text('บันทึกเป็นฉบับใหม่ (Rev)'),
+                              : () => _saveQuotationNow(asNewRevision: false),
+                          child: Text(
+                            isUpdatingExisting
+                                ? 'บันทึกทับฉบับเดิม'
+                                : 'บันทึกใบเสนอราคา',
+                          ),
                         ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-
-          Expanded(
-            child: _pdfBytes == null
-                ? const Center(child: CircularProgressIndicator())
-                : PdfPreview(
-                    build: (_) async => _pdfBytes!,
-                    pdfFileName: fileName,
-                    allowPrinting: _isSaved,
-                    allowSharing: _isSaved,
-                    canChangeOrientation: false,
-                    canChangePageFormat: false,
-                    canDebug: false,
-                  ),
-          ),
-
-          // State 2 Unlocked Bottom Navy Bar
-          if (_isSaved && _pdfBytes != null)
-            Container(
-              padding: const EdgeInsets.fromLTRB(12, 10, 12, 14),
-              decoration: const BoxDecoration(
-                color: Colors.white,
-                border: Border(top: BorderSide(color: ToolkitColors.cardBorder)),
-              ),
-              child: SafeArea(
-                top: false,
-                child: Row(
-                  children: [
-                    OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: ToolkitColors.deepNavy,
-                        side: const BorderSide(color: ToolkitColors.cardBorder),
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 12, vertical: 13),
-                      ),
-                      onPressed: _openEditSavedQuotation,
-                      icon: const Icon(Icons.edit_note_rounded, size: 18),
-                      label: const Text('แก้ไข'),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: FilledButton.icon(
-                        style: FilledButton.styleFrom(
-                          backgroundColor: ToolkitColors.deepNavy,
-                          padding: const EdgeInsets.symmetric(vertical: 13),
-                        ),
-                        onPressed: () {
-                          Printing.sharePdf(
-                              bytes: _pdfBytes!, filename: fileName);
-                        },
-                        icon: const Icon(Icons.share_outlined, size: 18),
-                        label: const Text('แชร์ PDF'),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: FilledButton.icon(
-                        style: FilledButton.styleFrom(
-                          backgroundColor: ToolkitColors.royalBlue,
-                          padding: const EdgeInsets.symmetric(vertical: 13),
-                        ),
-                        onPressed: () {
-                          Printing.layoutPdf(
-                            name: fileName,
-                            onLayout: (_) async => _pdfBytes!,
-                          );
-                        },
-                        icon: const Icon(Icons.print_outlined, size: 18),
-                        label: const Text('บันทึก / พิมพ์'),
-                      ),
+                        if (isUpdatingExisting)
+                          OutlinedButton(
+                            key: const ValueKey('qt_preview_save_rev_btn'),
+                            style: OutlinedButton.styleFrom(
+                              backgroundColor: Colors.white,
+                              foregroundColor: ToolkitColors.deepNavy,
+                              visualDensity: VisualDensity.compact,
+                            ),
+                            onPressed: _saving
+                                ? null
+                                : () => _saveQuotationNow(asNewRevision: true),
+                            child: const Text('บันทึกเป็นฉบับใหม่ (Rev)'),
+                          ),
+                      ],
                     ),
                   ],
                 ),
               ),
+
+            Expanded(
+              child: _pdfBytes == null
+                  ? const Center(child: CircularProgressIndicator())
+                  : PdfPreview(
+                      build: (_) async => _pdfBytes!,
+                      pdfFileName: fileName,
+                      allowPrinting: _isSaved,
+                      allowSharing: _isSaved,
+                      canChangeOrientation: false,
+                      canChangePageFormat: false,
+                      canDebug: false,
+                    ),
             ),
-        ],
+
+            // State 2 Unlocked Bottom Navy Bar
+            if (_isSaved && _pdfBytes != null)
+              Container(
+                padding: const EdgeInsets.fromLTRB(12, 10, 12, 14),
+                decoration: const BoxDecoration(
+                  color: Colors.white,
+                  border:
+                      Border(top: BorderSide(color: ToolkitColors.cardBorder)),
+                ),
+                child: SafeArea(
+                  top: false,
+                  child: Row(
+                    children: [
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: ToolkitColors.deepNavy,
+                          side: const BorderSide(
+                              color: ToolkitColors.cardBorder),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 13),
+                        ),
+                        onPressed:
+                            _openingEdit ? null : _openEditSavedQuotation,
+                        icon: const Icon(Icons.edit_note_rounded, size: 18),
+                        label: const Text('แก้ไข'),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: FilledButton.icon(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: ToolkitColors.deepNavy,
+                            padding: const EdgeInsets.symmetric(vertical: 13),
+                          ),
+                          onPressed: _pdfActionBusy
+                              ? null
+                              : () => _sharePdf(fileName),
+                          icon: const Icon(Icons.share_outlined, size: 18),
+                          label: const Text('แชร์ PDF'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: FilledButton.icon(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: ToolkitColors.royalBlue,
+                            padding: const EdgeInsets.symmetric(vertical: 13),
+                          ),
+                          onPressed: _pdfActionBusy
+                              ? null
+                              : () => _printPdf(fileName),
+                          icon: const Icon(Icons.print_outlined, size: 18),
+                          label: const Text('บันทึก / พิมพ์'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -4720,6 +4994,7 @@ class _QuotationHistoryScreenState extends State<QuotationHistoryScreen> {
   List<SavedQuotation> _list = [];
   ShopInfo _shop = const ShopInfo();
   bool _loading = true;
+  bool _openingEdit = false;
 
   @override
   void initState() {
@@ -4740,31 +5015,53 @@ class _QuotationHistoryScreenState extends State<QuotationHistoryScreen> {
   }
 
   Future<void> _editQuotation(SavedQuotation q) async {
+    if (_openingEdit) return;
     if (_isStaffLoggedIn()) {
       showToolkitSnackBar(context, 'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น');
       return;
     }
-    final proj = await AppDatabase.instance.getProject(widget.projectId);
-    if (!mounted) return;
-    final targetProj = proj ??
-        SavedProject(
-          id: widget.projectId,
-          name: q.projectName,
-          createdAt: q.createdAt,
-          updatedAt: q.createdAt,
-        );
-    final updated = await Navigator.push<bool>(
-      context,
-      MaterialPageRoute(
-        builder: (_) => QuotationBuilderScreen(
-          project: targetProj,
-          shopInfo: _shop,
-          estimatedAluminumCost: 0.0,
-          editingQuotation: q,
+    setState(() => _openingEdit = true);
+    try {
+      final proj = await AppDatabase.instance.getProject(widget.projectId);
+      final targetProj = proj ??
+          SavedProject(
+            id: widget.projectId,
+            name: q.projectName,
+            createdAt: q.createdAt,
+            updatedAt: q.createdAt,
+          );
+      final costCtx = await _computeProjectQuotationCostContext(targetProj);
+      if (!mounted) return;
+      final updated = await Navigator.push<bool>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => QuotationBuilderScreen(
+            project: targetProj,
+            shopInfo: _shop,
+            estimatedAluminumCost: costCtx.estimatedMaterialCost,
+            itemMaterialCosts: costCtx.itemMaterialCosts,
+            initialAluminumThickness: costCtx.selectedThickness,
+            initialAluminumColor: costCtx.selectedColor,
+            initialGlassKey:
+                costCtx.includeGlass ? costCtx.selectedGlassKey : null,
+            useItemOwnMaterialSpecs: costCtx.useItemOwnMaterialSpecs,
+            openingAreaSqM: costCtx.openingAreaSqM,
+            initialProfitPercent: costCtx.profitPercent,
+            initialProfitBaseMode: costCtx.profitBaseMode,
+            initialLaborMode: costCtx.laborMode,
+            initialLaborRate: costCtx.laborRate,
+            editingQuotation: q,
+          ),
         ),
-      ),
-    );
-    if (updated == true) _load();
+      );
+      if (updated == true && mounted) _load();
+    } catch (e) {
+      if (mounted) {
+        showToolkitSnackBar(context, 'ไม่สามารถเปิดหน้าแก้ไขใบเสนอราคาได้: $e');
+      }
+    } finally {
+      if (mounted) setState(() => _openingEdit = false);
+    }
   }
 
   @override
@@ -4862,7 +5159,8 @@ class _QuotationHistoryScreenState extends State<QuotationHistoryScreen> {
                                       .withValues(alpha: 0.4),
                                 ),
                               ),
-                              onPressed: () => _editQuotation(q),
+                              onPressed:
+                                  _openingEdit ? null : () => _editQuotation(q),
                               icon: const Icon(Icons.edit_note_rounded,
                                   size: 15),
                               label: const Text(
@@ -5197,12 +5495,24 @@ class _EditProjectMetaDialogState extends State<_EditProjectMetaDialog> {
               : () async {
                   if (_nameCtrl.text.trim().isEmpty) return;
                   setState(() => _saving = true);
-                  await AppDatabase.instance.updateProjectMeta(
-                    widget.project.id!,
-                    name: _nameCtrl.text.trim(),
-                    note: _noteCtrl.text.trim(),
-                  );
-                  if (context.mounted) Navigator.pop(context, true);
+                  try {
+                    await AppDatabase.instance.updateProjectMeta(
+                      widget.project.id!,
+                      name: _nameCtrl.text.trim(),
+                      note: _noteCtrl.text.trim(),
+                    );
+                    if (context.mounted &&
+                        ModalRoute.of(context)?.isCurrent == true) {
+                      Navigator.pop(context, true);
+                    }
+                  } catch (e) {
+                    if (context.mounted) {
+                      showToolkitSnackBar(
+                          context, 'ไม่สามารถบันทึกข้อมูลโปรเจกต์ได้: $e');
+                    }
+                  } finally {
+                    if (mounted) setState(() => _saving = false);
+                  }
                 },
           child: const Text('บันทึก'),
         ),
@@ -5273,12 +5583,24 @@ class _EditItemMetaDialogState extends State<_EditItemMetaDialog> {
               ? null
               : () async {
                   setState(() => _saving = true);
-                  await AppDatabase.instance.updateProjectItemMeta(
-                    widget.item.id!,
-                    refCode: _refCtrl.text.trim(),
-                    installLocation: _locCtrl.text.trim(),
-                  );
-                  if (context.mounted) Navigator.pop(context, true);
+                  try {
+                    await AppDatabase.instance.updateProjectItemMeta(
+                      widget.item.id!,
+                      refCode: _refCtrl.text.trim(),
+                      installLocation: _locCtrl.text.trim(),
+                    );
+                    if (context.mounted &&
+                        ModalRoute.of(context)?.isCurrent == true) {
+                      Navigator.pop(context, true);
+                    }
+                  } catch (e) {
+                    if (context.mounted) {
+                      showToolkitSnackBar(
+                          context, 'ไม่สามารถบันทึกข้อมูลรายการได้: $e');
+                    }
+                  } finally {
+                    if (mounted) setState(() => _saving = false);
+                  }
                 },
           child: const Text('บันทึก'),
         ),

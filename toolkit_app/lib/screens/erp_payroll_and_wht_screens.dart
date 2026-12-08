@@ -122,6 +122,73 @@ Widget _buildAccessDeniedView({
   );
 }
 
+Widget _buildLoadErrorView({
+  required String message,
+  required VoidCallback onRetry,
+}) {
+  return Center(
+    child: Padding(
+      padding: const EdgeInsets.all(20),
+      child: Container(
+        constraints: const BoxConstraints(maxWidth: 420),
+        padding: const EdgeInsets.all(20),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: ToolkitColors.cardBorder),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFEF2F2),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Icon(
+                Icons.error_outline_rounded,
+                color: Color(0xFFDC2626),
+                size: 28,
+              ),
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'ไม่สามารถโหลดข้อมูลได้',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontWeight: FontWeight.w700,
+                fontSize: 15.5,
+                color: ToolkitColors.slateDark,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              message,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 13,
+                height: 1.45,
+                color: ToolkitColors.slateMuted,
+              ),
+            ),
+            const SizedBox(height: 14),
+            FilledButton.icon(
+              onPressed: onRetry,
+              style: FilledButton.styleFrom(
+                backgroundColor: ToolkitColors.royalBlue,
+                foregroundColor: Colors.white,
+              ),
+              icon: const Icon(Icons.refresh_rounded, size: 18),
+              label: const Text('ลองใหม่'),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
 class ErpPayrollScreen extends StatefulWidget {
   const ErpPayrollScreen({super.key});
 
@@ -134,9 +201,15 @@ class _ErpPayrollScreenState extends State<ErpPayrollScreen> {
   List<ErpEmployeeModel> _employees = [];
   CloudSession? _session;
   bool _sessionLoaded = false;
+  bool _sessionFailed = false;
+  bool _loading = true;
+  String? _loadError;
+  bool _exportingPdf = false;
 
   bool get _canPayroll =>
-      _sessionLoaded && (_session == null || _session!.canAccessPayroll);
+      _sessionLoaded &&
+      !_sessionFailed &&
+      (_session == null || _session!.canAccessPayroll);
 
   @override
   void initState() {
@@ -145,27 +218,72 @@ class _ErpPayrollScreenState extends State<ErpPayrollScreen> {
   }
 
   Future<void> _load() async {
+    if (mounted && (_loadError != null || !_sessionLoaded)) {
+      setState(() {
+        _loading = true;
+        _loadError = null;
+      });
+    }
+    CloudSession? nextSession = _session;
+    bool nextSessionFailed = false;
+    List<ErpPayrollRunModel> nextRuns = _runs;
+    List<ErpEmployeeModel> nextEmployees = _employees;
+    String? nextError;
     try {
       final db = AppDatabase.instance;
-      final results = await Future.wait<Object?>([
-        db.getCloudSession(),
-        db.listErpPayrollRuns(),
-        db.listErpEmployees(),
-      ]);
-      if (!mounted) return;
-      final session = results[0] as CloudSession?;
-      final canPayroll = session == null || session.canAccessPayroll;
-      setState(() {
-        _session = session;
-        _sessionLoaded = true;
-        _runs = canPayroll
-            ? results[1] as List<ErpPayrollRunModel>
-            : const <ErpPayrollRunModel>[];
-        _employees = canPayroll
-            ? results[2] as List<ErpEmployeeModel>
-            : const <ErpEmployeeModel>[];
-      });
-    } catch (_) {}
+      final sessionFuture = db.getCloudSession().then<({CloudSession? value, Object? error})>(
+            (s) => (value: s, error: null),
+            onError: (Object e) => (value: null, error: e),
+          );
+      final runsFuture =
+          db.listErpPayrollRuns().then<({List<ErpPayrollRunModel>? value, Object? error})>(
+                (list) => (value: list, error: null),
+                onError: (Object e) => (value: null, error: e),
+              );
+      final empsFuture =
+          db.listErpEmployees().then<({List<ErpEmployeeModel>? value, Object? error})>(
+                (list) => (value: list, error: null),
+                onError: (Object e) => (value: null, error: e),
+              );
+      final sessionRes = await sessionFuture;
+      final runsRes = await runsFuture;
+      final empsRes = await empsFuture;
+      if (sessionRes.error != null) {
+        nextSession = null;
+        nextSessionFailed = true;
+        nextRuns = const <ErpPayrollRunModel>[];
+        nextEmployees = const <ErpEmployeeModel>[];
+        nextError = 'ตรวจสอบสิทธิ์การเข้าถึงไม่สำเร็จ: ${sessionRes.error}';
+      } else {
+        nextSession = sessionRes.value;
+        final canPayroll = nextSession == null || nextSession.canAccessPayroll;
+        if (!canPayroll) {
+          nextRuns = const <ErpPayrollRunModel>[];
+          nextEmployees = const <ErpEmployeeModel>[];
+        } else if (runsRes.error != null || empsRes.error != null) {
+          nextError = 'โหลดข้อมูลค่าแรงไม่สำเร็จ: ${runsRes.error ?? empsRes.error}';
+        } else {
+          nextRuns = runsRes.value ?? const <ErpPayrollRunModel>[];
+          nextEmployees = empsRes.value ?? const <ErpEmployeeModel>[];
+        }
+      }
+    } catch (e) {
+      nextError = 'โหลดข้อมูลค่าแรงไม่สำเร็จ: $e';
+    } finally {
+      if (mounted) {
+        setState(() {
+          _session = nextSession;
+          _sessionFailed = nextSessionFailed;
+          _sessionLoaded = true;
+          _loading = false;
+          _loadError = nextError;
+          if (nextError == null || nextSessionFailed) {
+            _runs = nextRuns;
+            _employees = nextEmployees;
+          }
+        });
+      }
+    }
   }
 
   Future<void> _addOrEditEmployee({ErpEmployeeModel? existing}) async {
@@ -210,13 +328,26 @@ class _ErpPayrollScreenState extends State<ErpPayrollScreen> {
   }
 
   Future<void> _sharePayslips(ErpPayrollRunModel run) async {
-    if (!_canPayroll) return;
-    final shop = await AppDatabase.instance.getShopInfo();
-    final bytes = await ErpPayrollPdfGenerator.buildPayslips(
-      run: run,
-      companyName: shop.shopName.isNotEmpty ? shop.shopName : 'บริษัท อัครพลกระจกอลูมิเนียม จำกัด',
-    );
-    await Printing.sharePdf(bytes: bytes, filename: 'payslips-${run.runCode}.pdf');
+    if (!_canPayroll || _exportingPdf) return;
+    setState(() => _exportingPdf = true);
+    try {
+      final shop = await AppDatabase.instance.getShopInfo();
+      final bytes = await ErpPayrollPdfGenerator.buildPayslips(
+        run: run,
+        companyName: shop.shopName.isNotEmpty
+            ? shop.shopName
+            : 'บริษัท อัครพลกระจกอลูมิเนียม จำกัด',
+      );
+      await Printing.sharePdf(bytes: bytes, filename: 'payslips-${run.runCode}.pdf');
+    } catch (e) {
+      if (mounted && ScaffoldMessenger.maybeOf(context) != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('สร้างหรือแชร์สลิป PDF ไม่สำเร็จ: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _exportingPdf = false);
+    }
   }
 
   @override
@@ -229,6 +360,21 @@ class _ErpPayrollScreenState extends State<ErpPayrollScreen> {
             'กำลังตรวจสอบสิทธิ์...',
             style: TextStyle(color: ToolkitColors.slateMuted),
           ),
+        ),
+      );
+    }
+    if (_loading) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('ลูกน้อง & ค่าแรงครึ่งเดือน')),
+        body: const Center(child: CircularProgressIndicator()),
+      );
+    }
+    if (_loadError != null) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('ลูกน้อง & ค่าแรงครึ่งเดือน')),
+        body: _buildLoadErrorView(
+          message: _loadError!,
+          onRetry: _load,
         ),
       );
     }
@@ -336,7 +482,7 @@ class _ErpPayrollScreenState extends State<ErpPayrollScreen> {
                                         label: const Text('กรอกวันทำงาน/แก้ไข', style: TextStyle(fontSize: 12)),
                                       ),
                                       ElevatedButton.icon(
-                                        onPressed: () => _sharePayslips(r),
+                                        onPressed: _exportingPdf ? null : () => _sharePayslips(r),
                                         style: ElevatedButton.styleFrom(
                                           backgroundColor: ToolkitColors.royalBlue,
                                           foregroundColor: Colors.white,
@@ -419,10 +565,16 @@ class _ErpPayrollRunEditorScreenState extends State<ErpPayrollRunEditorScreen> {
   Map<String, double> _priorMonthlySso = const {};
   CloudSession? _session;
   bool _sessionLoaded = false;
+  bool _sessionFailed = false;
+  bool _loading = true;
+  String? _loadError;
   bool _saving = false;
+  bool _exportingPdf = false;
 
   bool get _canPayroll =>
-      _sessionLoaded && (_session == null || _session!.canAccessPayroll);
+      _sessionLoaded &&
+      !_sessionFailed &&
+      (_session == null || _session!.canAccessPayroll);
 
   @override
   void initState() {
@@ -434,31 +586,65 @@ class _ErpPayrollRunEditorScreenState extends State<ErpPayrollRunEditorScreen> {
   }
 
   Future<void> _initEditor() async {
+    if (mounted && (_loadError != null || !_sessionLoaded)) {
+      setState(() {
+        _loading = true;
+        _loadError = null;
+      });
+    }
+    CloudSession? nextSession = _session;
+    bool nextSessionFailed = false;
+    Map<String, double> nextPriorMap = _priorMonthlySso;
+    String? nextError;
     try {
       final db = AppDatabase.instance;
-      final results = await Future.wait<Object?>([
-        db.getCloudSession(),
-        db.listErpPayrollRuns(),
-      ]);
-      if (!mounted) return;
-      final session = results[0] as CloudSession?;
-      final canPayroll = session == null || session.canAccessPayroll;
-      final allRuns = canPayroll
-          ? results[1] as List<ErpPayrollRunModel>
-          : const <ErpPayrollRunModel>[];
-      final priorMap = canPayroll
-          ? _computePriorMonthlySso(
-              allRuns,
-              _run.periodEnd,
-              excludeRunId: _run.id,
-            )
-          : const <String, double>{};
-      setState(() {
-        _session = session;
-        _sessionLoaded = true;
-        _priorMonthlySso = priorMap;
-      });
-    } catch (_) {}
+      final sessionFuture = db.getCloudSession().then<({CloudSession? value, Object? error})>(
+            (s) => (value: s, error: null),
+            onError: (Object e) => (value: null, error: e),
+          );
+      final runsFuture =
+          db.listErpPayrollRuns().then<({List<ErpPayrollRunModel>? value, Object? error})>(
+                (list) => (value: list, error: null),
+                onError: (Object e) => (value: null, error: e),
+              );
+      final sessionRes = await sessionFuture;
+      final runsRes = await runsFuture;
+      if (sessionRes.error != null) {
+        nextSession = null;
+        nextSessionFailed = true;
+        nextPriorMap = const <String, double>{};
+        nextError = 'ตรวจสอบสิทธิ์การเข้าถึงไม่สำเร็จ: ${sessionRes.error}';
+      } else {
+        nextSession = sessionRes.value;
+        final canPayroll = nextSession == null || nextSession.canAccessPayroll;
+        if (!canPayroll) {
+          nextPriorMap = const <String, double>{};
+        } else if (runsRes.error != null) {
+          nextError = 'โหลดข้อมูลรอบค่าแรงไม่สำเร็จ: ${runsRes.error}';
+        } else {
+          nextPriorMap = _computePriorMonthlySso(
+            runsRes.value ?? const <ErpPayrollRunModel>[],
+            _run.periodEnd,
+            excludeRunId: _run.id,
+          );
+        }
+      }
+    } catch (e) {
+      nextError = 'โหลดข้อมูลรอบค่าแรงไม่สำเร็จ: $e';
+    } finally {
+      if (mounted) {
+        setState(() {
+          _session = nextSession;
+          _sessionFailed = nextSessionFailed;
+          _sessionLoaded = true;
+          _loading = false;
+          _loadError = nextError;
+          if (nextError == null || nextSessionFailed) {
+            _priorMonthlySso = nextPriorMap;
+          }
+        });
+      }
+    }
   }
 
   ErpPayrollItemModel _recalc(
@@ -709,6 +895,32 @@ class _ErpPayrollRunEditorScreenState extends State<ErpPayrollRunEditorScreen> {
     }
   }
 
+  Future<void> _shareRunPayslipsPdf() async {
+    if (!_canPayroll || _saving || _exportingPdf) return;
+    setState(() => _exportingPdf = true);
+    try {
+      final shop = await AppDatabase.instance.getShopInfo();
+      final bytes = await ErpPayrollPdfGenerator.buildPayslips(
+        run: _buildUpdatedRun(),
+        companyName: shop.shopName.isNotEmpty
+            ? shop.shopName
+            : 'บริษัท อัครพลกระจกอลูมิเนียม จำกัด',
+      );
+      await Printing.sharePdf(
+        bytes: bytes,
+        filename: 'payslips-${_run.runCode}.pdf',
+      );
+    } catch (e) {
+      if (mounted && ScaffoldMessenger.maybeOf(context) != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('สร้างหรือแชร์สลิป PDF ไม่สำเร็จ: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _exportingPdf = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     if (!_sessionLoaded) {
@@ -719,6 +931,21 @@ class _ErpPayrollRunEditorScreenState extends State<ErpPayrollRunEditorScreen> {
             'กำลังตรวจสอบสิทธิ์...',
             style: TextStyle(color: ToolkitColors.slateMuted),
           ),
+        ),
+      );
+    }
+    if (_loading) {
+      return Scaffold(
+        appBar: AppBar(title: Text(_run.runCode)),
+        body: const Center(child: CircularProgressIndicator()),
+      );
+    }
+    if (_loadError != null) {
+      return Scaffold(
+        appBar: AppBar(title: Text(_run.runCode)),
+        body: _buildLoadErrorView(
+          message: _loadError!,
+          onRetry: _initEditor,
         ),
       );
     }
@@ -743,23 +970,14 @@ class _ErpPayrollRunEditorScreenState extends State<ErpPayrollRunEditorScreen> {
         actions: [
           IconButton(
             tooltip: 'พิมพ์สลิป PDF',
-            icon: const Icon(Icons.picture_as_pdf_outlined),
-            onPressed: _saving
-                ? null
-                : () async {
-                    if (!_canPayroll) return;
-                    final shop = await AppDatabase.instance.getShopInfo();
-                    final bytes = await ErpPayrollPdfGenerator.buildPayslips(
-                      run: _buildUpdatedRun(),
-                      companyName: shop.shopName.isNotEmpty
-                          ? shop.shopName
-                          : 'บริษัท อัครพลกระจกอลูมิเนียม จำกัด',
-                    );
-                    await Printing.sharePdf(
-                      bytes: bytes,
-                      filename: 'payslips-${_run.runCode}.pdf',
-                    );
-                  },
+            icon: _exportingPdf
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.picture_as_pdf_outlined),
+            onPressed: (_saving || _exportingPdf) ? null : _shareRunPayslipsPdf,
           ),
         ],
       ),
@@ -939,9 +1157,15 @@ class _ErpExpensesAndWhtScreenState extends State<ErpExpensesAndWhtScreen> {
   List<ErpWhtCertModel> _certs = [];
   CloudSession? _session;
   bool _sessionLoaded = false;
+  bool _sessionFailed = false;
+  bool _loading = true;
+  String? _loadError;
+  bool _exportingPdf = false;
 
   bool get _canOffice =>
-      _sessionLoaded && (_session == null || _session!.canAccessOffice);
+      _sessionLoaded &&
+      !_sessionFailed &&
+      (_session == null || _session!.canAccessOffice);
 
   @override
   void initState() {
@@ -950,27 +1174,73 @@ class _ErpExpensesAndWhtScreenState extends State<ErpExpensesAndWhtScreen> {
   }
 
   Future<void> _load() async {
+    if (mounted && (_loadError != null || !_sessionLoaded)) {
+      setState(() {
+        _loading = true;
+        _loadError = null;
+      });
+    }
+    CloudSession? nextSession = _session;
+    bool nextSessionFailed = false;
+    List<ErpExpenseModel> nextExpenses = _expenses;
+    List<ErpWhtCertModel> nextCerts = _certs;
+    String? nextError;
     try {
       final db = AppDatabase.instance;
-      final results = await Future.wait<Object?>([
-        db.getCloudSession(),
-        db.listErpExpenses(),
-        db.listErpWhtCerts(),
-      ]);
-      if (!mounted) return;
-      final session = results[0] as CloudSession?;
-      final canOffice = session == null || session.canAccessOffice;
-      setState(() {
-        _session = session;
-        _sessionLoaded = true;
-        _expenses = canOffice
-            ? results[1] as List<ErpExpenseModel>
-            : const <ErpExpenseModel>[];
-        _certs = canOffice
-            ? results[2] as List<ErpWhtCertModel>
-            : const <ErpWhtCertModel>[];
-      });
-    } catch (_) {}
+      final sessionFuture = db.getCloudSession().then<({CloudSession? value, Object? error})>(
+            (s) => (value: s, error: null),
+            onError: (Object e) => (value: null, error: e),
+          );
+      final expensesFuture =
+          db.listErpExpenses().then<({List<ErpExpenseModel>? value, Object? error})>(
+                (list) => (value: list, error: null),
+                onError: (Object e) => (value: null, error: e),
+              );
+      final certsFuture =
+          db.listErpWhtCerts().then<({List<ErpWhtCertModel>? value, Object? error})>(
+                (list) => (value: list, error: null),
+                onError: (Object e) => (value: null, error: e),
+              );
+      final sessionRes = await sessionFuture;
+      final expensesRes = await expensesFuture;
+      final certsRes = await certsFuture;
+      if (sessionRes.error != null) {
+        nextSession = null;
+        nextSessionFailed = true;
+        nextExpenses = const <ErpExpenseModel>[];
+        nextCerts = const <ErpWhtCertModel>[];
+        nextError = 'ตรวจสอบสิทธิ์การเข้าถึงไม่สำเร็จ: ${sessionRes.error}';
+      } else {
+        nextSession = sessionRes.value;
+        final canOffice = nextSession == null || nextSession.canAccessOffice;
+        if (!canOffice) {
+          nextExpenses = const <ErpExpenseModel>[];
+          nextCerts = const <ErpWhtCertModel>[];
+        } else if (expensesRes.error != null || certsRes.error != null) {
+          nextError =
+              'โหลดข้อมูลค่าใช้จ่ายและ 50 ทวิ ไม่สำเร็จ: ${expensesRes.error ?? certsRes.error}';
+        } else {
+          nextExpenses = expensesRes.value ?? const <ErpExpenseModel>[];
+          nextCerts = certsRes.value ?? const <ErpWhtCertModel>[];
+        }
+      }
+    } catch (e) {
+      nextError = 'โหลดข้อมูลค่าใช้จ่ายและ 50 ทวิ ไม่สำเร็จ: $e';
+    } finally {
+      if (mounted) {
+        setState(() {
+          _session = nextSession;
+          _sessionFailed = nextSessionFailed;
+          _sessionLoaded = true;
+          _loading = false;
+          _loadError = nextError;
+          if (nextError == null || nextSessionFailed) {
+            _expenses = nextExpenses;
+            _certs = nextCerts;
+          }
+        });
+      }
+    }
   }
 
   Future<void> _addOrEditExpense({ErpExpenseModel? existing}) async {
@@ -992,10 +1262,21 @@ class _ErpExpensesAndWhtScreenState extends State<ErpExpensesAndWhtScreen> {
   }
 
   Future<void> _shareWhtPdf(ErpWhtCertModel cert) async {
-    if (!_canOffice) return;
-    final shop = await AppDatabase.instance.getShopInfo();
-    final bytes = await ErpWht50TawiPdfGenerator.build(cert: cert, shop: shop);
-    await Printing.sharePdf(bytes: bytes, filename: '50tawi-${cert.certNumber}.pdf');
+    if (!_canOffice || _exportingPdf) return;
+    setState(() => _exportingPdf = true);
+    try {
+      final shop = await AppDatabase.instance.getShopInfo();
+      final bytes = await ErpWht50TawiPdfGenerator.build(cert: cert, shop: shop);
+      await Printing.sharePdf(bytes: bytes, filename: '50tawi-${cert.certNumber}.pdf');
+    } catch (e) {
+      if (mounted && ScaffoldMessenger.maybeOf(context) != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('สร้างหรือแชร์ 50 ทวิ PDF ไม่สำเร็จ: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _exportingPdf = false);
+    }
   }
 
   @override
@@ -1008,6 +1289,21 @@ class _ErpExpensesAndWhtScreenState extends State<ErpExpensesAndWhtScreen> {
             'กำลังตรวจสอบสิทธิ์...',
             style: TextStyle(color: ToolkitColors.slateMuted),
           ),
+        ),
+      );
+    }
+    if (_loading) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('ค่าใช้จ่าย & 50 ทวิ')),
+        body: const Center(child: CircularProgressIndicator()),
+      );
+    }
+    if (_loadError != null) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('ค่าใช้จ่าย & 50 ทวิ')),
+        body: _buildLoadErrorView(
+          message: _loadError!,
+          onRetry: _load,
         ),
       );
     }
@@ -1143,7 +1439,7 @@ class _ErpExpensesAndWhtScreenState extends State<ErpExpensesAndWhtScreen> {
                                         label: const Text('แก้ไข', style: TextStyle(fontSize: 12)),
                                       ),
                                       ElevatedButton.icon(
-                                        onPressed: () => _shareWhtPdf(c),
+                                        onPressed: _exportingPdf ? null : () => _shareWhtPdf(c),
                                         style: ElevatedButton.styleFrom(
                                           backgroundColor: ToolkitColors.royalBlue,
                                           foregroundColor: Colors.white,

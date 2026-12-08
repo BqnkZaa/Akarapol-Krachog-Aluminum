@@ -17,7 +17,7 @@ export async function GET(request: Request) {
     where: {
       deletedAt: null,
       ...(type && type !== "ALL"
-        ? { OR: [{ contactType: type }, { contactType: "BOTH" }] }
+        ? { contactType: { in: [type, "BOTH"] } }
         : {}),
       ...(q
         ? {

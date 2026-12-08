@@ -29,12 +29,18 @@ class ThaiBahtText {
   /// - `13899.30` -> `หนึ่งหมื่นสามพันแปดร้อยเก้าสิบเก้าบาทสามสิบสตางค์`
   /// - `0.50` -> `ห้าสิบสตางค์`
   /// - `-100.00` -> `ลบหนึ่งร้อยบาทถ้วน`
+  static const double maxSafeAmount = 9e13;
+
   static String convert(double amount) {
-    if (amount.isNaN || amount.isInfinite) {
+    if (!amount.isFinite) {
+      return 'ศูนย์บาทถ้วน';
+    }
+    final scaled = amount * 100.0;
+    if (!scaled.isFinite || amount.abs() >= maxSafeAmount) {
       return 'ศูนย์บาทถ้วน';
     }
 
-    final totalSatangSigned = (amount * 100.0).round();
+    final totalSatangSigned = scaled.round();
     if (totalSatangSigned == 0) {
       return 'ศูนย์บาทถ้วน';
     }
@@ -58,13 +64,14 @@ class ThaiBahtText {
   }
 
   static String _readInteger(int number) {
-    if (number == 0) return 'ศูนย์';
+    if (number <= 0) return 'ศูนย์';
     final s = number.toString();
     final len = s.length;
     final buf = StringBuffer();
 
     for (int i = 0; i < len; i++) {
       final d = s.codeUnitAt(i) - 48;
+      if (d < 0 || d > 9) continue;
       final posFromRight = len - 1 - i;
       final modPos = posFromRight % 6;
 

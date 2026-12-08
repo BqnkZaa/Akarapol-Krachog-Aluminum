@@ -24,7 +24,11 @@ export async function GET(
   if (!cert) {
     return NextResponse.json({ error: "ไม่พบหนังสือรับรอง 50 ทวิ" }, { status: 404 });
   }
-  const company = await prisma.erpCompanyProfile.findUnique({ where: { id: "default" } });
+  const company = await prisma.erpCompanyProfile.upsert({
+    where: { id: "default" },
+    create: { id: "default" },
+    update: {},
+  });
   return NextResponse.json({ cert, company: sanitizeCompanyForRole(company, auth.user.role) });
 }
 
@@ -72,6 +76,30 @@ export async function PATCH(
       ? round2(amountPaid * (whtRate / 100))
       : existing.whtAmount;
 
+    let payeeContactIdPatch: { payeeContactId: string | null } | undefined;
+    if (body.payeeContactId !== undefined) {
+      const rawPayeeId =
+        body.payeeContactId === null ? "" : String(body.payeeContactId).trim();
+      if (!rawPayeeId) {
+        payeeContactIdPatch = { payeeContactId: null };
+      } else {
+        const contact = await prisma.erpContact.findFirst({
+          where: {
+            id: rawPayeeId,
+            ...(rawPayeeId !== existing.payeeContactId ? { deletedAt: null } : {}),
+          },
+          select: { id: true },
+        });
+        if (!contact) {
+          return NextResponse.json(
+            { error: "ไม่พบข้อมูลผู้ถูกหักภาษี (คู่ค้า) ที่ระบุ" },
+            { status: 400 }
+          );
+        }
+        payeeContactIdPatch = { payeeContactId: contact.id };
+      }
+    }
+
     const cert = await prisma.erpWhtCertificate.update({
       where: { id },
       data: {
@@ -79,6 +107,7 @@ export async function PATCH(
         ["PND3", "PND53", "PND1A"].includes(body.formType)
           ? { formType: body.formType }
           : {}),
+        ...(payeeContactIdPatch ?? {}),
         ...(body.bookNo !== undefined && { bookNo: String(body.bookNo).trim() }),
         ...(body.seqNo !== undefined && { seqNo: String(body.seqNo).trim() }),
         ...(body.payeeName !== undefined && { payeeName: String(body.payeeName).trim() }),

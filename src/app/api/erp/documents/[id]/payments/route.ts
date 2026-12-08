@@ -10,6 +10,8 @@ import {
   parseJsonBody,
 } from "@/lib/erp-api-helpers";
 
+const PAYABLE_DOC_TYPES = new Set(["BL", "TIV", "INV"]);
+
 interface LockedDocumentRow {
   id: string;
   docType: string;
@@ -51,59 +53,65 @@ export async function POST(
     const rawPayDate = typeof body.paymentDate === "string" ? body.paymentDate.trim() : "";
     const paymentDate = rawPayDate || todayBangkokIso();
 
-    const result = await prisma.$transaction(async (tx) => {
-      const lockedDocs = await tx.$queryRaw<LockedDocumentRow[]>`
-        SELECT id, "docType", status, "grandTotal", "rootQtId", "parentDocId"
-        FROM "erp_documents"
-        WHERE id = ${id} AND "deletedAt" IS NULL
-        FOR UPDATE
-      `;
-      const doc = lockedDocs[0];
-      if (!doc) {
-        throw new ApiHttpError(404, "ไม่พบเอกสารนี้");
-      }
-      if (doc.status === "CANCELLED") {
-        throw new ApiHttpError(400, "ไม่สามารถบันทึกรับชำระเงินสำหรับเอกสารที่ถูกยกเลิกแล้วได้");
-      }
+    const result = await prisma.$transaction(
+      async (tx) => {
+        const lockedDocs = await tx.$queryRaw<LockedDocumentRow[]>`
+          SELECT id, "docType", status, "grandTotal", "rootQtId", "parentDocId"
+          FROM "erp_documents"
+          WHERE id = ${id} AND "deletedAt" IS NULL
+          FOR UPDATE
+        `;
+        const doc = lockedDocs[0];
+        if (!doc) {
+          throw new ApiHttpError(404, "ไม่พบเอกสารนี้");
+        }
+        if (!PAYABLE_DOC_TYPES.has(doc.docType.toUpperCase())) {
+          throw new ApiHttpError(400, "เอกสารประเภทนี้ไม่สามารถบันทึกรับชำระเงินได้");
+        }
+        if (doc.status === "CANCELLED") {
+          throw new ApiHttpError(400, "ไม่สามารถบันทึกรับชำระเงินสำหรับเอกสารที่ถูกยกเลิกแล้วได้");
+        }
 
-      const payment = await tx.erpDocumentPayment.create({
-        data: {
-          documentId: id,
-          paymentDate,
-          amount,
-          whtDeducted,
-          netReceived,
-          paymentMethod: String(body.paymentMethod ?? "TRANSFER"),
-          bankAccount: String(body.bankAccount ?? ""),
-          referenceNo: String(body.referenceNo ?? ""),
-          note: String(body.note ?? ""),
-          createdById: auth.user.id,
-        },
-      });
+        const payment = await tx.erpDocumentPayment.create({
+          data: {
+            documentId: id,
+            paymentDate,
+            amount,
+            whtDeducted,
+            netReceived,
+            paymentMethod: String(body.paymentMethod ?? "TRANSFER"),
+            bankAccount: String(body.bankAccount ?? ""),
+            referenceNo: String(body.referenceNo ?? ""),
+            note: String(body.note ?? ""),
+            createdById: auth.user.id,
+          },
+        });
 
-      const allPayments = await tx.erpDocumentPayment.findMany({
-        where: { documentId: id },
-        select: { amount: true },
-      });
-      const newPaid = round2(allPayments.reduce((acc, p) => acc + p.amount, 0));
-      const grandTotal = round2(parseFiniteNumber(doc.grandTotal, 0));
-      const nextStatus = newPaid >= grandTotal - 0.01 ? "COMPLETED" : "PARTIAL";
+        const allPayments = await tx.erpDocumentPayment.findMany({
+          where: { documentId: id },
+          select: { amount: true },
+        });
+        const newPaid = round2(allPayments.reduce((acc, p) => acc + p.amount, 0));
+        const grandTotal = round2(parseFiniteNumber(doc.grandTotal, 0));
+        const nextStatus = newPaid >= grandTotal - 0.01 ? "COMPLETED" : "PARTIAL";
 
-      const updated = await tx.erpDocument.update({
-        where: { id },
-        data: { paidAmount: newPaid, status: nextStatus },
-        include: {
-          items: { orderBy: { sortOrder: "asc" } },
-          payments: { orderBy: { paymentDate: "asc" } },
-        },
-      });
+        const updated = await tx.erpDocument.update({
+          where: { id },
+          data: { paidAmount: newPaid, status: nextStatus },
+          include: {
+            items: { orderBy: { sortOrder: "asc" } },
+            payments: { orderBy: { paymentDate: "asc" } },
+          },
+        });
 
-      if (doc.docType !== "QT") {
-        await syncParentQtStatus(doc, tx);
-      }
+        if (doc.docType !== "QT") {
+          await syncParentQtStatus(doc, tx);
+        }
 
-      return { payment, updated, nextStatus };
-    });
+        return { payment, updated, nextStatus };
+      },
+      { maxWait: 10000, timeout: 15000 }
+    );
 
     await logAudit(auth.user.id, "RECORD_PAYMENT", "DOCUMENT", id, {
       amount,
@@ -136,59 +144,65 @@ export async function DELETE(
 
   const { id } = await context.params;
   const { searchParams } = new URL(request.url);
-  const paymentId = searchParams.get("paymentId");
+  const paymentId = searchParams.get("paymentId")?.trim();
   if (!paymentId) {
     return NextResponse.json({ error: "กรุณาระบุ paymentId" }, { status: 400 });
   }
 
   try {
-    const result = await prisma.$transaction(async (tx) => {
-      const lockedDocs = await tx.$queryRaw<LockedDocumentRow[]>`
-        SELECT id, "docType", status, "grandTotal", "rootQtId", "parentDocId"
-        FROM "erp_documents"
-        WHERE id = ${id} AND "deletedAt" IS NULL
-        FOR UPDATE
-      `;
-      const doc = lockedDocs[0];
-      if (!doc) {
-        throw new ApiHttpError(404, "ไม่พบเอกสารนี้");
-      }
-      if (doc.status === "CANCELLED") {
-        throw new ApiHttpError(400, "ไม่สามารถแก้ไขรายการรับชำระของเอกสารที่ถูกยกเลิกแล้วได้");
-      }
+    const result = await prisma.$transaction(
+      async (tx) => {
+        const lockedDocs = await tx.$queryRaw<LockedDocumentRow[]>`
+          SELECT id, "docType", status, "grandTotal", "rootQtId", "parentDocId"
+          FROM "erp_documents"
+          WHERE id = ${id} AND "deletedAt" IS NULL
+          FOR UPDATE
+        `;
+        const doc = lockedDocs[0];
+        if (!doc) {
+          throw new ApiHttpError(404, "ไม่พบเอกสารนี้");
+        }
+        if (doc.status === "CANCELLED") {
+          throw new ApiHttpError(400, "ไม่สามารถแก้ไขรายการรับชำระของเอกสารที่ถูกยกเลิกแล้วได้");
+        }
 
-      await tx.erpDocumentPayment.deleteMany({
-        where: { id: paymentId, documentId: id },
-      });
+        const deleted = await tx.erpDocumentPayment.deleteMany({
+          where: { id: paymentId, documentId: id },
+        });
+        if (deleted.count === 0) {
+          throw new ApiHttpError(404, "ไม่พบรายการรับชำระเงินนี้");
+        }
 
-      const remainingPayments = await tx.erpDocumentPayment.findMany({
-        where: { documentId: id },
-        select: { amount: true },
-      });
-      const newPaid = round2(remainingPayments.reduce((acc, p) => acc + p.amount, 0));
-      const grandTotal = round2(parseFiniteNumber(doc.grandTotal, 0));
-      const nextStatus =
-        newPaid <= 0.001
-          ? "PENDING"
-          : newPaid >= grandTotal - 0.01
-          ? "COMPLETED"
-          : "PARTIAL";
+        const remainingPayments = await tx.erpDocumentPayment.findMany({
+          where: { documentId: id },
+          select: { amount: true },
+        });
+        const newPaid = round2(remainingPayments.reduce((acc, p) => acc + p.amount, 0));
+        const grandTotal = round2(parseFiniteNumber(doc.grandTotal, 0));
+        const nextStatus =
+          newPaid <= 0.001
+            ? "PENDING"
+            : newPaid >= grandTotal - 0.01
+            ? "COMPLETED"
+            : "PARTIAL";
 
-      const updated = await tx.erpDocument.update({
-        where: { id },
-        data: { paidAmount: newPaid, status: nextStatus },
-        include: {
-          items: { orderBy: { sortOrder: "asc" } },
-          payments: { orderBy: { paymentDate: "asc" } },
-        },
-      });
+        const updated = await tx.erpDocument.update({
+          where: { id },
+          data: { paidAmount: newPaid, status: nextStatus },
+          include: {
+            items: { orderBy: { sortOrder: "asc" } },
+            payments: { orderBy: { paymentDate: "asc" } },
+          },
+        });
 
-      if (doc.docType !== "QT") {
-        await syncParentQtStatus(doc, tx);
-      }
+        if (doc.docType !== "QT") {
+          await syncParentQtStatus(doc, tx);
+        }
 
-      return { updated, newPaid };
-    });
+        return { updated, newPaid };
+      },
+      { maxWait: 10000, timeout: 15000 }
+    );
 
     await logAudit(auth.user.id, "DELETE_PAYMENT", "DOCUMENT", id, {
       paymentId,

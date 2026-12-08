@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   X,
   Search,
@@ -576,6 +576,7 @@ export function ProjectIssueStockModal({
   >([]);
   const [canOffice, setCanOffice] = useState(false);
   const [mode, setMode] = useState<"OUT" | "RETURN">("OUT");
+  const modeRef = useRef<"OUT" | "RETURN">("OUT");
   const [lines, setLines] = useState<ProjectIssueLineState[]>([]);
   const [transactedAt, setTransactedAt] = useState(todayBangkokIso);
   const [note, setNote] = useState("");
@@ -650,12 +651,14 @@ export function ProjectIssueStockModal({
         setPriorTxns(data.priorTransactions || []);
         const allowCreateNew = Boolean(data.canSeeCost);
         setCanOffice(allowCreateNew);
+        const currentMode = modeRef.current;
         const mapped: ProjectIssueLineState[] = (data.lines || []).map(
           (l: Record<string, unknown>) => {
             const matchedId = String(l.matchedItemId || "");
             const reqQty = Number(l.qty ?? l.requiredQty) || 0;
-            const prevIssued = Number(l.priorIssuedQty ?? l.alreadyIssuedQty) || 0;
+            const prevIssued = Math.max(0, round2(Number(l.priorIssuedQty ?? l.alreadyIssuedQty) || 0));
             const remain = Math.max(0, round2(reqQty - prevIssued));
+            const initialQty = currentMode === "RETURN" ? prevIssued : remain;
             const rawCode = String(l.code || "").trim();
             return {
               key: String(l.key || `${rawCode}-${l.name}`),
@@ -667,11 +670,11 @@ export function ProjectIssueStockModal({
               refCodes: Array.isArray(l.refCodes) ? (l.refCodes as string[]) : [],
               matchType: (l.matchType as "CODE" | "NAME" | "NONE") || "NONE",
               alreadyIssuedQty: prevIssued,
-              selected: Boolean(matchedId) && remain > 0,
+              selected: Boolean(matchedId) && initialQty > 0,
               itemId: matchedId,
               createNew: allowCreateNew && !matchedId,
               newSkuCode: rawCode,
-              issueQty: remain,
+              issueQty: initialQty,
             };
           }
         );
@@ -695,13 +698,53 @@ export function ProjectIssueStockModal({
     return m;
   }, [inventory]);
 
+  function computeLineForMode(
+    line: ProjectIssueLineState,
+    targetMode: "OUT" | "RETURN"
+  ): ProjectIssueLineState {
+    if (targetMode === "RETURN") {
+      const returnQty = Math.max(0, round2(line.alreadyIssuedQty));
+      return {
+        ...line,
+        issueQty: returnQty,
+        selected: Boolean(line.itemId) && returnQty > 0,
+      };
+    }
+    const remain = Math.max(0, round2(line.requiredQty - line.alreadyIssuedQty));
+    return {
+      ...line,
+      issueQty: remain,
+      selected: Boolean(line.itemId) && remain > 0,
+    };
+  }
+
+  function handleModeChange(nextMode: "OUT" | "RETURN") {
+    if (nextMode === mode) return;
+    modeRef.current = nextMode;
+    setMode(nextMode);
+    setError("");
+    setLines((prev) => prev.map((l) => computeLineForMode(l, nextMode)));
+  }
+
   function updateLine(idx: number, patch: Partial<ProjectIssueLineState>) {
     setLines((prev) => prev.map((l, i) => (i === idx ? { ...l, ...patch } : l)));
   }
 
   function selectAllMatched() {
     setLines((prev) =>
-      prev.map((l) => (l.itemId && l.issueQty > 0 ? { ...l, selected: true } : l))
+      prev.map((l) => {
+        const defaultQty =
+          mode === "RETURN"
+            ? Math.max(0, round2(l.alreadyIssuedQty))
+            : Math.max(0, round2(l.requiredQty - l.alreadyIssuedQty));
+        const effectiveQty = l.issueQty > 0 ? l.issueQty : defaultQty;
+        const canSelect = Boolean(l.itemId) && effectiveQty > 0;
+        return {
+          ...l,
+          issueQty: canSelect ? effectiveQty : l.issueQty,
+          selected: canSelect,
+        };
+      })
     );
   }
 
@@ -758,6 +801,14 @@ export function ProjectIssueStockModal({
   }
 
   const matchedCount = lines.filter((l) => Boolean(l.itemId)).length;
+  const selectableMatchedCount = lines.filter((l) => {
+    if (!l.itemId) return false;
+    const defaultQty =
+      mode === "RETURN"
+        ? Math.max(0, round2(l.alreadyIssuedQty))
+        : Math.max(0, round2(l.requiredQty - l.alreadyIssuedQty));
+    return (l.issueQty > 0 ? l.issueQty : defaultQty) > 0;
+  }).length;
   const unmatchedCount = lines.length - matchedCount;
   const selectedCount = lines.filter((l) => l.selected && l.issueQty > 0).length;
 
@@ -805,7 +856,7 @@ export function ProjectIssueStockModal({
               <div className="inline-flex rounded-xl bg-slate-100 p-1 text-xs font-semibold">
                 <button
                   type="button"
-                  onClick={() => setMode("OUT")}
+                  onClick={() => handleModeChange("OUT")}
                   className={`px-3.5 py-1.5 rounded-lg transition-colors ${
                     mode === "OUT" ? "bg-blue-700 text-white shadow-xs" : "text-slate-600"
                   }`}
@@ -814,7 +865,7 @@ export function ProjectIssueStockModal({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setMode("RETURN")}
+                  onClick={() => handleModeChange("RETURN")}
                   className={`px-3.5 py-1.5 rounded-lg transition-colors ${
                     mode === "RETURN" ? "bg-teal-600 text-white shadow-xs" : "text-slate-600"
                   }`}
@@ -829,7 +880,7 @@ export function ProjectIssueStockModal({
                     onClick={selectAllMatched}
                     className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 font-semibold hover:bg-emerald-100"
                   >
-                    เลือกเฉพาะที่ตรงคลัง ({matchedCount})
+                    เลือกเฉพาะที่ตรงคลัง ({selectableMatchedCount})
                   </button>
                   {canOffice && unmatchedCount > 0 && (
                     <button

@@ -32,6 +32,13 @@ interface CompanyInfo {
   stampUrl?: string | null;
 }
 
+const DEFAULT_COMPANY_FALLBACK: CompanyInfo = {
+  nameTh: "บริษัท อัครพลกระจกอลูมิเนียม จำกัด",
+  taxId: "0135565024403",
+  addressTh: "43/19 หมู่ 3 ตำบลบึงกาสาม อำเภอหนองเสือ จังหวัดปทุมธานี 12170",
+  stampUrl: null,
+};
+
 function CheckBox({ checked, label }: { checked: boolean; label: string }) {
   return (
     <span className="inline-flex items-center gap-1 mr-3">
@@ -290,9 +297,22 @@ export default function PrintWht50TawiPage() {
         }
         const d = await r.json();
         if (!active) return;
+        if (!d?.cert) {
+          setLoadError("ไม่พบหนังสือรับรอง 50 ทวิ");
+          return;
+        }
         setLoadError("");
-        if (d?.cert) setCert(d.cert);
-        if (d?.company) setCompany(d.company);
+        setCert(d.cert);
+        setCompany(
+          d.company
+            ? {
+                nameTh: d.company.nameTh || DEFAULT_COMPANY_FALLBACK.nameTh,
+                taxId: d.company.taxId ?? "",
+                addressTh: d.company.addressTh ?? "",
+                stampUrl: d.company.stampUrl ?? null,
+              }
+            : DEFAULT_COMPANY_FALLBACK
+        );
       })
       .catch((err) => {
         if (!active || err?.name === "AbortError") return;

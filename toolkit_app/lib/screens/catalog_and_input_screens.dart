@@ -526,6 +526,17 @@ class SubSystemSelectScreen extends StatelessWidget {
                   ),
                 );
               } else if (sys.subTabs.isNotEmpty) {
+                final effectiveSubTabs = sys.patterns.isEmpty
+                    ? sys.subTabs
+                    : [
+                        ...sys.subTabs,
+                        SubSystemDef(
+                          id: '${sys.id}_custom',
+                          title: 'แบบกำหนดเอง (${sys.patterns.length})',
+                          subtitle: 'ชุดโปรไฟล์ที่เพิ่มเอง',
+                          patterns: sys.patterns,
+                        ),
+                      ];
                 final picked =
                     await Navigator.push<PickedPatternSelection>(
                   context,
@@ -534,7 +545,7 @@ class SubSystemSelectScreen extends StatelessWidget {
                       brandTitle: brandTitle,
                       priceBrandKey: priceBrandKey,
                       systemTitle: sys.title,
-                      subTabs: sys.subTabs,
+                      subTabs: effectiveSubTabs,
                       targetProjectId: targetProjectId,
                       pickMode: pickMode,
                     ),

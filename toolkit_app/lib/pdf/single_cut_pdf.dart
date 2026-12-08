@@ -167,9 +167,11 @@ class SingleCutPdfGenerator {
                                 width: 0.5),
                           ),
                           child: pw.Text(
-                            'สเปกคิดราคาตามระบบ: สี ${banner.colorLabel}'
-                            ' · ความหนา ${banner.thicknessLabel}'
-                            ' · โหมด ${pricingSummary.mode == PricingMode.fullBars ? "ซื้อเต็มเส้น" : "คิดตามระยะใช้จริง (เผื่อเสีย ${pricingSummary.wastePercent.toStringAsFixed(0)}%)"}',
+                            cleanText(
+                              'สเปกคิดราคาตามระบบ: สี ${banner.colorLabel}'
+                              ' · ความหนา ${banner.thicknessLabel}'
+                              ' · โหมด ${pricingSummary.mode == PricingMode.fullBars ? "ซื้อเต็มเส้น" : "คิดตามระยะใช้จริง (เผื่อเสีย ${pricingSummary.wastePercent.toStringAsFixed(0)}%)"}',
+                            ),
                             style: pw.TextStyle(
                               fontSize: 8.5,
                               fontWeight: pw.FontWeight.bold,
@@ -325,8 +327,8 @@ class SingleCutPdfGenerator {
                         ? '${g.totalBars} เส้น\n(ใช้ ${(g.exactCutSumMm / 1000.0).toStringAsFixed(2)} ม.)'
                         : '${g.totalBars} เส้น';
                     return [
-                      g.code,
-                      g.combinedNames,
+                      cleanText(g.code),
+                      cleanText(g.combinedNames),
                       '${g.stockLengthMm} mm',
                       qtyLabel,
                       _fmtBaht(line?.unitPricePerBar),
@@ -382,8 +384,8 @@ class SingleCutPdfGenerator {
                   ],
                   data: out.barGroups
                       .map((g) => [
-                            g.code,
-                            g.combinedNames,
+                            cleanText(g.code),
+                            cleanText(g.combinedNames),
                             '${g.stockLengthMm} mm',
                             '${g.confirmedBars.length} เส้น',
                             '${g.estimatedBars} เส้น',
@@ -500,11 +502,12 @@ class SingleCutPdfGenerator {
           } else if (hasGType) {
             singleGlassSpecDesc = rawGType;
           }
-          String formatSingleGlassName(String baseName) =>
-              (singleGlassSpecDesc.isNotEmpty &&
-                      !baseName.contains(singleGlassSpecDesc))
-                  ? '$baseName ($singleGlassSpecDesc)'
-                  : baseName;
+          String formatSingleGlassName(String baseName) => cleanText(
+                (singleGlassSpecDesc.isNotEmpty &&
+                        !baseName.contains(singleGlassSpecDesc))
+                    ? '$baseName ($singleGlassSpecDesc)'
+                    : baseName,
+              );
           widgets.add(_sectionHeader('กระจก', navy));
           widgets.add(pw.SizedBox(height: 4));
           if (singleGlassSpecDesc == 'ไม่รวมกระจก') {
@@ -659,9 +662,9 @@ class SingleCutPdfGenerator {
                   final hl = hwLineByKey[k] ??
                       hwLineByKey[h.code.trim().toUpperCase()];
                   return [
-                    h.code.isEmpty ? '-' : h.code,
-                    h.name,
-                    h.displayQty,
+                    cleanText(h.code.isEmpty ? '-' : h.code),
+                    cleanText(h.name),
+                    cleanText(h.displayQty),
                     _fmtBaht(hl?.unitPrice),
                     _fmtBaht(hl?.lineCost),
                   ];
@@ -703,9 +706,9 @@ class SingleCutPdfGenerator {
                 headers: const ['รหัส', 'รายการอุปกรณ์ประกอบ', 'จำนวนรวม'],
                 data: out.hardware
                     .map((h) => [
-                          h.code.isEmpty ? '-' : h.code,
-                          h.name,
-                          h.displayQty,
+                          cleanText(h.code.isEmpty ? '-' : h.code),
+                          cleanText(h.name),
+                          cleanText(h.displayQty),
                         ])
                     .toList(),
               ),

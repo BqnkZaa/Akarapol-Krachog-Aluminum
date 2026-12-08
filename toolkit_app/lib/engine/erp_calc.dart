@@ -5,9 +5,14 @@ import 'thai_baht_text.dart';
 class ErpCalc {
   ErpCalc._();
 
+  static const double maxSafeBaht = 9e13;
+
   static double round2(double value) {
-    if (value.isNaN || value.isInfinite) return 0.0;
-    return ((value * 100.0).round()) / 100.0;
+    if (!value.isFinite) return 0.0;
+    final scaled = value * 100.0;
+    if (!scaled.isFinite || value.abs() > maxSafeBaht) return 0.0;
+    final rounded = scaled.round() / 100.0;
+    return rounded == 0.0 ? 0.0 : rounded;
   }
 
   static ErpDocTotals calculateDocumentTotals({

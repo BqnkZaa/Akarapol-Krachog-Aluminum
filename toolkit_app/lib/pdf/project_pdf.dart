@@ -340,10 +340,12 @@ class ProjectPdfGenerator {
                     globalGlassThickness: 'ตามรายการ',
                   ).split('\n').where((l) => !l.startsWith('ตำแหน่งติดตั้ง:')).join('\n');
                   return [
-                    '[${it.displayOrderTag(idx + 1)}]',
-                    it.installLocation.isEmpty ? '-' : it.installLocation,
-                    '${it.patternTitle}\n$specSub',
-                    QuotationSpecFormatter.formatQuotationSize(it),
+                    cleanText('[${it.displayOrderTag(idx + 1)}]'),
+                    cleanText(
+                      it.installLocation.isEmpty ? '-' : it.installLocation,
+                    ),
+                    cleanText('${it.patternTitle}\n$specSub'),
+                    cleanText(QuotationSpecFormatter.formatQuotationSize(it)),
                     '${it.totalUnits} ชุด',
                   ];
                 }),
@@ -379,7 +381,9 @@ class ProjectPdfGenerator {
                     crossAxisAlignment: pw.CrossAxisAlignment.start,
                     children: [
                       pw.Text(
-                        '$tag ${it.brandTitle} — ${it.patternTitle}$locTxt (รวม ${it.totalUnits} ชุด)',
+                        cleanText(
+                          '$tag ${it.brandTitle} — ${it.patternTitle}$locTxt (รวม ${it.totalUnits} ชุด)',
+                        ),
                         style: pw.TextStyle(
                             fontSize: 9.5, fontWeight: pw.FontWeight.bold),
                       ),
@@ -387,7 +391,7 @@ class ProjectPdfGenerator {
                         pw.Padding(
                           padding: const pw.EdgeInsets.only(top: 1),
                           child: pw.Text(
-                            'สเปก: $cutSpecSub',
+                            cleanText('สเปก: $cutSpecSub'),
                             style: const pw.TextStyle(
                                 fontSize: 7.8, color: mutedText),
                           ),
@@ -408,7 +412,7 @@ class ProjectPdfGenerator {
                     pw.Padding(
                       padding: const pw.EdgeInsets.only(bottom: 2),
                       child: pw.Text(
-                        setCaption,
+                        cleanText(setCaption),
                         style: pw.TextStyle(
                           fontSize: 8,
                           fontWeight: pw.FontWeight.bold,
@@ -447,15 +451,15 @@ class ProjectPdfGenerator {
                       ],
                       data: s.cuts
                           .map((c) => [
-                                c.section,
-                                c.code,
-                                c.name,
+                                cleanText(c.section),
+                                cleanText(c.code),
+                                cleanText(c.name),
                                 c.isSiteMeasured
                                     ? 'วัดตามจริง'
                                     : FormulaEvaluator.formatMm(
                                         c.lengthMm ?? 0),
                                 '${c.totalQty} ชิ้น',
-                                c.angle,
+                                cleanText(c.angle),
                               ])
                           .toList(),
                     ),
@@ -468,7 +472,9 @@ class ProjectPdfGenerator {
                   pw.Padding(
                     padding: const pw.EdgeInsets.only(bottom: 4),
                     child: pw.Text(
-                      'อุปกรณ์ประกอบ: ${it.hardware.map((h) => '${h.code.isNotEmpty ? "${h.code} " : ""}${h.name} (${h.displayQty})').join(' · ')}',
+                      cleanText(
+                        'อุปกรณ์ประกอบ: ${it.hardware.map((h) => '${h.code.isNotEmpty ? "${h.code} " : ""}${h.name} (${h.displayQty})').join(' · ')}',
+                      ),
                       style:
                           const pw.TextStyle(fontSize: 7.8, color: mutedText),
                     ),
@@ -583,7 +589,9 @@ class ProjectPdfGenerator {
                   pw.Padding(
                     padding: const pw.EdgeInsets.only(top: 4, bottom: 2),
                     child: pw.Text(
-                      '${grp.brand} · ${grp.code} — ${grp.combinedNames}$specSuffix (เส้น ${grp.stockLengthMm} mm)',
+                      cleanText(
+                        '${grp.brand} · ${grp.code} — ${grp.combinedNames}$specSuffix (เส้น ${grp.stockLengthMm} mm)',
+                      ),
                       style: pw.TextStyle(
                           fontSize: 9.5, fontWeight: pw.FontWeight.bold),
                     ),
@@ -668,9 +676,11 @@ class ProjectPdfGenerator {
                         color: const PdfColor.fromInt(0xFFBFDBFE), width: 0.6),
                   ),
                   child: pw.Text(
-                    'สเปกคิดราคาตามระบบ: สี ${banner.colorLabel}'
-                    ' · ความหนา ${banner.thicknessLabel}'
-                    ' · โหมด ${pricingSummary.mode == PricingMode.fullBars ? "ซื้อเต็มเส้น" : "คิดตามระยะใช้จริง (เผื่อเสีย ${pricingSummary.wastePercent.toStringAsFixed(0)}%)"}',
+                    cleanText(
+                      'สเปกคิดราคาตามระบบ: สี ${banner.colorLabel}'
+                      ' · ความหนา ${banner.thicknessLabel}'
+                      ' · โหมด ${pricingSummary.mode == PricingMode.fullBars ? "ซื้อเต็มเส้น" : "คิดตามระยะใช้จริง (เผื่อเสีย ${pricingSummary.wastePercent.toStringAsFixed(0)}%)"}',
+                    ),
                     style: pw.TextStyle(
                       fontSize: 8.5,
                       fontWeight: pw.FontWeight.bold,
@@ -751,9 +761,9 @@ class ProjectPdfGenerator {
                         ? '${g.totalBars} เส้น\n(ใช้ ${(g.exactCutSumMm / 1000.0).toStringAsFixed(2)} ม.)'
                         : '${g.totalBars} เส้น';
                     return [
-                      g.brand,
-                      g.code,
-                      partLabel,
+                      cleanText(g.brand),
+                      cleanText(g.code),
+                      cleanText(partLabel),
                       '${g.stockLengthMm} มม.',
                       qtyLabel,
                       _fmtBaht(line?.unitPricePerBar),
@@ -804,9 +814,9 @@ class ProjectPdfGenerator {
                     final g = packedGroups[i];
                     final partLabel = formatGroupPartLabel(i, g);
                     return [
-                      g.brand,
-                      g.code,
-                      partLabel,
+                      cleanText(g.brand),
+                      cleanText(g.code),
+                      cleanText(partLabel),
                       '${g.stockLengthMm} มม.',
                       '${g.totalBars} เส้น',
                     ];
@@ -957,7 +967,7 @@ class ProjectPdfGenerator {
               w.add(
                 pw.Text(
                   excludedGlassTags.isNotEmpty
-                      ? 'ไม่รวมกระจก (${excludedGlassTags.join(', ')})'
+                      ? cleanText('ไม่รวมกระจก (${excludedGlassTags.join(', ')})')
                       : 'ไม่มีรายการกระจก',
                   style: const pw.TextStyle(fontSize: 9, color: mutedText),
                 ),
@@ -1012,7 +1022,9 @@ class ProjectPdfGenerator {
                   pw.Padding(
                     padding: const pw.EdgeInsets.only(top: 3),
                     child: pw.Text(
-                      'หมายเหตุ: รายการ ${excludedGlassTags.join(', ')} ไม่รวมกระจก (ไม่แสดงในตารางสั่งตัด)',
+                      cleanText(
+                        'หมายเหตุ: รายการ ${excludedGlassTags.join(', ')} ไม่รวมกระจก (ไม่แสดงในตารางสั่งตัด)',
+                      ),
                       style: const pw.TextStyle(fontSize: 8, color: mutedText),
                     ),
                   ),
@@ -1134,7 +1146,9 @@ class ProjectPdfGenerator {
               w.add(
                 pw.Text(
                   excludedHwTags.isNotEmpty
-                      ? 'ไม่รวมอุปกรณ์ประกอบ (${excludedHwTags.join(', ')})'
+                      ? cleanText(
+                          'ไม่รวมอุปกรณ์ประกอบ (${excludedHwTags.join(', ')})',
+                        )
                       : 'ไม่มีรายการอุปกรณ์ประกอบ',
                   style: const pw.TextStyle(fontSize: 9, color: mutedText),
                 ),
@@ -1171,9 +1185,9 @@ class ProjectPdfGenerator {
                     final hl = hwLineByKey[k] ??
                         hwLineByKey[h.code.trim().toUpperCase()];
                     return [
-                      h.code.isEmpty ? '-' : h.code,
-                      h.name,
-                      h.displayQty,
+                      cleanText(h.code.isEmpty ? '-' : h.code),
+                      cleanText(h.name),
+                      cleanText(h.displayQty),
                       _fmtBaht(hl?.unitPrice),
                       _fmtBaht(hl?.lineCost),
                     ];
@@ -1185,7 +1199,9 @@ class ProjectPdfGenerator {
                   pw.Padding(
                     padding: const pw.EdgeInsets.only(top: 3),
                     child: pw.Text(
-                      'หมายเหตุ: รายการ ${excludedHwTags.join(', ')} ไม่รวมอุปกรณ์ประกอบ',
+                      cleanText(
+                        'หมายเหตุ: รายการ ${excludedHwTags.join(', ')} ไม่รวมอุปกรณ์ประกอบ',
+                      ),
                       style: const pw.TextStyle(fontSize: 8, color: mutedText),
                     ),
                   ),
@@ -1226,9 +1242,9 @@ class ProjectPdfGenerator {
                   headers: const ['รหัส', 'รายการอุปกรณ์', 'จำนวนรวม'],
                   data: hwMap.values
                       .map((h) => [
-                            h.code.isEmpty ? '-' : h.code,
-                            h.name,
-                            h.displayQty,
+                            cleanText(h.code.isEmpty ? '-' : h.code),
+                            cleanText(h.name),
+                            cleanText(h.displayQty),
                           ])
                       .toList(),
                 ),
@@ -1238,7 +1254,9 @@ class ProjectPdfGenerator {
                   pw.Padding(
                     padding: const pw.EdgeInsets.only(top: 3),
                     child: pw.Text(
-                      'หมายเหตุ: รายการ ${excludedHwTags.join(', ')} ไม่รวมอุปกรณ์ประกอบ',
+                      cleanText(
+                        'หมายเหตุ: รายการ ${excludedHwTags.join(', ')} ไม่รวมอุปกรณ์ประกอบ',
+                      ),
                       style: const pw.TextStyle(fontSize: 8, color: mutedText),
                     ),
                   ),

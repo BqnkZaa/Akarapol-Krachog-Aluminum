@@ -192,10 +192,12 @@ class CloudSyncService {
   static const int maxProjectsPerChunk = 3;
   static const int maxPullPages = 100;
   static const int _chunkEnvelopeOverheadBytes = 512;
+  static const Duration logoutRemoteTimeout = Duration(seconds: 3);
 
   CloudHttpTransport transport = DartIoCloudTransport();
   final ValueNotifier<CloudSyncState> state = ValueNotifier(const CloudSyncState());
   Future<CloudSyncResult>? _inFlightSync;
+  bool _syncInFlight = false;
   int _sessionGeneration = 0;
 
   static const CloudSyncResult _abortedSyncResult = CloudSyncResult(
@@ -203,14 +205,138 @@ class CloudSyncService {
     message: 'ยกเลิกการซิงค์เนื่องจากมีการออกจากระบบหรือเปลี่ยนบัญชี',
   );
 
-  static Set<String>? _parseConfirmedStockTxnIds(Map<String, dynamic> decoded) {
-    if (!decoded.containsKey('appliedStockTxnIds')) return null;
-    final raw = decoded['appliedStockTxnIds'];
+  static Set<String>? _parseConfirmedIdSet(
+    Map<String, dynamic> decoded,
+    String key,
+  ) {
+    if (!decoded.containsKey(key)) return null;
+    final raw = decoded[key];
     if (raw is! List) return null;
     return raw
         .map((e) => e.toString().trim())
         .where((s) => s.isNotEmpty)
         .toSet();
+  }
+
+  static Set<String>? _parseConfirmedProjectIds(Map<String, dynamic> decoded) =>
+      _parseConfirmedIdSet(decoded, 'appliedProjectIds');
+
+  static Set<String>? _parseConfirmedStockTxnIds(Map<String, dynamic> decoded) =>
+      _parseConfirmedIdSet(decoded, 'appliedStockTxnIds');
+
+  static int _roleRank(String role) {
+    switch (role.trim().toUpperCase()) {
+      case 'OWNER':
+        return 3;
+      case 'OFFICE':
+        return 2;
+      case 'STAFF':
+        return 1;
+      default:
+        return 0;
+    }
+  }
+
+  Future<({CloudSession session, bool permissionsChanged, bool downgraded})>
+      _applyServerUserIfPresent(
+    AppDatabase db,
+    CloudSession currentSession,
+    Map<String, dynamic> decoded,
+    int syncGen,
+  ) async {
+    final raw = decoded['user'];
+    if (raw is! Map) {
+      return (
+        session: currentSession,
+        permissionsChanged: false,
+        downgraded: false,
+      );
+    }
+    final u = Map<String, dynamic>.from(raw);
+    final rawRole = (u['role'] as String?)?.trim().toUpperCase();
+    final nextRole = (rawRole != null && rawRole.isNotEmpty)
+        ? rawRole
+        : currentSession.role;
+    final rawDisplay = (u['displayName'] as String?)?.trim();
+    final nextDisplayName = (rawDisplay != null && rawDisplay.isNotEmpty)
+        ? rawDisplay
+        : currentSession.displayName;
+    final rawEmail = (u['email'] as String?)?.trim();
+    final nextEmail = (rawEmail != null && rawEmail.isNotEmpty)
+        ? rawEmail
+        : currentSession.email;
+    final rawUserId = (u['id'] as String?)?.trim();
+    final nextUserId = (rawUserId != null && rawUserId.isNotEmpty)
+        ? rawUserId
+        : currentSession.userId;
+
+    final bool nextCanViewPayroll;
+    if (u['canViewPayroll'] is bool) {
+      nextCanViewPayroll = u['canViewPayroll'] as bool;
+    } else if (nextRole != currentSession.role) {
+      nextCanViewPayroll = nextRole == 'OWNER';
+    } else {
+      nextCanViewPayroll = currentSession.canViewPayroll;
+    }
+
+    final costsRevoked = currentSession.canAccessOffice &&
+        u['canViewCosts'] is bool &&
+        (u['canViewCosts'] as bool) == false;
+
+    final updatedSession = CloudSession(
+      serverUrl: currentSession.serverUrl,
+      token: currentSession.token,
+      userId: nextUserId,
+      email: nextEmail,
+      displayName: nextDisplayName,
+      role: nextRole,
+      canViewPayroll: nextCanViewPayroll,
+      expiresAt: currentSession.expiresAt,
+    );
+
+    final roleDowngraded =
+        _roleRank(updatedSession.role) < _roleRank(currentSession.role);
+    final officeRevoked =
+        currentSession.canAccessOffice && !updatedSession.canAccessOffice;
+    final payrollRevoked =
+        (currentSession.canViewPayroll && !updatedSession.canViewPayroll) ||
+            (currentSession.canAccessPayroll && !updatedSession.canAccessPayroll);
+    final downgraded =
+        roleDowngraded || officeRevoked || payrollRevoked || costsRevoked;
+
+    final sessionChanged = updatedSession.role != currentSession.role ||
+        updatedSession.canViewPayroll != currentSession.canViewPayroll ||
+        updatedSession.displayName != currentSession.displayName ||
+        updatedSession.email != currentSession.email ||
+        updatedSession.userId != currentSession.userId;
+
+    final permissionsChanged = updatedSession.role != currentSession.role ||
+        updatedSession.canViewPayroll != currentSession.canViewPayroll ||
+        costsRevoked;
+
+    if (_sessionGeneration != syncGen) {
+      return (
+        session: currentSession,
+        permissionsChanged: false,
+        downgraded: false,
+      );
+    }
+
+    if (sessionChanged) {
+      await db.saveCloudSession(updatedSession);
+    }
+    if (downgraded) {
+      await db.purgeSyncedErpCache(
+        preserveUnsyncedLocalPricing:
+            updatedSession.canAccessOffice && !costsRevoked,
+      );
+    }
+
+    return (
+      session: sessionChanged ? updatedSession : currentSession,
+      permissionsChanged: permissionsChanged,
+      downgraded: downgraded,
+    );
   }
 
   static Map<String, dynamic> _emptyMutationsMap() => {
@@ -232,13 +358,16 @@ class CloudSyncService {
     final session = await AppDatabase.instance.getCloudSession();
     final lastSynced = await AppDatabase.instance.getLastSyncedAt();
     final pending = await AppDatabase.instance.countPendingSyncItems(session: session);
+    final prev = state.value;
+    final isSyncing = _syncInFlight;
     state.value = CloudSyncState(
       loggedIn: session != null && session.token.isNotEmpty,
-      syncing: false,
+      syncing: isSyncing,
       userDisplayName: session?.displayName,
       userRole: session?.role,
       lastSyncedAt: lastSynced,
       pendingCount: pending,
+      progressMessage: isSyncing ? prev.progressMessage : null,
     );
   }
 
@@ -285,6 +414,7 @@ class CloudSyncService {
       if (accountChanged) {
         _sessionGeneration++;
         _inFlightSync = null;
+        _syncInFlight = false;
         await AppDatabase.instance.purgeSyncedErpCache(
           preserveUnsyncedLocalPricing:
               prevSession == null && session.canAccessOffice,
@@ -302,29 +432,41 @@ class CloudSyncService {
     }
   }
 
-  Future<void> logout() async {
+  Future<void> logout({
+    Duration remoteTimeout = logoutRemoteTimeout,
+  }) async {
     _sessionGeneration++;
     _inFlightSync = null;
+    _syncInFlight = false;
     final session = await AppDatabase.instance.getCloudSession();
-    if (session != null && session.token.isNotEmpty) {
-      try {
-        await transport.postJson(
-          Uri.parse('${session.serverUrl}/api/auth/logout'),
-          {},
-          headers: {'Authorization': 'Bearer ${session.token}'},
-        );
-      } catch (_) {}
-    }
+    // Clear local session & sensitive ERP cache IMMEDIATELY so offline /
+    // blackholed networks or app termination never leave OWNER cache on disk.
     await AppDatabase.instance.saveCloudSession(null);
     await AppDatabase.instance.saveLastSyncedAt(null);
     await AppDatabase.instance.purgeSyncedErpCache();
     await refreshStateFromLocal();
+    // Best-effort remote token revocation with bounded short timeout.
+    if (session != null && session.token.isNotEmpty) {
+      try {
+        final logoutTransport = transport.runtimeType == DartIoCloudTransport
+            ? DartIoCloudTransport(timeout: remoteTimeout)
+            : transport;
+        await logoutTransport
+            .postJson(
+              Uri.parse('${session.serverUrl}/api/auth/logout'),
+              {},
+              headers: {'Authorization': 'Bearer ${session.token}'},
+            )
+            .timeout(remoteTimeout);
+      } catch (_) {}
+    }
   }
 
   Future<CloudSyncResult> syncNow() {
     final active = _inFlightSync;
     if (active != null) return active;
     late final Future<CloudSyncResult> future;
+    _syncInFlight = true;
     future = _runSyncWithCleanup(() => future);
     _inFlightSync = future;
     return future;
@@ -338,6 +480,7 @@ class CloudSyncService {
     } finally {
       if (identical(_inFlightSync, selfRef())) {
         _inFlightSync = null;
+        _syncInFlight = false;
       }
     }
   }
@@ -563,17 +706,27 @@ class CloudSyncService {
     AppDatabase db,
     CloudSession session,
     _PushChunk chunk, {
+    Set<String>? confirmedProjectIds,
     Set<String>? confirmedStockTxnIds,
   }) async {
     if (chunk.pendingProjects.isNotEmpty) {
+      bool anyProjectMarked = false;
       for (final p in chunk.pendingProjects) {
+        final cloudId = (p['cloudId'] as String? ?? '').trim();
+        if (confirmedProjectIds != null &&
+            !confirmedProjectIds.contains(cloudId)) {
+          continue;
+        }
         await db.markProjectSynced(
           p['localId'] as int,
-          p['cloudId'] as String,
+          cloudId,
           expectedUpdatedAt: p['updatedAt'] as String?,
         );
+        anyProjectMarked = true;
       }
-      await db.purgeSyncedDeletedProjects();
+      if (anyProjectMarked) {
+        await db.purgeSyncedDeletedProjects();
+      }
     }
     if (session.canAccessOffice && chunk.formulaOverrides.isNotEmpty) {
       await db.removeDirtyFormulaIdsIfUnchanged(chunk.formulaOverrides);
@@ -626,6 +779,7 @@ class CloudSyncService {
   Future<CloudSyncResult> _handleUnauthorized(AppDatabase db, int syncGen) async {
     if (_sessionGeneration != syncGen) return _abortedSyncResult;
     _sessionGeneration++;
+    _syncInFlight = false;
     await db.saveCloudSession(null);
     await db.saveLastSyncedAt(null);
     await db.purgeSyncedErpCache();
@@ -647,6 +801,7 @@ class CloudSyncService {
     int syncGen,
   ) async {
     if (_sessionGeneration != syncGen) return _abortedSyncResult;
+    _syncInFlight = false;
     final msg = statusCode == 413
         ? 'ข้อมูลมีขนาดใหญ่เกินขีดจำกัดเซิร์ฟเวอร์ (HTTP 413) กรุณาอัปเดตแอปเวอร์ชันล่าสุดแล้วลองซิงค์ใหม่'
         : 'เซิร์ฟเวอร์ตอบกลับผิดพลาด (HTTP $statusCode)';
@@ -1002,6 +1157,7 @@ class CloudSyncService {
     final session = await AppDatabase.instance.getCloudSession();
     if (_sessionGeneration != syncGen) return _abortedSyncResult;
     if (session == null || session.token.isEmpty) {
+      _syncInFlight = false;
       await refreshStateFromLocal();
       return const CloudSyncResult(
         ok: false,
@@ -1009,12 +1165,15 @@ class CloudSyncService {
       );
     }
 
+    CloudSession activeSession = session;
+    bool resetLastSyncedAt = false;
+    _syncInFlight = true;
     final prev = state.value;
     state.value = CloudSyncState(
       loggedIn: true,
       syncing: true,
-      userDisplayName: session.displayName,
-      userRole: session.role,
+      userDisplayName: activeSession.displayName,
+      userRole: activeSession.role,
       lastSyncedAt: prev.lastSyncedAt,
       pendingCount: prev.pendingCount,
     );
@@ -1284,13 +1443,13 @@ class CloudSyncService {
         for (int i = 0; i < totalBatches; i++) {
           if (_sessionGeneration != syncGen) return _abortedSyncResult;
           final chunk = pushChunks[i];
-          final curPending = await db.countPendingSyncItems(session: session);
+          final curPending = await db.countPendingSyncItems(session: activeSession);
           if (_sessionGeneration != syncGen) return _abortedSyncResult;
           state.value = CloudSyncState(
             loggedIn: true,
             syncing: true,
-            userDisplayName: session.displayName,
-            userRole: session.role,
+            userDisplayName: activeSession.displayName,
+            userRole: activeSession.role,
             lastSyncedAt: prev.lastSyncedAt,
             pendingCount: curPending,
             progressMessage: 'กำลังส่งข้อมูลชุดที่ ${i + 1} / $totalBatches...',
@@ -1313,16 +1472,27 @@ class CloudSyncService {
             return _handleUnauthorized(db, syncGen);
           }
           if (resp.statusCode != 200) {
-            return _handleHttpError(db, session, resp.statusCode, syncGen);
+            return _handleHttpError(db, activeSession, resp.statusCode, syncGen);
           }
 
           final chunkDecoded = jsonDecode(resp.body) as Map<String, dynamic>;
-          final respApplied = chunkDecoded['appliedProjectIds'] as List<dynamic>?;
-          if (respApplied != null) {
-            for (final id in respApplied) {
-              final s = id.toString().trim();
-              if (s.isNotEmpty) appliedProjectIds.add(s);
-            }
+          final chunkUserUpdate = await _applyServerUserIfPresent(
+            db,
+            activeSession,
+            chunkDecoded,
+            syncGen,
+          );
+          if (_sessionGeneration != syncGen) return _abortedSyncResult;
+          activeSession = chunkUserUpdate.session;
+          if (chunkUserUpdate.permissionsChanged &&
+              since != null &&
+              since.isNotEmpty) {
+            resetLastSyncedAt = true;
+          }
+
+          final confirmedProjectIds = _parseConfirmedProjectIds(chunkDecoded);
+          if (confirmedProjectIds != null) {
+            appliedProjectIds.addAll(confirmedProjectIds);
           }
           final chunkRekeyed = chunkDecoded['rekeyedNumbers'] as Map<String, dynamic>?;
           if (chunkRekeyed != null && chunkRekeyed.isNotEmpty) {
@@ -1333,19 +1503,21 @@ class CloudSyncService {
           // Checkpoint THIS chunk immediately in SQLite so retries skip already-uploaded data
           await _markChunkSynced(
             db,
-            session,
+            activeSession,
             chunk,
+            confirmedProjectIds: confirmedProjectIds,
             confirmedStockTxnIds: _parseConfirmedStockTxnIds(chunkDecoded),
           );
           if (_sessionGeneration != syncGen) return _abortedSyncResult;
 
-          final remainingPending = await db.countPendingSyncItems(session: session);
+          final remainingPending =
+              await db.countPendingSyncItems(session: activeSession);
           if (_sessionGeneration != syncGen) return _abortedSyncResult;
           state.value = CloudSyncState(
             loggedIn: true,
             syncing: true,
-            userDisplayName: session.displayName,
-            userRole: session.role,
+            userDisplayName: activeSession.displayName,
+            userRole: activeSession.role,
             lastSyncedAt: prev.lastSyncedAt,
             pendingCount: remainingPending,
             progressMessage: i + 1 < totalBatches
@@ -1367,25 +1539,27 @@ class CloudSyncService {
         if (_sessionGeneration != syncGen) return _abortedSyncResult;
         page++;
         if (page > 1) {
-          final curPending = await db.countPendingSyncItems(session: session);
+          final curPending =
+              await db.countPendingSyncItems(session: activeSession);
           if (_sessionGeneration != syncGen) return _abortedSyncResult;
           state.value = CloudSyncState(
             loggedIn: true,
             syncing: true,
-            userDisplayName: session.displayName,
-            userRole: session.role,
+            userDisplayName: activeSession.displayName,
+            userRole: activeSession.role,
             lastSyncedAt: prev.lastSyncedAt,
             pendingCount: curPending,
             progressMessage: 'กำลังดึงข้อมูลโปรเจกต์หน้า $page...',
           );
         } else if (!useFastSingleRoundtrip && pushChunks.isNotEmpty) {
-          final curPending = await db.countPendingSyncItems(session: session);
+          final curPending =
+              await db.countPendingSyncItems(session: activeSession);
           if (_sessionGeneration != syncGen) return _abortedSyncResult;
           state.value = CloudSyncState(
             loggedIn: true,
             syncing: true,
-            userDisplayName: session.displayName,
-            userRole: session.role,
+            userDisplayName: activeSession.displayName,
+            userRole: activeSession.role,
             lastSyncedAt: prev.lastSyncedAt,
             pendingCount: curPending,
             progressMessage: 'กำลังดึงข้อมูลอัปเดตจากคลาวด์...',
@@ -1416,12 +1590,27 @@ class CloudSyncService {
           return _handleUnauthorized(db, syncGen);
         }
         if (resp.statusCode != 200) {
-          return _handleHttpError(db, session, resp.statusCode, syncGen);
+          return _handleHttpError(db, activeSession, resp.statusCode, syncGen);
         }
 
         final decoded = jsonDecode(resp.body) as Map<String, dynamic>;
         final respServerTime =
             decoded['serverTime'] as String? ?? DateTime.now().toUtc().toIso8601String();
+
+        // Sync role/permission updates immediately BEFORE marking mutations or applying delta
+        final userUpdate = await _applyServerUserIfPresent(
+          db,
+          activeSession,
+          decoded,
+          syncGen,
+        );
+        if (_sessionGeneration != syncGen) return _abortedSyncResult;
+        activeSession = userUpdate.session;
+        if (userUpdate.permissionsChanged &&
+            since != null &&
+            since.isNotEmpty) {
+          resetLastSyncedAt = true;
+        }
 
         if (page == 1) {
           final snap = decoded['snapshotAt'] as String?;
@@ -1433,8 +1622,9 @@ class CloudSyncService {
             if (_sessionGeneration != syncGen) return _abortedSyncResult;
             await _markChunkSynced(
               db,
-              session,
+              activeSession,
               pushChunks.first,
+              confirmedProjectIds: _parseConfirmedProjectIds(decoded),
               confirmedStockTxnIds: _parseConfirmedStockTxnIds(decoded),
             );
           }
@@ -1452,7 +1642,7 @@ class CloudSyncService {
           await _applyCompanyProfile(
             db,
             company,
-            canAccessOffice: session.canAccessOffice,
+            canAccessOffice: activeSession.canAccessOffice,
           );
         }
 
@@ -1462,7 +1652,7 @@ class CloudSyncService {
           db,
           delta,
           respServerTime,
-          canAccessOffice: session.canAccessOffice,
+          canAccessOffice: activeSession.canAccessOffice,
           syncStartedAt: syncStartedAt,
           syncGen: syncGen,
         );
@@ -1484,10 +1674,13 @@ class CloudSyncService {
       await SeedRepository.instance.reloadCustomSystems();
 
       if (_sessionGeneration != syncGen) return _abortedSyncResult;
-      if (firstServerTime != null) {
+      if (resetLastSyncedAt) {
+        await db.saveLastSyncedAt(null);
+      } else if (firstServerTime != null) {
         await db.saveLastSyncedAt(firstServerTime);
       }
       if (_sessionGeneration != syncGen) return _abortedSyncResult;
+      _syncInFlight = false;
       await refreshStateFromLocal();
 
       final pushedTotal = projMutations.length +
@@ -1516,15 +1709,16 @@ class CloudSyncService {
       );
     } catch (e) {
       if (_sessionGeneration != syncGen) return _abortedSyncResult;
+      _syncInFlight = false;
       final db = AppDatabase.instance;
-      final pending = await db.countPendingSyncItems(session: session);
+      final pending = await db.countPendingSyncItems(session: activeSession);
       final lastSynced = await db.getLastSyncedAt();
       if (_sessionGeneration != syncGen) return _abortedSyncResult;
       state.value = CloudSyncState(
         loggedIn: true,
         syncing: false,
-        userDisplayName: session.displayName,
-        userRole: session.role,
+        userDisplayName: activeSession.displayName,
+        userRole: activeSession.role,
         lastSyncedAt: lastSynced,
         pendingCount: pending,
         lastError: 'ออฟไลน์ ($e)',
