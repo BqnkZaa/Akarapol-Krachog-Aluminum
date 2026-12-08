@@ -418,9 +418,15 @@ export default function ErpInventoryPage() {
     const res = await fetch(`/api/erp/inventory/${item.id}`);
     if (res.ok) {
       const d = await res.json();
-      setCardDrawer({ item: d.item || item, txns: d.transactions || [], loading: false });
+      setCardDrawer((prev) =>
+        prev && prev.item.id === item.id
+          ? { item: d.item || item, txns: d.transactions || [], loading: false }
+          : prev
+      );
     } else {
-      setCardDrawer((prev) => (prev ? { ...prev, loading: false } : null));
+      setCardDrawer((prev) =>
+        prev && prev.item.id === item.id ? { ...prev, loading: false } : prev
+      );
     }
   }
 
