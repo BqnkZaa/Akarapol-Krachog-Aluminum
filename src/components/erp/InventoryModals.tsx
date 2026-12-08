@@ -178,12 +178,12 @@ export function PoReceiveStockModal({
           (l: Record<string, unknown>, idx: number) => {
             const matchedId = String(l.matchedItemId || "");
             const ordered = Number(l.quantity) || 0;
-            const prevRec = Number(l.alreadyReceivedQty) || 0;
+            const prevRec = Number(l.priorReceivedQty ?? l.alreadyReceivedQty) || 0;
             const remain = Math.max(0, round2(ordered - prevRec));
             const rawCode = String(l.itemCode || "").trim();
             const isAutoSelectable = Boolean(matchedId);
             return {
-              key: String(l.lineId || idx),
+              key: String(l.poItemId ?? l.lineId ?? idx),
               itemCode: rawCode,
               description: String(l.description || ""),
               orderedQty: ordered,
@@ -610,8 +610,8 @@ export function ProjectIssueStockModal({
         const mapped: ProjectIssueLineState[] = (data.lines || []).map(
           (l: Record<string, unknown>) => {
             const matchedId = String(l.matchedItemId || "");
-            const reqQty = Number(l.requiredQty) || 0;
-            const prevIssued = Number(l.alreadyIssuedQty) || 0;
+            const reqQty = Number(l.qty ?? l.requiredQty) || 0;
+            const prevIssued = Number(l.priorIssuedQty ?? l.alreadyIssuedQty) || 0;
             const remain = Math.max(0, round2(reqQty - prevIssued));
             const rawCode = String(l.code || "").trim();
             return {
