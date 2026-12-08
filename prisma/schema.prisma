@@ -949,3 +949,65 @@ model ErpAuditLog {
   @@index([createdAt])
   @@map("erp_audit_logs")
 }
+
+// =============================================================
+// PHASE 3 — HARDWARE INVENTORY & STOCK CONTROL (v0.3.0)
+// Additive tables only — 258+ hardware catalog SKUs + Ledger-driven 2-way sync
+// =============================================================
+
+model ErpInventoryItem {
+  id          String    @id // Deterministic "hw_<slug>" for 258 catalog SKUs or cuid for custom SKUs
+  skuCode     String    @unique
+  rateKey     String    @default("")
+  name        String
+  brand       String    @default("OTHER")
+  subCategory String    @default("ทั่วไป")
+  colorNote   String    @default("")
+  unit        String    @default("ชิ้น")
+  unitCost    Float     @default(0)
+  qtyOnHand   Float     @default(0)
+  minStock    Float     @default(0) // 0 = alert off until configured; alert when minStock > 0 && qtyOnHand <= minStock (or qtyOnHand < 0)
+  location    String    @default("")
+  imageUrl    String    @default("")
+  isCustom    Boolean   @default(false)
+  isActive    Boolean   @default(true)
+  note        String    @default("")
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  deletedAt   DateTime?
+
+  transactions ErpStockTransaction[]
+
+  @@index([brand])
+  @@index([subCategory])
+  @@index([updatedAt])
+  @@map("erp_inventory_items")
+}
+
+model ErpStockTransaction {
+  id           String   @id @default(cuid())
+  txnNumber    String   @unique // e.g. "STK2026120001"
+  itemId       String
+  txnType      String   // IN | OUT | ADJUST | RETURN
+  qtyDelta     Float    // signed: + for IN/RETURN/positive ADJUST, - for OUT/negative ADJUST
+  qtyBefore    Float    @default(0)
+  qtyAfter     Float    @default(0)
+  unitCost     Float    @default(0)
+  refType      String   @default("MANUAL") // MANUAL | PO | PROJECT | COUNT
+  refId        String?
+  refNumber    String   @default("")
+  note         String   @default("")
+  actorName    String   @default("")
+  transactedAt String   // YYYY-MM-DD
+  createdById  String?
+  createdAt    DateTime @default(now())
+
+  item ErpInventoryItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+
+  @@index([itemId])
+  @@index([txnType])
+  @@index([refType, refId])
+  @@index([transactedAt])
+  @@index([createdAt])
+  @@map("erp_stock_transactions")
+}

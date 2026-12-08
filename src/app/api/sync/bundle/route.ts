@@ -20,6 +20,13 @@ import {
 import { getPriorMonthlySsoMap } from "@/lib/erp-payroll";
 import { nextDocNumber } from "@/lib/erp-sequence";
 import { normalizeWebImageUrl } from "@/lib/pattern-image-map";
+import {
+  applyStockMovementTx,
+  ensureHardwareInventorySeeded,
+  normalizeStockRefType,
+  normalizeStockTxnType,
+  todayIsoDate,
+} from "@/lib/erp-inventory";
 
 export const dynamic = "force-dynamic";
 
@@ -148,6 +155,8 @@ export async function POST(request: Request) {
       expenses: 0,
       whtCerts: 0,
       companyProfileDiscounts: 0,
+      inventoryItems: 0,
+      stockTransactions: 0,
     };
     const appliedProjectIds: string[] = [];
     const rekeyedNumbers: Record<string, string> = {};
@@ -155,6 +164,8 @@ export async function POST(request: Request) {
     const rekeyedExpIds: string[] = [];
     const rekeyedWhtIds: string[] = [];
     const rekeyedRunIds: string[] = [];
+    const rekeyedStkIds: string[] = [];
+    const touchedInventoryItemIds: string[] = [];
 
     // 1. Projects (all roles can push field measurements; STAFF cannot overwrite pricing/costs)
     if (Array.isArray(mutations.projects)) {
@@ -831,6 +842,156 @@ export async function POST(request: Request) {
       }
     }
 
+    // 8. Hardware Inventory Items metadata (OWNER & OFFICE 2-way sync; NEVER overwrite qtyOnHand on update!)
+    if (
+      canOffice &&
+      Array.isArray(mutations.inventoryItems) &&
+      mutations.inventoryItems.length > 0
+    ) {
+      await ensureHardwareInventorySeeded();
+      for (const raw of mutations.inventoryItems) {
+        if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+        const it = raw as JsonRecord;
+        const id = String(it.id ?? "").trim();
+        let skuCode = String(it.skuCode ?? "").trim().toUpperCase();
+        if (!id || !skuCode) continue;
+
+        const existing = await prisma.erpInventoryItem.findUnique({
+          where: { id },
+          select: { updatedAt: true },
+        });
+        if (!isIncomingNewer(it.updatedAt, existing?.updatedAt ?? null)) continue;
+
+        const skuConflict = await prisma.erpInventoryItem.findUnique({
+          where: { skuCode },
+          select: { id: true },
+        });
+        if (skuConflict && skuConflict.id !== id) {
+          const oldSku = skuCode;
+          skuCode = `${skuCode}-${id.slice(-4).toUpperCase()}`;
+          const skuConflict2 = await prisma.erpInventoryItem.findUnique({
+            where: { skuCode },
+            select: { id: true },
+          });
+          if (skuConflict2 && skuConflict2.id !== id) {
+            skuCode = `${oldSku}-${Date.now().toString(36).toUpperCase()}`;
+          }
+        }
+
+        const metaData = {
+          skuCode,
+          rateKey: String(it.rateKey ?? ""),
+          name: String(it.name ?? skuCode),
+          brand: String(it.brand ?? "OTHER"),
+          subCategory: String(it.subCategory ?? "ทั่วไป"),
+          colorNote: String(it.colorNote ?? ""),
+          unit: String(it.unit ?? "ชิ้น"),
+          unitCost: round2(Math.max(0, parseFiniteNumber(it.unitCost, 0))),
+          minStock: round2(Math.max(0, parseFiniteNumber(it.minStock, 0))),
+          location: String(it.location ?? ""),
+          imageUrl: normalizeWebImageUrl(
+            typeof it.imageUrl === "string" ? it.imageUrl : ""
+          ),
+          isCustom: Boolean(it.isCustom),
+          isActive: it.isActive !== false,
+          note: String(it.note ?? ""),
+          deletedAt: parseIsoOrNull(it.deletedAt),
+        };
+
+        await prisma.erpInventoryItem.upsert({
+          where: { id },
+          create: { id, ...metaData, qtyOnHand: 0 },
+          update: metaData,
+        });
+        appliedCounts.inventoryItems++;
+        if (!touchedInventoryItemIds.includes(id)) {
+          touchedInventoryItemIds.push(id);
+        }
+      }
+    }
+
+    // 9. Stock Ledger Transactions (Idempotent offline-first push; RBAC enforced)
+    if (
+      Array.isArray(mutations.stockTransactions) &&
+      mutations.stockTransactions.length > 0
+    ) {
+      await ensureHardwareInventorySeeded();
+      for (const raw of mutations.stockTransactions) {
+        if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+        const t = raw as JsonRecord;
+        const id = String(t.id ?? "").trim();
+        const itemId = String(t.itemId ?? "").trim();
+        if (!id || !itemId) continue;
+
+        const rawTxnType = String(t.txnType ?? "").trim().toUpperCase();
+        if (!["IN", "OUT", "ADJUST", "RETURN"].includes(rawTxnType)) continue;
+        const txnType = normalizeStockTxnType(rawTxnType);
+
+        // RBAC: STAFF may only push OUT or RETURN movements
+        if (!canOffice && txnType !== "OUT" && txnType !== "RETURN") continue;
+
+        const rawDelta = parseFiniteNumber(t.qtyDelta, Number.NaN);
+        if (!Number.isFinite(rawDelta)) continue;
+        const qtyDelta =
+          txnType === "IN" || txnType === "RETURN"
+            ? round2(Math.abs(rawDelta))
+            : txnType === "OUT"
+            ? round2(-Math.abs(rawDelta))
+            : round2(rawDelta);
+        if (qtyDelta === 0 && txnType !== "ADJUST") continue;
+
+        const hasUnitCost =
+          canOffice &&
+          t.unitCost !== undefined &&
+          t.unitCost !== null &&
+          (typeof t.unitCost !== "string" || t.unitCost.trim() !== "");
+        const unitCost = hasUnitCost
+          ? round2(Math.max(0, parseFiniteNumber(t.unitCost, 0)))
+          : undefined;
+        const updateUnitCost = canOffice ? Boolean(t.updateUnitCost) : false;
+
+        try {
+          const res = await prisma.$transaction((tx) =>
+            applyStockMovementTx(tx, {
+              id,
+              txnNumber:
+                typeof t.txnNumber === "string" && t.txnNumber.trim()
+                  ? t.txnNumber.trim()
+                  : undefined,
+              itemId,
+              txnType,
+              qtyDelta,
+              unitCost,
+              updateUnitCost,
+              refType: normalizeStockRefType(t.refType),
+              refId: t.refId ? String(t.refId) : null,
+              refNumber: String(t.refNumber ?? ""),
+              note: String(t.note ?? ""),
+              actorName: String(t.actorName ?? user.displayName),
+              transactedAt:
+                typeof t.transactedAt === "string" && t.transactedAt.trim()
+                  ? t.transactedAt.trim()
+                  : todayIsoDate(),
+              createdById: user.id,
+            })
+          );
+
+          if (!res.skipped) {
+            appliedCounts.stockTransactions++;
+            if (!touchedInventoryItemIds.includes(itemId)) {
+              touchedInventoryItemIds.push(itemId);
+            }
+            if (res.rekeyedFrom) {
+              rekeyedNumbers[res.rekeyedFrom] = res.transaction.txnNumber;
+              rekeyedStkIds.push(res.transaction.id);
+            }
+          }
+        } catch (stkErr) {
+          console.warn("[api/sync/bundle] Skipping stockTransaction:", id, stkErr);
+        }
+      }
+    }
+
     // Fast-path pushOnly batch mode: skip Pull Delta queries completely
     if (body.pushOnly === true) {
       return NextResponse.json({
@@ -906,12 +1067,37 @@ export async function POST(request: Request) {
           payrollRuns: [],
           expenses: [],
           whtCerts: [],
+          inventoryItems: [],
+          stockTransactions: [],
         },
       });
     }
 
     // Page 1: pull non-project entities + first byte-budgeted page of projects
-    const [company, rawProjects, formulaOverrides, customSystems, priceOverrides] = await Promise.all([
+    await ensureHardwareInventorySeeded();
+
+    const invWhere =
+      sinceDate && touchedInventoryItemIds.length > 0
+        ? { OR: [updatedFilter, { id: { in: touchedInventoryItemIds } }] }
+        : updatedFilter;
+    const stkWhere = sinceDate
+      ? {
+          OR: [
+            { createdAt: { gt: sinceDate } },
+            ...(rekeyedStkIds.length > 0 ? [{ id: { in: rekeyedStkIds } }] : []),
+          ],
+        }
+      : {};
+
+    const [
+      company,
+      rawProjects,
+      formulaOverrides,
+      customSystems,
+      priceOverrides,
+      rawInventoryItems,
+      rawStockTransactions,
+    ] = await Promise.all([
       prisma.erpCompanyProfile.upsert({
         where: { id: "default" },
         create: { id: "default" },
@@ -923,7 +1109,23 @@ export async function POST(request: Request) {
       canOffice
         ? prisma.erpPriceOverride.findMany({ where: updatedFilter })
         : Promise.resolve([]),
+      prisma.erpInventoryItem.findMany({
+        where: invWhere,
+        orderBy: [{ brand: "asc" }, { skuCode: "asc" }],
+      }),
+      prisma.erpStockTransaction.findMany({
+        where: stkWhere,
+        orderBy: { createdAt: "desc" },
+        take: sinceDate ? 1000 : 300,
+      }),
     ]);
+
+    const inventoryItems = canOffice
+      ? rawInventoryItems
+      : rawInventoryItems.map((it) => ({ ...it, unitCost: 0 }));
+    const stockTransactions = canOffice
+      ? rawStockTransactions
+      : rawStockTransactions.map((t) => ({ ...t, unitCost: 0 }));
 
     const { pageProjects, hasMore, nextCursor } = paginateProjects(rawProjects, canOffice);
 
@@ -990,6 +1192,8 @@ export async function POST(request: Request) {
         payrollRuns,
         expenses,
         whtCerts,
+        inventoryItems,
+        stockTransactions,
       },
     });
   } catch (err) {

@@ -11,7 +11,9 @@ import {
   Layers,
   Sparkles,
   ShoppingCart,
+  PackageMinus,
 } from "lucide-react";
+import { ProjectIssueStockModal } from "@/components/erp/InventoryModals";
 import {
   computeProjectSellingSubtotal,
   formatMoney,
@@ -78,6 +80,14 @@ export default function ProjectPricingDetailPage() {
   const [loadError, setLoadError] = useState("");
   const [overrideSelling, setOverrideSelling] = useState<string>("");
   const [profitBaseMode, setProfitBaseMode] = useState<ProfitBaseMode>("materialOnly");
+  const [showIssueStock, setShowIssueStock] = useState(false);
+  const [hardwareBomCount, setHardwareBomCount] = useState(0);
+  const [stockIssueSummary, setStockIssueSummary] = useState<{
+    totalTxns: number;
+    outTxns: number;
+    returnTxns: number;
+    lastTransactedAt: string | null;
+  } | null>(null);
 
   async function load() {
     setLoadError("");
@@ -97,6 +107,8 @@ export default function ProjectPricingDetailPage() {
       const d = await pRes.json();
       const p = d.project as ProjectDetail;
       setProject(p);
+      setHardwareBomCount(Array.isArray(d.hardwareBom) ? d.hardwareBom.length : 0);
+      setStockIssueSummary(d.stockIssueSummary ?? null);
       const loadedMode = extractProfitBaseMode(p.pricingConfigJson);
       setProfitBaseMode(loadedMode);
       // Preserve custom overrideSellingSubtotal across reload & convert-to-qt
@@ -269,29 +281,61 @@ export default function ProjectPricingDetailPage() {
             </p>
           </div>
         </div>
-        {canOffice && (
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              disabled={saving}
-              onClick={handleSave}
-              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 text-sm font-semibold"
-            >
-              <Save className="w-4 h-4" />
-              {saving ? "กำลังบันทึก..." : "บันทึกราคา"}
-            </button>
-            <button
-              type="button"
-              disabled={converting || saving}
-              onClick={handleConvertToQt}
-              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold shadow-sm"
-            >
-              <FileText className="w-4 h-4" />
-              {converting ? "กำลังสร้าง QT..." : "แปลงเป็นใบเสนอราคา (QT)"}
-            </button>
-          </div>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowIssueStock(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold shadow-sm"
+          >
+            <PackageMinus className="w-4 h-4" />
+            เบิก/ตัดสต็อกอุปกรณ์
+            {hardwareBomCount > 0 && (
+              <span className="px-1.5 py-0.5 rounded-full bg-white/20 text-[11px] font-bold font-sans tabular-nums">
+                {hardwareBomCount}
+              </span>
+            )}
+          </button>
+          {canOffice && (
+            <>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={handleSave}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 text-sm font-semibold"
+              >
+                <Save className="w-4 h-4" />
+                {saving ? "กำลังบันทึก..." : "บันทึกราคา"}
+              </button>
+              <button
+                type="button"
+                disabled={converting || saving}
+                onClick={handleConvertToQt}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold shadow-sm"
+              >
+                <FileText className="w-4 h-4" />
+                {converting ? "กำลังสร้าง QT..." : "แปลงเป็นใบเสนอราคา (QT)"}
+              </button>
+            </>
+          )}
+        </div>
       </div>
+
+      {stockIssueSummary && stockIssueSummary.totalTxns > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-teal-50 border border-teal-200 px-4 py-2.5 text-xs text-teal-900">
+          <span>
+            <strong>สถานะสต็อกโปรเจกต์นี้:</strong> บันทึกเบิก/คืนอุปกรณ์แล้ว{" "}
+            <strong className="font-sans tabular-nums">{stockIssueSummary.totalTxns}</strong> รายการ
+            {stockIssueSummary.lastTransactedAt ? ` (ล่าสุด ${stockIssueSummary.lastTransactedAt})` : ""}
+          </span>
+          <button
+            type="button"
+            onClick={() => setShowIssueStock(true)}
+            className="font-bold text-teal-800 underline hover:text-teal-950"
+          >
+            เบิกเพิ่ม / คืนของเหลือเข้าคลัง
+          </button>
+        </div>
+      )}
 
       {toast && (
         <div className="flex items-center gap-2 rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-3 text-sm font-semibold text-emerald-800">
@@ -738,6 +782,19 @@ export default function ProjectPricingDetailPage() {
         </div>
         )}
       </div>
+
+      {showIssueStock && (
+        <ProjectIssueStockModal
+          initialProjectId={project.id}
+          onClose={() => setShowIssueStock(false)}
+          onSuccess={(msg) => {
+            setShowIssueStock(false);
+            setToast(msg);
+            setTimeout(() => setToast(""), 4000);
+            void load();
+          }}
+        />
+      )}
     </div>
   );
 }

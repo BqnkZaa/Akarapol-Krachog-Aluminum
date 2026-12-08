@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 class CloudSession {
   final String serverUrl;
@@ -974,6 +975,409 @@ class ErpWhtCertModel {
 
   factory ErpWhtCertModel.fromDbMap(Map<String, dynamic> m) =>
       ErpWhtCertModel.fromCloudJson(
+        jsonDecode(m['payload_json'] as String) as Map<String, dynamic>,
+        syncStatus: m['sync_status'] as String? ?? 'synced',
+      );
+}
+
+// =============================================================================
+// PHASE 3 (v0.3.0) — HARDWARE INVENTORY & STOCK CONTROL MODELS
+// =============================================================================
+
+/// Deterministic catalog ID — 100% parity with Web `buildHardwareCatalogItemId`
+/// in `src/lib/erp-inventory.ts` (e.g. `'AKL-SMBF001'` -> `'hw_akl_smbf001'`).
+String buildHardwareCatalogItemId(String skuCode) {
+  final slug = skuCode
+      .trim()
+      .toLowerCase()
+      .replaceAll(RegExp(r'[^a-z0-9]+'), '_')
+      .replaceAll(RegExp(r'^_+|_+$'), '');
+  return 'hw_${slug.isEmpty ? 'item' : slug}';
+}
+
+String normalizeInventorySkuKey(String raw) => raw.trim().toUpperCase();
+
+String normalizeInventoryHardwareName(String raw) {
+  return raw
+      .trim()
+      .toLowerCase()
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .replaceAll(RegExp(r'[()[\]{}.,/\\\-–—]'), '')
+      .replaceAll(RegExp(r'\s+'), '');
+}
+
+/// Smart SKU / Name matcher for Project BOM & PO receiving (100% parity with Web).
+({ErpInventoryItemModel? item, String matchType}) matchHardwareToInventory({
+  String code = '',
+  String name = '',
+  required List<ErpInventoryItemModel> inventory,
+}) {
+  final cleanCode = normalizeInventorySkuKey(code);
+  final cleanName = name.trim().toLowerCase();
+  final normName = normalizeInventoryHardwareName(name);
+
+  if (cleanCode.isNotEmpty) {
+    for (final it in inventory) {
+      if (normalizeInventorySkuKey(it.skuCode) == cleanCode) {
+        return (item: it, matchType: 'CODE');
+      }
+    }
+  }
+
+  if (cleanName.isNotEmpty) {
+    for (final it in inventory) {
+      if (it.name.trim().toLowerCase() == cleanName) {
+        return (item: it, matchType: 'NAME');
+      }
+    }
+  }
+
+  if (normName.length >= 3) {
+    for (final it in inventory) {
+      if (normalizeInventoryHardwareName(it.name) == normName) {
+        return (item: it, matchType: 'NAME');
+      }
+    }
+    if (cleanCode.isEmpty) {
+      final upperName = name.toUpperCase();
+      for (final it in inventory) {
+        final sc = normalizeInventorySkuKey(it.skuCode);
+        if (sc.length >= 4 && upperName.contains(sc)) {
+          return (item: it, matchType: 'CODE');
+        }
+      }
+    }
+  }
+
+  return (item: null, matchType: 'NONE');
+}
+
+class ErpInventoryItemModel {
+  final String id;
+  final String skuCode;
+  final String rateKey;
+  final String name;
+  final String brand;
+  final String subCategory;
+  final String colorNote;
+  final String unit;
+  final double unitCost;
+  final double qtyOnHand;
+  final double minStock;
+  final String location;
+  final String imageUrl;
+  final bool isCustom;
+  final bool isActive;
+  final String note;
+  final String updatedAt;
+  final String? deletedAt;
+  final String syncStatus; // synced | pending
+
+  const ErpInventoryItemModel({
+    required this.id,
+    required this.skuCode,
+    this.rateKey = '',
+    required this.name,
+    this.brand = 'OTHER',
+    this.subCategory = 'ทั่วไป',
+    this.colorNote = '',
+    this.unit = 'ชิ้น',
+    this.unitCost = 0.0,
+    this.qtyOnHand = 0.0,
+    this.minStock = 0.0,
+    this.location = '',
+    this.imageUrl = '',
+    this.isCustom = false,
+    this.isActive = true,
+    this.note = '',
+    required this.updatedAt,
+    this.deletedAt,
+    this.syncStatus = 'pending',
+  });
+
+  bool get isLowStock => qtyOnHand < 0 || (minStock > 0 && qtyOnHand <= minStock);
+
+  double get suggestedReorderQty {
+    if (minStock > 0) {
+      final target = math.max(minStock * 2.0, minStock + 1.0);
+      return math.max(1.0, (target - qtyOnHand).ceilToDouble());
+    }
+    if (qtyOnHand < 0) {
+      return math.max(1.0, qtyOnHand.abs().ceilToDouble());
+    }
+    return 10.0;
+  }
+
+  double get stockValue =>
+      qtyOnHand > 0 ? ((qtyOnHand * unitCost * 100.0).round() / 100.0) : 0.0;
+
+  /// Normalizes both `/assets/hardware/foo.jpg` (Web) and `assets/hardware/foo.jpg`
+  /// (Flutter asset) cleanly to Flutter asset path `assets/hardware/foo.jpg`.
+  String get localAssetImagePath {
+    final raw = imageUrl.trim();
+    if (raw.isEmpty) return '';
+    if (raw.startsWith('/assets/')) return raw.substring(1);
+    if (raw.startsWith('assets/')) return raw;
+    return raw;
+  }
+
+  ErpInventoryItemModel copyWith({
+    String? id,
+    String? skuCode,
+    String? rateKey,
+    String? name,
+    String? brand,
+    String? subCategory,
+    String? colorNote,
+    String? unit,
+    double? unitCost,
+    double? qtyOnHand,
+    double? minStock,
+    String? location,
+    String? imageUrl,
+    bool? isCustom,
+    bool? isActive,
+    String? note,
+    String? updatedAt,
+    String? deletedAt,
+    bool clearDeletedAt = false,
+    String? syncStatus,
+  }) =>
+      ErpInventoryItemModel(
+        id: id ?? this.id,
+        skuCode: skuCode ?? this.skuCode,
+        rateKey: rateKey ?? this.rateKey,
+        name: name ?? this.name,
+        brand: brand ?? this.brand,
+        subCategory: subCategory ?? this.subCategory,
+        colorNote: colorNote ?? this.colorNote,
+        unit: unit ?? this.unit,
+        unitCost: unitCost ?? this.unitCost,
+        qtyOnHand: qtyOnHand ?? this.qtyOnHand,
+        minStock: minStock ?? this.minStock,
+        location: location ?? this.location,
+        imageUrl: imageUrl ?? this.imageUrl,
+        isCustom: isCustom ?? this.isCustom,
+        isActive: isActive ?? this.isActive,
+        note: note ?? this.note,
+        updatedAt: updatedAt ?? this.updatedAt,
+        deletedAt: clearDeletedAt ? null : (deletedAt ?? this.deletedAt),
+        syncStatus: syncStatus ?? this.syncStatus,
+      );
+
+  Map<String, dynamic> toCloudJson() => {
+        'id': id,
+        'skuCode': skuCode,
+        'rateKey': rateKey,
+        'name': name,
+        'brand': brand,
+        'subCategory': subCategory,
+        'colorNote': colorNote,
+        'unit': unit,
+        'unitCost': unitCost,
+        'qtyOnHand': qtyOnHand,
+        'minStock': minStock,
+        'location': location,
+        'imageUrl': imageUrl,
+        'isCustom': isCustom,
+        'isActive': isActive,
+        'note': note,
+        'updatedAt': updatedAt,
+        'deletedAt': deletedAt,
+      };
+
+  factory ErpInventoryItemModel.fromCloudJson(
+    Map<String, dynamic> j, {
+    String syncStatus = 'synced',
+  }) =>
+      ErpInventoryItemModel(
+        id: j['id'] as String,
+        skuCode: j['skuCode'] as String? ?? '',
+        rateKey: j['rateKey'] as String? ?? '',
+        name: j['name'] as String? ?? '',
+        brand: (j['brand'] as String?)?.trim().isNotEmpty == true
+            ? (j['brand'] as String).trim()
+            : 'OTHER',
+        subCategory: (j['subCategory'] as String?)?.trim().isNotEmpty == true
+            ? (j['subCategory'] as String).trim()
+            : 'ทั่วไป',
+        colorNote: j['colorNote'] as String? ?? '',
+        unit: (j['unit'] as String?)?.trim().isNotEmpty == true
+            ? (j['unit'] as String).trim()
+            : 'ชิ้น',
+        unitCost: (j['unitCost'] as num?)?.toDouble() ?? 0.0,
+        qtyOnHand: (j['qtyOnHand'] as num?)?.toDouble() ?? 0.0,
+        minStock: (j['minStock'] as num?)?.toDouble() ?? 0.0,
+        location: j['location'] as String? ?? '',
+        imageUrl: j['imageUrl'] as String? ?? '',
+        isCustom: j['isCustom'] as bool? ?? false,
+        isActive: j['isActive'] != false,
+        note: j['note'] as String? ?? '',
+        updatedAt: j['updatedAt'] as String? ?? DateTime.now().toUtc().toIso8601String(),
+        deletedAt: j['deletedAt'] as String?,
+        syncStatus: syncStatus,
+      );
+
+  Map<String, dynamic> toDbMap() => {
+        'id': id,
+        'sku_code': skuCode,
+        'name': name,
+        'brand': brand,
+        'qty_on_hand': qtyOnHand,
+        'min_stock': minStock,
+        'payload_json': jsonEncode(toCloudJson()),
+        'updated_at': updatedAt,
+        'deleted_at': deletedAt,
+        'sync_status': syncStatus,
+      };
+
+  factory ErpInventoryItemModel.fromDbMap(Map<String, dynamic> m) {
+    final decoded = jsonDecode(m['payload_json'] as String) as Map<String, dynamic>;
+    final base = ErpInventoryItemModel.fromCloudJson(
+      decoded,
+      syncStatus: m['sync_status'] as String? ?? 'synced',
+    );
+    final colQty = (m['qty_on_hand'] as num?)?.toDouble();
+    final colMin = (m['min_stock'] as num?)?.toDouble();
+    return base.copyWith(
+      qtyOnHand: colQty ?? base.qtyOnHand,
+      minStock: colMin ?? base.minStock,
+      deletedAt: m['deleted_at'] as String?,
+      clearDeletedAt: m['deleted_at'] == null,
+    );
+  }
+}
+
+class ErpStockTxnModel {
+  final String id;
+  final String txnNumber;
+  final String itemId;
+  final String txnType; // IN | OUT | ADJUST | RETURN
+  final double qtyDelta;
+  final double qtyBefore;
+  final double qtyAfter;
+  final double unitCost;
+  final String refType; // MANUAL | PO | PROJECT | COUNT
+  final String? refId;
+  final String refNumber;
+  final String note;
+  final String actorName;
+  final String transactedAt; // YYYY-MM-DD
+  final String createdAt;
+  final String syncStatus; // synced | pending
+
+  const ErpStockTxnModel({
+    required this.id,
+    required this.txnNumber,
+    required this.itemId,
+    required this.txnType,
+    required this.qtyDelta,
+    this.qtyBefore = 0.0,
+    this.qtyAfter = 0.0,
+    this.unitCost = 0.0,
+    this.refType = 'MANUAL',
+    this.refId,
+    this.refNumber = '',
+    this.note = '',
+    this.actorName = '',
+    required this.transactedAt,
+    required this.createdAt,
+    this.syncStatus = 'pending',
+  });
+
+  ErpStockTxnModel copyWith({
+    String? id,
+    String? txnNumber,
+    String? itemId,
+    String? txnType,
+    double? qtyDelta,
+    double? qtyBefore,
+    double? qtyAfter,
+    double? unitCost,
+    String? refType,
+    String? refId,
+    String? refNumber,
+    String? note,
+    String? actorName,
+    String? transactedAt,
+    String? createdAt,
+    String? syncStatus,
+  }) =>
+      ErpStockTxnModel(
+        id: id ?? this.id,
+        txnNumber: txnNumber ?? this.txnNumber,
+        itemId: itemId ?? this.itemId,
+        txnType: txnType ?? this.txnType,
+        qtyDelta: qtyDelta ?? this.qtyDelta,
+        qtyBefore: qtyBefore ?? this.qtyBefore,
+        qtyAfter: qtyAfter ?? this.qtyAfter,
+        unitCost: unitCost ?? this.unitCost,
+        refType: refType ?? this.refType,
+        refId: refId ?? this.refId,
+        refNumber: refNumber ?? this.refNumber,
+        note: note ?? this.note,
+        actorName: actorName ?? this.actorName,
+        transactedAt: transactedAt ?? this.transactedAt,
+        createdAt: createdAt ?? this.createdAt,
+        syncStatus: syncStatus ?? this.syncStatus,
+      );
+
+  Map<String, dynamic> toCloudJson() => {
+        'id': id,
+        'txnNumber': txnNumber,
+        'itemId': itemId,
+        'txnType': txnType,
+        'qtyDelta': qtyDelta,
+        'qtyBefore': qtyBefore,
+        'qtyAfter': qtyAfter,
+        'unitCost': unitCost,
+        'refType': refType,
+        'refId': refId,
+        'refNumber': refNumber,
+        'note': note,
+        'actorName': actorName,
+        'transactedAt': transactedAt,
+        'createdAt': createdAt,
+      };
+
+  factory ErpStockTxnModel.fromCloudJson(
+    Map<String, dynamic> j, {
+    String syncStatus = 'synced',
+  }) =>
+      ErpStockTxnModel(
+        id: j['id'] as String,
+        txnNumber: j['txnNumber'] as String? ?? '',
+        itemId: j['itemId'] as String? ?? '',
+        txnType: (j['txnType'] as String? ?? 'IN').trim().toUpperCase(),
+        qtyDelta: (j['qtyDelta'] as num?)?.toDouble() ?? 0.0,
+        qtyBefore: (j['qtyBefore'] as num?)?.toDouble() ?? 0.0,
+        qtyAfter: (j['qtyAfter'] as num?)?.toDouble() ?? 0.0,
+        unitCost: (j['unitCost'] as num?)?.toDouble() ?? 0.0,
+        refType: (j['refType'] as String? ?? 'MANUAL').trim().toUpperCase(),
+        refId: j['refId'] as String?,
+        refNumber: j['refNumber'] as String? ?? '',
+        note: j['note'] as String? ?? '',
+        actorName: j['actorName'] as String? ?? '',
+        transactedAt: j['transactedAt'] as String? ?? '',
+        createdAt: j['createdAt'] as String? ?? DateTime.now().toUtc().toIso8601String(),
+        syncStatus: syncStatus,
+      );
+
+  Map<String, dynamic> toDbMap() => {
+        'id': id,
+        'txn_number': txnNumber,
+        'item_id': itemId,
+        'txn_type': txnType,
+        'ref_type': refType,
+        'ref_id': refId,
+        'transacted_at': transactedAt,
+        'payload_json': jsonEncode(toCloudJson()),
+        'created_at': createdAt,
+        'sync_status': syncStatus,
+      };
+
+  factory ErpStockTxnModel.fromDbMap(Map<String, dynamic> m) =>
+      ErpStockTxnModel.fromCloudJson(
         jsonDecode(m['payload_json'] as String) as Map<String, dynamic>,
         syncStatus: m['sync_status'] as String? ?? 'synced',
       );

@@ -161,7 +161,7 @@ class AppDatabase {
     final path = p.join(dbDir, 'akkaraphon_toolkit_v1.db');
     _db = await openDatabase(
       path,
-      version: 5,
+      version: 6,
       onCreate: (db, _) => _ensureAllTables(db),
       onUpgrade: (db, _, _) => _ensureAllTables(db),
       onConfigure: (db) async {
@@ -449,6 +449,53 @@ class AppDatabase {
         sync_status TEXT NOT NULL DEFAULT 'synced'
       )
     ''');
+
+    // Phase 3 v0.3.0 Hardware Inventory & Stock Control Tables (additive only)
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS erp_inventory_items (
+        id TEXT PRIMARY KEY,
+        sku_code TEXT NOT NULL,
+        name TEXT NOT NULL,
+        brand TEXT NOT NULL DEFAULT 'OTHER',
+        qty_on_hand REAL NOT NULL DEFAULT 0,
+        min_stock REAL NOT NULL DEFAULT 0,
+        payload_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT,
+        sync_status TEXT NOT NULL DEFAULT 'synced'
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS erp_stock_transactions (
+        id TEXT PRIMARY KEY,
+        txn_number TEXT NOT NULL,
+        item_id TEXT NOT NULL,
+        txn_type TEXT NOT NULL,
+        ref_type TEXT NOT NULL DEFAULT 'MANUAL',
+        ref_id TEXT,
+        transacted_at TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        sync_status TEXT NOT NULL DEFAULT 'synced'
+      )
+    ''');
+
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_erp_inv_brand ON erp_inventory_items(brand)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_erp_inv_sku ON erp_inventory_items(sku_code)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_erp_stk_item ON erp_stock_transactions(item_id)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_erp_stk_ref ON erp_stock_transactions(ref_type, ref_id)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_erp_stk_date ON erp_stock_transactions(transacted_at)',
+    );
   }
 
   // --- Pricing Beta Notice Flag ---
@@ -1835,6 +1882,342 @@ class AppDatabase {
     await db.insert('erp_wht_certs', cert.toDbMap(), conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
+  /// Resolves (or lazily generates & persists) the cross-device `cloud_id`
+  /// for a local project so stock issue transactions link cleanly across APK & Web.
+  Future<String?> getProjectCloudId(int localProjectId) async {
+    final db = await database;
+    final rows = await db.query(
+      'projects',
+      columns: ['cloud_id'],
+      where: 'id = ?',
+      whereArgs: [localProjectId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    final existing = (rows.first['cloud_id'] as String?)?.trim() ?? '';
+    if (existing.isNotEmpty) return existing;
+    final generated = _generateCloudId('prj');
+    await db.update(
+      'projects',
+      {'cloud_id': generated},
+      where: 'id = ?',
+      whereArgs: [localProjectId],
+    );
+    return generated;
+  }
+
+  // =========================================================================
+  // PHASE 3 (v0.3.0) — HARDWARE INVENTORY & STOCK CONTROL
+  // =========================================================================
+
+  static double _roundStock2(double v) {
+    if (v.isNaN || v.isInfinite) return 0.0;
+    return (v * 100.0).round() / 100.0;
+  }
+
+  static String _todayLocalIsoDate() {
+    final now = DateTime.now();
+    final y = now.year.toString().padLeft(4, '0');
+    final m = now.month.toString().padLeft(2, '0');
+    final d = now.day.toString().padLeft(2, '0');
+    return '$y-$m-$d';
+  }
+
+  /// Idempotently seeds all official hardware catalog items (`visibleHardwareRates`)
+  /// using deterministic IDs (`buildHardwareCatalogItemId(r.code)`) that match Web 1:1.
+  /// Inserted rows start with `qtyOnHand = 0`, `minStock = 0`, `sync_status = 'synced'`
+  /// so unmodified catalog rows are not redundantly pushed on sync.
+  Future<int> ensureHardwareInventorySeeded(
+    List<MaterialRateItem> visibleHardwareRates,
+  ) async {
+    if (visibleHardwareRates.isEmpty) return 0;
+    final db = await database;
+    final existingRows = await db.query('erp_inventory_items', columns: ['id']);
+    final existingIds = existingRows
+        .map((r) => (r['id'] as String?) ?? '')
+        .where((s) => s.isNotEmpty)
+        .toSet();
+
+    final seenInBatch = <String>{};
+    final toInsert = <ErpInventoryItemModel>[];
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+
+    for (final r in visibleHardwareRates) {
+      final rawCode = r.code.trim().isNotEmpty ? r.code.trim() : r.name.trim();
+      final itemId = buildHardwareCatalogItemId(rawCode);
+      if (existingIds.contains(itemId) || !seenInBatch.add(itemId)) {
+        continue;
+      }
+      final rawImg = (r.imageAssetPath ?? '').trim();
+      final normalizedImg = rawImg.startsWith('assets/') ? '/$rawImg' : rawImg;
+      toInsert.add(
+        ErpInventoryItemModel(
+          id: itemId,
+          skuCode: rawCode,
+          rateKey: r.rateKey,
+          name: r.name,
+          brand: r.brand.trim().isNotEmpty ? r.brand.trim() : 'OTHER',
+          subCategory:
+              r.subCategory.trim().isNotEmpty ? r.subCategory.trim() : 'ทั่วไป',
+          colorNote: (r.colorNote ?? '').trim(),
+          unit: r.unit.trim().isNotEmpty ? r.unit.trim() : 'ชิ้น',
+          unitCost: _roundStock2(r.effectivePrice),
+          qtyOnHand: 0.0,
+          minStock: 0.0,
+          location: '',
+          imageUrl: normalizedImg,
+          isCustom: false,
+          isActive: true,
+          note: '',
+          updatedAt: nowIso,
+          syncStatus: 'synced',
+        ),
+      );
+    }
+
+    if (toInsert.isEmpty) return 0;
+
+    await db.transaction((txn) async {
+      final batch = txn.batch();
+      for (final item in toInsert) {
+        batch.insert(
+          'erp_inventory_items',
+          item.toDbMap(),
+          conflictAlgorithm: ConflictAlgorithm.ignore,
+        );
+      }
+      await batch.commit(noResult: true);
+    });
+    return toInsert.length;
+  }
+
+  Future<List<ErpInventoryItemModel>> listErpInventoryItems({
+    bool includeDeleted = false,
+  }) async {
+    final db = await database;
+    final rows = await db.query(
+      'erp_inventory_items',
+      where: includeDeleted ? null : 'deleted_at IS NULL',
+      orderBy: 'brand ASC, sku_code ASC',
+    );
+    return rows.map(ErpInventoryItemModel.fromDbMap).toList();
+  }
+
+  Future<ErpInventoryItemModel?> getErpInventoryItem(String id) async {
+    final db = await database;
+    final rows = await db.query(
+      'erp_inventory_items',
+      where: 'id = ?',
+      whereArgs: [id],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return ErpInventoryItemModel.fromDbMap(rows.first);
+  }
+
+  Future<void> upsertErpInventoryItem(ErpInventoryItemModel item) async {
+    final db = await database;
+    await db.insert(
+      'erp_inventory_items',
+      item.toDbMap(),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<List<ErpStockTxnModel>> listErpStockTransactions({
+    String? itemId,
+    String? refType,
+    String? refId,
+    int limit = 300,
+  }) async {
+    final db = await database;
+    final whereParts = <String>[];
+    final args = <Object?>[];
+    if (itemId != null && itemId.trim().isNotEmpty) {
+      whereParts.add('item_id = ?');
+      args.add(itemId.trim());
+    }
+    if (refType != null && refType.trim().isNotEmpty) {
+      whereParts.add('ref_type = ?');
+      args.add(refType.trim().toUpperCase());
+    }
+    if (refId != null && refId.trim().isNotEmpty) {
+      whereParts.add('ref_id = ?');
+      args.add(refId.trim());
+    }
+    final rows = await db.query(
+      'erp_stock_transactions',
+      where: whereParts.isEmpty ? null : whereParts.join(' AND '),
+      whereArgs: args.isEmpty ? null : args,
+      orderBy: 'transacted_at DESC, created_at DESC',
+      limit: limit > 0 ? limit : 300,
+    );
+    return rows.map(ErpStockTxnModel.fromDbMap).toList();
+  }
+
+  Future<List<ErpStockTxnModel>> listPendingStockTransactions() async {
+    final db = await database;
+    final rows = await db.query(
+      'erp_stock_transactions',
+      where: "sync_status != 'synced'",
+      orderBy: 'created_at ASC',
+    );
+    return rows.map(ErpStockTxnModel.fromDbMap).toList();
+  }
+
+  Future<void> upsertErpStockTransaction(ErpStockTxnModel txn) async {
+    final db = await database;
+    await db.insert(
+      'erp_stock_transactions',
+      txn.toDbMap(),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<String> _nextLocalStockTxnNumberInExec(
+    DatabaseExecutor exec,
+    String isoDate,
+  ) async {
+    final m = RegExp(r'^(\d{4})-(\d{2})').firstMatch(isoDate.trim());
+    final ym = m != null
+        ? '${m.group(1)}${m.group(2)}'
+        : _todayLocalIsoDate().replaceAll('-', '').substring(0, 6);
+    final prefix = 'STK$ym';
+    final rows = await exec.query(
+      'erp_stock_transactions',
+      columns: ['txn_number'],
+      where: 'txn_number LIKE ?',
+      whereArgs: ['$prefix%'],
+    );
+    int maxSeq = 0;
+    final tailDigits = RegExp(r'(\d+)$');
+    for (final r in rows) {
+      final numStr = (r['txn_number'] as String?) ?? '';
+      if (!numStr.startsWith(prefix)) continue;
+      final tail = numStr.substring(prefix.length);
+      final dm = tailDigits.firstMatch(tail);
+      if (dm != null) {
+        final parsed = int.tryParse(dm.group(1)!) ?? 0;
+        if (parsed > maxSeq) maxSeq = parsed;
+      }
+    }
+    return '$prefix${(maxSeq + 1).toString().padLeft(4, '0')}';
+  }
+
+  Future<String> nextLocalStockTxnNumber(String isoDate) async {
+    final db = await database;
+    return _nextLocalStockTxnNumberInExec(db, isoDate);
+  }
+
+  /// Atomically updates `erp_inventory_items.qty_on_hand` locally and records an
+  /// immutable `erp_stock_transactions` row with `sync_status = 'pending'`.
+  /// Keeps the inventory item's `sync_status` unchanged unless `updateUnitCost`
+  /// modifies metadata, so the server applies the transaction delta idempotently.
+  Future<({ErpInventoryItemModel item, ErpStockTxnModel transaction})>
+      recordLocalStockMovement({
+    required String itemId,
+    required String txnType,
+    required double qtyDelta,
+    double? unitCost,
+    bool updateUnitCost = false,
+    String refType = 'MANUAL',
+    String? refId,
+    String refNumber = '',
+    String note = '',
+    String actorName = '',
+    String? transactedAt,
+  }) async {
+    final db = await database;
+    final rawType = txnType.trim().toUpperCase();
+    final normType =
+        (rawType == 'IN' || rawType == 'OUT' || rawType == 'ADJUST' || rawType == 'RETURN')
+            ? rawType
+            : 'IN';
+    final rawRef = refType.trim().toUpperCase();
+    final normRef =
+        (rawRef == 'PO' || rawRef == 'PROJECT' || rawRef == 'COUNT')
+            ? rawRef
+            : 'MANUAL';
+
+    final double signedDelta;
+    if (normType == 'IN' || normType == 'RETURN') {
+      signedDelta = _roundStock2(qtyDelta.abs());
+    } else if (normType == 'OUT') {
+      signedDelta = _roundStock2(-qtyDelta.abs());
+    } else {
+      signedDelta = _roundStock2(qtyDelta);
+    }
+
+    final dateStr = (transactedAt != null &&
+            RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(transactedAt.trim()))
+        ? transactedAt.trim()
+        : _todayLocalIsoDate();
+
+    return db.transaction((sqlTxn) async {
+      final rows = await sqlTxn.query(
+        'erp_inventory_items',
+        where: 'id = ? AND deleted_at IS NULL',
+        whereArgs: [itemId],
+        limit: 1,
+      );
+      if (rows.isEmpty) {
+        throw StateError('ไม่พบรายการอุปกรณ์ในคลัง ($itemId)');
+      }
+
+      final existing = ErpInventoryItemModel.fromDbMap(rows.first);
+      final qtyBefore = _roundStock2(existing.qtyOnHand);
+      final qtyAfter = _roundStock2(qtyBefore + signedDelta);
+      final effectiveUnitCost =
+          (unitCost != null && unitCost.isFinite && unitCost >= 0)
+              ? _roundStock2(unitCost)
+              : existing.unitCost;
+      final shouldUpdateCost =
+          updateUnitCost && unitCost != null && unitCost.isFinite && unitCost > 0;
+      final nowIso = DateTime.now().toUtc().toIso8601String();
+      final txnNumber = await _nextLocalStockTxnNumberInExec(sqlTxn, dateStr);
+      final txnId = _generateCloudId('stk');
+
+      final stockTxn = ErpStockTxnModel(
+        id: txnId,
+        txnNumber: txnNumber,
+        itemId: existing.id,
+        txnType: normType,
+        qtyDelta: signedDelta,
+        qtyBefore: qtyBefore,
+        qtyAfter: qtyAfter,
+        unitCost: effectiveUnitCost,
+        refType: normRef,
+        refId: (refId != null && refId.trim().isNotEmpty) ? refId.trim() : null,
+        refNumber: refNumber.trim(),
+        note: note.trim(),
+        actorName: actorName.trim(),
+        transactedAt: dateStr,
+        createdAt: nowIso,
+        syncStatus: 'pending',
+      );
+
+      final updatedItem = existing.copyWith(
+        qtyOnHand: qtyAfter,
+        unitCost: shouldUpdateCost ? effectiveUnitCost : existing.unitCost,
+        updatedAt: shouldUpdateCost ? nowIso : existing.updatedAt,
+        syncStatus: shouldUpdateCost ? 'pending' : existing.syncStatus,
+      );
+
+      await sqlTxn.insert(
+        'erp_stock_transactions',
+        stockTxn.toDbMap(),
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+      await sqlTxn.insert(
+        'erp_inventory_items',
+        updatedItem.toDbMap(),
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+
+      return (item: updatedItem, transaction: stockTxn);
+    });
+  }
+
   /// Purges cloud-synced (`sync_status = 'synced'`) ERP rows on logout or account switch
   /// so shared devices never leak cached OWNER/OFFICE financial or payroll data,
   /// while preserving any unsynced local `'pending'` mutations.
@@ -1848,6 +2231,8 @@ class AppDatabase {
         'erp_payroll_runs',
         'erp_expenses',
         'erp_wht_certs',
+        'erp_inventory_items',
+        'erp_stock_transactions',
       ]) {
         await txn.delete(table, where: "sync_status = 'synced'");
       }
@@ -1865,6 +2250,8 @@ class AppDatabase {
       'erp_payroll_runs',
       'erp_expenses',
       'erp_wht_certs',
+      'erp_inventory_items',
+      'erp_stock_transactions',
     ]) {
       final r = await db.rawQuery(
         "SELECT COUNT(*) AS c FROM $table WHERE sync_status != 'synced'",

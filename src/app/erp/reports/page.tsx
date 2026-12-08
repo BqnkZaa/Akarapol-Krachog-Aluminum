@@ -123,6 +123,20 @@ export default function ErpReportsPage() {
               รายงานค่าแรงลูกน้องสะสมทั้งปี (CSV)
             </a>
           )}
+          <a
+            href="/api/erp/reports/export?type=inventory"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 text-xs font-semibold"
+          >
+            <Download className="w-4 h-4" />
+            ยอดคงเหลือ & มูลค่าสต็อกอุปกรณ์ (CSV)
+          </a>
+          <a
+            href={`/api/erp/reports/export?type=stock_ledger&from=${from}&to=${to}`}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 text-xs font-semibold"
+          >
+            <Download className="w-4 h-4" />
+            ประวัติรับเข้า–เบิกออก Stock Card (CSV)
+          </a>
         </div>
       </div>
 

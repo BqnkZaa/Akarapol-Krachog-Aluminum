@@ -18,6 +18,7 @@ import '../pdf/project_pdf.dart';
 import '../pdf/quotation_pdf.dart';
 import 'alupro_thumbnail_widgets.dart';
 import 'catalog_and_input_screens.dart';
+import 'erp_inventory_screen.dart';
 import 'result_and_pricing_screens.dart';
 import 'theme_tokens.dart';
 
@@ -917,6 +918,41 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
           : ListView(
               padding: const EdgeInsets.all(14),
               children: [
+                // Quick Action: เบิก/ตัดสต็อกอุปกรณ์ตามโปรเจกต์
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      key: const ValueKey('proj_btn_issue_stock'),
+                      style: OutlinedButton.styleFrom(
+                        backgroundColor: Colors.white,
+                        foregroundColor: const Color(0xFF047857),
+                        side: const BorderSide(color: Color(0xFFA7F3D0)),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      onPressed: () => openProjectStockIssueSheet(context, proj),
+                      icon: const Icon(Icons.inventory_2_outlined, size: 18),
+                      label: Text(
+                        projectHardware.isNotEmpty
+                            ? 'เบิก/ตัดสต็อกอุปกรณ์ (${projectHardware.length} รายการ)'
+                            : 'เบิก/ตัดสต็อกอุปกรณ์โครงการ',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
                 // Accordion 1: รายการบานในโครงการ
                 _accordionCard(
                   initiallyExpanded: true,
@@ -1687,8 +1723,41 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
                     const Divider(height: 18),
 
                     // 4.3 อุปกรณ์ประกอบรวมทั้งโครงการ
-                    _bomSubHeader(
-                      'อุปกรณ์ประกอบรวมทั้งโครงการ (${projectHardware.length} รายการ)',
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _bomSubHeader(
+                            'อุปกรณ์ประกอบรวมทั้งโครงการ (${projectHardware.length} รายการ)',
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        OutlinedButton.icon(
+                          key: const ValueKey('proj_bom_btn_issue_stock'),
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 4,
+                            ),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            foregroundColor: const Color(0xFF047857),
+                            side: const BorderSide(color: Color(0xFF6EE7B7)),
+                          ),
+                          onPressed: () =>
+                              openProjectStockIssueSheet(context, proj),
+                          icon: const Icon(
+                            Icons.inventory_2_outlined,
+                            size: 14,
+                          ),
+                          label: const Text(
+                            'เบิกสต็อก',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                     if (projectHardware.isEmpty)
                       const Text(

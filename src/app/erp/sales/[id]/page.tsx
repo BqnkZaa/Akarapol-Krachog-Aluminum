@@ -15,7 +15,9 @@ import {
   Trash2,
   Edit3,
   Copy,
+  PackagePlus,
 } from "lucide-react";
+import { PoReceiveStockModal } from "@/components/erp/InventoryModals";
 import {
   calculateDocumentTotals,
   DiscountType,
@@ -126,6 +128,7 @@ export default function SalesDocDetailPage() {
 
   // Payment modal
   const [showPay, setShowPay] = useState(false);
+  const [showPoReceive, setShowPoReceive] = useState(false);
   const [payDate, setPayDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [payAmount, setPayAmount] = useState(0);
   const [payWht, setPayWht] = useState(0);
@@ -485,6 +488,18 @@ export default function SalesDocDetailPage() {
             <Printer className="w-4 h-4" />
             พิมพ์ A4 PDF (ต้นฉบับ / สำเนา)
           </Link>
+
+          {doc.docType === "PO" && doc.status !== "CANCELLED" && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => setShowPoReceive(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs"
+            >
+              <PackagePlus className="w-4 h-4" />
+              รับอุปกรณ์เข้าสต็อก (จาก PO นี้)
+            </button>
+          )}
 
           {doc.status !== "CANCELLED" && (
             <Link
@@ -1056,6 +1071,17 @@ export default function SalesDocDetailPage() {
           />
         </div>
       </div>
+
+      {showPoReceive && doc.docType === "PO" && (
+        <PoReceiveStockModal
+          initialPoId={doc.id}
+          onClose={() => setShowPoReceive(false)}
+          onSuccess={(msg) => {
+            setShowPoReceive(false);
+            notify(msg);
+          }}
+        />
+      )}
     </div>
   );
 }

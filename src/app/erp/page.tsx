@@ -19,7 +19,10 @@ import {
   ArrowRight,
   CheckCircle2,
   Clock,
+  Boxes,
+  AlertTriangle,
 } from "lucide-react";
+import { ensureHardwareInventorySeeded, isLowStockItem } from "@/lib/erp-inventory";
 
 export const dynamic = "force-dynamic";
 
@@ -31,7 +34,9 @@ export default async function ErpDashboardPage() {
   const canOffice = user?.role === "OWNER" || user?.role === "OFFICE";
   const canPayroll = user?.role === "OWNER" || (user?.role === "OFFICE" && user?.canViewPayroll);
 
-  const [projects, monthSalesDocs, receivableDocs, activePendingList, monthExpenses, latestPayroll] =
+  await ensureHardwareInventorySeeded();
+
+  const [projects, monthSalesDocs, receivableDocs, activePendingList, monthExpenses, latestPayroll, inventorySnapshot] =
     await Promise.all([
       prisma.erpSyncProject.findMany({
         where: { deletedAt: null },
@@ -105,7 +110,22 @@ export default async function ErpDashboardPage() {
             include: { _count: { select: { items: true } } },
           })
         : null,
+      prisma.erpInventoryItem.findMany({
+        where: { deletedAt: null, isActive: true },
+        select: { qtyOnHand: true, minStock: true, unitCost: true },
+      }),
     ]);
+
+  const invTotalCount = inventorySnapshot.length;
+  const invLowCount = inventorySnapshot.filter((it) => isLowStockItem(it)).length;
+  const invValuation = canOffice
+    ? round2(
+        inventorySnapshot.reduce(
+          (acc, it) => acc + (it.qtyOnHand > 0 ? it.qtyOnHand * it.unitCost : 0),
+          0
+        )
+      )
+    : 0;
 
   // Exclude cross-month child RCs whose parent TIV was issued in an earlier month
   const rcParentIds = monthSalesDocs
@@ -223,6 +243,39 @@ export default async function ErpDashboardPage() {
             </p>
           </div>
         )}
+
+        <div
+          className={`rounded-2xl border p-5 shadow-xs ${
+            invLowCount > 0 ? "bg-amber-50/70 border-amber-300" : "bg-white border-slate-200"
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-slate-600">คลังสต็อกอุปกรณ์</span>
+            {invLowCount > 0 ? (
+              <AlertTriangle className="w-5 h-5 text-amber-600" />
+            ) : (
+              <Boxes className="w-5 h-5 text-blue-600" />
+            )}
+          </div>
+          <p className="mt-2 text-2xl font-bold text-slate-900 font-sans tabular-nums">
+            {invTotalCount} รายการ
+          </p>
+          <p className="mt-1 text-xs text-slate-600 font-sans tabular-nums">
+            {invLowCount > 0 ? (
+              <span className="font-bold text-amber-800">ใกล้หมด/ติดลบ {invLowCount} รายการ</span>
+            ) : canOffice ? (
+              `มูลค่าสต็อก ฿${formatMoney(invValuation)}`
+            ) : (
+              "ตรวจสอบยอดคงเหลือ / เบิกหน้างาน"
+            )}
+          </p>
+          <Link
+            href="/erp/inventory"
+            className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline"
+          >
+            จัดการคลังอุปกรณ์ <ArrowRight className="w-3.5 h-3.5" />
+          </Link>
+        </div>
       </div>
 
       {/* 2-Column Activity */}

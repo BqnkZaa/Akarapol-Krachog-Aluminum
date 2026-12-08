@@ -122,6 +122,8 @@ class _PushChunk {
   final List<ErpPayrollRunModel> payrollRuns;
   final List<ErpExpenseModel> expenses;
   final List<ErpWhtCertModel> whtCerts;
+  final List<ErpInventoryItemModel> inventoryItems;
+  final List<ErpStockTxnModel> stockTransactions;
   final int estimatedBytes;
 
   const _PushChunk({
@@ -137,6 +139,8 @@ class _PushChunk {
     this.payrollRuns = const [],
     this.expenses = const [],
     this.whtCerts = const [],
+    this.inventoryItems = const [],
+    this.stockTransactions = const [],
     this.estimatedBytes = 0,
   });
 
@@ -151,7 +155,9 @@ class _PushChunk {
       employees.isEmpty &&
       payrollRuns.isEmpty &&
       expenses.isEmpty &&
-      whtCerts.isEmpty;
+      whtCerts.isEmpty &&
+      inventoryItems.isEmpty &&
+      stockTransactions.isEmpty;
 
   Map<String, dynamic> toMutationsMap() => {
         'projects': projMutations,
@@ -166,6 +172,8 @@ class _PushChunk {
         'payrollRuns': payrollRuns.map((r) => r.toJson()).toList(),
         'expenses': expenses.map((e) => e.toCloudJson()).toList(),
         'whtCerts': whtCerts.map((w) => w.toCloudJson()).toList(),
+        'inventoryItems': inventoryItems.map((i) => i.toCloudJson()).toList(),
+        'stockTransactions': stockTransactions.map((t) => t.toCloudJson()).toList(),
       };
 }
 
@@ -193,6 +201,8 @@ class CloudSyncService {
         'payrollRuns': const <Map<String, dynamic>>[],
         'expenses': const <Map<String, dynamic>>[],
         'whtCerts': const <Map<String, dynamic>>[],
+        'inventoryItems': const <Map<String, dynamic>>[],
+        'stockTransactions': const <Map<String, dynamic>>[],
       };
 
   Future<void> refreshStateFromLocal() async {
@@ -310,6 +320,8 @@ class CloudSyncService {
     required List<ErpPayrollRunModel> pendingPayrollRuns,
     required List<ErpExpenseModel> pendingExps,
     required List<ErpWhtCertModel> pendingWhts,
+    required List<ErpInventoryItemModel> pendingInventoryItems,
+    required List<ErpStockTxnModel> pendingStockTxns,
   }) {
     final hasAny = projMutations.isNotEmpty ||
         formulaOverrides.isNotEmpty ||
@@ -321,7 +333,9 @@ class CloudSyncService {
         pendingEmps.isNotEmpty ||
         pendingPayrollRuns.isNotEmpty ||
         pendingExps.isNotEmpty ||
-        pendingWhts.isNotEmpty;
+        pendingWhts.isNotEmpty ||
+        pendingInventoryItems.isNotEmpty ||
+        pendingStockTxns.isNotEmpty;
     if (!hasAny) return const [];
 
     // Fast path check: if projects <= maxProjectsPerChunk and full payload <= maxPushChunkBytes,
@@ -340,6 +354,8 @@ class CloudSyncService {
         payrollRuns: pendingPayrollRuns,
         expenses: pendingExps,
         whtCerts: pendingWhts,
+        inventoryItems: pendingInventoryItems,
+        stockTransactions: pendingStockTxns,
       );
       final combinedBytes = utf8.encode(jsonEncode({
         'since': since,
@@ -360,6 +376,8 @@ class CloudSyncService {
             payrollRuns: pendingPayrollRuns,
             expenses: pendingExps,
             whtCerts: pendingWhts,
+            inventoryItems: pendingInventoryItems,
+            stockTransactions: pendingStockTxns,
             estimatedBytes: combinedBytes,
           ),
         ];
@@ -415,6 +433,8 @@ class CloudSyncService {
     var curRuns = <ErpPayrollRunModel>[];
     var curExps = <ErpExpenseModel>[];
     var curWhts = <ErpWhtCertModel>[];
+    var curInvItems = <ErpInventoryItemModel>[];
+    var curStockTxns = <ErpStockTxnModel>[];
     var otherBytes = _chunkEnvelopeOverheadBytes +
         (curDiscounts != null
             ? utf8.encode(jsonEncode(curDiscounts)).length + 32
@@ -430,7 +450,9 @@ class CloudSyncService {
         curEmps.isNotEmpty ||
         curRuns.isNotEmpty ||
         curExps.isNotEmpty ||
-        curWhts.isNotEmpty;
+        curWhts.isNotEmpty ||
+        curInvItems.isNotEmpty ||
+        curStockTxns.isNotEmpty;
 
     void flushOtherChunk() {
       if (!otherHasData()) return;
@@ -445,6 +467,8 @@ class CloudSyncService {
         payrollRuns: curRuns,
         expenses: curExps,
         whtCerts: curWhts,
+        inventoryItems: curInvItems,
+        stockTransactions: curStockTxns,
         estimatedBytes: otherBytes,
       ));
       curFormulas = <Map<String, dynamic>>[];
@@ -457,6 +481,8 @@ class CloudSyncService {
       curRuns = <ErpPayrollRunModel>[];
       curExps = <ErpExpenseModel>[];
       curWhts = <ErpWhtCertModel>[];
+      curInvItems = <ErpInventoryItemModel>[];
+      curStockTxns = <ErpStockTxnModel>[];
       otherBytes = _chunkEnvelopeOverheadBytes;
     }
 
@@ -484,6 +510,8 @@ class CloudSyncService {
     addWithBudget(pendingPayrollRuns, (e) => e.toJson(), (e) => curRuns.add(e));
     addWithBudget(pendingExps, (e) => e.toCloudJson(), (e) => curExps.add(e));
     addWithBudget(pendingWhts, (e) => e.toCloudJson(), (e) => curWhts.add(e));
+    addWithBudget(pendingInventoryItems, (e) => e.toCloudJson(), (e) => curInvItems.add(e));
+    addWithBudget(pendingStockTxns, (e) => e.toCloudJson(), (e) => curStockTxns.add(e));
     flushOtherChunk();
 
     return chunks;
@@ -525,6 +553,16 @@ class CloudSyncService {
       for (final w in chunk.whtCerts) {
         await db.upsertErpWhtCert(ErpWhtCertModel.fromCloudJson(w.toCloudJson()));
       }
+      for (final inv in chunk.inventoryItems) {
+        await db.upsertErpInventoryItem(
+          ErpInventoryItemModel.fromCloudJson(inv.toCloudJson(), syncStatus: 'synced'),
+        );
+      }
+    }
+    for (final stk in chunk.stockTransactions) {
+      await db.upsertErpStockTransaction(
+        ErpStockTxnModel.fromCloudJson(stk.toCloudJson(), syncStatus: 'synced'),
+      );
     }
     if (session.canAccessPayroll) {
       for (final e in chunk.employees) {
@@ -757,6 +795,25 @@ class CloudSyncService {
       await db.upsertErpWhtCert(ErpWhtCertModel.fromCloudJson(raw as Map<String, dynamic>));
       pulled++;
     }
+    // Phase 3 v0.3.0 Hardware Inventory & Stock Ledger (authoritative server balances)
+    for (final raw in (delta['inventoryItems'] as List<dynamic>? ?? const [])) {
+      await db.upsertErpInventoryItem(
+        ErpInventoryItemModel.fromCloudJson(
+          raw as Map<String, dynamic>,
+          syncStatus: 'synced',
+        ),
+      );
+      pulled++;
+    }
+    for (final raw in (delta['stockTransactions'] as List<dynamic>? ?? const [])) {
+      await db.upsertErpStockTransaction(
+        ErpStockTxnModel.fromCloudJson(
+          raw as Map<String, dynamic>,
+          syncStatus: 'synced',
+        ),
+      );
+      pulled++;
+    }
 
     return pulled;
   }
@@ -815,6 +872,17 @@ class CloudSyncService {
               .where((w) => w.syncStatus != 'synced')
               .toList()
           : <ErpWhtCertModel>[];
+      final pendingInventoryItems = session.canAccessOffice
+          ? (await db.listErpInventoryItems(includeDeleted: true))
+              .where((i) => i.syncStatus != 'synced')
+              .toList()
+          : <ErpInventoryItemModel>[];
+      final allPendingStockTxns = await db.listPendingStockTransactions();
+      final pendingStockTxns = session.canAccessOffice
+          ? allPendingStockTxns
+          : allPendingStockTxns
+              .where((t) => t.txnType == 'OUT' || t.txnType == 'RETURN')
+              .toList();
 
       // Build project payloads with exact cost calculation so PC Web sees costs immediately
       final shopDefs = await db.getShopSelectionDefaults();
@@ -1018,6 +1086,8 @@ class CloudSyncService {
         pendingPayrollRuns: pendingPayrollRuns,
         pendingExps: pendingExps,
         pendingWhts: pendingWhts,
+        pendingInventoryItems: pendingInventoryItems,
+        pendingStockTxns: pendingStockTxns,
       );
 
       final bundleUri = Uri.parse('${session.serverUrl}/api/sync/bundle');
@@ -1210,7 +1280,9 @@ class CloudSyncService {
           pendingEmps.length +
           pendingPayrollRuns.length +
           pendingExps.length +
-          pendingWhts.length;
+          pendingWhts.length +
+          pendingInventoryItems.length +
+          pendingStockTxns.length;
 
       final rekeyNote = rekeyedNumbers.isNotEmpty
           ? ' • จัดเลขที่ใหม่อัตโนมัติ ${rekeyedNumbers.length} รายการ'

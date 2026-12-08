@@ -12,6 +12,7 @@ import '../models/erp_models.dart';
 import '../pdf/erp_document_pdf.dart';
 import '../services/cloud_sync_service.dart';
 import 'cloud_auth_and_sync_screen.dart';
+import 'erp_inventory_screen.dart';
 import 'erp_payroll_and_wht_screens.dart';
 import 'theme_tokens.dart';
 
@@ -40,6 +41,8 @@ class _ErpHubScreenState extends State<ErpHubScreen> {
   int _empCount = 0;
   int _expCount = 0;
   int _whtCount = 0;
+  int _invCount = 0;
+  int _invLowCount = 0;
   CloudSession? _session;
 
   @override
@@ -50,12 +53,25 @@ class _ErpHubScreenState extends State<ErpHubScreen> {
 
   Future<void> _loadCounts() async {
     final db = AppDatabase.instance;
-    final session = await db.getCloudSession();
-    final sales = await db.listErpDocuments(salesOnly: true);
-    final pos = await db.listErpDocuments(poOnly: true);
-    final emps = await db.listErpEmployees();
-    final exps = await db.listErpExpenses();
-    final whts = await db.listErpWhtCerts();
+    await db.ensureHardwareInventorySeeded(
+      SeedRepository.instance.visibleHardwareRates,
+    );
+    final results = await Future.wait<Object?>([
+      db.getCloudSession(),
+      db.listErpDocuments(salesOnly: true),
+      db.listErpDocuments(poOnly: true),
+      db.listErpEmployees(),
+      db.listErpExpenses(),
+      db.listErpWhtCerts(),
+      db.listErpInventoryItems(),
+    ]);
+    final session = results[0] as CloudSession?;
+    final sales = results[1] as List<ErpDocumentModel>;
+    final pos = results[2] as List<ErpDocumentModel>;
+    final emps = results[3] as List<ErpEmployeeModel>;
+    final exps = results[4] as List<ErpExpenseModel>;
+    final whts = results[5] as List<ErpWhtCertModel>;
+    final invItems = results[6] as List<ErpInventoryItemModel>;
     if (!mounted) return;
     setState(() {
       _session = session;
@@ -64,6 +80,8 @@ class _ErpHubScreenState extends State<ErpHubScreen> {
       _empCount = emps.length;
       _expCount = exps.length;
       _whtCount = whts.length;
+      _invCount = invItems.length;
+      _invLowCount = invItems.where((i) => i.isLowStock).length;
     });
   }
 
@@ -151,6 +169,26 @@ class _ErpHubScreenState extends State<ErpHubScreen> {
               ),
             ),
             const SizedBox(height: 14),
+
+            _ErpMenuTile(
+              key: const ValueKey('erp_hub_inventory_tile'),
+              icon: Icons.inventory_2_outlined,
+              color: const Color(0xFF059669),
+              title: 'คลังสต็อกอุปกรณ์ (${_invCount > 0 ? '$_invCount รายการ' : '258+ รายการ'})',
+              subtitle: canOffice
+                  ? 'เช็คสต็อก • รับเข้าจาก PO • เบิกตามโปรเจกต์ • Stock Card'
+                  : 'ดูจำนวนคงเหลือ • เบิก/คืนอุปกรณ์ตามโปรเจกต์ (ซ่อนต้นทุน)',
+              badgeText: _invLowCount > 0 ? 'ใกล้หมด $_invLowCount' : null,
+              badgeColor: const Color(0xFFDC2626),
+              onTap: () async {
+                await Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const ErpInventoryScreen()),
+                );
+                await _loadCounts();
+              },
+            ),
+            const SizedBox(height: 10),
 
             if (canOffice) ...[
               _ErpMenuTile(
@@ -265,8 +303,8 @@ class _ErpHubScreenState extends State<ErpHubScreen> {
                     ),
                     const SizedBox(height: 10),
                     const Text(
-                      'บัญชีนี้สามารถใช้งานคำนวณสูตรตัด วัดขนาด และซิงค์โปรเจกต์หน้างานส่งเข้าสำนักงานได้ตามปกติ '
-                      'ส่วนเมนูเอกสารบัญชี ใบเสนอราคา ค่าใช้จ่าย และค่าแรงสงวนสิทธิ์เฉพาะบัญชีสำนักงาน (OFFICE) หรือเจ้าของกิจการ (OWNER)',
+                      'บัญชีนี้สามารถใช้งานคำนวณสูตรตัด วัดขนาด ซิงค์โปรเจกต์หน้างาน และเบิก/คืนอุปกรณ์จากคลังสต็อกได้ตามปกติ '
+                      'ส่วนเมนูเอกสารบัญชี ใบเสนอราคา ค่าใช้จ่าย ต้นทุน และค่าแรงสงวนสิทธิ์เฉพาะบัญชีสำนักงาน (OFFICE) หรือเจ้าของกิจการ (OWNER)',
                       style: TextStyle(
                         fontSize: 13,
                         height: 1.45,
@@ -288,18 +326,24 @@ class _ErpMenuTile extends StatelessWidget {
   final Color color;
   final String title;
   final String subtitle;
+  final String? badgeText;
+  final Color? badgeColor;
   final VoidCallback onTap;
 
   const _ErpMenuTile({
+    super.key,
     required this.icon,
     required this.color,
     required this.title,
     required this.subtitle,
+    this.badgeText,
+    this.badgeColor,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
+    final badgeCol = badgeColor ?? const Color(0xFFDC2626);
     return InkWell(
       borderRadius: BorderRadius.circular(14),
       onTap: onTap,
@@ -325,9 +369,50 @@ class _ErpMenuTile extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5)),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        title,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 14.5,
+                        ),
+                      ),
+                      if (badgeText != null && badgeText!.isNotEmpty)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: badgeCol.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(
+                              color: badgeCol.withValues(alpha: 0.35),
+                            ),
+                          ),
+                          child: Text(
+                            badgeText!,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: badgeCol,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
                   const SizedBox(height: 2),
-                  Text(subtitle, style: const TextStyle(fontSize: 12, color: ToolkitColors.slateMuted)),
+                  Text(
+                    subtitle,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: ToolkitColors.slateMuted,
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -755,6 +840,20 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
                                   icon: const Icon(Icons.edit_outlined, size: 15),
                                   label: const Text('แก้ไข', style: TextStyle(fontSize: 11.5)),
                                 ),
+                                if (d.docType == 'PO')
+                                  OutlinedButton.icon(
+                                    key: ValueKey('po_receive_stock_${d.id}'),
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: const Color(0xFF047857),
+                                      side: const BorderSide(color: Color(0xFF6EE7B7)),
+                                    ),
+                                    onPressed: () async {
+                                      await openPoStockReceiveSheet(context, d);
+                                      await _load();
+                                    },
+                                    icon: const Icon(Icons.move_to_inbox_rounded, size: 15),
+                                    label: const Text('รับเข้าสต็อก', style: TextStyle(fontSize: 11.5)),
+                                  ),
                                 if (d.docType == 'QT')
                                   OutlinedButton.icon(
                                     onPressed: () => _openSplitInstallmentsSheet(d),

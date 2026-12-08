@@ -3,11 +3,12 @@
 import { useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft, Plus, Trash2, Save, UserPlus, X } from "lucide-react";
+import { ArrowLeft, Plus, Trash2, Save, UserPlus, X, Boxes } from "lucide-react";
 import { calculateDocumentTotals, formatMoney, VatMode } from "@/lib/erp-calc";
 import { normalizeWebImageUrl } from "@/lib/pattern-image-map";
 import { DOC_TYPE_META } from "@/components/erp/erp-labels";
 import FlowTotalsCard from "@/components/erp/FlowTotalsCard";
+import { HardwareCatalogPickerModal, InventoryItemDto } from "@/components/erp/InventoryModals";
 
 interface ContactOption {
   id: string;
@@ -36,7 +37,10 @@ export default function DocumentForm({ editDocId }: { editDocId?: string }) {
   const initialType = searchParams.get("type") || "QT";
   const projectIdParam = searchParams.get("projectId") || "";
   const duplicateFrom = searchParams.get("duplicateFrom") || "";
+  const fromLowStock = searchParams.get("fromLowStock") === "1";
+  const stockIdsParam = searchParams.get("stockIds") || "";
   const isEdit = Boolean(editDocId);
+  const [showHwPicker, setShowHwPicker] = useState(false);
 
   const [docType, setDocType] = useState(initialType);
   const [docNumberLabel, setDocNumberLabel] = useState("");
@@ -195,6 +199,38 @@ export default function DocumentForm({ editDocId }: { editDocId?: string }) {
         }
       });
   }, [projectIdParam, docType, isEdit]);
+
+  // Pre-fill PO lines from Low Stock Alert or selected Hardware Inventory SKUs
+  useEffect(() => {
+    if (isEdit || duplicateFrom) return;
+    if (!fromLowStock && !stockIdsParam) return;
+    const qs = stockIdsParam
+      ? `ids=${encodeURIComponent(stockIdsParam)}`
+      : "lowStock=1";
+    fetch(`/api/erp/inventory?${qs}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        const list = (d?.items || []) as InventoryItemDto[];
+        if (list.length === 0) return;
+        setDocType("PO");
+        if (!projectName) {
+          setProjectName(fromLowStock ? "สั่งซื้อเติมสต็อกอุปกรณ์ใกล้หมด" : "สั่งซื้ออุปกรณ์เติมคลังสต็อก");
+        }
+        setItems(
+          list.map((it) => ({
+            itemCode: it.skuCode,
+            description: it.name,
+            subText: [it.brand, it.subCategory, it.colorNote].filter(Boolean).join(" · "),
+            imageUrl: normalizeWebImageUrl(it.imageUrl),
+            quantity: it.suggestedReorderQty || 10,
+            unit: it.unit || "ชิ้น",
+            unitPrice: it.unitCost || 0,
+            discount: 0,
+          }))
+        );
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fromLowStock, stockIdsParam, isEdit, duplicateFrom]);
 
   const calc = calculateDocumentTotals({
     items,
@@ -511,16 +547,28 @@ export default function DocumentForm({ editDocId }: { editDocId?: string }) {
 
       {/* Line Items Table */}
       <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
+        <div className="px-5 py-3.5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-bold text-slate-900">รายการสินค้า / งานบริการ ({items.length} แถว)</h2>
-          <button
-            type="button"
-            onClick={addItem}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 text-xs font-semibold"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            เพิ่มแถวรายการ
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {docType === "PO" && (
+              <button
+                type="button"
+                onClick={() => setShowHwPicker(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 hover:bg-emerald-100 text-xs font-semibold"
+              >
+                <Boxes className="w-3.5 h-3.5" />
+                เลือกอุปกรณ์จากคลัง (258+)
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={addItem}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 text-xs font-semibold"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              เพิ่มแถวรายการ
+            </button>
+          </div>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
@@ -696,6 +744,28 @@ export default function DocumentForm({ editDocId }: { editDocId?: string }) {
           onToggleShowStamp={setShowStamp}
         />
       </div>
+
+      {showHwPicker && (
+        <HardwareCatalogPickerModal
+          onClose={() => setShowHwPicker(false)}
+          onAddItems={(chosen) => {
+            const newRows: LineItem[] = chosen.map(({ item, qty }) => ({
+              itemCode: item.skuCode,
+              description: item.name,
+              subText: [item.brand, item.subCategory, item.colorNote].filter(Boolean).join(" · "),
+              imageUrl: normalizeWebImageUrl(item.imageUrl),
+              quantity: qty,
+              unit: item.unit || "ชิ้น",
+              unitPrice: item.unitCost || 0,
+              discount: 0,
+            }));
+            setItems((prev) => {
+              const cleaned = prev.filter((r) => r.description.trim() !== "" || r.unitPrice > 0);
+              return [...cleaned, ...newRows];
+            });
+          }}
+        />
+      )}
     </form>
   );
 }

@@ -8,6 +8,7 @@ import {
   round2,
 } from "@/lib/erp-calc";
 import { normalizeWebImageUrl, resolveWebPatternImage } from "@/lib/pattern-image-map";
+import { extractProjectHardwareBom } from "@/lib/erp-inventory";
 
 export const dynamic = "force-dynamic";
 
@@ -80,6 +81,28 @@ export async function GET(
     return NextResponse.json({ error: "ไม่พบโปรเจกต์นี้" }, { status: 404 });
   }
 
+  // Extract hardware BOM BEFORE stripping bulky fullItem blobs
+  const hardwareBom = extractProjectHardwareBom(project.itemsJson);
+
+  const stockTxns = await prisma.erpStockTransaction.findMany({
+    where: { refType: "PROJECT", refId: project.id },
+    orderBy: { createdAt: "desc" },
+    select: {
+      id: true,
+      txnNumber: true,
+      txnType: true,
+      qtyDelta: true,
+      transactedAt: true,
+      createdAt: true,
+    },
+  });
+  const stockIssueSummary = {
+    totalTxns: stockTxns.length,
+    outTxns: stockTxns.filter((t) => t.txnType === "OUT").length,
+    returnTxns: stockTxns.filter((t) => t.txnType === "RETURN").length,
+    lastTransactedAt: stockTxns[0]?.transactedAt ?? null,
+  };
+
   // Strip bulky fullItem blobs from response only (keep raw Postgres row 100% intact)
   const lightProject = {
     ...project,
@@ -102,10 +125,12 @@ export async function GET(
         costSummaryJson: "{}",
         documents: [],
       },
+      hardwareBom,
+      stockIssueSummary,
     });
   }
 
-  return NextResponse.json({ project: lightProject });
+  return NextResponse.json({ project: lightProject, hardwareBom, stockIssueSummary });
 }
 
 export async function PATCH(
