@@ -286,89 +286,6 @@ class _CustomSystemListScreenState extends State<CustomSystemListScreen> {
                 t.systemTitle.toLowerCase().contains(q);
           }).toList();
 
-          final mq = MediaQuery.of(ctx);
-          final availH = mq.size.height - mq.viewInsets.bottom - 48;
-          final useScrollLayout = availH < 440;
-          final listWidget = ListView.separated(
-            itemCount: filtered.length,
-            separatorBuilder: (_, _) => const Divider(height: 1),
-            itemBuilder: (_, i) {
-              final t = filtered[i];
-              return ListTile(
-                dense: true,
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 6,
-                  vertical: 2,
-                ),
-                title: Text(
-                  t.pattern.title,
-                  style: const TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                subtitle: Text(
-                  '${t.categoryTitle} · ${t.brandTitle} · ${t.systemTitle}',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: ToolkitColors.slateMuted,
-                  ),
-                ),
-                trailing: const Icon(
-                  Icons.copy_all_rounded,
-                  size: 19,
-                  color: ToolkitColors.royalBlue,
-                ),
-                onTap: () {
-                  picked = t;
-                  Navigator.pop(ctx);
-                },
-              );
-            },
-          );
-          final headerWidgets = <Widget>[
-            Row(
-              children: [
-                const Expanded(
-                  child: Text(
-                    'เลือกต้นแบบระบบเพื่อคัดลอกสูตร',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w800,
-                      color: ToolkitColors.slateDark,
-                    ),
-                  ),
-                ),
-                IconButton(
-                  visualDensity: VisualDensity.compact,
-                  onPressed: () => Navigator.pop(ctx),
-                  icon: const Icon(Icons.close_rounded),
-                ),
-              ],
-            ),
-            const Text(
-              'ระบบจะคัดลอกรายการชิ้นส่วน สูตรตัด กระจก และอุปกรณ์มาให้ คุณสามารถเปลี่ยนชื่อรุ่น รหัสเส้น และตัวเลขหักระยะได้ทันที',
-              style: TextStyle(
-                fontSize: 12.5,
-                color: ToolkitColors.slateMuted,
-              ),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              decoration: InputDecoration(
-                hintText:
-                    'ค้นหา เช่น บานเลื่อนสลับ, บานเปิดคู่, กระทุ้ง, ALUMET...',
-                prefixIcon: const Icon(Icons.search_rounded),
-                isDense: true,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-              ),
-              onChanged: (v) => setModal(() => query = v),
-            ),
-            const SizedBox(height: 10),
-          ];
-
           return Dialog(
             backgroundColor: Colors.white,
             surfaceTintColor: Colors.transparent,
@@ -380,24 +297,110 @@ class _CustomSystemListScreenState extends State<CustomSystemListScreen> {
               constraints: const BoxConstraints(maxWidth: 560, maxHeight: 620),
               child: Padding(
                 padding: const EdgeInsets.all(16),
-                child: useScrollLayout
-                    ? SingleChildScrollView(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            ...headerWidgets,
-                            SizedBox(height: 180, child: listWidget),
-                          ],
-                        ),
-                      )
-                    : Column(
+                child: CustomScrollView(
+                  slivers: [
+                    SliverToBoxAdapter(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          ...headerWidgets,
-                          Expanded(child: listWidget),
+                          Row(
+                            children: [
+                              const Expanded(
+                                child: Text(
+                                  'เลือกต้นแบบระบบเพื่อคัดลอกสูตร',
+                                  style: TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w800,
+                                    color: ToolkitColors.slateDark,
+                                  ),
+                                ),
+                              ),
+                              IconButton(
+                                visualDensity: VisualDensity.compact,
+                                onPressed: () => Navigator.pop(ctx),
+                                icon: const Icon(Icons.close_rounded),
+                              ),
+                            ],
+                          ),
+                          const Text(
+                            'ระบบจะคัดลอกรายการชิ้นส่วน สูตรตัด กระจก และอุปกรณ์มาให้ คุณสามารถเปลี่ยนชื่อรุ่น รหัสเส้น และตัวเลขหักระยะได้ทันที',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: ToolkitColors.slateMuted,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          TextField(
+                            key: const ValueKey('template_picker_search'),
+                            decoration: InputDecoration(
+                              hintText:
+                                  'ค้นหา เช่น บานเลื่อนสลับ, บานเปิดคู่, กระทุ้ง, ALUMET...',
+                              prefixIcon: const Icon(Icons.search_rounded),
+                              isDense: true,
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                            onChanged: (v) => setModal(() => query = v),
+                          ),
+                          const SizedBox(height: 10),
                         ],
                       ),
+                    ),
+                    if (filtered.isEmpty)
+                      const SliverFillRemaining(
+                        hasScrollBody: false,
+                        child: Center(
+                          child: Padding(
+                            padding: EdgeInsets.symmetric(vertical: 24),
+                            child: Text(
+                              'ไม่พบรูปแบบที่ค้นหา',
+                              style: TextStyle(color: ToolkitColors.slateMuted),
+                            ),
+                          ),
+                        ),
+                      )
+                    else
+                      SliverList.separated(
+                        itemCount: filtered.length,
+                        separatorBuilder: (_, _) => const Divider(height: 1),
+                        itemBuilder: (_, i) {
+                          final t = filtered[i];
+                          return ListTile(
+                            dense: true,
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            title: Text(
+                              t.pattern.title,
+                              style: const TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            subtitle: Text(
+                              '${t.categoryTitle} · ${t.brandTitle} · ${t.systemTitle}',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: ToolkitColors.slateMuted,
+                              ),
+                            ),
+                            trailing: const Icon(
+                              Icons.copy_all_rounded,
+                              size: 19,
+                              color: ToolkitColors.royalBlue,
+                            ),
+                            onTap: () {
+                              picked = t;
+                              Navigator.pop(ctx);
+                            },
+                          );
+                        },
+                      ),
+                  ],
+                ),
               ),
             ),
           );
@@ -1666,191 +1669,189 @@ Future<_PatternCopyResult?> _showBulkCopyFromPatternDialog(
           return qTokens.every((tok) => hay.contains(tok));
         }).toList();
 
-        final mq = MediaQuery.of(ctx);
-        final availH = mq.size.height - mq.viewInsets.bottom - 40;
-        final useScrollLayout = availH < 440;
-
-        final resultsWidget = filtered.isEmpty
-            ? const Center(
-                child: Text(
-                  'ไม่พบรูปแบบที่ค้นหา',
-                  style: TextStyle(color: ToolkitColors.slateMuted),
-                ),
-              )
-            : ListView.separated(
-                itemCount: filtered.length,
-                separatorBuilder: (_, _) => const Divider(height: 1),
-                itemBuilder: (_, i) {
-                  final t = filtered[i];
-                  return ListTile(
-                    key: ValueKey('bulk_copy_pick_${t.pattern.id}_$i'),
-                    dense: true,
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 2,
-                    ),
-                    title: Text(
-                      t.pattern.title,
-                      style: const TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    subtitle: Text(
-                      '${t.brandTitle} · ${t.systemTitle}',
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: ToolkitColors.slateMuted,
-                      ),
-                    ),
-                    trailing: const Icon(
-                      Icons.copy_all_rounded,
-                      size: 19,
-                      color: ToolkitColors.royalBlue,
-                    ),
-                    onTap: () {
-                      picked = t;
-                      Navigator.pop(ctx);
-                    },
-                  );
-                },
-              );
-
-        final dialogChildren = <Widget>[
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  titleText,
-                  style: const TextStyle(
-                    fontSize: 15.5,
-                    fontWeight: FontWeight.w800,
-                    color: ToolkitColors.slateDark,
-                  ),
-                ),
-              ),
-              IconButton(
-                visualDensity: VisualDensity.compact,
-                onPressed: () => Navigator.pop(ctx),
-                icon: const Icon(Icons.close_rounded),
-              ),
-            ],
-          ),
-          Text(
-            subText,
-            style: const TextStyle(
-              fontSize: 12,
-              color: ToolkitColors.slateMuted,
-            ),
-          ),
-          const SizedBox(height: 8),
-          // Replace vs Append toggle
-          Row(
-            children: [
-              Expanded(
-                child: ChoiceChip(
-                  key: const ValueKey('copy_mode_replace'),
-                  visualDensity: VisualDensity.compact,
-                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  label: const Center(
-                    child: Text('แทนที่รายการเดิม',
-                        style: TextStyle(fontSize: 12)),
-                  ),
-                  selected: replaceExisting,
-                  selectedColor: ToolkitColors.softBlueBg,
-                  onSelected: (_) => setModal(() => replaceExisting = true),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: ChoiceChip(
-                  key: const ValueKey('copy_mode_append'),
-                  visualDensity: VisualDensity.compact,
-                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  label: const Center(
-                    child: Text('เพิ่มต่อท้ายรายการเดิม',
-                        style: TextStyle(fontSize: 12)),
-                  ),
-                  selected: !replaceExisting,
-                  selectedColor: ToolkitColors.softBlueBg,
-                  onSelected: (_) => setModal(() => replaceExisting = false),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          TextField(
-            key: const ValueKey('bulk_copy_pattern_search'),
-            decoration: InputDecoration(
-              hintText:
-                  'ค้นหาชื่อรุ่น เช่น บานเลื่อน 2 บาน, บานเปิด, ไอคอนิค, Smart X...',
-              prefixIcon: const Icon(Icons.search_rounded),
-              isDense: true,
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-            ),
-            onChanged: (v) => setModal(() => query = v),
-          ),
-          const SizedBox(height: 8),
-          SizedBox(
-            height: 34,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              itemCount: orderedBrands.length,
-              separatorBuilder: (_, _) => const SizedBox(width: 6),
-              itemBuilder: (_, i) {
-                final b = orderedBrands[i];
-                final sel = selectedBrand == b;
-                return ChoiceChip(
-                  visualDensity: VisualDensity.compact,
-                  label: Text(b, style: const TextStyle(fontSize: 11.5)),
-                  selected: sel,
-                  selectedColor: ToolkitColors.softBlueBg,
-                  onSelected: (_) => setModal(() => selectedBrand = b),
-                );
-              },
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            'พบ ${filtered.length} รูปแบบ — แตะที่รุ่นเพื่อคัดลอกทันที',
-            style: const TextStyle(
-              fontSize: 11.5,
-              color: ToolkitColors.slateMuted,
-            ),
-          ),
-          const Divider(height: 10),
-          if (useScrollLayout)
-            SizedBox(height: 180, child: resultsWidget)
-          else
-            Expanded(child: resultsWidget),
-        ];
-
         return Dialog(
           backgroundColor: Colors.white,
           surfaceTintColor: Colors.transparent,
           insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
           child: ConstrainedBox(
-            constraints: BoxConstraints(
-              maxWidth: 560,
-              maxHeight: math.max(220.0, math.min(650.0, availH)),
-            ),
+            constraints: const BoxConstraints(maxWidth: 560, maxHeight: 650),
             child: Padding(
               padding: const EdgeInsets.all(14),
-              child: useScrollLayout
-                  ? SingleChildScrollView(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: dialogChildren,
+              child: CustomScrollView(
+                slivers: [
+                  SliverToBoxAdapter(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                titleText,
+                                style: const TextStyle(
+                                  fontSize: 15.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: ToolkitColors.slateDark,
+                                ),
+                              ),
+                            ),
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              onPressed: () => Navigator.pop(ctx),
+                              icon: const Icon(Icons.close_rounded),
+                            ),
+                          ],
+                        ),
+                        Text(
+                          subText,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: ToolkitColors.slateMuted,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        // Replace vs Append toggle
+                        Row(
+                          children: [
+                            Expanded(
+                              child: ChoiceChip(
+                                key: const ValueKey('copy_mode_replace'),
+                                visualDensity: VisualDensity.compact,
+                                materialTapTargetSize:
+                                    MaterialTapTargetSize.shrinkWrap,
+                                label: const Center(
+                                  child: Text('แทนที่รายการเดิม',
+                                      style: TextStyle(fontSize: 12)),
+                                ),
+                                selected: replaceExisting,
+                                selectedColor: ToolkitColors.softBlueBg,
+                                onSelected: (_) =>
+                                    setModal(() => replaceExisting = true),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: ChoiceChip(
+                                key: const ValueKey('copy_mode_append'),
+                                visualDensity: VisualDensity.compact,
+                                materialTapTargetSize:
+                                    MaterialTapTargetSize.shrinkWrap,
+                                label: const Center(
+                                  child: Text('เพิ่มต่อท้ายรายการเดิม',
+                                      style: TextStyle(fontSize: 12)),
+                                ),
+                                selected: !replaceExisting,
+                                selectedColor: ToolkitColors.softBlueBg,
+                                onSelected: (_) =>
+                                    setModal(() => replaceExisting = false),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        TextField(
+                          key: const ValueKey('bulk_copy_pattern_search'),
+                          decoration: InputDecoration(
+                            hintText:
+                                'ค้นหาชื่อรุ่น เช่น บานเลื่อน 2 บาน, บานเปิด, ไอคอนิค, Smart X...',
+                            prefixIcon: const Icon(Icons.search_rounded),
+                            isDense: true,
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                          onChanged: (v) => setModal(() => query = v),
+                        ),
+                        const SizedBox(height: 8),
+                        SizedBox(
+                          height: 34,
+                          child: ListView.separated(
+                            scrollDirection: Axis.horizontal,
+                            itemCount: orderedBrands.length,
+                            separatorBuilder: (_, _) => const SizedBox(width: 6),
+                            itemBuilder: (_, i) {
+                              final b = orderedBrands[i];
+                              final sel = selectedBrand == b;
+                              return ChoiceChip(
+                                visualDensity: VisualDensity.compact,
+                                label: Text(b,
+                                    style: const TextStyle(fontSize: 11.5)),
+                                selected: sel,
+                                selectedColor: ToolkitColors.softBlueBg,
+                                onSelected: (_) =>
+                                    setModal(() => selectedBrand = b),
+                              );
+                            },
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          'พบ ${filtered.length} รูปแบบ — แตะที่รุ่นเพื่อคัดลอกทันที',
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            color: ToolkitColors.slateMuted,
+                          ),
+                        ),
+                        const Divider(height: 10),
+                      ],
+                    ),
+                  ),
+                  if (filtered.isEmpty)
+                    const SliverFillRemaining(
+                      hasScrollBody: false,
+                      child: Center(
+                        child: Padding(
+                          padding: EdgeInsets.symmetric(vertical: 24),
+                          child: Text(
+                            'ไม่พบรูปแบบที่ค้นหา',
+                            style: TextStyle(color: ToolkitColors.slateMuted),
+                          ),
+                        ),
                       ),
                     )
-                  : Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: dialogChildren,
+                  else
+                    SliverList.separated(
+                      itemCount: filtered.length,
+                      separatorBuilder: (_, _) => const Divider(height: 1),
+                      itemBuilder: (_, i) {
+                        final t = filtered[i];
+                        return ListTile(
+                          key: ValueKey('bulk_copy_pick_${t.pattern.id}_$i'),
+                          dense: true,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          title: Text(
+                            t.pattern.title,
+                            style: const TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          subtitle: Text(
+                            '${t.brandTitle} · ${t.systemTitle}',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: ToolkitColors.slateMuted,
+                            ),
+                          ),
+                          trailing: const Icon(
+                            Icons.copy_all_rounded,
+                            size: 19,
+                            color: ToolkitColors.royalBlue,
+                          ),
+                          onTap: () {
+                            picked = t;
+                            Navigator.pop(ctx);
+                          },
+                        );
+                      },
                     ),
+                ],
+              ),
             ),
           ),
         );

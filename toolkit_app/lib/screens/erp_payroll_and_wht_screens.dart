@@ -740,11 +740,17 @@ class _ErpPayrollRunEditorScreenState extends State<ErpPayrollRunEditorScreen> {
               break;
             }
           }
-          nextPriorMap = _computePriorMonthlySso(
-            allRuns,
-            (freshRunFromDb ?? _run).periodEnd,
-            excludeRunId: _run.id,
-          );
+          if (freshRunFromDb == null) {
+            clearSensitiveItems = true;
+            nextPriorMap = const <String, double>{};
+            nextError = 'รอบจ่ายค่าแรงนี้ถูกลบออกจากระบบแล้ว';
+          } else {
+            nextPriorMap = _computePriorMonthlySso(
+              allRuns,
+              freshRunFromDb.periodEnd,
+              excludeRunId: _run.id,
+            );
+          }
         }
       }
     } catch (e) {
@@ -1058,6 +1064,17 @@ class _ErpPayrollRunEditorScreenState extends State<ErpPayrollRunEditorScreen> {
           _items = <ErpPayrollItemModel>[];
           _itemsCleared = true;
           _priorMonthlySso = const <String, double>{};
+          _saving = false;
+        });
+        return;
+      }
+      final activeRun = await db.getErpPayrollRun(_run.id);
+      if (activeRun == null) {
+        if (!mounted) return;
+        setState(() {
+          _items = <ErpPayrollItemModel>[];
+          _itemsCleared = true;
+          _loadError = 'รอบจ่ายค่าแรงนี้ถูกลบออกจากระบบแล้ว ไม่สามารถบันทึกได้';
           _saving = false;
         });
         return;
@@ -1933,26 +1950,40 @@ class _ErpEmployeeDialogState extends State<_ErpEmployeeDialog> {
                         }
                         return;
                       }
-                      await AppDatabase.instance.upsertErpEmployee(ErpEmployeeModel(
-                        id: ex?.id ?? AppDatabase.instance.generateLocalId('emp'),
+                      final db = AppDatabase.instance;
+                      ErpEmployeeModel? baseEmp;
+                      if (ex != null) {
+                        baseEmp = await db.getErpEmployee(ex.id);
+                        if (baseEmp == null) {
+                          if (mounted) {
+                            setState(() {
+                              _saving = false;
+                              _errorText = 'รายชื่อช่างนี้ถูกลบออกจากระบบแล้ว ไม่สามารถบันทึกการแก้ไขได้';
+                            });
+                          }
+                          return;
+                        }
+                      }
+                      await db.upsertErpEmployee(ErpEmployeeModel(
+                        id: baseEmp?.id ?? db.generateLocalId('emp'),
                         empCode: _codeCtrl.text.trim().isNotEmpty
                             ? _codeCtrl.text.trim()
                             : widget.defaultEmpCode,
                         fullName: _nameCtrl.text.trim(),
                         nickname: _nickCtrl.text.trim(),
-                        idCardNo: ex?.idCardNo ?? '',
-                        department: ex?.department ?? 'ประกอบติดตั้ง',
-                        position: ex?.position ?? 'ช่างอลูมิเนียม',
-                        phone: ex?.phone ?? '',
+                        idCardNo: baseEmp?.idCardNo ?? '',
+                        department: baseEmp?.department ?? 'ประกอบติดตั้ง',
+                        position: baseEmp?.position ?? 'ช่างอลูมิเนียม',
+                        phone: baseEmp?.phone ?? '',
                         wageType: _wageType,
                         baseWageRate: ErpCalc.round2(parsedRate),
                         paymentMethod: _payMethod,
-                        bankName: ex?.bankName ?? '',
-                        bankAccountNo: ex?.bankAccountNo ?? '',
+                        bankName: baseEmp?.bankName ?? '',
+                        bankAccountNo: baseEmp?.bankAccountNo ?? '',
                         ssoEnabled: _sso,
-                        isActive: ex?.isActive ?? true,
-                        startDate: ex?.startDate ?? '',
-                        note: ex?.note ?? '',
+                        isActive: baseEmp?.isActive ?? true,
+                        startDate: baseEmp?.startDate ?? '',
+                        note: baseEmp?.note ?? '',
                         updatedAt: DateTime.now().toUtc().toIso8601String(),
                         syncStatus: 'pending',
                       ));
@@ -2483,16 +2514,29 @@ class _ErpExpenseDialogState extends State<_ErpExpenseDialog> {
                         }
                         return;
                       }
+                      ErpExpenseModel? baseExp;
+                      if (ex != null) {
+                        baseExp = await db.getErpExpense(ex.id);
+                        if (baseExp == null) {
+                          if (mounted) {
+                            setState(() {
+                              _saving = false;
+                              _errorText = 'รายการค่าใช้จ่ายนี้ถูกลบออกจากระบบแล้ว ไม่สามารถบันทึกการแก้ไขได้';
+                            });
+                          }
+                          return;
+                        }
+                      }
                       final now = DateTime.now();
                       final amt = ErpCalc.round2(parsedAmt);
-                      final vatRate = ex?.vatRate ?? 7.0;
+                      final vatRate = baseExp?.vatRate ?? 7.0;
                       final calc = ErpCalc.calculateExpenseTotals(
                         amount: amt,
                         vatMode: _vatMode,
                         vatRate: vatRate,
                         whtRate: _whtRate,
                       );
-                      String expNumber = ex?.expNumber ?? '';
+                      String expNumber = baseExp?.expNumber ?? '';
                       if (expNumber.isEmpty) {
                         final allExps = await db.listErpExpenses(includeDeleted: true);
                         expNumber = _nextSeqCode(
@@ -2501,16 +2545,16 @@ class _ErpExpenseDialogState extends State<_ErpExpenseDialog> {
                         );
                       }
                       await db.upsertErpExpense(ErpExpenseModel(
-                        id: ex?.id ?? db.generateLocalId('exp'),
+                        id: baseExp?.id ?? db.generateLocalId('exp'),
                         expNumber: expNumber,
-                        expenseDate: ex?.expenseDate ?? DateFormat('yyyy-MM-dd').format(now),
-                        vendorContactId: ex?.vendorContactId,
+                        expenseDate: baseExp?.expenseDate ?? DateFormat('yyyy-MM-dd').format(now),
+                        vendorContactId: baseExp?.vendorContactId,
                         vendorName: _vendorCtrl.text.trim(),
-                        vendorTaxId: ex?.vendorTaxId ?? '',
-                        vendorAddress: ex?.vendorAddress ?? '',
-                        category: ex?.category ?? 'ค่าวัสดุอุปกรณ์ (อลูมิเนียม/กระจก/ฮาร์ดแวร์)',
+                        vendorTaxId: baseExp?.vendorTaxId ?? '',
+                        vendorAddress: baseExp?.vendorAddress ?? '',
+                        category: baseExp?.category ?? 'ค่าวัสดุอุปกรณ์ (อลูมิเนียม/กระจก/ฮาร์ดแวร์)',
                         description: _descCtrl.text.trim(),
-                        referenceNo: ex?.referenceNo ?? '',
+                        referenceNo: baseExp?.referenceNo ?? '',
                         vatMode: _vatMode,
                         vatRate: vatRate,
                         amountBeforeVat: calc.amountBeforeVat,
@@ -2519,9 +2563,9 @@ class _ErpExpenseDialogState extends State<_ErpExpenseDialog> {
                         whtRate: _whtRate,
                         whtAmount: calc.whtAmount,
                         netPaid: calc.netPaid,
-                        paymentMethod: ex?.paymentMethod ?? 'TRANSFER',
-                        status: ex?.status ?? 'PAID',
-                        note: ex?.note ?? '',
+                        paymentMethod: baseExp?.paymentMethod ?? 'TRANSFER',
+                        status: baseExp?.status ?? 'PAID',
+                        note: baseExp?.note ?? '',
                         updatedAt: now.toUtc().toIso8601String(),
                         syncStatus: 'pending',
                       ));
@@ -2712,21 +2756,34 @@ class _ErpWhtCertDialogState extends State<_ErpWhtCertDialog> {
                       final now = DateTime.now();
                       final paid = roundedPaid;
                       final rate = ErpCalc.round2(rawRate.clamp(0.0, 100.0));
-                      final cond = ex?.payerCondition ?? 'WITHHOLD';
-                      final amountAndRateUnchanged = ex != null &&
-                          (paid - ex.amountPaid).abs() < 0.005 &&
-                          (rate - ex.whtRate).abs() < 0.005;
+                      ErpWhtCertModel? baseCert;
+                      if (ex != null) {
+                        baseCert = await db.getErpWhtCert(ex.id);
+                        if (baseCert == null) {
+                          if (mounted) {
+                            setState(() {
+                              _saving = false;
+                              _errorText = 'หนังสือรับรอง 50 ทวิ นี้ถูกลบออกจากระบบแล้ว ไม่สามารถบันทึกการแก้ไขได้';
+                            });
+                          }
+                          return;
+                        }
+                      }
+                      final cond = baseCert?.payerCondition ?? 'WITHHOLD';
+                      final amountAndRateUnchanged = baseCert != null &&
+                          (paid - baseCert.amountPaid).abs() < 0.005 &&
+                          (rate - baseCert.whtRate).abs() < 0.005;
                       final double tax;
                       if (amountAndRateUnchanged &&
-                          ex.whtAmount.isFinite &&
-                          ex.whtAmount >= 0) {
-                        tax = ErpCalc.round2(ex.whtAmount);
+                          baseCert.whtAmount.isFinite &&
+                          baseCert.whtAmount >= 0) {
+                        tax = ErpCalc.round2(baseCert.whtAmount);
                       } else if (cond == 'PAY_ALWAYS' && rate > 0 && rate < 100) {
                         tax = ErpCalc.round2(paid * (rate / (100.0 - rate)));
                       } else {
                         tax = ErpCalc.round2(paid * (rate / 100.0));
                       }
-                      String certNumber = ex?.certNumber ?? '';
+                      String certNumber = baseCert?.certNumber ?? '';
                       if (certNumber.isEmpty) {
                         final allCerts = await db.listErpWhtCerts(includeDeleted: true);
                         certNumber = _nextSeqCode(
@@ -2735,26 +2792,26 @@ class _ErpWhtCertDialogState extends State<_ErpWhtCertDialog> {
                         );
                       }
                       await db.upsertErpWhtCert(ErpWhtCertModel(
-                        id: ex?.id ?? db.generateLocalId('wht'),
+                        id: baseCert?.id ?? db.generateLocalId('wht'),
                         certNumber: certNumber,
-                        bookNo: ex?.bookNo ?? '',
-                        seqNo: ex?.seqNo ?? '',
+                        bookNo: baseCert?.bookNo ?? '',
+                        seqNo: baseCert?.seqNo ?? '',
                         formType: _formType,
-                        payeeContactId: ex?.payeeContactId,
+                        payeeContactId: baseCert?.payeeContactId,
                         payeeName: _nameCtrl.text.trim(),
                         payeeTaxId: _taxCtrl.text.trim(),
                         payeeAddress: _addrCtrl.text.trim(),
-                        paymentDate: ex?.paymentDate ?? DateFormat('yyyy-MM-dd').format(now),
-                        incomeTypeCode: ex?.incomeTypeCode ?? '40_8_SERVICE',
+                        paymentDate: baseCert?.paymentDate ?? DateFormat('yyyy-MM-dd').format(now),
+                        incomeTypeCode: baseCert?.incomeTypeCode ?? '40_8_SERVICE',
                         incomeDescription: _descCtrl.text.trim(),
                         amountPaid: paid,
                         whtRate: rate,
                         whtAmount: tax,
                         bahtText: ThaiBahtText.convert(tax),
-                        payerCondition: ex?.payerCondition ?? 'WITHHOLD',
-                        linkedExpenseId: ex?.linkedExpenseId,
-                        status: ex?.status ?? 'ISSUED',
-                        note: ex?.note ?? '',
+                        payerCondition: baseCert?.payerCondition ?? 'WITHHOLD',
+                        linkedExpenseId: baseCert?.linkedExpenseId,
+                        status: baseCert?.status ?? 'ISSUED',
+                        note: baseCert?.note ?? '',
                         updatedAt: now.toUtc().toIso8601String(),
                         syncStatus: 'pending',
                       ));

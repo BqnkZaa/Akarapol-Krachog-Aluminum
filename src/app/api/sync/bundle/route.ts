@@ -691,7 +691,7 @@ export async function POST(request: Request) {
 
                 const existing = await tx.erpDocument.findUnique({
                   where: { id },
-                  select: { updatedAt: true, showStamp: true, parentDocId: true, rootQtId: true },
+                  select: { updatedAt: true, docNumber: true, showStamp: true, parentDocId: true, rootQtId: true },
                 });
                 if (!isIncomingNewer(d.updatedAt, existing?.updatedAt ?? null)) {
                   return {
@@ -727,7 +727,10 @@ export async function POST(request: Request) {
                 });
                 if ((conflict && conflict.id !== id) || docAttempt > 0) {
                   rekeyedFrom = incomingDocNumber;
-                  finalDocNumber = await nextDocNumber(docType, issueDate, tx);
+                  finalDocNumber =
+                    existing && existing.docNumber && docAttempt === 0
+                      ? existing.docNumber
+                      : await nextDocNumber(docType, issueDate, tx);
                 }
 
                 let effectivePaid = incomingPaid;
@@ -858,13 +861,21 @@ export async function POST(request: Request) {
 
                 await syncDocSequenceForward(docType, finalDocNumber, tx);
 
-                const parentSyncRef =
-                  docType !== "QT"
-                    ? {
-                        rootQtId: rootQtId ?? existing?.rootQtId ?? null,
-                        parentDocId: parentDocId ?? existing?.parentDocId ?? null,
-                      }
-                    : null;
+                const resolvedRootQt = rootQtId ?? existing?.rootQtId ?? null;
+                const resolvedParentDoc = parentDocId ?? existing?.parentDocId ?? null;
+                let parentSyncRef: { rootQtId: string | null; parentDocId: string | null } | null =
+                  null;
+                if (incomingDeletedAt === null && effectiveStatus !== "CANCELLED") {
+                  if (docType === "QT") {
+                    parentSyncRef = { rootQtId: id, parentDocId: null };
+                  } else if (docType === "BL" || docType === "INV") {
+                    parentSyncRef = { rootQtId: resolvedRootQt, parentDocId: id };
+                  } else {
+                    parentSyncRef = { rootQtId: resolvedRootQt, parentDocId: resolvedParentDoc };
+                  }
+                } else if (docType !== "QT") {
+                  parentSyncRef = { rootQtId: resolvedRootQt, parentDocId: resolvedParentDoc };
+                }
 
                 return {
                   skipped: false as const,
@@ -972,7 +983,10 @@ export async function POST(request: Request) {
                 await tx.$executeRaw`
                   SELECT pg_advisory_xact_lock(hashtext(${`erp_exp:${id}`})::bigint)
                 `;
-                const existing = await tx.erpExpense.findUnique({ where: { id }, select: { updatedAt: true } });
+                const existing = await tx.erpExpense.findUnique({
+                  where: { id },
+                  select: { updatedAt: true, expNumber: true },
+                });
                 if (!isIncomingNewer(e.updatedAt, existing?.updatedAt ?? null)) {
                   return { skipped: true, lwwStale: Boolean(existing), rekeyedFrom: null, finalNum: incomingExpNumber };
                 }
@@ -985,7 +999,10 @@ export async function POST(request: Request) {
                 });
                 if ((conflict && conflict.id !== id) || attempt > 0) {
                   rekeyedFrom = incomingExpNumber;
-                  finalNum = await nextDocNumber("EXP", expenseDate, tx);
+                  finalNum =
+                    existing && existing.expNumber && attempt === 0
+                      ? existing.expNumber
+                      : await nextDocNumber("EXP", expenseDate, tx);
                 }
 
                 const data = {
@@ -1077,7 +1094,10 @@ export async function POST(request: Request) {
                 await tx.$executeRaw`
                   SELECT pg_advisory_xact_lock(hashtext(${`erp_wht:${id}`})::bigint)
                 `;
-                const existing = await tx.erpWhtCertificate.findUnique({ where: { id }, select: { updatedAt: true } });
+                const existing = await tx.erpWhtCertificate.findUnique({
+                  where: { id },
+                  select: { updatedAt: true, certNumber: true },
+                });
                 if (!isIncomingNewer(w.updatedAt, existing?.updatedAt ?? null)) {
                   return { skipped: true, lwwStale: Boolean(existing), rekeyedFrom: null, finalNum: incomingCertNumber };
                 }
@@ -1090,7 +1110,10 @@ export async function POST(request: Request) {
                 });
                 if ((conflict && conflict.id !== id) || attempt > 0) {
                   rekeyedFrom = incomingCertNumber;
-                  finalNum = await nextDocNumber("WT", paymentDate, tx);
+                  finalNum =
+                    existing && existing.certNumber && attempt === 0
+                      ? existing.certNumber
+                      : await nextDocNumber("WT", paymentDate, tx);
                 }
 
                 const data = {
@@ -1277,7 +1300,10 @@ export async function POST(request: Request) {
                 await tx.$executeRaw`
                   SELECT pg_advisory_xact_lock(hashtext(${`erp_pr:${id}`})::bigint)
                 `;
-                const existing = await tx.erpPayrollRun.findUnique({ where: { id }, select: { updatedAt: true } });
+                const existing = await tx.erpPayrollRun.findUnique({
+                  where: { id },
+                  select: { updatedAt: true, runCode: true },
+                });
                 if (!isIncomingNewer(run.updatedAt, existing?.updatedAt ?? null)) {
                   return { skipped: true, lwwStale: Boolean(existing), rekeyedFrom: null, finalCode: incomingRunCode };
                 }
@@ -1287,7 +1313,10 @@ export async function POST(request: Request) {
                 const codeConflict = await tx.erpPayrollRun.findUnique({ where: { runCode }, select: { id: true } });
                 if ((codeConflict && codeConflict.id !== id) || attempt > 0) {
                   rekeyedFrom = incomingRunCode;
-                  runCode = await nextDocNumber("PR", periodEnd, tx);
+                  runCode =
+                    existing && existing.runCode && attempt === 0
+                      ? existing.runCode
+                      : await nextDocNumber("PR", periodEnd, tx);
                 }
 
                 const priorMonthlySso = await getPriorMonthlySsoMap(periodEnd, id, tx);

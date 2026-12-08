@@ -47,8 +47,16 @@ function LoginForm() {
       ) {
         try {
           const parsed = new URL(nextPath, window.location.origin);
-          if (parsed.origin === window.location.origin) {
-            safeNext = `${parsed.pathname}${parsed.search}${parsed.hash}`;
+          if (
+            parsed.origin === window.location.origin &&
+            parsed.pathname.startsWith("/") &&
+            !parsed.pathname.startsWith("//")
+          ) {
+            const candidate = `${parsed.pathname}${parsed.search}${parsed.hash}`;
+            const verified = new URL(candidate, window.location.origin);
+            if (verified.origin === window.location.origin) {
+              safeNext = candidate;
+            }
           }
         } catch {
           safeNext = "/erp";

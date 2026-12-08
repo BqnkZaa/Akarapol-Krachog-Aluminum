@@ -1280,7 +1280,10 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
         issueDate: DateFormat('yyyy-MM-dd').format(now),
         referenceNo: freshSrc.docNumber,
         parentDocId: freshSrc.id,
-        rootQtId: freshSrc.rootQtId ?? (freshSrc.docType == 'QT' ? freshSrc.id : null),
+        rootQtId: freshSrc.rootQtId ??
+            (freshSrc.docType == 'QT'
+                ? freshSrc.id
+                : (freshSrc.parentDocId ?? freshSrc.id)),
         projectId: freshSrc.projectId,
         contactId: freshSrc.contactId,
         customerName: freshSrc.customerName,

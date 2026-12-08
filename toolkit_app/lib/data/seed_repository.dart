@@ -193,7 +193,8 @@ class SeedRepository {
             updatedAt: ov.updatedAt,
           );
           cleanedMap[entry.key] = cleanedOv;
-          await AppDatabase.instance.saveFormulaOverride(cleanedOv);
+          await AppDatabase.instance
+              .saveFormulaOverride(cleanedOv, markDirty: false);
         } else {
           cleanedMap[entry.key] = ov;
         }

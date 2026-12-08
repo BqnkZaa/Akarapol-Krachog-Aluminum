@@ -44,6 +44,16 @@ String _todayIsoDate() => DateFormat('yyyy-MM-dd').format(DateTime.now());
 final RegExp _csvPlainNumberRe = RegExp(r'^[+-]?\d+(?:\.\d+)?$');
 final RegExp _csvFormulaLeadRe = RegExp(r'^[=+\-@\t\r]|^\s+[=+\-@]');
 
+String _fmtCsvStockNum(double v) {
+  if (!v.isFinite) return '0';
+  final r = ErpCalc.round2(v);
+  if (r == 0.0) return '0';
+  if ((r - r.truncateToDouble()).abs() < 0.0001) {
+    return r.truncate().toString();
+  }
+  return r.toString();
+}
+
 String _csvCell(Object? value) {
   final raw = (value ?? '').toString();
   final safe = (!_csvPlainNumberRe.hasMatch(raw) && _csvFormulaLeadRe.hasMatch(raw))
@@ -86,8 +96,8 @@ String buildInventoryStockCsv(
       it.subCategory,
       it.colorNote,
       it.unit,
-      _fmtStockQty(it.qtyOnHand),
-      _fmtStockQty(it.minStock),
+      _fmtCsvStockNum(it.qtyOnHand),
+      _fmtCsvStockNum(it.minStock),
       canSeeCost ? it.unitCost.toStringAsFixed(2) : '0.00',
       canSeeCost ? it.stockValue.toStringAsFixed(2) : '0.00',
       it.location,
@@ -2453,8 +2463,15 @@ class _InventoryItemDetailSheetState extends State<_InventoryItemDetailSheet> {
         }
         return;
       }
-      final fresh = await db.getErpInventoryItem(_item.id) ?? _item;
+      final fresh = await db.getErpInventoryItem(_item.id);
       if (!mounted) return;
+      if (fresh == null || fresh.deletedAt != null) {
+        setState(() {
+          _saving = false;
+          _statusError = 'รายการอุปกรณ์นี้ถูกลบออกจากระบบแล้ว ไม่สามารถบันทึกการแก้ไขได้';
+        });
+        return;
+      }
       final parsedMin = rawMinText.isEmpty ? 0.0 : _parseStockNum(rawMinText);
       final nextMin = (parsedMin != null && parsedMin.isFinite && parsedMin <= ErpCalc.maxSafeBaht)
           ? ErpCalc.round2(math.max(0.0, parsedMin))

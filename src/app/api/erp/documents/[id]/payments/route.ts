@@ -244,6 +244,17 @@ export async function DELETE(
             },
           });
           return { updated: refreshedQt ?? updated, newPaid };
+        } else if (doc.docType === "BL" || doc.docType === "INV") {
+          // Step 1 restores BL/INV status from active child TIV/RC before Step 2 syncs root QT
+          await syncParentQtStatus({ rootQtId: doc.rootQtId, parentDocId: doc.id }, tx);
+          const refreshedBl = await tx.erpDocument.findUnique({
+            where: { id },
+            include: {
+              items: { orderBy: { sortOrder: "asc" } },
+              payments: { orderBy: { paymentDate: "asc" } },
+            },
+          });
+          return { updated: refreshedBl ?? updated, newPaid };
         } else {
           await syncParentQtStatus(doc, tx);
         }

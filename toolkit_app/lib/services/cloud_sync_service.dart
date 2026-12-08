@@ -1136,8 +1136,13 @@ class CloudSyncService {
         final localUpdIso = localOv?.updatedAt.toUtc().toIso8601String();
         if (shouldForceEntity('formulaOverrides', patternId)) {
           final pushedUpd = pushedEntityUpd('formulaOverrides', patternId);
-          if (pushedUpd != null && localUpdIso != null && localUpdIso != pushedUpd) {
-            continue;
+          if (pushedUpd == '__DELETED__') {
+            if (localUpdIso != null) continue;
+          } else if (pushedUpd != null) {
+            if (localUpdIso == null ||
+                !AppDatabase.isSameUtcTimestamp(localUpdIso, pushedUpd)) {
+              continue;
+            }
           }
         } else if (localOv == null ||
             AppDatabase.shouldPreserveLocalPendingRow(
@@ -1157,13 +1162,18 @@ class CloudSyncService {
           final parsed = rawFormula is Map
               ? Map<String, dynamic>.from(rawFormula)
               : jsonDecode(rawFormula as String) as Map<String, dynamic>;
+          final serverUpdatedAt = m['updatedAt'] ?? serverTime;
           final ov = PatternFormulaOverride.fromJson(
             parsed.containsKey('formulaTable')
-                ? parsed
+                ? {
+                    ...parsed,
+                    'patternId': patternId,
+                    'updatedAt': serverUpdatedAt,
+                  }
                 : {
                     'patternId': patternId,
                     'formulaTable': parsed,
-                    'updatedAt': m['updatedAt'] ?? serverTime,
+                    'updatedAt': serverUpdatedAt,
                   },
           );
           await db.saveFormulaOverride(ov, markDirty: false);
@@ -1182,10 +1192,13 @@ class CloudSyncService {
         final localUpd = await db.getCustomSystemUpdatedAt(sysId);
         if (shouldForceEntity('customSystems', sysId)) {
           final pushedUpd = pushedEntityUpd('customSystems', sysId);
-          if (pushedUpd != null &&
-              localUpd != null &&
-              !AppDatabase.isSameUtcTimestamp(localUpd, pushedUpd)) {
-            continue;
+          if (pushedUpd == '__DELETED__') {
+            if (localUpd != null) continue;
+          } else if (pushedUpd != null) {
+            if (localUpd == null ||
+                !AppDatabase.isSameUtcTimestamp(localUpd, pushedUpd)) {
+              continue;
+            }
           }
         } else if (localUpd == null ||
             AppDatabase.shouldPreserveLocalPendingRow(
@@ -1259,10 +1272,13 @@ class CloudSyncService {
         final localUpd = await db.getPriceOverrideUpdatedAt(key);
         if (shouldForceEntity('priceOverrides', key)) {
           final pushedUpd = pushedEntityUpd('priceOverrides', key);
-          if (pushedUpd != null &&
-              localUpd != null &&
-              !AppDatabase.isSameUtcTimestamp(localUpd, pushedUpd)) {
-            continue;
+          if (pushedUpd == '__DELETED__') {
+            if (localUpd != null) continue;
+          } else if (pushedUpd != null) {
+            if (localUpd == null ||
+                !AppDatabase.isSameUtcTimestamp(localUpd, pushedUpd)) {
+              continue;
+            }
           }
         } else if (localUpd == null ||
             AppDatabase.shouldPreserveLocalPendingRow(
@@ -1543,7 +1559,19 @@ class CloudSyncService {
         final laborMode = savedCfg?.laborMode ?? markupDefaults.laborMode;
         final laborRate = savedCfg?.laborRate ?? markupDefaults.laborRate;
         final profitBaseMode = savedCfg?.profitBaseMode ?? markupDefaults.profitBaseMode;
-        final useItemOwnSpecs = savedCfg?.useItemOwnMaterialSpecs ?? true;
+        final effModeName = savedCfg?.modeName ?? shopDefs.pricingMode ?? 'actualLength';
+        final effMode = effModeName == 'fullBars'
+            ? PricingMode.fullBars
+            : PricingMode.actualLength;
+        final effWastePct = savedCfg?.wastePercent ??
+            shopDefs.pricingWastePct ??
+            (effMode == PricingMode.fullBars ? 0.0 : 20.0);
+        final useItemOwnSpecs =
+            savedCfg?.useItemOwnMaterialSpecs ?? shopDefs.pricingUseItemOwnSpecs ?? true;
+        final effIncludeGlass =
+            savedCfg?.includeGlass ?? shopDefs.pricingIncludeGlass ?? true;
+        final effIncludeHw =
+            savedCfg?.includeHardware ?? shopDefs.pricingIncludeHw ?? true;
 
         double matCost = 0;
         double glassCost = 0;
@@ -1561,10 +1589,8 @@ class CloudSyncService {
             );
             final summary = PricingEngine.evaluateProject(
               items: items,
-              mode: savedCfg?.modeName == 'fullBars'
-                  ? PricingMode.fullBars
-                  : PricingMode.actualLength,
-              wastePercent: savedCfg?.wastePercent ?? 20.0,
+              mode: effMode,
+              wastePercent: effWastePct,
               fallbackThickness: (savedCfg?.selectedThickness ?? '').isNotEmpty
                   ? savedCfg!.selectedThickness
                   : '1.2 มม.',
@@ -1573,10 +1599,10 @@ class CloudSyncService {
                   : 'อบดำ (8816)',
               ormCatalog: SeedRepository.instance.allCatalogPrices,
               customOverrides: customPriceOv,
-              includeGlass: savedCfg?.includeGlass ?? true,
+              includeGlass: effIncludeGlass,
               fallbackGlassKey: fallbackGlassKey,
               fallbackGlassRatePerSqM: fallbackGlassRate,
-              includeHardware: savedCfg?.includeHardware ?? true,
+              includeHardware: effIncludeHw,
               glassCatalog: SeedRepository.instance.glassRates,
               hardwareCatalog: SeedRepository.instance.hardwareRates,
               materialOverrides: matRateOv,
@@ -1657,7 +1683,15 @@ class CloudSyncService {
         });
 
         final pricingCfgMap = <String, dynamic>{
-          if (savedCfg != null) ...savedCfg.toJson(),
+          if (savedCfg != null)
+            ...savedCfg.toJson()
+          else ...{
+            'modeName': effModeName,
+            'wastePercent': effWastePct,
+            'useItemOwnMaterialSpecs': useItemOwnSpecs,
+            'includeGlass': effIncludeGlass,
+            'includeHardware': effIncludeHw,
+          },
           'profitPercent': profitPct,
           'laborMode': laborMode.name,
           'laborRate': laborRate,
@@ -1765,23 +1799,29 @@ class CloudSyncService {
         }
         for (final f in ch.formulaOverrides) {
           final pid = (f['patternId'] as String? ?? '').trim();
+          final isDel = f['deletedAt'] != null;
           final upd = (f['updatedAt'] as String? ?? '').trim();
-          if (pid.isNotEmpty && upd.isNotEmpty) {
-            pushedEntityUpdatedAt['formulaOverrides']![pid] = upd;
+          if (pid.isNotEmpty && (isDel || upd.isNotEmpty)) {
+            pushedEntityUpdatedAt['formulaOverrides']![pid] =
+                isDel ? '__DELETED__' : upd;
           }
         }
         for (final s in ch.customSystems) {
           final sid = (s['id'] as String? ?? '').trim();
+          final isDel = s['deletedAt'] != null;
           final upd = (s['updatedAt'] as String? ?? '').trim();
-          if (sid.isNotEmpty && upd.isNotEmpty) {
-            pushedEntityUpdatedAt['customSystems']![sid] = upd;
+          if (sid.isNotEmpty && (isDel || upd.isNotEmpty)) {
+            pushedEntityUpdatedAt['customSystems']![sid] =
+                isDel ? '__DELETED__' : upd;
           }
         }
         for (final po in ch.priceOverrides) {
           final pk = (po['key'] as String? ?? '').trim();
+          final isDel = po['deletedAt'] != null;
           final upd = (po['updatedAt'] as String? ?? '').trim();
-          if (pk.isNotEmpty && upd.isNotEmpty) {
-            pushedEntityUpdatedAt['priceOverrides']![pk] = upd;
+          if (pk.isNotEmpty && (isDel || upd.isNotEmpty)) {
+            pushedEntityUpdatedAt['priceOverrides']![pk] =
+                isDel ? '__DELETED__' : upd;
           }
         }
         for (final c in ch.contacts) {

@@ -541,10 +541,41 @@ class ParametricSystemResolver {
         continue;
       }
 
-      final m = RegExp(r'^(\d+)\s*(.*)$').firstMatch(qt);
+      final m = RegExp(r'^(\d+(?:\.\d+)?)\s*(.*)$').firstMatch(qt);
       if (m != null) {
-        final baseN = int.parse(m.group(1)!);
+        final rawNum = m.group(1)!;
         final unit = m.group(2)!.trim().isEmpty ? 'ชิ้น' : m.group(2)!.trim();
+        if (rawNum.contains('.')) {
+          final baseDec = double.tryParse(rawNum) ?? 0.0;
+          final rawSum = baseDec * mult;
+          final roundedSum = rawSum.isFinite
+              ? ((rawSum * 100.0).round() / 100.0)
+              : 0.0;
+          if (roundedSum > 0) {
+            final isWhole =
+                (roundedSum - roundedSum.roundToDouble()).abs() < 0.0001;
+            out.add(
+              AggregatedHardwareItem(
+                code: h.code,
+                name: h.name,
+                numericQty: isWhole ? roundedSum.round() : null,
+                decimalQty: isWhole ? null : roundedSum,
+                unitOrNote: unit,
+              ),
+            );
+          } else {
+            out.add(
+              AggregatedHardwareItem(
+                code: h.code,
+                name: h.name,
+                numericQty: null,
+                unitOrNote: qt,
+              ),
+            );
+          }
+          continue;
+        }
+        final baseN = int.parse(rawNum);
         int sumQty = 0;
         if (isHydaHeightScaled &&
             (h.code == 'HD-641' || h.code == 'AKL-SMBF003')) {

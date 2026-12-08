@@ -2952,6 +2952,54 @@ class AppDatabase {
     return ErpInventoryItemModel.fromDbMap(rows.first);
   }
 
+  Future<ErpEmployeeModel?> getErpEmployee(String id) async {
+    final db = await database;
+    final rows = await db.query(
+      'erp_employees',
+      where: 'id = ? AND deleted_at IS NULL',
+      whereArgs: [id],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return ErpEmployeeModel.fromDbMap(rows.first);
+  }
+
+  Future<ErpPayrollRunModel?> getErpPayrollRun(String id) async {
+    final db = await database;
+    final rows = await db.query(
+      'erp_payroll_runs',
+      where: 'id = ? AND deleted_at IS NULL',
+      whereArgs: [id],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return ErpPayrollRunModel.fromDbMap(rows.first);
+  }
+
+  Future<ErpExpenseModel?> getErpExpense(String id) async {
+    final db = await database;
+    final rows = await db.query(
+      'erp_expenses',
+      where: 'id = ? AND deleted_at IS NULL',
+      whereArgs: [id],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return ErpExpenseModel.fromDbMap(rows.first);
+  }
+
+  Future<ErpWhtCertModel?> getErpWhtCert(String id) async {
+    final db = await database;
+    final rows = await db.query(
+      'erp_wht_certs',
+      where: 'id = ? AND deleted_at IS NULL',
+      whereArgs: [id],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return ErpWhtCertModel.fromDbMap(rows.first);
+  }
+
   Future<void> upsertErpInventoryItem(ErpInventoryItemModel item) async {
     final db = await database;
     await db.insert(
