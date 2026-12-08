@@ -192,14 +192,55 @@ export async function PATCH(
               payments: { orderBy: { paymentDate: "asc" } },
             },
           });
-          if (updated.status !== existing.status && existing.docType !== "QT") {
-            await syncParentQtStatus(existing, tx);
+          let finalUpdated = updated;
+          if (updated.status !== existing.status) {
+            if (updated.status !== "CANCELLED" && existing.docType === "QT") {
+              await syncParentQtStatus({ rootQtId: id, parentDocId: null }, tx);
+              const refreshed = await tx.erpDocument.findUnique({
+                where: { id },
+                include: {
+                  items: { orderBy: { sortOrder: "asc" } },
+                  payments: { orderBy: { paymentDate: "asc" } },
+                },
+              });
+              if (refreshed) finalUpdated = refreshed;
+            } else if (
+              updated.status !== "CANCELLED" &&
+              (existing.docType === "BL" || existing.docType === "INV")
+            ) {
+              const activeBlChildren = await tx.erpDocument.count({
+                where: {
+                  parentDocId: id,
+                  deletedAt: null,
+                  status: { not: "CANCELLED" },
+                  docType: { in: ["TIV", "RC"] },
+                },
+              });
+              if (activeBlChildren > 0) {
+                await syncParentQtStatus(
+                  { rootQtId: existing.rootQtId, parentDocId: id },
+                  tx
+                );
+                const refreshed = await tx.erpDocument.findUnique({
+                  where: { id },
+                  include: {
+                    items: { orderBy: { sortOrder: "asc" } },
+                    payments: { orderBy: { paymentDate: "asc" } },
+                  },
+                });
+                if (refreshed) finalUpdated = refreshed;
+              } else {
+                await syncParentQtStatus(existing, tx);
+              }
+            } else if (existing.docType !== "QT") {
+              await syncParentQtStatus(existing, tx);
+            }
           }
           return {
-            updated,
+            updated: finalUpdated,
             auditAction: "UPDATE_DOC_STATUS" as const,
             auditMeta: {
-              status: updated.status,
+              status: finalUpdated.status,
               fields: Object.keys(metadataPatch),
             },
           };
@@ -322,16 +363,57 @@ export async function PATCH(
           },
         });
 
-        if (updated.status !== existing.status && existing.docType !== "QT") {
-          await syncParentQtStatus(existing, tx);
+        let finalUpdated = updated;
+        if (updated.status !== existing.status) {
+          if (updated.status !== "CANCELLED" && existing.docType === "QT") {
+            await syncParentQtStatus({ rootQtId: id, parentDocId: null }, tx);
+            const refreshed = await tx.erpDocument.findUnique({
+              where: { id },
+              include: {
+                items: { orderBy: { sortOrder: "asc" } },
+                payments: { orderBy: { paymentDate: "asc" } },
+              },
+            });
+            if (refreshed) finalUpdated = refreshed;
+          } else if (
+            updated.status !== "CANCELLED" &&
+            (existing.docType === "BL" || existing.docType === "INV")
+          ) {
+            const activeBlChildren = await tx.erpDocument.count({
+              where: {
+                parentDocId: id,
+                deletedAt: null,
+                status: { not: "CANCELLED" },
+                docType: { in: ["TIV", "RC"] },
+              },
+            });
+            if (activeBlChildren > 0) {
+              await syncParentQtStatus(
+                { rootQtId: existing.rootQtId, parentDocId: id },
+                tx
+              );
+              const refreshed = await tx.erpDocument.findUnique({
+                where: { id },
+                include: {
+                  items: { orderBy: { sortOrder: "asc" } },
+                  payments: { orderBy: { paymentDate: "asc" } },
+                },
+              });
+              if (refreshed) finalUpdated = refreshed;
+            } else {
+              await syncParentQtStatus(existing, tx);
+            }
+          } else if (existing.docType !== "QT") {
+            await syncParentQtStatus(existing, tx);
+          }
         }
 
         return {
-          updated,
+          updated: finalUpdated,
           auditAction: "UPDATE_DOCUMENT" as const,
           auditMeta: {
             grandTotal: calc.grandTotal,
-            status: updated.status,
+            status: finalUpdated.status,
           },
         };
       },

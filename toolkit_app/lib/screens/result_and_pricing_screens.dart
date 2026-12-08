@@ -54,7 +54,7 @@ Widget _wrapOfficeOnlyDialog(BuildContext context, Widget Function(BuildContext 
 
 Widget _buildStaffRestrictedBody() {
   return const Center(
-    child: Padding(
+    child: SingleChildScrollView(
       padding: EdgeInsets.all(24),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -846,7 +846,7 @@ class _ResultScreenState extends State<ResultScreen>
       }
 
       final bytes = await SingleCutPdfGenerator.generate(
-        _workingOut,
+        _outputWithSelectedPricingSpecs(),
         pricingSummary: pdfPricing,
       );
       if (!mounted) return;
@@ -5160,74 +5160,77 @@ class _CustomPriceScreenState extends State<CustomPriceScreen>
     List<String> colorOptions,
   ) {
     final items = _filteredProfiles(allMerged);
-    return Column(
-      children: [
-        Container(
-          color: Colors.white,
-          padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
-          child: Column(
-            children: [
-              TextField(
-                controller: _searchCtrl,
-                decoration: InputDecoration(
-                  hintText:
-                      'ค้นหารหัสหน้าตัด หรือชื่อโปรไฟล์ (เช่น SS-X110, 801-01)...',
-                  prefixIcon: const Icon(Icons.search_rounded),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
+    return CustomScrollView(
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      slivers: [
+        SliverToBoxAdapter(
+          child: Container(
+            color: Colors.white,
+            padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+            child: Column(
+              children: [
+                TextField(
+                  controller: _searchCtrl,
+                  decoration: InputDecoration(
+                    hintText:
+                        'ค้นหารหัสหน้าตัด หรือชื่อโปรไฟล์ (เช่น SS-X110, 801-01)...',
+                    prefixIcon: const Icon(Icons.search_rounded),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    isDense: true,
                   ),
-                  isDense: true,
+                  onChanged: (_) => setState(() {}),
                 ),
-                onChanged: (_) => setState(() {}),
-              ),
-              const SizedBox(height: 8),
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    _miniFilterDropdown(
-                      label: 'ผู้ผลิต',
-                      value: brandOptions.contains(_brandFilter)
-                          ? _brandFilter
-                          : 'ทั้งหมด',
-                      options: brandOptions,
-                      onChanged: (v) => setState(() => _brandFilter = v),
-                    ),
-                    const SizedBox(width: 8),
-                    _miniFilterDropdown(
-                      label: 'ความหนา',
-                      value: _thickFilter,
-                      options: [
-                        'ทั้งหมด',
-                        ...PricingEngine.standardThicknesses,
-                      ],
-                      onChanged: (v) => setState(() => _thickFilter = v),
-                    ),
-                    const SizedBox(width: 8),
-                    _miniFilterDropdown(
-                      label: 'สี/ผิว',
-                      value: colorOptions.contains(_colorFilter)
-                          ? _colorFilter
-                          : 'ทั้งหมด',
-                      options: colorOptions,
-                      onChanged: (v) => setState(() => _colorFilter = v),
-                    ),
-                    const SizedBox(width: 8),
-                    _miniFilterDropdown(
-                      label: 'สต็อก',
-                      value: _stockFilter,
-                      options: const ['ทั้งหมด', 'มีสต็อก', 'หมดสต็อก'],
-                      onChanged: (v) => setState(() => _stockFilter = v),
-                    ),
-                  ],
+                const SizedBox(height: 8),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      _miniFilterDropdown(
+                        label: 'ผู้ผลิต',
+                        value: brandOptions.contains(_brandFilter)
+                            ? _brandFilter
+                            : 'ทั้งหมด',
+                        options: brandOptions,
+                        onChanged: (v) => setState(() => _brandFilter = v),
+                      ),
+                      const SizedBox(width: 8),
+                      _miniFilterDropdown(
+                        label: 'ความหนา',
+                        value: _thickFilter,
+                        options: [
+                          'ทั้งหมด',
+                          ...PricingEngine.standardThicknesses,
+                        ],
+                        onChanged: (v) => setState(() => _thickFilter = v),
+                      ),
+                      const SizedBox(width: 8),
+                      _miniFilterDropdown(
+                        label: 'สี/ผิว',
+                        value: colorOptions.contains(_colorFilter)
+                            ? _colorFilter
+                            : 'ทั้งหมด',
+                        options: colorOptions,
+                        onChanged: (v) => setState(() => _colorFilter = v),
+                      ),
+                      const SizedBox(width: 8),
+                      _miniFilterDropdown(
+                        label: 'สต็อก',
+                        value: _stockFilter,
+                        options: const ['ทั้งหมด', 'มีสต็อก', 'หมดสต็อก'],
+                        onChanged: (v) => setState(() => _stockFilter = v),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
-        Expanded(
-          child: ListView.separated(
-            padding: const EdgeInsets.all(14),
+        SliverPadding(
+          padding: const EdgeInsets.all(14),
+          sliver: SliverList.separated(
             itemCount: items.length,
             separatorBuilder: (_, _) => const SizedBox(height: 8),
             itemBuilder: (ctx, i) {
@@ -5361,110 +5364,113 @@ class _CustomPriceScreenState extends State<CustomPriceScreen>
     final showHwFilters =
         _matCategoryFilter == 'ทั้งหมด' || _matCategoryFilter == 'HARDWARE';
 
-    return Column(
-      children: [
-        Container(
-          color: Colors.white,
-          padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              TextField(
-                controller: _matSearchCtrl,
-                decoration: InputDecoration(
-                  hintText:
-                      'ค้นหากระจก หรือ อุปกรณ์ ALUMET · VVP · RP (เช่น ล้อ, มือจับ, FC 34)...',
-                  prefixIcon: const Icon(Icons.search_rounded),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
+    return CustomScrollView(
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      slivers: [
+        SliverToBoxAdapter(
+          child: Container(
+            color: Colors.white,
+            padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  controller: _matSearchCtrl,
+                  decoration: InputDecoration(
+                    hintText:
+                        'ค้นหากระจก หรือ อุปกรณ์ ALUMET · VVP · RP (เช่น ล้อ, มือจับ, FC 34)...',
+                    prefixIcon: const Icon(Icons.search_rounded),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    isDense: true,
                   ),
-                  isDense: true,
+                  onChanged: (_) => setState(() {}),
                 ),
-                onChanged: (_) => setState(() {}),
-              ),
-              const SizedBox(height: 8),
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    for (final entry in const [
-                      ('ทั้งหมด', 'ทั้งหมด'),
-                      ('GLASS', 'กระจก (บาท/ตร.ม.)'),
-                      ('HARDWARE', 'อุปกรณ์ (ALUMET · VVP · RP)'),
-                    ])
-                      Padding(
-                        padding: const EdgeInsets.only(right: 8),
-                        child: ChoiceChip(
-                          label: Text(entry.$2),
-                          selected: _matCategoryFilter == entry.$1,
-                          selectedColor: ToolkitColors.softBlueBg,
-                          onSelected: (_) =>
-                              setState(() => _matCategoryFilter = entry.$1),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-              if (showHwFilters) ...[
-                const SizedBox(height: 6),
+                const SizedBox(height: 8),
                 SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
                   child: Row(
                     children: [
-                      for (final b in const [
-                        ('ทั้งหมด', 'ทุกแบรนด์อุปกรณ์'),
-                        ('ALUMET', 'ALUMET'),
-                        ('VVP', 'VVP'),
-                        ('RP', 'RP Steel Glass'),
+                      for (final entry in const [
+                        ('ทั้งหมด', 'ทั้งหมด'),
+                        ('GLASS', 'กระจก (บาท/ตร.ม.)'),
+                        ('HARDWARE', 'อุปกรณ์ (ALUMET · VVP · RP)'),
                       ])
                         Padding(
-                          padding: const EdgeInsets.only(right: 6),
-                          child: FilterChip(
-                            visualDensity: VisualDensity.compact,
-                            label: Text(b.$2,
-                                style: const TextStyle(fontSize: 11.5)),
-                            selected: _matHwBrandFilter == b.$1,
-                            selectedColor: const Color(0xFFDBEAFE),
-                            onSelected: (_) => setState(() {
-                              _matHwBrandFilter = b.$1;
-                              _matHwSubCatFilter = 'ทั้งหมด';
-                            }),
+                          padding: const EdgeInsets.only(right: 8),
+                          child: ChoiceChip(
+                            label: Text(entry.$2),
+                            selected: _matCategoryFilter == entry.$1,
+                            selectedColor: ToolkitColors.softBlueBg,
+                            onSelected: (_) =>
+                                setState(() => _matCategoryFilter = entry.$1),
                           ),
                         ),
                     ],
                   ),
                 ),
-                if (hwSubCats.length > 1) ...[
-                  const SizedBox(height: 4),
+                if (showHwFilters) ...[
+                  const SizedBox(height: 6),
                   SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
                     child: Row(
-                      children: hwSubCats
-                          .map(
-                            (sc) => Padding(
-                              padding: const EdgeInsets.only(right: 6),
-                              child: FilterChip(
-                                visualDensity: VisualDensity.compact,
-                                label: Text(sc,
-                                    style: const TextStyle(fontSize: 11)),
-                                selected: _matHwSubCatFilter == sc,
-                                selectedColor: const Color(0xFFCCFBF1),
-                                onSelected: (_) =>
-                                    setState(() => _matHwSubCatFilter = sc),
-                              ),
+                      children: [
+                        for (final b in const [
+                          ('ทั้งหมด', 'ทุกแบรนด์อุปกรณ์'),
+                          ('ALUMET', 'ALUMET'),
+                          ('VVP', 'VVP'),
+                          ('RP', 'RP Steel Glass'),
+                        ])
+                          Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: FilterChip(
+                              visualDensity: VisualDensity.compact,
+                              label: Text(b.$2,
+                                  style: const TextStyle(fontSize: 11.5)),
+                              selected: _matHwBrandFilter == b.$1,
+                              selectedColor: const Color(0xFFDBEAFE),
+                              onSelected: (_) => setState(() {
+                                _matHwBrandFilter = b.$1;
+                                _matHwSubCatFilter = 'ทั้งหมด';
+                              }),
                             ),
-                          )
-                          .toList(),
+                          ),
+                      ],
                     ),
                   ),
+                  if (hwSubCats.length > 1) ...[
+                    const SizedBox(height: 4),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: hwSubCats
+                            .map(
+                              (sc) => Padding(
+                                padding: const EdgeInsets.only(right: 6),
+                                child: FilterChip(
+                                  visualDensity: VisualDensity.compact,
+                                  label: Text(sc,
+                                      style: const TextStyle(fontSize: 11)),
+                                  selected: _matHwSubCatFilter == sc,
+                                  selectedColor: const Color(0xFFCCFBF1),
+                                  onSelected: (_) =>
+                                      setState(() => _matHwSubCatFilter = sc),
+                                ),
+                              ),
+                            )
+                            .toList(),
+                      ),
+                    ),
+                  ],
                 ],
               ],
-            ],
+            ),
           ),
         ),
-        Expanded(
-          child: ListView.separated(
-            padding: const EdgeInsets.all(14),
+        SliverPadding(
+          padding: const EdgeInsets.all(14),
+          sliver: SliverList.separated(
             itemCount: items.length,
             separatorBuilder: (_, _) => const SizedBox(height: 8),
             itemBuilder: (_, i) {

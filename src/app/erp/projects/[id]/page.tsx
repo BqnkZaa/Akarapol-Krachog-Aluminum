@@ -477,16 +477,19 @@ export default function ProjectPricingDetailPage() {
                   <select
                     value={project.customerContactId || ""}
                     onChange={(e) => {
-                      const c = contacts.find((x) => x.id === e.target.value);
+                      const nextId = e.target.value;
+                      const c = contacts.find((x) => x.id === nextId);
                       setProject({
                         ...project,
-                        customerContactId: e.target.value || null,
+                        customerContactId: nextId || null,
                         ...(c
                           ? {
                               customerName: c.name,
                               customerPhone: c.phone,
                               customerAddress: c.address,
                             }
+                          : !nextId
+                          ? { customerAddress: "" }
                           : {}),
                       });
                     }}
@@ -524,6 +527,16 @@ export default function ProjectPricingDetailPage() {
                   value={project.customerPhone}
                   readOnly={!canOffice}
                   onChange={(e) => setProject({ ...project, customerPhone: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm read-only:bg-slate-50"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold text-slate-500 mb-1">ที่อยู่ลูกค้า (ใช้เมื่อแปลงเป็นใบเสนอราคา)</label>
+                <input
+                  value={project.customerAddress}
+                  readOnly={!canOffice}
+                  onChange={(e) => setProject({ ...project, customerAddress: e.target.value })}
+                  placeholder="ระบุที่อยู่ลูกค้าหรือสถานที่ติดตั้ง"
                   className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm read-only:bg-slate-50"
                 />
               </div>

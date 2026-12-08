@@ -173,15 +173,17 @@ export async function getQuotationById(id: string) {
       barLengthMm: cr.barLengthMm,
       barsRequired: cr.barsRequired,
       barUnitCost: cr.barUnitCost,
-      materialLineCost: project.aluminumPricingMode === "EXACT_USAGE"
-        ? (cr.totalUsedMm / cr.barLengthMm) * cr.barUnitCost
-        : cr.barsRequired * cr.barUnitCost,
+      materialLineCost:
+        project.aluminumPricingMode === "EXACT_USAGE" && cr.barLengthMm > 0
+          ? (cr.totalUsedMm / cr.barLengthMm) * cr.barUnitCost
+          : cr.barsRequired * cr.barUnitCost,
       totalUsedMm: cr.totalUsedMm,
       totalWasteMm: cr.totalWasteMm,
       wastePercent: cr.wastePercent,
-      utilizationPercent: cr.barsRequired > 0 
-        ? ((cr.totalUsedMm) / (cr.barsRequired * cr.barLengthMm)) * 100 
-        : 0,
+      utilizationPercent:
+        cr.barsRequired > 0 && cr.barLengthMm > 0
+          ? (cr.totalUsedMm / (cr.barsRequired * cr.barLengthMm)) * 100
+          : 0,
       bars: deserializeCutDetails(cr.cutDetails),
     }));
 
@@ -318,8 +320,11 @@ export async function getQuotationById(id: string) {
 
     if (project.cuttingResults && project.cuttingResults.length > 0) {
       for (const cr of project.cuttingResults) {
-        const costExact = (cr.totalUsedMm / cr.barLengthMm) * cr.barUnitCost;
         const costFullLength = cr.barsRequired * cr.barUnitCost;
+        const costExact =
+          cr.barLengthMm > 0
+            ? (cr.totalUsedMm / cr.barLengthMm) * cr.barUnitCost
+            : costFullLength;
         materialCostExact += costExact;
         materialCostFullLength += costFullLength;
       }
@@ -504,16 +509,36 @@ export async function updateQuotation(
 
     if (payload.isManualOverride) {
       // ── MANUAL OVERRIDE PATH ──
-      // Sum custom material costs
+      // Sum custom material costs respecting pricingMode (EXACT_USAGE vs FULL_LENGTH)
       const manualMaterials = payload.manualMaterials || [];
-      totalMaterialCost = 0;
+      totalMaterialCostExact = 0;
+      totalMaterialCostFullLength = 0;
       for (const mm of manualMaterials) {
-        mm.materialLineCost = mm.barsRequired * mm.barUnitCost;
-        totalMaterialCost += mm.materialLineCost;
+        const safeBarLengthMm =
+          Number.isFinite(mm.barLengthMm) && mm.barLengthMm > 0
+            ? mm.barLengthMm
+            : template.standardBarLengthMm || 6000;
+        mm.barLengthMm = safeBarLengthMm;
+        const rawTotalUsedMm = (mm as { totalUsedMm?: unknown }).totalUsedMm;
+        const usedMm =
+          rawTotalUsedMm !== undefined
+            ? Number(rawTotalUsedMm) || 0
+            : Number(mm.totalCutsMm) || 0;
+        const costFullLength = mm.barsRequired * mm.barUnitCost;
+        const costExact =
+          usedMm > 0 && safeBarLengthMm > 0
+            ? (usedMm / safeBarLengthMm) * mm.barUnitCost
+            : costFullLength;
+        mm.materialLineCost =
+          pricingMode === "EXACT_USAGE" ? costExact : costFullLength;
+        totalMaterialCostExact += costExact;
+        totalMaterialCostFullLength += costFullLength;
         totalBarsUsed += mm.barsRequired;
       }
-      totalMaterialCostExact = totalMaterialCost;
-      totalMaterialCostFullLength = totalMaterialCost;
+      totalMaterialCost =
+        pricingMode === "EXACT_USAGE"
+          ? totalMaterialCostExact
+          : totalMaterialCostFullLength;
       cuttingResults = manualMaterials;
 
       // Sum custom glass costs

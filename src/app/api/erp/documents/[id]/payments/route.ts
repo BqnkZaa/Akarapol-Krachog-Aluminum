@@ -91,6 +91,22 @@ export async function POST(
               `เอกสารนี้ถูกแปลงเป็น ${supersededChild.docNumber} แล้ว กรุณาบันทึกรับชำระที่เอกสารล่าสุด`
             );
           }
+        } else if (doc.docType === "TIV") {
+          const activeChildRc = await tx.erpDocument.findFirst({
+            where: {
+              parentDocId: doc.id,
+              deletedAt: null,
+              status: { not: "CANCELLED" },
+              docType: "RC",
+            },
+            select: { docNumber: true },
+          });
+          if (activeChildRc) {
+            throw new ApiHttpError(
+              409,
+              `เอกสารนี้ถูกออกใบเสร็จรับเงิน ${activeChildRc.docNumber} แล้ว กรุณายกเลิกใบเสร็จรับเงินก่อนบันทึกรับชำระ`
+            );
+          }
         }
 
         const existingPayments = await tx.erpDocumentPayment.findMany({
@@ -203,6 +219,40 @@ export async function DELETE(
         }
         if (doc.status === "CANCELLED") {
           throw new ApiHttpError(400, "ไม่สามารถแก้ไขรายการรับชำระของเอกสารที่ถูกยกเลิกแล้วได้");
+        }
+
+        if (doc.docType === "BL" || doc.docType === "INV") {
+          const activeChild = await tx.erpDocument.findFirst({
+            where: {
+              parentDocId: doc.id,
+              deletedAt: null,
+              status: { not: "CANCELLED" },
+              docType: { in: ["TIV", "RC"] },
+            },
+            select: { docNumber: true },
+          });
+          if (activeChild) {
+            throw new ApiHttpError(
+              409,
+              `เอกสารนี้มีเอกสารปลายทาง ${activeChild.docNumber} ที่ใช้งานอยู่ กรุณายกเลิก ${activeChild.docNumber} ก่อนลบรายการรับชำระ`
+            );
+          }
+        } else if (doc.docType === "TIV") {
+          const activeChildRc = await tx.erpDocument.findFirst({
+            where: {
+              parentDocId: doc.id,
+              deletedAt: null,
+              status: { not: "CANCELLED" },
+              docType: "RC",
+            },
+            select: { docNumber: true },
+          });
+          if (activeChildRc) {
+            throw new ApiHttpError(
+              409,
+              `เอกสารนี้ถูกออกใบเสร็จรับเงิน ${activeChildRc.docNumber} แล้ว กรุณายกเลิกใบเสร็จรับเงินก่อนลบรายการรับชำระ`
+            );
+          }
         }
 
         const deleted = await tx.erpDocumentPayment.deleteMany({

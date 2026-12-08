@@ -3025,6 +3025,19 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
           sumMatchedScaledArea += lineArea;
         }
 
+        final expectedDefaultSub = matchedSrc != null
+            ? QuotationSpecFormatter.buildItemSpecSubtitle(
+                item: matchedSrc,
+                globalAluThickness: _globalAluThick,
+                globalAluColor: _globalAluColor,
+                globalGlassType: _globalGlassType,
+                globalGlassThickness: _globalGlassThick,
+                customGlassNote: _customGlassNoteCtrl.text,
+              )
+            : '';
+        final isSubtitleCustomized =
+            matchedSrc == null || e.subtitle.trim() != expectedDefaultSub.trim();
+
         _lines.add(
           _EditableQtLine(
             sourceItem: matchedSrc,
@@ -3038,7 +3051,7 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
             baseMaterialCost: lineMat,
             baseAreaSqM: lineArea,
             initialConfirmed: true,
-            initialCustomizedSubtitle: true,
+            initialCustomizedSubtitle: isSubtitleCustomized,
             initialEditedPrice: true,
           ),
         );
@@ -4437,6 +4450,27 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
           ),
           onChanged: (_) => setState(() => _syncSubtitlesFromSpec()),
         ),
+        if (_lines.any((l) => l.sourceItem != null && l.userCustomizedSubtitle)) ...[
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: OutlinedButton.icon(
+              key: const ValueKey('qt_force_sync_specs_btn'),
+              onPressed: () {
+                setState(() => _syncSubtitlesFromSpec(forceResetAll: true));
+                showToolkitSnackBar(
+                  context,
+                  'อัปเดตสเปกคำอธิบายให้ทุกรายการตามที่เลือกแล้ว',
+                );
+              },
+              icon: const Icon(Icons.sync_rounded, size: 16),
+              label: const Text(
+                'บังคับอัปเดตสเปกคำอธิบายทุกรายการ',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+              ),
+            ),
+          ),
+        ],
         const SizedBox(height: 6),
         SwitchListTile(
           key: const ValueKey('qt_include_images_switch'),

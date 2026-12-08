@@ -1512,6 +1512,9 @@ class _SizeAndSpecInputScreenState extends State<SizeAndSpecInputScreen> {
       _systemTitle = picked.systemTitle;
       _pattern = picked.pattern;
       _initOptionsForPattern(_pattern, carryOver: prevOpts);
+      if (_pattern.tableMode == InputTableMode.cornerW1W2) {
+        _enableSupplementalLights = false;
+      }
       if (_rows.isEmpty) {
         _rows.add(_MutableSizeRow());
       } else if ((_pattern.tableMode == InputTableMode.cornerW1W2 ||
@@ -1621,13 +1624,15 @@ class _SizeAndSpecInputScreenState extends State<SizeAndSpecInputScreen> {
         }
       }
 
-      final leftW = _enableSupplementalLights
+      final useSupplemental = _enableSupplementalLights &&
+          _pattern.tableMode != InputTableMode.cornerW1W2;
+      final leftW = useSupplemental
           ? double.tryParse(r.leftWCtrl.text.trim())
           : null;
-      final rightW = _enableSupplementalLights
+      final rightW = useSupplemental
           ? double.tryParse(r.rightWCtrl.text.trim())
           : null;
-      final topH = _enableSupplementalLights
+      final topH = useSupplemental
           ? double.tryParse(r.topHCtrl.text.trim())
           : null;
 

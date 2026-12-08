@@ -774,6 +774,9 @@ class _ErpPayrollRunEditorScreenState extends State<ErpPayrollRunEditorScreen> {
             _items = List<ErpPayrollItemModel>.from(restored.items);
             _itemsCleared = false;
             _hasLocalEdits = false;
+          } else if (nextError == null && freshRunFromDb != null) {
+            // Keep unsaved local item/status edits while refreshing run header metadata (e.g. rekeyed runCode, title, payDate, note)
+            _run = freshRunFromDb;
           }
           if (nextError == null || nextSessionFailed || nextSessionExpired) {
             _priorMonthlySso = nextPriorMap;
@@ -1013,24 +1016,25 @@ class _ErpPayrollRunEditorScreenState extends State<ErpPayrollRunEditorScreen> {
     }
   }
 
-  ErpPayrollRunModel _buildUpdatedRun() {
+  ErpPayrollRunModel _buildUpdatedRun({ErpPayrollRunModel? baseRun}) {
+    final base = baseRun ?? _run;
     final totalGross = ErpCalc.round2(_items.fold(0.0, (a, b) => a + b.grossPay));
     final totalSso = ErpCalc.round2(_items.fold(0.0, (a, b) => a + b.ssoEmployee));
     final totalNet = ErpCalc.round2(_items.fold(0.0, (a, b) => a + b.netPay));
     return ErpPayrollRunModel(
-      id: _run.id,
-      runCode: _run.runCode,
-      title: _run.title,
-      cycleType: _run.cycleType,
-      periodStart: _run.periodStart,
-      periodEnd: _run.periodEnd,
-      payDate: _run.payDate,
-      paymentChannel: _run.paymentChannel,
+      id: base.id,
+      runCode: base.runCode,
+      title: base.title,
+      cycleType: base.cycleType,
+      periodStart: base.periodStart,
+      periodEnd: base.periodEnd,
+      payDate: base.payDate,
+      paymentChannel: base.paymentChannel,
       status: _status,
       totalGross: totalGross,
       totalSso: totalSso,
       totalNetPay: totalNet,
-      note: _run.note,
+      note: base.note,
       items: _items,
       updatedAt: DateTime.now().toUtc().toIso8601String(),
       syncStatus: 'pending',
@@ -1079,7 +1083,7 @@ class _ErpPayrollRunEditorScreenState extends State<ErpPayrollRunEditorScreen> {
         });
         return;
       }
-      final updated = _buildUpdatedRun();
+      final updated = _buildUpdatedRun(baseRun: activeRun);
       await db.upsertErpPayrollRun(updated);
       final res = await CloudSyncService.instance.syncNow();
       CloudSession? postSession;
@@ -1122,17 +1126,29 @@ class _ErpPayrollRunEditorScreenState extends State<ErpPayrollRunEditorScreen> {
         excludeRunId: _run.id,
       );
       if (!mounted) return;
+      if (reloaded == null) {
+        setState(() {
+          _session = postSession;
+          _sessionExpired = postExpired;
+          _sessionFailed = postFailed;
+          _priorMonthlySso = nextPrior;
+          _items = <ErpPayrollItemModel>[];
+          _itemsCleared = true;
+          _loadError = 'รอบจ่ายค่าแรงนี้ถูกลบออกจากระบบแล้ว';
+          _hasLocalEdits = false;
+          _saving = false;
+        });
+        return;
+      }
       setState(() {
         _session = postSession;
         _sessionExpired = postExpired;
         _sessionFailed = postFailed;
         _priorMonthlySso = nextPrior;
-        if (reloaded != null) {
-          _run = reloaded;
-          _status = reloaded.status;
-          _items = List<ErpPayrollItemModel>.from(reloaded.items);
-          _itemsCleared = false;
-        }
+        _run = reloaded!;
+        _status = reloaded.status;
+        _items = List<ErpPayrollItemModel>.from(reloaded.items);
+        _itemsCleared = false;
         _hasLocalEdits = false;
         _saving = false;
       });
@@ -2150,7 +2166,8 @@ class _ErpCreatePayrollRunDialogState extends State<_ErpCreatePayrollRunDialog> 
                       final runCode = _nextSeqCode('PR$ym', allRuns.map((r) => r.runCode));
                       final activeRuns = allRuns.where((r) => r.deletedAt == null).toList();
                       final priorMonthlySso = _computePriorMonthlySso(activeRuns, eIso);
-                      final activeEmps = widget.employees.where((e) => e.isActive).toList();
+                      final freshEmps = await db.listErpEmployees();
+                      final activeEmps = freshEmps.where((e) => e.isActive).toList();
                       final items = activeEmps.map((emp) {
                         final defaultDays = emp.wageType == 'MONTHLY'
                             ? (_cycleType == 'MONTHLY' ? 1.0 : 0.5)

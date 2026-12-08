@@ -173,7 +173,7 @@ class ParametricSystemResolver {
       'H': h,
       'W1': w,
       'W2': aux > 0 ? aux : w,
-      'H1': h - 450.0,
+      'H1': h,
       'H_t': 450.0,
       'W_f': 900.0,
       'N': (pattern.foldingTotalPanels ?? 2).toDouble(),

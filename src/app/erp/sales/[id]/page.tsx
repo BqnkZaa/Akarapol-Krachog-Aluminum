@@ -818,6 +818,16 @@ export default function SalesDocDetailPage() {
             (r.docType === "TIV" || r.docType === "RC")
         )
       : undefined;
+  const activeChildRc =
+    doc.docType === "TIV"
+      ? related.find(
+          (r) =>
+            r.parentDocId === doc.id &&
+            r.status !== "CANCELLED" &&
+            r.docType === "RC"
+        )
+      : undefined;
+  const paymentLockedByChild = supersededByDoc ?? activeChildRc;
   const hasRecordedPayments = doc.paidAmount > 0.01 || doc.payments.length > 0;
   const canSplit =
     doc.docType === "QT" && doc.status !== "CANCELLED" && doc.status !== "COMPLETED";
@@ -825,7 +835,7 @@ export default function SalesDocDetailPage() {
     ["BL", "TIV", "INV"].includes(doc.docType) &&
     doc.status !== "CANCELLED" &&
     doc.status !== "COMPLETED" &&
-    !supersededByDoc;
+    !paymentLockedByChild;
   const canPoReceive = doc.docType === "PO" && doc.status !== "CANCELLED";
   const printUrl = `/erp/print/document/${doc.id}`;
   const editUrl = `/erp/sales/${doc.id}/edit`;
@@ -984,15 +994,17 @@ export default function SalesDocDetailPage() {
 
           {doc.docType === "TIV" && doc.status !== "CANCELLED" && (
             <>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => convertSingle("RC")}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold"
-              >
-                <ArrowRightCircle className="w-4 h-4" />
-                ออกใบเสร็จรับเงิน (RC)
-              </button>
+              {!activeChildRc && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => convertSingle("RC")}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold"
+                >
+                  <ArrowRightCircle className="w-4 h-4" />
+                  ออกใบเสร็จรับเงิน (RC)
+                </button>
+              )}
               <button
                 type="button"
                 disabled={busy}
@@ -1424,7 +1436,7 @@ export default function SalesDocDetailPage() {
                       </span>
                       <span className="inline-flex items-center gap-2">
                         <span className="font-sans tabular-nums font-bold">฿{formatMoney(p.amount)}</span>
-                        {doc.status !== "CANCELLED" && (
+                        {doc.status !== "CANCELLED" && !paymentLockedByChild && (
                           <button
                             type="button"
                             disabled={busy}

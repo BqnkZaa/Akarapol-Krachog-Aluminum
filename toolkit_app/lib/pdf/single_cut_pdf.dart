@@ -490,17 +490,18 @@ class SingleCutPdfGenerator {
           final hasGThick = rawGThick.isNotEmpty &&
               rawGThick != 'ไม่ระบุ' &&
               rawGThick != 'ตามรายการ';
-          if (rawGType == 'ไม่รวมกระจก' ||
-              out.selectedOptions['pricing_include_glass'] == 'false') {
+          if (!showGlassPrices &&
+              (rawGType == 'ไม่รวมกระจก' ||
+                  out.selectedOptions['pricing_include_glass'] == 'false')) {
             singleGlassSpecDesc = 'ไม่รวมกระจก';
-          } else if (hasGType && hasGThick) {
+          } else if (hasGType && rawGType != 'ไม่รวมกระจก' && hasGThick) {
             singleGlassSpecDesc = '$rawGType $rawGThick';
           } else if (showGlassPrices &&
               pricingSummary.selectedGlassKey.trim().isNotEmpty) {
             singleGlassSpecDesc = pricingSummary.selectedGlassKey
                 .replaceFirst('GLASS|', '')
                 .trim();
-          } else if (hasGType) {
+          } else if (hasGType && rawGType != 'ไม่รวมกระจก') {
             singleGlassSpecDesc = rawGType;
           }
           String formatSingleGlassName(String baseName) => cleanText(

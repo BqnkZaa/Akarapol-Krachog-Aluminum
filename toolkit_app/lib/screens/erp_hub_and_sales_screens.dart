@@ -1603,6 +1603,7 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
                                 if ((d.docType == 'BL' || d.docType == 'TIV' || d.docType == 'INV') &&
                                     !isCancelled &&
                                     !isSettled &&
+                                    !hasActiveRc &&
                                     !((d.docType == 'BL' || d.docType == 'INV') && hasActiveSuperseded))
                                   OutlinedButton.icon(
                                     onPressed: _busy ? null : () => _recordPaymentDialog(d),
@@ -3405,7 +3406,7 @@ class _ErpRecordPaymentDialogState extends State<_ErpRecordPaymentDialog> {
                         }
                         return;
                       }
-                      if (fresh.docType == 'BL' || fresh.docType == 'INV') {
+                      if (fresh.docType == 'BL' || fresh.docType == 'INV' || fresh.docType == 'TIV') {
                         final allSales = await db.listErpDocuments(salesOnly: true);
                         final supersededChild = allSales
                             .where(
@@ -3413,15 +3414,18 @@ class _ErpRecordPaymentDialogState extends State<_ErpRecordPaymentDialog> {
                                   c.parentDocId == fresh.id &&
                                   c.deletedAt == null &&
                                   c.status != 'CANCELLED' &&
-                                  (c.docType == 'TIV' || c.docType == 'RC'),
+                                  (fresh.docType == 'TIV'
+                                      ? c.docType == 'RC'
+                                      : (c.docType == 'TIV' || c.docType == 'RC')),
                             )
                             .firstOrNull;
                         if (supersededChild != null) {
                           if (mounted) {
                             setState(() {
                               _saving = false;
-                              _errorText =
-                                  'เอกสารนี้ถูกแปลงเป็น ${supersededChild.docNumber} แล้ว กรุณาบันทึกรับชำระที่เอกสารล่าสุด';
+                              _errorText = fresh.docType == 'TIV'
+                                  ? 'เอกสารนี้ถูกออกใบเสร็จรับเงิน ${supersededChild.docNumber} แล้ว กรุณายกเลิกใบเสร็จรับเงินก่อนบันทึกรับชำระ'
+                                  : 'เอกสารนี้ถูกแปลงเป็น ${supersededChild.docNumber} แล้ว กรุณาบันทึกรับชำระที่เอกสารล่าสุด';
                             });
                           }
                           return;

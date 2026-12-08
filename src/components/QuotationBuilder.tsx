@@ -358,12 +358,31 @@ export default function QuotationBuilder({ initialTemplates, initialGlasses }: Q
   };
 
   // --- Materials Handlers ---
+  const computeMaterialLineCost = (
+    item: {
+      totalUsedMm?: number;
+      totalCutsMm?: number;
+      barLengthMm: number;
+      barUnitCost: number;
+      barsRequired: number;
+    },
+    mode: string
+  ) => {
+    if (mode === "EXACT_USAGE") {
+      const usedMm = item.totalUsedMm !== undefined ? item.totalUsedMm : (item.totalCutsMm || 0);
+      if (usedMm > 0 && item.barLengthMm > 0) {
+        return (usedMm / item.barLengthMm) * item.barUnitCost;
+      }
+    }
+    return item.barsRequired * item.barUnitCost;
+  };
+
   const handleUpdateMaterial = (index: number, updates: Partial<any>) => {
     setIsManualOverride(true);
     setEditableMaterials(prev => prev.map((item, idx) => {
       if (idx === index) {
         const updated = { ...item, ...updates };
-        updated.materialLineCost = updated.barsRequired * updated.barUnitCost;
+        updated.materialLineCost = computeMaterialLineCost(updated, pricingMode);
         return updated;
       }
       return item;
@@ -718,7 +737,11 @@ export default function QuotationBuilder({ initialTemplates, initialGlasses }: Q
                             type="number"
                             min="1"
                             value={cr.barLengthMm / 10}
-                            onChange={(e) => handleUpdateMaterial(idx, { barLengthMm: Number(e.target.value) * 10 })}
+                            onChange={(e) => {
+                              const cm = Number(e.target.value);
+                              const safeMm = Number.isFinite(cm) && cm > 0 ? Math.max(10, Math.round(cm * 10)) : 10;
+                              handleUpdateMaterial(idx, { barLengthMm: safeMm });
+                            }}
                             className="w-16 text-right border border-gray-200 rounded px-1 py-0.5 text-xs focus:ring-1 focus:ring-blue-500 print:hidden font-mono"
                           />
                           <span className="font-semibold text-gray-800">{(cr.barLengthMm / 10).toLocaleString()} ซม. ต่อเส้น</span>
@@ -772,7 +795,7 @@ export default function QuotationBuilder({ initialTemplates, initialGlasses }: Q
                       ) : (
                         <span className="text-xs text-amber-600 mr-3 font-normal print:hidden">แก้ไขแบบกำหนดเอง</span>
                       )}
-                      <span>ราคารวม: <span className="text-blue-600 font-bold">฿{cr.materialLineCost.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></span>
+                      <span>ราคารวม: <span className="text-blue-600 font-bold">฿{computeMaterialLineCost(cr, pricingMode).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></span>
                     </div>
                   </div>
 
@@ -787,7 +810,7 @@ export default function QuotationBuilder({ initialTemplates, initialGlasses }: Q
                           </div>
                           <div className="h-8 print:h-6 bg-gray-100 rounded-md overflow-hidden flex border border-gray-200 w-full relative">
                             {bar.cuts.map((cut: any, idx: number) => {
-                              const pct = (cut.lengthMm / cr.barLengthMm) * 100;
+                              const pct = cr.barLengthMm > 0 ? Math.min(100, Math.max(0, (cut.lengthMm / cr.barLengthMm) * 100)) : 0;
                               const colors = ['bg-blue-500', 'bg-emerald-500', 'bg-purple-500', 'bg-orange-500', 'bg-pink-500', 'bg-indigo-500'];
                               const colorClass = colors[cut.label.length % colors.length];
 
@@ -803,9 +826,9 @@ export default function QuotationBuilder({ initialTemplates, initialGlasses }: Q
                               );
                             })}
                             {/* Waste segment */}
-                            {bar.wasteMm > 0 && (
+                            {bar.wasteMm > 0 && cr.barLengthMm > 0 && (
                               <div
-                                style={{ width: `${(bar.wasteMm / cr.barLengthMm) * 100}%` }}
+                                style={{ width: `${Math.min(100, Math.max(0, (bar.wasteMm / cr.barLengthMm) * 100))}%` }}
                                 className="bg-stripes h-full opacity-30"
                               />
                             )}
@@ -1074,7 +1097,12 @@ export default function QuotationBuilder({ initialTemplates, initialGlasses }: Q
                   <div className="grid grid-cols-2 gap-2 bg-gray-950 p-1 rounded-lg">
                     <button
                       type="button"
-                      onClick={() => setPricingMode("FULL_LENGTH")}
+                      onClick={() => {
+                        if (pricingMode !== "FULL_LENGTH") {
+                          setPricingMode("FULL_LENGTH");
+                          setIsManualOverride(true);
+                        }
+                      }}
                       className={`py-1.5 px-2 rounded-md text-xs font-bold transition-all cursor-pointer ${
                         pricingMode === "FULL_LENGTH"
                           ? "bg-blue-600 text-white shadow"
@@ -1085,7 +1113,12 @@ export default function QuotationBuilder({ initialTemplates, initialGlasses }: Q
                     </button>
                     <button
                       type="button"
-                      onClick={() => setPricingMode("EXACT_USAGE")}
+                      onClick={() => {
+                        if (pricingMode !== "EXACT_USAGE") {
+                          setPricingMode("EXACT_USAGE");
+                          setIsManualOverride(true);
+                        }
+                      }}
                       className={`py-1.5 px-2 rounded-md text-xs font-bold transition-all cursor-pointer ${
                         pricingMode === "EXACT_USAGE"
                           ? "bg-blue-600 text-white shadow"

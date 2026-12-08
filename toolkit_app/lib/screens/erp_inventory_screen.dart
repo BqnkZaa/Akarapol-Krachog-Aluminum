@@ -342,54 +342,67 @@ Future<Uint8List> buildInventoryStockSheetPdf({
 // REUSABLE EXPORTED HELPERS (Called from ProjectDetailScreen & ErpSalesDocsScreen)
 // =============================================================================
 
+bool _openingProjectStockIssueSheet = false;
+bool _openingPoStockReceiveSheet = false;
+
 /// Opens the 1-click Project Hardware BOM stock deduction / return sheet for [project].
 Future<void> openProjectStockIssueSheet(
   BuildContext context,
   SavedProject project,
 ) async {
-  final db = AppDatabase.instance;
-  await db.ensureHardwareInventorySeeded(SeedRepository.instance.visibleHardwareRates);
-  CloudSession? session;
-  bool sessionExpired = false;
-  bool sessionFailed = false;
+  if (_openingProjectStockIssueSheet) return;
+  _openingProjectStockIssueSheet = true;
   try {
-    final access = await db.getCloudAccessState();
-    session = access.session;
-    sessionExpired = access.expired;
-  } catch (_) {
-    sessionFailed = true;
-  }
-  final results = await Future.wait<Object?>([
-    db.listErpInventoryItems(),
-    if (project.id != null) db.getProjectCloudId(project.id!) else Future.value(null),
-  ]);
-  final inventory = results[0] as List<ErpInventoryItemModel>;
-  final cloudId = results[1] as String?;
-  final projectRefId = project.id != null
-      ? (cloudId ?? 'local_${project.id}')
-      : 'local_proj';
-  final priorTxns = await db.listErpStockTransactions(
-    refType: 'PROJECT',
-    refId: projectRefId,
-    limit: 200,
-  );
-  if (!context.mounted) return;
+    final db = AppDatabase.instance;
+    await db.ensureHardwareInventorySeeded(SeedRepository.instance.visibleHardwareRates);
+    CloudSession? session;
+    bool sessionExpired = false;
+    bool sessionFailed = false;
+    try {
+      final access = await db.getCloudAccessState();
+      session = access.session;
+      sessionExpired = access.expired;
+    } catch (_) {
+      sessionFailed = true;
+    }
+    final results = await Future.wait<Object?>([
+      db.listErpInventoryItems(),
+      if (project.id != null) db.getProjectCloudId(project.id!) else Future.value(null),
+    ]);
+    final inventory = results[0] as List<ErpInventoryItemModel>;
+    final cloudId = results[1] as String?;
+    final projectRefId = project.id != null
+        ? (cloudId ?? 'local_${project.id}')
+        : 'local_proj';
+    final priorTxns = await db.listErpStockTransactions(
+      refType: 'PROJECT',
+      refId: projectRefId,
+      limit: 200,
+    );
+    if (!context.mounted) return;
 
-  await showModalBottomSheet<bool>(
-    context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
-    enableDrag: false,
-    builder: (_) => _ProjectStockIssueSheet(
-      project: project,
-      projectRefId: projectRefId,
-      inventory: inventory,
-      priorTxns: priorTxns,
-      session: session,
-      sessionExpired: sessionExpired,
-      sessionFailed: sessionFailed,
-    ),
-  );
+    await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      enableDrag: false,
+      builder: (_) => _ProjectStockIssueSheet(
+        project: project,
+        projectRefId: projectRefId,
+        inventory: inventory,
+        priorTxns: priorTxns,
+        session: session,
+        sessionExpired: sessionExpired,
+        sessionFailed: sessionFailed,
+      ),
+    );
+  } catch (e) {
+    if (context.mounted && ScaffoldMessenger.maybeOf(context) != null) {
+      showToolkitSnackBar(context, 'เปิดหน้าต่างเบิก/ตัดสต็อกไม่สำเร็จ: $e');
+    }
+  } finally {
+    _openingProjectStockIssueSheet = false;
+  }
 }
 
 /// Opens the line-by-line PO Stock Receive sheet for Purchase Order [po].
@@ -397,64 +410,74 @@ Future<void> openPoStockReceiveSheet(
   BuildContext context,
   ErpDocumentModel po,
 ) async {
-  final db = AppDatabase.instance;
-  CloudSession? session;
-  bool blocked = false;
+  if (_openingPoStockReceiveSheet) return;
+  _openingPoStockReceiveSheet = true;
   try {
-    final access = await db.getCloudAccessState();
-    session = access.session;
-    blocked = access.expired || (session != null && !session.canAccessOffice);
-  } catch (_) {
-    blocked = true;
-  }
-  if (!context.mounted) return;
-  if (blocked) {
-    if (ScaffoldMessenger.maybeOf(context) != null) {
-      showToolkitSnackBar(
-        context,
-        'การรับสินค้าเข้าคลังจากใบ PO สงวนสิทธิ์เฉพาะบัญชีสำนักงาน (OFFICE) หรือเจ้าของกิจการ (OWNER) เท่านั้น',
-      );
+    final db = AppDatabase.instance;
+    CloudSession? session;
+    bool blocked = false;
+    try {
+      final access = await db.getCloudAccessState();
+      session = access.session;
+      blocked = access.expired || (session != null && !session.canAccessOffice);
+    } catch (_) {
+      blocked = true;
     }
-    return;
-  }
-  final freshPo = await db.getErpDocument(po.id);
-  if (!context.mounted) return;
-  if (freshPo == null || freshPo.status == 'CANCELLED' || freshPo.deletedAt != null) {
-    if (ScaffoldMessenger.maybeOf(context) != null) {
-      showToolkitSnackBar(
-        context,
-        freshPo == null
-            ? 'ไม่พบใบสั่งซื้อ (PO) นี้ในระบบแล้ว'
-            : 'ไม่สามารถรับสินค้าเข้าคลังจากใบสั่งซื้อที่ถูกยกเลิกแล้วได้',
-      );
+    if (!context.mounted) return;
+    if (blocked) {
+      if (ScaffoldMessenger.maybeOf(context) != null) {
+        showToolkitSnackBar(
+          context,
+          'การรับสินค้าเข้าคลังจากใบ PO สงวนสิทธิ์เฉพาะบัญชีสำนักงาน (OFFICE) หรือเจ้าของกิจการ (OWNER) เท่านั้น',
+        );
+      }
+      return;
     }
-    return;
-  }
-  await db.ensureHardwareInventorySeeded(SeedRepository.instance.visibleHardwareRates);
-  final results = await Future.wait<Object?>([
-    db.listErpInventoryItems(),
-    db.listErpStockTransactions(
-      refType: 'PO',
-      refId: freshPo.id,
-      limit: 200,
-    ),
-  ]);
-  final inventory = results[0] as List<ErpInventoryItemModel>;
-  final priorTxns = results[1] as List<ErpStockTxnModel>;
-  if (!context.mounted) return;
+    final freshPo = await db.getErpDocument(po.id);
+    if (!context.mounted) return;
+    if (freshPo == null || freshPo.status == 'CANCELLED' || freshPo.deletedAt != null) {
+      if (ScaffoldMessenger.maybeOf(context) != null) {
+        showToolkitSnackBar(
+          context,
+          freshPo == null
+              ? 'ไม่พบใบสั่งซื้อ (PO) นี้ในระบบแล้ว'
+              : 'ไม่สามารถรับสินค้าเข้าคลังจากใบสั่งซื้อที่ถูกยกเลิกแล้วได้',
+        );
+      }
+      return;
+    }
+    await db.ensureHardwareInventorySeeded(SeedRepository.instance.visibleHardwareRates);
+    final results = await Future.wait<Object?>([
+      db.listErpInventoryItems(),
+      db.listErpStockTransactions(
+        refType: 'PO',
+        refId: freshPo.id,
+        limit: 200,
+      ),
+    ]);
+    final inventory = results[0] as List<ErpInventoryItemModel>;
+    final priorTxns = results[1] as List<ErpStockTxnModel>;
+    if (!context.mounted) return;
 
-  await showModalBottomSheet<bool>(
-    context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
-    enableDrag: false,
-    builder: (_) => _PoStockReceiveSheet(
-      po: freshPo,
-      inventory: inventory,
-      priorTxns: priorTxns,
-      session: session,
-    ),
-  );
+    await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      enableDrag: false,
+      builder: (_) => _PoStockReceiveSheet(
+        po: freshPo,
+        inventory: inventory,
+        priorTxns: priorTxns,
+        session: session,
+      ),
+    );
+  } catch (e) {
+    if (context.mounted && ScaffoldMessenger.maybeOf(context) != null) {
+      showToolkitSnackBar(context, 'เปิดหน้าต่างรับสินค้าจาก PO ไม่สำเร็จ: $e');
+    }
+  } finally {
+    _openingPoStockReceiveSheet = false;
+  }
 }
 
 // =============================================================================

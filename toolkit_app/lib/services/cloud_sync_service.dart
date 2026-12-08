@@ -1554,6 +1554,55 @@ class CloudSyncService {
       for (final p in pendingProjects) {
         final items = p['items'] as List<SavedProjectItem>;
         final localId = p['localId'] as int;
+
+        if (!session.canAccessOffice) {
+          final staffStructuredItems = List.generate(items.length, (i) {
+            final it = items[i];
+            final rawAsset = AluproImageRegistry.instance
+                    .resolvePatternAsset(it.patternId)
+                    ?.trim() ??
+                '';
+            final imageUrl = rawAsset.startsWith('/assets/')
+                ? rawAsset
+                : (rawAsset.startsWith('assets/') ? '/$rawAsset' : '');
+            return {
+              'refCode': it.refCode,
+              'installLocation': it.installLocation,
+              'brandTitle': it.brandTitle,
+              'priceBrandKey': it.priceBrandKey,
+              'systemTitle': it.systemTitle,
+              'patternId': it.patternId,
+              'patternTitle': it.patternTitle,
+              'specTitle': QuotationSpecFormatter.formatLineTitle(it, i + 1),
+              'specSubtitle':
+                  QuotationSpecFormatter.buildItemSpecSubtitleForProject(
+                item: it,
+                pricingConfig: null,
+              ),
+              'sizeSummary': QuotationSpecFormatter.formatQuotationSize(it),
+              'imageUrl': imageUrl,
+              'totalUnits': it.totalUnits > 0 ? it.totalUnits : 1,
+              'openingAreaSqM': PricingEngine.round2(it.totalOpeningAreaSqM),
+              'sizeRows': it.sizeRows.map((s) => s.toJson()).toList(),
+              'fullItem': it.toMap(),
+            };
+          });
+          projMutations.add({
+            'id': p['cloudId'],
+            'fieldOnly': true,
+            'name': p['name'],
+            'note': p['note'],
+            'customerName': p['customerName'] ?? '',
+            'customerPhone': p['customerPhone'] ?? '',
+            'customerAddress': p['customerAddress'] ?? '',
+            'customerContactId': p['customerContactId'],
+            'itemsJson': staffStructuredItems,
+            'updatedAt': p['updatedAt'],
+            'deletedAt': p['deletedAt'],
+          });
+          continue;
+        }
+
         final savedCfg = await db.getProjectPricingConfig(localId);
         final profitPct = savedCfg?.profitPercent ?? markupDefaults.profitPercent;
         final laborMode = savedCfg?.laborMode ?? markupDefaults.laborMode;
@@ -1874,6 +1923,7 @@ class CloudSyncService {
           pushChunks.first.estimatedBytes <= maxPushChunkBytes;
 
       // ─── PHASE 1: CHUNKED PUSH (`pushOnly: true` + immediate SQLite checkpoint) ───
+      bool phase1PermChanged = false;
       if (!useFastSingleRoundtrip && pushChunks.isNotEmpty) {
         final totalBatches = pushChunks.length;
         for (int i = 0; i < totalBatches; i++) {
@@ -1923,11 +1973,13 @@ class CloudSyncService {
           if (_sessionGeneration != syncGen) return _abortedSyncResult;
           activeSession = chunkUserUpdate.session;
           if (chunkUserUpdate.permissionsChanged || chunkUserUpdate.downgraded) {
+            phase1PermChanged = true;
             effectiveSince = null;
+            appliedProjectIds.clear();
           }
 
           final confirmedProjectIds = _parseConfirmedProjectIds(chunkDecoded);
-          if (confirmedProjectIds != null) {
+          if (confirmedProjectIds != null && !phase1PermChanged) {
             appliedProjectIds.addAll(confirmedProjectIds);
           }
           final chunkRejected = _parseConfirmedIdSet(chunkDecoded, 'rejectedProjectIds');

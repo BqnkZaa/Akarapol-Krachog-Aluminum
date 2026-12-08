@@ -458,8 +458,16 @@ class MaterialMutationHelper {
 
     final nextHw = item.hardware.map((h) {
       if (h.decimalQty != null) {
-        final ratio =
-            oldArea > 0 ? (newArea / oldArea) : (newTotalUnits / oldTotalUnits);
+        final isAreaBased = h.unitOrNote.trim() == 'ตร.ม.' ||
+            const {
+              'MS-PLEATED',
+              'MS-PLEATED-SEC',
+              'MS-MESH-SEC',
+              'MS-MESH-FIBER',
+            }.contains(h.code.trim().toUpperCase());
+        final ratio = (isAreaBased && oldArea > 0)
+            ? (newArea / oldArea)
+            : (newTotalUnits / oldTotalUnits);
         final nextDec = ((h.decimalQty! * ratio) * 100.0).round() / 100.0;
         return h.copyWith(decimalQty: nextDec > 0 ? nextDec : 0.01);
       }

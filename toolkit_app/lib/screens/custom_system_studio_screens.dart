@@ -1891,6 +1891,13 @@ Future<_PatternCopyResult?> _showBulkCopyFromPatternDialog(
 // =============================================================================
 // Custom Profile System Editor Screen
 // =============================================================================
+String _fmtEditablePrice(double price) {
+  if (!price.isFinite) return '';
+  return price == price.roundToDouble()
+      ? price.round().toString()
+      : price.toStringAsFixed(2);
+}
+
 class CustomSystemEditorScreen extends StatefulWidget {
   final CustomProfileSystem? initialSystem;
   final String defaultCategoryId;
@@ -1920,7 +1927,7 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
   late final TextEditingController _patternSubtitleCtrl;
   String? _brandLogoPath;
   String? _patternImagePath;
-  late String _dimMode; // 'WH' | 'WH_H1' | 'WH_LIGHTS' | 'CORNER_W1W2'
+  late String _dimMode; // 'WH' | 'WH_H1' | 'WH_WF' | 'W1_W2_H' | 'WH_LIGHTS' | 'CORNER_W1W2'
 
   // Live Formula Test Bench Inputs
   final TextEditingController _testWCtrl = TextEditingController(text: '2000');
@@ -2058,6 +2065,10 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
     } else if (init?.auxType == AuxDimensionType.refHeightH1 ||
         init?.auxType == AuxDimensionType.transomHeightHt) {
       _dimMode = 'WH_H1';
+    } else if (init?.auxType == AuxDimensionType.sideFixWf) {
+      _dimMode = 'WH_WF';
+    } else if (init?.auxType == AuxDimensionType.secondWidthW2) {
+      _dimMode = 'W1_W2_H';
     } else {
       _dimMode = 'WH';
     }
@@ -2201,7 +2212,10 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
     final w = _parseFiniteOr(_testWCtrl.text, 2000.0, min: 1.0);
     final h = _parseFiniteOr(_testHCtrl.text, 2050.0, min: 1.0);
     final safeH = h < 100.0 ? 100.0 : h;
-    final aux = _parseFiniteOr(_testAuxCtrl.text, 1650.0, min: 0.0);
+    final defaultAux = _dimMode == 'WH_WF'
+        ? 900.0
+        : (_dimMode == 'W1_W2_H' ? 1000.0 : 1650.0);
+    final aux = _parseFiniteOr(_testAuxCtrl.text, defaultAux, min: 0.0);
     final sl = _parseFiniteOr(_testSlCtrl.text, 0.0, min: 0.0);
     final sr = _parseFiniteOr(_testSrCtrl.text, 0.0, min: 0.0);
     final th = _parseFiniteOr(_testThCtrl.text, 0.0, min: 0.0);
@@ -2218,10 +2232,10 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
       'W': w,
       'H': h,
       'W1': w,
-      'W2': aux,
-      'H1': aux,
+      'W2': (_dimMode == 'CORNER_W1W2' || _dimMode == 'W1_W2_H') ? aux : w,
+      'H1': _dimMode == 'WH_H1' ? aux : h,
       'H_t': (safeH - aux).clamp(100.0, safeH).toDouble(),
-      'W_f': 800.0,
+      'W_f': _dimMode == 'WH_WF' ? aux : 800.0,
       'N': 2.0,
       'DripLen': w,
       'SL': sl,
@@ -2436,7 +2450,7 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
           final isUnchangedCatalogPrice = existingCatalogHw != null &&
               (existingCatalogHw.effectivePrice - uPrice).abs() < 0.01;
           if (!isUnchangedCatalogPrice) {
-            final m = RegExp(r'^(\d+)\s*(.*)$').firstMatch(qt);
+            final m = RegExp(r'^(\d+(?:\.\d+)?)\s*(.*)$').firstMatch(qt);
             final unit = m != null && m.group(2)!.trim().isNotEmpty
                 ? m.group(2)!.trim()
                 : (existingCatalogHw?.unit ?? 'ชิ้น');
@@ -2463,10 +2477,29 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
       final tableMode = _dimMode == 'CORNER_W1W2'
           ? InputTableMode.cornerW1W2
           : InputTableMode.standardMultiRow;
-      final auxType = _dimMode == 'WH_H1'
-          ? AuxDimensionType.refHeightH1
-          : AuxDimensionType.none;
-      final auxLabel = _dimMode == 'WH_H1' ? 'สูงบานหลัก H1 (มม.)' : null;
+      final AuxDimensionType auxType = switch (_dimMode) {
+        'WH_H1' =>
+          widget.initialSystem?.auxType == AuxDimensionType.transomHeightHt
+              ? AuxDimensionType.transomHeightHt
+              : AuxDimensionType.refHeightH1,
+        'WH_WF' => AuxDimensionType.sideFixWf,
+        'W1_W2_H' => AuxDimensionType.secondWidthW2,
+        _ => AuxDimensionType.none,
+      };
+      final existingAuxLabel = widget.initialSystem?.auxLabel?.trim();
+      final String? auxLabel = auxType == AuxDimensionType.none
+          ? null
+          : (widget.initialSystem?.auxType == auxType &&
+                  existingAuxLabel != null &&
+                  existingAuxLabel.isNotEmpty)
+              ? existingAuxLabel
+              : switch (auxType) {
+                  AuxDimensionType.refHeightH1 => 'สูงบานหลัก H1 (มม.)',
+                  AuxDimensionType.transomHeightHt => 'สูงช่องแสง H_t (มม.)',
+                  AuxDimensionType.sideFixWf => 'กว้างช่องแสง/บานหลัก W_f (มม.)',
+                  AuxDimensionType.secondWidthW2 => 'กว้างชุดที่ 2 W2 (มม.)',
+                  AuxDimensionType.none => null,
+                };
 
       final now = DateTime.now();
       final savedSys = CustomProfileSystem(
@@ -2568,7 +2601,7 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
         for (final h in tbl.hardware) {
           final rate = hwRateByCode[h.code.trim().toUpperCase()];
           final priceStr = rate != null && rate.effectivePrice > 0
-              ? rate.effectivePrice.toStringAsFixed(0)
+              ? _fmtEditablePrice(rate.effectivePrice)
               : '';
           _hardware.add(
             _EditableHwRow(
@@ -2891,6 +2924,22 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
                     ),
                   ),
                   DropdownMenuItem(
+                    value: 'WH_WF',
+                    child: Text(
+                      'กว้างรวม W × สูง H × กว้างช่องแสง/บานหลัก W_f',
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 13.5),
+                    ),
+                  ),
+                  DropdownMenuItem(
+                    value: 'W1_W2_H',
+                    child: Text(
+                      'กว้างซ้าย W × กว้างขวา W2 × สูง H (ชุดต่อ 2 ฝั่ง)',
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 13.5),
+                    ),
+                  ),
+                  DropdownMenuItem(
                     value: 'WH_LIGHTS',
                     child: Text(
                       'กว้างหลัก W × สูงหลัก H + ช่องแสงซ้าย/ขวา/บน (SL/SR/TH)',
@@ -3042,15 +3091,22 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
                         onChanged: (_) => setState(() {}),
                       ),
                     ),
-                    if (_dimMode == 'WH_H1' || _dimMode == 'CORNER_W1W2') ...[
+                    if (_dimMode == 'WH_H1' ||
+                        _dimMode == 'WH_WF' ||
+                        _dimMode == 'W1_W2_H' ||
+                        _dimMode == 'CORNER_W1W2') ...[
                       const SizedBox(width: 8),
                       Expanded(
                         child: TextField(
                           controller: _testAuxCtrl,
                           keyboardType: TextInputType.number,
                           decoration: InputDecoration(
-                            labelText:
-                                _dimMode == 'CORNER_W1W2' ? 'กว้าง W2' : 'สูง H1',
+                            labelText: _dimMode == 'CORNER_W1W2' ||
+                                    _dimMode == 'W1_W2_H'
+                                ? 'กว้าง W2'
+                                : (_dimMode == 'WH_WF'
+                                    ? 'กว้าง W_f'
+                                    : 'สูง H1'),
                             filled: true,
                             fillColor: Colors.white,
                             isDense: true,
@@ -3539,6 +3595,8 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
                 'W',
                 'H',
                 if (_dimMode == 'WH_H1') 'H1',
+                if (_dimMode == 'WH_WF') 'W_f',
+                if (_dimMode == 'W1_W2_H') 'W2',
                 if (_dimMode == 'CORNER_W1W2') ...['W1', 'W2'],
                 if (_dimMode == 'WH_LIGHTS') ...[
                   'SL',
@@ -4040,9 +4098,9 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
           materialOverrides: _matOverrides,
           onHardwarePicked: (hw) {
             setState(() {
-              row.unitPriceCtrl.text = hw.effectivePrice.toStringAsFixed(0);
+              row.unitPriceCtrl.text = _fmtEditablePrice(hw.effectivePrice);
               final curQty = row.qtyTextCtrl.text.trim();
-              final m = RegExp(r'^(\d+)').firstMatch(curQty);
+              final m = RegExp(r'^(\d+(?:\.\d+)?)').firstMatch(curQty);
               final numStr = m?.group(1) ?? '1';
               final unit = hw.unit.trim().isNotEmpty ? hw.unit.trim() : 'ชิ้น';
               row.qtyTextCtrl.text = '$numStr $unit';
@@ -5081,10 +5139,34 @@ class _FormulaOverrideEditorScreenState
                   isDense: true,
                   border: OutlineInputBorder(),
                 ),
+                onChanged: (_) {
+                  if (row.qtyFormulaCtrl.text.trim().isNotEmpty) {
+                    setState(() => row.qtyFormulaCtrl.clear());
+                  }
+                },
               ),
             ),
           ],
         ),
+        if (row.qtyFormulaCtrl.text.trim().isNotEmpty) ...[
+          const SizedBox(height: 6),
+          TextField(
+            key: ValueKey('override_cut_qty_formula_$idx'),
+            controller: row.qtyFormulaCtrl,
+            decoration: InputDecoration(
+              labelText: 'สูตรจำนวนชิ้น (ใช้แทนช่องจำนวนอัตโนมัติ)',
+              hintText: 'เช่น ((H - 80) / 100) * 2',
+              isDense: true,
+              border: const OutlineInputBorder(),
+              suffixIcon: IconButton(
+                tooltip: 'ล้างสูตรเพื่อใช้ค่าจำนวนคงที่',
+                onPressed: () => setState(() => row.qtyFormulaCtrl.clear()),
+                icon: const Icon(Icons.close_rounded, size: 18),
+              ),
+            ),
+            onChanged: (_) => setState(() {}),
+          ),
+        ],
       ],
     );
   }
@@ -5127,6 +5209,11 @@ class _FormulaOverrideEditorScreenState
                   isDense: true,
                   border: OutlineInputBorder(),
                 ),
+                onChanged: (_) {
+                  if (row.qtyFormulaCtrl.text.trim().isNotEmpty) {
+                    setState(() => row.qtyFormulaCtrl.clear());
+                  }
+                },
               ),
             ),
             IconButton(
@@ -5143,6 +5230,24 @@ class _FormulaOverrideEditorScreenState
             ),
           ],
         ),
+        if (row.qtyFormulaCtrl.text.trim().isNotEmpty) ...[
+          const SizedBox(height: 6),
+          TextField(
+            key: ValueKey('override_glass_qty_formula_$idx'),
+            controller: row.qtyFormulaCtrl,
+            decoration: InputDecoration(
+              labelText: 'สูตรจำนวนแผ่นกระจก (ใช้แทนช่องแผ่นอัตโนมัติ)',
+              isDense: true,
+              border: const OutlineInputBorder(),
+              suffixIcon: IconButton(
+                tooltip: 'ล้างสูตรเพื่อใช้จำนวนแผ่นคงที่',
+                onPressed: () => setState(() => row.qtyFormulaCtrl.clear()),
+                icon: const Icon(Icons.close_rounded, size: 18),
+              ),
+            ),
+            onChanged: (_) => setState(() {}),
+          ),
+        ],
         SwitchListTile(
           key: ValueKey('override_glass_sitecut_$idx'),
           dense: true,

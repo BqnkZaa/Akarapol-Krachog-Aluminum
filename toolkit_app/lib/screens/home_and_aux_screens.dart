@@ -1172,126 +1172,143 @@ class _HardwareCatalogScreenState extends State<HardwareCatalogScreen> {
           ),
         ],
       ),
-      body: Column(
-        children: [
-          Container(
-            color: Colors.white,
-            padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+      body: CustomScrollView(
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        slivers: [
+          SliverToBoxAdapter(
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // Brand Selector Strip with official logos
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
+                Container(
+                  color: Colors.white,
+                  padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      _BrandCatalogTab(
-                        label: 'ALUMET ($aluCount)',
-                        logoAsset: 'assets/brands/brand_alumet.png',
-                        selected: _selectedBrand == 'ALUMET',
-                        onTap: () => setState(() {
-                          _selectedBrand = 'ALUMET';
-                          _selectedSubCat = 'ทั้งหมด';
-                        }),
+                      // Brand Selector Strip with official logos
+                      SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            _BrandCatalogTab(
+                              label: 'ALUMET ($aluCount)',
+                              logoAsset: 'assets/brands/brand_alumet.png',
+                              selected: _selectedBrand == 'ALUMET',
+                              onTap: () => setState(() {
+                                _selectedBrand = 'ALUMET';
+                                _selectedSubCat = 'ทั้งหมด';
+                              }),
+                            ),
+                            const SizedBox(width: 8),
+                            _BrandCatalogTab(
+                              label: 'VVP ($vvpCount)',
+                              logoAsset: 'assets/brands/brand_vvp.png',
+                              selected: _selectedBrand == 'VVP',
+                              onTap: () => setState(() {
+                                _selectedBrand = 'VVP';
+                                _selectedSubCat = 'ทั้งหมด';
+                              }),
+                            ),
+                            const SizedBox(width: 8),
+                            _BrandCatalogTab(
+                              label: 'RP Steel Glass ($rpCount)',
+                              logoAsset: 'assets/brands/brand_rp_steelglass.png',
+                              selected: _selectedBrand == 'RP',
+                              onTap: () => setState(() {
+                                _selectedBrand = 'RP';
+                                _selectedSubCat = 'ทั้งหมด';
+                              }),
+                            ),
+                            const SizedBox(width: 8),
+                            _BrandCatalogTab(
+                              label: 'ทั้งหมด (${all.length})',
+                              selected: _selectedBrand == 'ทั้งหมด',
+                              onTap: () => setState(() {
+                                _selectedBrand = 'ทั้งหมด';
+                                _selectedSubCat = 'ทั้งหมด';
+                              }),
+                            ),
+                          ],
+                        ),
                       ),
-                      const SizedBox(width: 8),
-                      _BrandCatalogTab(
-                        label: 'VVP ($vvpCount)',
-                        logoAsset: 'assets/brands/brand_vvp.png',
-                        selected: _selectedBrand == 'VVP',
-                        onTap: () => setState(() {
-                          _selectedBrand = 'VVP';
-                          _selectedSubCat = 'ทั้งหมด';
-                        }),
+                      const SizedBox(height: 10),
+                      TextField(
+                        key: const ValueKey('hw_catalog_search'),
+                        controller: _searchCtrl,
+                        decoration: InputDecoration(
+                          hintText: 'ค้นหารหัสหรือชื่ออุปกรณ์ เช่น AKL, FC 34, RP-303, ล้อ, มือจับ...',
+                          prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                          suffixIcon: _searchCtrl.text.isNotEmpty
+                              ? IconButton(
+                                  onPressed: () {
+                                    _searchCtrl.clear();
+                                    setState(() {});
+                                  },
+                                  icon: const Icon(Icons.clear_rounded, size: 18),
+                                )
+                              : null,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          isDense: true,
+                        ),
+                        onChanged: (_) => setState(() {}),
                       ),
-                      const SizedBox(width: 8),
-                      _BrandCatalogTab(
-                        label: 'RP Steel Glass ($rpCount)',
-                        logoAsset: 'assets/brands/brand_rp_steelglass.png',
-                        selected: _selectedBrand == 'RP',
-                        onTap: () => setState(() {
-                          _selectedBrand = 'RP';
-                          _selectedSubCat = 'ทั้งหมด';
-                        }),
-                      ),
-                      const SizedBox(width: 8),
-                      _BrandCatalogTab(
-                        label: 'ทั้งหมด (${all.length})',
-                        selected: _selectedBrand == 'ทั้งหมด',
-                        onTap: () => setState(() {
-                          _selectedBrand = 'ทั้งหมด';
-                          _selectedSubCat = 'ทั้งหมด';
-                        }),
+                      const SizedBox(height: 8),
+                      SizedBox(
+                        height: 34,
+                        child: ListView.separated(
+                          scrollDirection: Axis.horizontal,
+                          itemCount: subCats.length,
+                          separatorBuilder: (_, _) => const SizedBox(width: 6),
+                          itemBuilder: (_, idx) {
+                            final cat = subCats[idx];
+                            final isSel = _selectedSubCat == cat;
+                            return ChoiceChip(
+                              visualDensity: VisualDensity.compact,
+                              label: Text(cat, style: const TextStyle(fontSize: 12)),
+                              selected: isSel,
+                              selectedColor: ToolkitColors.softBlueBg,
+                              onSelected: (_) =>
+                                  setState(() => _selectedSubCat = cat),
+                            );
+                          },
+                        ),
                       ),
                     ],
                   ),
                 ),
-                const SizedBox(height: 10),
-                TextField(
-                  key: const ValueKey('hw_catalog_search'),
-                  controller: _searchCtrl,
-                  decoration: InputDecoration(
-                    hintText: 'ค้นหารหัสหรือชื่ออุปกรณ์ เช่น AKL, FC 34, RP-303, ล้อ, มือจับ...',
-                    prefixIcon: const Icon(Icons.search_rounded, size: 20),
-                    suffixIcon: _searchCtrl.text.isNotEmpty
-                        ? IconButton(
-                            onPressed: () {
-                              _searchCtrl.clear();
-                              setState(() {});
-                            },
-                            icon: const Icon(Icons.clear_rounded, size: 18),
-                          )
-                        : null,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    isDense: true,
-                  ),
-                  onChanged: (_) => setState(() {}),
-                ),
-                const SizedBox(height: 8),
-                SizedBox(
-                  height: 34,
-                  child: ListView.separated(
-                    scrollDirection: Axis.horizontal,
-                    itemCount: subCats.length,
-                    separatorBuilder: (_, _) => const SizedBox(width: 6),
-                    itemBuilder: (_, idx) {
-                      final cat = subCats[idx];
-                      final isSel = _selectedSubCat == cat;
-                      return ChoiceChip(
-                        visualDensity: VisualDensity.compact,
-                        label: Text(cat, style: const TextStyle(fontSize: 12)),
-                        selected: isSel,
-                        selectedColor: ToolkitColors.softBlueBg,
-                        onSelected: (_) =>
-                            setState(() => _selectedSubCat = cat),
-                      );
-                    },
-                  ),
-                ),
+                const Divider(height: 1),
               ],
             ),
           ),
-          const Divider(height: 1),
-          Expanded(
-            child: _loading
-                ? const Center(child: CircularProgressIndicator())
-                : filtered.isEmpty
-                    ? const Center(
-                        child: Text(
-                          'ไม่พบอุปกรณ์ในหมวดที่ค้นหา',
-                          style: TextStyle(
-                            fontSize: 14,
-                            color: ToolkitColors.slateMuted,
-                          ),
-                        ),
-                      )
-                    : ListView.separated(
-                        padding: const EdgeInsets.all(14),
-                        itemCount: filtered.length,
-                        separatorBuilder: (_, _) => const SizedBox(height: 8),
-                        itemBuilder: (_, i) {
+          if (_loading)
+            const SliverFillRemaining(
+              hasScrollBody: false,
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else if (filtered.isEmpty)
+            const SliverFillRemaining(
+              hasScrollBody: false,
+              child: Center(
+                child: Padding(
+                  padding: EdgeInsets.all(16),
+                  child: Text(
+                    'ไม่พบอุปกรณ์ในหมวดที่ค้นหา',
+                    style: TextStyle(
+                      fontSize: 14,
+                      color: ToolkitColors.slateMuted,
+                    ),
+                  ),
+                ),
+              ),
+            )
+          else
+            SliverPadding(
+              padding: const EdgeInsets.all(14),
+              sliver: SliverList.separated(
+                itemCount: filtered.length,
+                separatorBuilder: (_, _) => const SizedBox(height: 8),
+                itemBuilder: (_, i) {
                           final item = filtered[i];
                           final imgPath = item.imageAssetPath ??
                               AluproImageRegistry.instance.resolveHardwareAsset(

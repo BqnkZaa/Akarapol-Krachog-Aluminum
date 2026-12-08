@@ -324,12 +324,15 @@ export default function ErpExpensesPage() {
               <select
                 value={vendorContactId}
                 onChange={(e) => {
-                  setVendorContactId(e.target.value);
-                  const v = vendors.find((x) => x.id === e.target.value);
+                  const nextId = e.target.value;
+                  setVendorContactId(nextId);
+                  const v = vendors.find((x) => x.id === nextId);
                   if (v) {
                     setVendorName(v.name);
                     setVendorTaxId(v.taxId);
                     setVendorAddress(v.address);
+                  } else if (!nextId) {
+                    setVendorAddress("");
                   }
                 }}
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
@@ -373,6 +376,15 @@ export default function ErpExpensesPage() {
                 <option value="CASH">เงินสด</option>
                 <option value="CHEQUE">เช็ค</option>
               </select>
+            </div>
+            <div className="md:col-span-3">
+              <label className="block text-xs font-semibold text-slate-600 mb-1">ที่อยู่ผู้รับเงิน / ร้านค้า (ใช้พิมพ์ใน 50 ทวิ)</label>
+              <input
+                value={vendorAddress}
+                onChange={(e) => setVendorAddress(e.target.value)}
+                placeholder="เช่น 123 ถ.สุขุมวิท ต.บางเมือง อ.เมือง จ.สมุทรปราการ 10270"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+              />
             </div>
             <div className="md:col-span-3">
               <label className="block text-xs font-semibold text-slate-600 mb-1">รายละเอียดค่าใช้จ่าย *</label>

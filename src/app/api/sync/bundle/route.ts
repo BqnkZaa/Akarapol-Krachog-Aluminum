@@ -251,13 +251,15 @@ export async function POST(request: Request) {
               select: { updatedAt: true, status: true, deletedAt: true },
             });
 
-            if (!canOffice) {
+            const isFieldOnlyPush = !canOffice || p.fieldOnly === true;
+
+            if (isFieldOnlyPush) {
               // If a STAFF user deleted a local-only project that never existed on the server,
               // acknowledge it as applied so the local soft-delete tombstone can be purged cleanly.
               if (!existing && incomingDeletedAt !== null) {
                 return "ack_deleted_local" as const;
               }
-              // STAFF RBAC: cannot soft-delete existing server projects and cannot mutate QUOTED/COMPLETED/deleted projects
+              // STAFF / fieldOnly RBAC: cannot soft-delete existing server projects and cannot mutate QUOTED/COMPLETED/deleted projects
               if (
                 incomingDeletedAt !== null ||
                 (existing &&
@@ -273,7 +275,7 @@ export async function POST(request: Request) {
               return existing ? ("lww_stale" as const) : ("skipped" as const);
             }
 
-            if (!canOffice) {
+            if (isFieldOnlyPush) {
               const staffFieldData = {
                 localDeviceId: p.localDeviceId ? String(p.localDeviceId) : null,
                 name: String(p.name ?? "โปรเจกต์หน้างาน"),
@@ -1700,18 +1702,22 @@ export async function POST(request: Request) {
             }
             if (!res.skipped) {
               appliedCounts.stockTransactions++;
-              if (!touchedInventoryItemIds.includes(itemId)) {
-                touchedInventoryItemIds.push(itemId);
-              }
-              const effectiveRekeyedFrom =
-                res.rekeyedFrom ??
-                (incomingTxnNumber && res.transaction.txnNumber !== incomingTxnNumber
-                  ? incomingTxnNumber
-                  : null);
-              if (effectiveRekeyedFrom) {
-                rekeyedNumbers[effectiveRekeyedFrom] = res.transaction.txnNumber;
+            }
+            if (!touchedInventoryItemIds.includes(itemId)) {
+              touchedInventoryItemIds.push(itemId);
+            }
+            const effectiveRekeyedFrom =
+              res.rekeyedFrom ??
+              (incomingTxnNumber && res.transaction.txnNumber !== incomingTxnNumber
+                ? incomingTxnNumber
+                : null);
+            if (effectiveRekeyedFrom) {
+              rekeyedNumbers[effectiveRekeyedFrom] = res.transaction.txnNumber;
+              if (!rekeyedStkIds.includes(res.transaction.id)) {
                 rekeyedStkIds.push(res.transaction.id);
               }
+            } else if (res.skipped && !rekeyedStkIds.includes(res.transaction.id)) {
+              rekeyedStkIds.push(res.transaction.id);
             }
             break;
           } catch (stkErr) {

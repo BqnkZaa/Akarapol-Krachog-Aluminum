@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../data/alupro_image_registry.dart';
@@ -54,12 +55,11 @@ double _keyboardSafePickerHeight(BuildContext context) {
   final media = MediaQuery.of(context);
   final kbInset = media.viewInsets.bottom;
   final topPad = media.padding.top;
-  final usable = (media.size.height - topPad - kbInset).clamp(220.0, 2000.0);
+  final available = math.max(0.0, media.size.height - topPad - kbInset);
   if (kbInset > 0) {
-    return (usable * 0.94).clamp(220.0, usable);
+    return available * 0.94;
   }
-  final minH = usable < 280.0 ? usable : 280.0;
-  return (media.size.height * 0.85).clamp(minH, usable);
+  return math.min(available, media.size.height * 0.85);
 }
 
 class CatalogProfileOption {
@@ -323,110 +323,123 @@ class _ProfileCatalogPickerBodyState extends State<_ProfileCatalogPickerBody> {
       padding: EdgeInsets.only(bottom: kbInset),
       child: SizedBox(
         height: _keyboardSafePickerHeight(context),
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 8, 6),
-              child: Row(
+        child: CustomScrollView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          slivers: [
+            SliverToBoxAdapter(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 8, 6),
+                    child: Row(
                       children: [
-                        const Text(
-                          'เลือกหน้าตัดอลูมิเนียมจากแคตตาล็อก',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                            color: ToolkitColors.slateDark,
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'เลือกหน้าตัดอลูมิเนียมจากแคตตาล็อก',
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w700,
+                                  color: ToolkitColors.slateDark,
+                                ),
+                              ),
+                              Text(
+                                autoExpandedCrossBrand
+                                    ? 'ไม่พบใน $_selectedBrand · แสดงผลข้ามแบรนด์ทั้งหมด ${filtered.length} หน้าตัด'
+                                    : (_selectedBrand == 'ทั้งหมด'
+                                        ? 'แสดงทุกแบรนด์ · พบ ${filtered.length} หน้าตัด'
+                                        : 'แบรนด์ $_selectedBrand · พบ ${filtered.length} หน้าตัด (แตะ "ทั้งหมด" เพื่อเลือกข้ามแบรนด์)'),
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: ToolkitColors.slateMuted,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                        Text(
-                          autoExpandedCrossBrand
-                              ? 'ไม่พบใน $_selectedBrand · แสดงผลข้ามแบรนด์ทั้งหมด ${filtered.length} หน้าตัด'
-                              : (_selectedBrand == 'ทั้งหมด'
-                                  ? 'แสดงทุกแบรนด์ · พบ ${filtered.length} หน้าตัด'
-                                  : 'แบรนด์ $_selectedBrand · พบ ${filtered.length} หน้าตัด (แตะ "ทั้งหมด" เพื่อเลือกข้ามแบรนด์)'),
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: ToolkitColors.slateMuted,
-                          ),
+                        IconButton(
+                          onPressed: () => Navigator.pop(context),
+                          icon: const Icon(Icons.close_rounded),
                         ),
                       ],
                     ),
                   ),
-                  IconButton(
-                    onPressed: () => Navigator.pop(context),
-                    icon: const Icon(Icons.close_rounded),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    child: TextField(
+                      key: const ValueKey('catalog_profile_search'),
+                      controller: _searchCtrl,
+                      decoration: InputDecoration(
+                        prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                        suffixIcon: _query.isNotEmpty
+                            ? IconButton(
+                                onPressed: () {
+                                  _searchCtrl.clear();
+                                  setState(() => _query = '');
+                                },
+                                icon: const Icon(Icons.clear_rounded, size: 18),
+                              )
+                            : null,
+                        hintText:
+                            'ค้นหารหัสหรือชื่อ เช่น A1-001, SS-X110, เฟรมข้าง...',
+                        border: const OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                      onChanged: (v) => setState(() => _query = v),
+                    ),
                   ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    height: 36,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      itemCount: _orderedBrands.length,
+                      separatorBuilder: (_, _) => const SizedBox(width: 6),
+                      itemBuilder: (_, i) {
+                        final b = _orderedBrands[i];
+                        final sel = _selectedBrand == b && !autoExpandedCrossBrand;
+                        final lbl = b == _matchedCurrentBrand
+                            ? '$b (แบรนด์ปัจจุบัน)'
+                            : b;
+                        return ChoiceChip(
+                          key: ValueKey('profile_brand_chip_$b'),
+                          visualDensity: VisualDensity.compact,
+                          label: Text(lbl, style: const TextStyle(fontSize: 12)),
+                          selected: sel,
+                          selectedColor: ToolkitColors.softBlueBg,
+                          onSelected: (_) => setState(() => _selectedBrand = b),
+                        );
+                      },
+                    ),
+                  ),
+                  const Divider(height: 12),
                 ],
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-              child: TextField(
-                key: const ValueKey('catalog_profile_search'),
-                controller: _searchCtrl,
-                decoration: InputDecoration(
-                  prefixIcon: const Icon(Icons.search_rounded, size: 20),
-                  suffixIcon: _query.isNotEmpty
-                      ? IconButton(
-                          onPressed: () {
-                            _searchCtrl.clear();
-                            setState(() => _query = '');
-                          },
-                          icon: const Icon(Icons.clear_rounded, size: 18),
-                        )
-                      : null,
-                  hintText:
-                      'ค้นหารหัสหรือชื่อ เช่น A1-001, SS-X110, เฟรมข้าง...',
-                  border: const OutlineInputBorder(),
-                  isDense: true,
+            if (filtered.isEmpty)
+              const SliverFillRemaining(
+                hasScrollBody: false,
+                child: Center(
+                  child: Padding(
+                    padding: EdgeInsets.all(14),
+                    child: Text(
+                      'ไม่พบหน้าตัดที่ค้นหา ลองคำค้นอื่นหรือพิมพ์กรอกรหัสเอง',
+                      style: TextStyle(color: ToolkitColors.slateMuted),
+                    ),
+                  ),
                 ),
-                onChanged: (v) => setState(() => _query = v),
-              ),
-            ),
-            const SizedBox(height: 8),
-            SizedBox(
-              height: 36,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                itemCount: _orderedBrands.length,
-                separatorBuilder: (_, _) => const SizedBox(width: 6),
-                itemBuilder: (_, i) {
-                  final b = _orderedBrands[i];
-                  final sel = _selectedBrand == b && !autoExpandedCrossBrand;
-                  final lbl = b == _matchedCurrentBrand
-                      ? '$b (แบรนด์ปัจจุบัน)'
-                      : b;
-                  return ChoiceChip(
-                    key: ValueKey('profile_brand_chip_$b'),
-                    visualDensity: VisualDensity.compact,
-                    label: Text(lbl, style: const TextStyle(fontSize: 12)),
-                    selected: sel,
-                    selectedColor: ToolkitColors.softBlueBg,
-                    onSelected: (_) => setState(() => _selectedBrand = b),
-                  );
-                },
-              ),
-            ),
-            const Divider(height: 12),
-            Expanded(
-              child: filtered.isEmpty
-                  ? const Center(
-                      child: Text(
-                        'ไม่พบหน้าตัดที่ค้นหา ลองคำค้นอื่นหรือพิมพ์กรอกรหัสเอง',
-                        style: TextStyle(color: ToolkitColors.slateMuted),
-                      ),
-                    )
-                  : ListView.separated(
-                      keyboardDismissBehavior:
-                          ScrollViewKeyboardDismissBehavior.onDrag,
-                      padding: const EdgeInsets.fromLTRB(14, 0, 14, 18),
-                    itemCount: filtered.length,
-                    separatorBuilder: (_, _) => const Divider(height: 1),
-                    itemBuilder: (_, i) {
+              )
+            else
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(14, 0, 14, 18),
+                sliver: SliverList.separated(
+                  itemCount: filtered.length,
+                  separatorBuilder: (_, _) => const Divider(height: 1),
+                  itemBuilder: (_, i) {
                       final opt = filtered[i];
                       final profImg = AluproImageRegistry.instance
                           .resolveProfileAsset(
@@ -685,134 +698,149 @@ class _HardwareCatalogPickerBodyState
       padding: EdgeInsets.only(bottom: kbInset),
       child: SizedBox(
         height: _keyboardSafePickerHeight(context),
-        child: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 8, 6),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'คลังอุปกรณ์ ALUMET · VVP · RP',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
-                          color: ToolkitColors.slateDark,
-                        ),
-                      ),
-                      Text(
-                        _isStaffLoggedIn()
-                            ? 'พบ ${filtered.length} รายการ (พร้อมรูปภาพ)'
-                            : 'พบ ${filtered.length} รายการ (พร้อมรูปภาพและราคามาตรฐาน)',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: ToolkitColors.slateMuted,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                IconButton(
-                  onPressed: () => Navigator.pop(context),
-                  icon: const Icon(Icons.close_rounded),
-                ),
-              ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14),
-            child: TextField(
-              key: const ValueKey('catalog_hw_search'),
-              controller: _searchCtrl,
-              decoration: InputDecoration(
-                prefixIcon: const Icon(Icons.search_rounded, size: 20),
-                suffixIcon: _query.isNotEmpty
-                    ? IconButton(
-                        onPressed: () {
-                          _searchCtrl.clear();
-                          setState(() => _query = '');
-                        },
-                        icon: const Icon(Icons.clear_rounded, size: 18),
-                      )
-                    : null,
-                hintText:
-                    'ค้นหารหัสหรือชื่อ เช่น AKL, FC 34, RP-303, ล้อ, มือจับ...',
-                border: const OutlineInputBorder(),
-                isDense: true,
-              ),
-              onChanged: (v) => setState(() => _query = v),
-            ),
-          ),
-          const SizedBox(height: 8),
-          SizedBox(
-            height: 34,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-              children: [
-                for (final b in const [
-                  ('ทั้งหมด', 'ทั้งหมด'),
-                  ('ALUMET', 'ALUMET'),
-                  ('VVP', 'VVP'),
-                  ('RP', 'RP Steel Glass'),
-                ])
+        child: CustomScrollView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          slivers: [
+            SliverToBoxAdapter(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
                   Padding(
-                    padding: const EdgeInsets.only(right: 6),
-                    child: ChoiceChip(
-                      visualDensity: VisualDensity.compact,
-                      label: Text(b.$2, style: const TextStyle(fontSize: 12)),
-                      selected: _brandFilter == b.$1,
-                      selectedColor: ToolkitColors.softBlueBg,
-                      onSelected: (_) => setState(() {
-                        _brandFilter = b.$1;
-                        _subCatFilter = 'ทั้งหมด';
-                      }),
+                    padding: const EdgeInsets.fromLTRB(16, 12, 8, 6),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'คลังอุปกรณ์ ALUMET · VVP · RP',
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w700,
+                                  color: ToolkitColors.slateDark,
+                                ),
+                              ),
+                              Text(
+                                _isStaffLoggedIn()
+                                    ? 'พบ ${filtered.length} รายการ (พร้อมรูปภาพ)'
+                                    : 'พบ ${filtered.length} รายการ (พร้อมรูปภาพและราคามาตรฐาน)',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: ToolkitColors.slateMuted,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          onPressed: () => Navigator.pop(context),
+                          icon: const Icon(Icons.close_rounded),
+                        ),
+                      ],
                     ),
                   ),
-              ],
-            ),
-          ),
-          if (subCats.length > 1) ...[
-            const SizedBox(height: 6),
-            SizedBox(
-              height: 32,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                children: subCats
-                    .map(
-                      (c) => Padding(
-                        padding: const EdgeInsets.only(right: 6),
-                        child: FilterChip(
-                          visualDensity: VisualDensity.compact,
-                          label: Text(c, style: const TextStyle(fontSize: 11.5)),
-                          selected: _subCatFilter == c,
-                          selectedColor: const Color(0xFFCCFBF1),
-                          onSelected: (_) => setState(() => _subCatFilter = c),
-                        ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    child: TextField(
+                      key: const ValueKey('catalog_hw_search'),
+                      controller: _searchCtrl,
+                      decoration: InputDecoration(
+                        prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                        suffixIcon: _query.isNotEmpty
+                            ? IconButton(
+                                onPressed: () {
+                                  _searchCtrl.clear();
+                                  setState(() => _query = '');
+                                },
+                                icon: const Icon(Icons.clear_rounded, size: 18),
+                              )
+                            : null,
+                        hintText:
+                            'ค้นหารหัสหรือชื่อ เช่น AKL, FC 34, RP-303, ล้อ, มือจับ...',
+                        border: const OutlineInputBorder(),
+                        isDense: true,
                       ),
-                    )
-                    .toList(),
+                      onChanged: (v) => setState(() => _query = v),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    height: 34,
+                    child: ListView(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      children: [
+                        for (final b in const [
+                          ('ทั้งหมด', 'ทั้งหมด'),
+                          ('ALUMET', 'ALUMET'),
+                          ('VVP', 'VVP'),
+                          ('RP', 'RP Steel Glass'),
+                        ])
+                          Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: ChoiceChip(
+                              visualDensity: VisualDensity.compact,
+                              label: Text(b.$2, style: const TextStyle(fontSize: 12)),
+                              selected: _brandFilter == b.$1,
+                              selectedColor: ToolkitColors.softBlueBg,
+                              onSelected: (_) => setState(() {
+                                _brandFilter = b.$1;
+                                _subCatFilter = 'ทั้งหมด';
+                              }),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  if (subCats.length > 1) ...[
+                    const SizedBox(height: 6),
+                    SizedBox(
+                      height: 32,
+                      child: ListView(
+                        scrollDirection: Axis.horizontal,
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        children: subCats
+                            .map(
+                              (c) => Padding(
+                                padding: const EdgeInsets.only(right: 6),
+                                child: FilterChip(
+                                  visualDensity: VisualDensity.compact,
+                                  label: Text(c, style: const TextStyle(fontSize: 11.5)),
+                                  selected: _subCatFilter == c,
+                                  selectedColor: const Color(0xFFCCFBF1),
+                                  onSelected: (_) => setState(() => _subCatFilter = c),
+                                ),
+                              ),
+                            )
+                            .toList(),
+                      ),
+                    ),
+                  ],
+                  const Divider(height: 14),
+                ],
               ),
             ),
-          ],
-          const Divider(height: 14),
-          Expanded(
-            child: filtered.isEmpty
-                ? const Center(
+            if (filtered.isEmpty)
+              const SliverFillRemaining(
+                hasScrollBody: false,
+                child: Center(
+                  child: Padding(
+                    padding: EdgeInsets.all(14),
                     child: Text(
                       'ไม่พบอุปกรณ์ที่ค้นหา สามารถพิมพ์กรอกชื่อเองได้',
                       style: TextStyle(color: ToolkitColors.slateMuted),
                     ),
-                  )
-                : ListView.separated(
-                    padding: const EdgeInsets.fromLTRB(14, 0, 14, 18),
-                    itemCount: filtered.length,
-                    separatorBuilder: (_, _) => const Divider(height: 1),
-                    itemBuilder: (_, i) {
+                  ),
+                ),
+              )
+            else
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(14, 0, 14, 18),
+                sliver: SliverList.separated(
+                  itemCount: filtered.length,
+                  separatorBuilder: (_, _) => const Divider(height: 1),
+                  itemBuilder: (_, i) {
                       final hw = filtered[i];
                       final hwImg = hw.imageAssetPath ??
                           AluproImageRegistry.instance
@@ -1118,51 +1146,51 @@ class _AluminumCutEditorBodyState extends State<_AluminumCutEditorBody> {
   @override
   Widget build(BuildContext context) {
     final grp = widget.existingGroup;
-    return ConstrainedBox(
-      constraints: BoxConstraints(
-        maxHeight: MediaQuery.sizeOf(context).height * 0.88,
-      ),
-      child: Padding(
-        padding: EdgeInsets.only(
-          left: 16,
-          right: 16,
-          top: 10,
-          bottom: MediaQuery.viewInsetsOf(context).bottom + 14,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    _isGroupSwap
-                        ? 'เปลี่ยน / ลบหน้าตัด (${grp!.code})'
-                        : (widget.existingCut != null
-                            ? 'แก้ไข / เปลี่ยนชิ้นส่วนอลูมิเนียม'
-                            : 'เพิ่มเส้นอลูมิเนียมนอกสูตร'),
-                    style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                      color: ToolkitColors.slateDark,
-                    ),
-                  ),
-                ),
-                IconButton(
-                  onPressed: () => Navigator.pop(context),
-                  icon: const Icon(Icons.close_rounded),
-                ),
-              ],
-            ),
-            Flexible(
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    SizedBox(
-                      width: double.infinity,
+    final media = MediaQuery.of(context);
+    final kbInset = media.viewInsets.bottom;
+    final availH = math.max(0.0, media.size.height - media.padding.top - kbInset);
+    final maxH = math.min(availH, media.size.height * 0.88);
+    return Padding(
+      padding: EdgeInsets.only(bottom: kbInset),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: maxH),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Flexible(
+                child: SingleChildScrollView(
+                  keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              _isGroupSwap
+                                  ? 'เปลี่ยน / ลบหน้าตัด (${grp!.code})'
+                                  : (widget.existingCut != null
+                                      ? 'แก้ไข / เปลี่ยนชิ้นส่วนอลูมิเนียม'
+                                      : 'เพิ่มเส้นอลูมิเนียมนอกสูตร'),
+                              style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                                color: ToolkitColors.slateDark,
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            onPressed: () => Navigator.pop(context),
+                            icon: const Icon(Icons.close_rounded),
+                          ),
+                        ],
+                      ),
+                      SizedBox(
+                        width: double.infinity,
                       child: FilledButton.tonalIcon(
                         key: const ValueKey('btn_open_profile_catalog'),
                         onPressed: () async {
@@ -1400,44 +1428,50 @@ class _AluminumCutEditorBodyState extends State<_AluminumCutEditorBody> {
                 ),
               ),
             ),
-            const SizedBox(height: 12),
-            // Pinned Action Bar (always visible & clickable without scrolling!)
-            Row(
-              children: [
-                if (_isEditing) ...[
-                  OutlinedButton.icon(
-                    key: const ValueKey('btn_delete_material'),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: const Color(0xFFDC2626),
-                      side: const BorderSide(color: Color(0xFFFCA5A5)),
+            const SizedBox(height: 10),
+            // Pinned Action Bar (always visible & clickable without scrolling, overflow-safe)
+            ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: math.max(0.0, maxH - 34)),
+              child: SingleChildScrollView(
+                child: Row(
+                  children: [
+                    if (_isEditing) ...[
+                      OutlinedButton.icon(
+                        key: const ValueKey('btn_delete_material'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFFDC2626),
+                          side: const BorderSide(color: Color(0xFFFCA5A5)),
+                        ),
+                        onPressed: () => Navigator.pop(
+                          context,
+                          const AluminumCutEditResult.delete(),
+                        ),
+                        icon: const Icon(Icons.delete_outline_rounded, size: 17),
+                        label: const Text('ลบรายการ'),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    Expanded(
+                      child: FilledButton.icon(
+                        key: const ValueKey('btn_save_material'),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: ToolkitColors.royalBlue,
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                        ),
+                        onPressed: _onSave,
+                        icon: const Icon(Icons.check_rounded, size: 18),
+                        label: Text(
+                          _isEditing ? 'บันทึกการเปลี่ยน' : 'เพิ่มเส้นอลูมิเนียม',
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ),
                     ),
-                    onPressed: () => Navigator.pop(
-                      context,
-                      const AluminumCutEditResult.delete(),
-                    ),
-                    icon: const Icon(Icons.delete_outline_rounded, size: 17),
-                    label: const Text('ลบรายการ'),
-                  ),
-                  const SizedBox(width: 8),
-                ],
-                Expanded(
-                  child: FilledButton.icon(
-                    key: const ValueKey('btn_save_material'),
-                    style: FilledButton.styleFrom(
-                      backgroundColor: ToolkitColors.royalBlue,
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                    ),
-                    onPressed: _onSave,
-                    icon: const Icon(Icons.check_rounded, size: 18),
-                    label: Text(
-                      _isEditing ? 'บันทึกการเปลี่ยน' : 'เพิ่มเส้นอลูมิเนียม',
-                      style: const TextStyle(fontWeight: FontWeight.w700),
-                    ),
-                  ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ],
+        ),
         ),
       ),
     );
@@ -1544,47 +1578,47 @@ class _GlassItemEditorBodyState extends State<_GlassItemEditorBody> {
 
   @override
   Widget build(BuildContext context) {
-    return ConstrainedBox(
-      constraints: BoxConstraints(
-        maxHeight: MediaQuery.sizeOf(context).height * 0.85,
-      ),
-      child: Padding(
-        padding: EdgeInsets.only(
-          left: 16,
-          right: 16,
-          top: 10,
-          bottom: MediaQuery.viewInsetsOf(context).bottom + 14,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    _isEditing ? 'แก้ไขรายการกระจก' : 'เพิ่มรายการกระจกนอกสูตร',
-                    style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                      color: ToolkitColors.slateDark,
-                    ),
-                  ),
-                ),
-                IconButton(
-                  onPressed: () => Navigator.pop(context),
-                  icon: const Icon(Icons.close_rounded),
-                ),
-              ],
-            ),
-            Flexible(
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    TextField(
-                      key: const ValueKey('edit_glass_name_field'),
+    final media = MediaQuery.of(context);
+    final kbInset = media.viewInsets.bottom;
+    final availH = math.max(0.0, media.size.height - media.padding.top - kbInset);
+    final maxH = math.min(availH, media.size.height * 0.85);
+    return Padding(
+      padding: EdgeInsets.only(bottom: kbInset),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: maxH),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Flexible(
+                child: SingleChildScrollView(
+                  keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              _isEditing ? 'แก้ไขรายการกระจก' : 'เพิ่มรายการกระจกนอกสูตร',
+                              style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                                color: ToolkitColors.slateDark,
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            onPressed: () => Navigator.pop(context),
+                            icon: const Icon(Icons.close_rounded),
+                          ),
+                        ],
+                      ),
+                      TextField(
+                        key: const ValueKey('edit_glass_name_field'),
                       controller: _nameCtrl,
                       decoration: const InputDecoration(
                         labelText: 'ชื่อ / ตำแหน่งกระจก *',
@@ -1667,41 +1701,47 @@ class _GlassItemEditorBodyState extends State<_GlassItemEditorBody> {
                 ),
               ),
             ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                if (_isEditing) ...[
-                  OutlinedButton.icon(
-                    key: const ValueKey('btn_delete_material'),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: const Color(0xFFDC2626),
-                      side: const BorderSide(color: Color(0xFFFCA5A5)),
+            const SizedBox(height: 10),
+            ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: math.max(0.0, maxH - 34)),
+              child: SingleChildScrollView(
+                child: Row(
+                  children: [
+                    if (_isEditing) ...[
+                      OutlinedButton.icon(
+                        key: const ValueKey('btn_delete_material'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFFDC2626),
+                          side: const BorderSide(color: Color(0xFFFCA5A5)),
+                        ),
+                        onPressed: () =>
+                            Navigator.pop(context, const GlassEditResult.delete()),
+                        icon: const Icon(Icons.delete_outline_rounded, size: 17),
+                        label: const Text('ลบรายการ'),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    Expanded(
+                      child: FilledButton.icon(
+                        key: const ValueKey('btn_save_material'),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: ToolkitColors.royalBlue,
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                        ),
+                        onPressed: _onSave,
+                        icon: const Icon(Icons.check_rounded, size: 18),
+                        label: Text(
+                          _isEditing ? 'บันทึกกระจก' : 'เพิ่มกระจก',
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ),
                     ),
-                    onPressed: () =>
-                        Navigator.pop(context, const GlassEditResult.delete()),
-                    icon: const Icon(Icons.delete_outline_rounded, size: 17),
-                    label: const Text('ลบรายการ'),
-                  ),
-                  const SizedBox(width: 8),
-                ],
-                Expanded(
-                  child: FilledButton.icon(
-                    key: const ValueKey('btn_save_material'),
-                    style: FilledButton.styleFrom(
-                      backgroundColor: ToolkitColors.royalBlue,
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                    ),
-                    onPressed: _onSave,
-                    icon: const Icon(Icons.check_rounded, size: 18),
-                    label: Text(
-                      _isEditing ? 'บันทึกกระจก' : 'เพิ่มกระจก',
-                      style: const TextStyle(fontWeight: FontWeight.w700),
-                    ),
-                  ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ],
+        ),
         ),
       ),
     );
@@ -1820,49 +1860,49 @@ class _HardwareItemEditorBodyState extends State<_HardwareItemEditorBody> {
       widget.materialOverrides,
       category: 'HARDWARE',
     );
-    return ConstrainedBox(
-      constraints: BoxConstraints(
-        maxHeight: MediaQuery.sizeOf(context).height * 0.85,
-      ),
-      child: Padding(
-        padding: EdgeInsets.only(
-          left: 16,
-          right: 16,
-          top: 10,
-          bottom: MediaQuery.viewInsetsOf(context).bottom + 14,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    _isEditing
-                        ? 'แก้ไข / เปลี่ยนอุปกรณ์ประกอบ'
-                        : 'เพิ่มอุปกรณ์ประกอบนอกสูตร',
-                    style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                      color: ToolkitColors.slateDark,
-                    ),
-                  ),
-                ),
-                IconButton(
-                  onPressed: () => Navigator.pop(context),
-                  icon: const Icon(Icons.close_rounded),
-                ),
-              ],
-            ),
-            Flexible(
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    SizedBox(
-                      width: double.infinity,
+    final media = MediaQuery.of(context);
+    final kbInset = media.viewInsets.bottom;
+    final availH = math.max(0.0, media.size.height - media.padding.top - kbInset);
+    final maxH = math.min(availH, media.size.height * 0.85);
+    return Padding(
+      padding: EdgeInsets.only(bottom: kbInset),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: maxH),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Flexible(
+                child: SingleChildScrollView(
+                  keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              _isEditing
+                                  ? 'แก้ไข / เปลี่ยนอุปกรณ์ประกอบ'
+                                  : 'เพิ่มอุปกรณ์ประกอบนอกสูตร',
+                              style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                                color: ToolkitColors.slateDark,
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            onPressed: () => Navigator.pop(context),
+                            icon: const Icon(Icons.close_rounded),
+                          ),
+                        ],
+                      ),
+                      SizedBox(
+                        width: double.infinity,
                       child: FilledButton.tonalIcon(
                         key: const ValueKey('btn_open_hw_catalog'),
                         onPressed: () async {
@@ -1959,43 +1999,49 @@ class _HardwareItemEditorBodyState extends State<_HardwareItemEditorBody> {
                 ),
               ),
             ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                if (_isEditing) ...[
-                  OutlinedButton.icon(
-                    key: const ValueKey('btn_delete_material'),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: const Color(0xFFDC2626),
-                      side: const BorderSide(color: Color(0xFFFCA5A5)),
+            const SizedBox(height: 10),
+            ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: math.max(0.0, maxH - 34)),
+              child: SingleChildScrollView(
+                child: Row(
+                  children: [
+                    if (_isEditing) ...[
+                      OutlinedButton.icon(
+                        key: const ValueKey('btn_delete_material'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFFDC2626),
+                          side: const BorderSide(color: Color(0xFFFCA5A5)),
+                        ),
+                        onPressed: () => Navigator.pop(
+                          context,
+                          const HardwareEditResult.delete(),
+                        ),
+                        icon: const Icon(Icons.delete_outline_rounded, size: 17),
+                        label: const Text('ลบรายการ'),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    Expanded(
+                      child: FilledButton.icon(
+                        key: const ValueKey('btn_save_material'),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: ToolkitColors.royalBlue,
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                        ),
+                        onPressed: _onSave,
+                        icon: const Icon(Icons.check_rounded, size: 18),
+                        label: Text(
+                          _isEditing ? 'บันทึกอุปกรณ์' : 'เพิ่มอุปกรณ์',
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ),
                     ),
-                    onPressed: () => Navigator.pop(
-                      context,
-                      const HardwareEditResult.delete(),
-                    ),
-                    icon: const Icon(Icons.delete_outline_rounded, size: 17),
-                    label: const Text('ลบรายการ'),
-                  ),
-                  const SizedBox(width: 8),
-                ],
-                Expanded(
-                  child: FilledButton.icon(
-                    key: const ValueKey('btn_save_material'),
-                    style: FilledButton.styleFrom(
-                      backgroundColor: ToolkitColors.royalBlue,
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                    ),
-                    onPressed: _onSave,
-                    icon: const Icon(Icons.check_rounded, size: 18),
-                    label: Text(
-                      _isEditing ? 'บันทึกอุปกรณ์' : 'เพิ่มอุปกรณ์',
-                      style: const TextStyle(fontWeight: FontWeight.w700),
-                    ),
-                  ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ],
+        ),
         ),
       ),
     );
