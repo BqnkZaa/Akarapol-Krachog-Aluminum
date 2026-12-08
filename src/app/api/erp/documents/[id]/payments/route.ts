@@ -75,6 +75,24 @@ export async function POST(
           throw new ApiHttpError(400, "เอกสารนี้ชำระเงินครบถ้วนแล้ว ไม่สามารถรับชำระซ้ำได้");
         }
 
+        if (doc.docType === "BL" || doc.docType === "INV") {
+          const supersededChild = await tx.erpDocument.findFirst({
+            where: {
+              parentDocId: doc.id,
+              deletedAt: null,
+              status: { not: "CANCELLED" },
+              docType: { in: ["TIV", "RC"] },
+            },
+            select: { docNumber: true },
+          });
+          if (supersededChild) {
+            throw new ApiHttpError(
+              409,
+              `เอกสารนี้ถูกแปลงเป็น ${supersededChild.docNumber} แล้ว กรุณาบันทึกรับชำระที่เอกสารล่าสุด`
+            );
+          }
+        }
+
         const existingPayments = await tx.erpDocumentPayment.findMany({
           where: { documentId: id },
           select: { amount: true },

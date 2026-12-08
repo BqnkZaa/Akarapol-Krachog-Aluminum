@@ -1969,6 +1969,20 @@ export async function POST(request: Request) {
         ])
       : [[], []];
 
+    const pageForceDeltaIds = {
+      formulaOverrides: forceFormulaIds,
+      customSystems: forceSystemIds,
+      priceOverrides: forcePriceKeys,
+      contacts: forceContactIds,
+      documents: forceDeltaDocIds,
+      expenses: forceExpIds,
+      whtCerts: forceWhtIds,
+      employees: forceEmpIds,
+      payrollRuns: forceRunIds,
+      inventoryItems: forceInvIds,
+      stockTransactions: forceStkIds,
+    };
+
     return NextResponse.json({
       ok: true,
       serverTime: snapshotIso,
@@ -1982,6 +1996,7 @@ export async function POST(request: Request) {
       rejectedProjectIds,
       appliedStockTxnIds,
       rejectedStockTxnIds,
+      forceDeltaIds: pageForceDeltaIds,
       rekeyedNumbers,
       delta: {
         projects: pageProjects,

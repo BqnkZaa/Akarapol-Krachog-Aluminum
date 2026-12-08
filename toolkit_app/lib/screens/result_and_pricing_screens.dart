@@ -31,6 +31,27 @@ bool _isStaffLoggedIn([CloudSyncState? st]) {
   return s.isRestrictedStaff;
 }
 
+Widget _wrapOfficeOnlyDialog(BuildContext context, Widget Function(BuildContext ctx) builder) {
+  return ValueListenableBuilder<CloudSyncState>(
+    valueListenable: CloudSyncService.instance.state,
+    builder: (ctx, syncState, _) {
+      if (_isStaffLoggedIn(syncState)) {
+        return AlertDialog(
+          title: const Text('จำกัดสิทธิ์การใช้งาน'),
+          content: const Text('เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('ปิด'),
+            ),
+          ],
+        );
+      }
+      return builder(ctx);
+    },
+  );
+}
+
 Widget _buildStaffRestrictedBody() {
   return const Center(
     child: Padding(
@@ -594,39 +615,43 @@ class _ResultScreenState extends State<ResultScreen>
 
       final confirmed = await showDialog<bool>(
         context: context,
-        builder: (ctx) => StatefulBuilder(
-          builder: (ctx, setModal) => AlertDialog(
-            title: const Text('สร้างเอกสาร PDF ใบสั่งตัด / ถอดรายการ'),
-            content: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (!isStaff)
-                    CheckboxListTile(
-                      key: const ValueKey('single_pdf_include_prices'),
-                      contentPadding: EdgeInsets.zero,
-                      value: includePrices,
-                      title: const Text(
-                        'แสดงราคาตามในระบบ',
-                        style:
-                            TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
-                      ),
-                      subtitle: const Text(
-                        'แสดงราคา/หน่วย ยอดรวม และสรุปต้นทุน (เส้นอลูมิเนียม · กระจก · อุปกรณ์)',
-                        style: TextStyle(fontSize: 12),
-                      ),
-                      onChanged: (v) => setModal(() => includePrices = v ?? true),
-                    )
-                  else
-                    const Text(
-                      'สร้างเอกสาร PDF ใบสั่งตัด / ถอดรายการ (ไม่แสดงราคา)',
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: ToolkitColors.slateMuted,
-                      ),
-                    ),
-                  if (includePrices && !isStaff) ...[
+        builder: (ctx) => ValueListenableBuilder<CloudSyncState>(
+          valueListenable: CloudSyncService.instance.state,
+          builder: (ctx, syncState, _) {
+            final liveIsStaff = _isStaffLoggedIn(syncState);
+            return StatefulBuilder(
+              builder: (ctx, setModal) => AlertDialog(
+                title: const Text('สร้างเอกสาร PDF ใบสั่งตัด / ถอดรายการ'),
+                content: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (!liveIsStaff)
+                        CheckboxListTile(
+                          key: const ValueKey('single_pdf_include_prices'),
+                          contentPadding: EdgeInsets.zero,
+                          value: includePrices,
+                          title: const Text(
+                            'แสดงราคาตามในระบบ',
+                            style:
+                                TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                          ),
+                          subtitle: const Text(
+                            'แสดงราคา/หน่วย ยอดรวม และสรุปต้นทุน (เส้นอลูมิเนียม · กระจก · อุปกรณ์)',
+                            style: TextStyle(fontSize: 12),
+                          ),
+                          onChanged: (v) => setModal(() => includePrices = v ?? true),
+                        )
+                      else
+                        const Text(
+                          'สร้างเอกสาร PDF ใบสั่งตัด / ถอดรายการ (ไม่แสดงราคา)',
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: ToolkitColors.slateMuted,
+                          ),
+                        ),
+                      if (includePrices && !liveIsStaff) ...[
                     const Divider(height: 14),
                     if (avail.availableColors.isNotEmpty) ...[
                       DropdownButtonFormField<String>(
@@ -777,6 +802,8 @@ class _ResultScreenState extends State<ResultScreen>
               ),
             ],
           ),
+            );
+          },
         ),
       );
       if (confirmed != true || !mounted) return;
@@ -2613,8 +2640,10 @@ class _PricingWorkspaceWidgetState extends State<PricingWorkspaceWidget> {
 
     await showDialog<void>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModal) {
+      builder: (ctx) => _wrapOfficeOnlyDialog(
+        ctx,
+        (ctx) => StatefulBuilder(
+          builder: (ctx, setModal) {
           final liveAvail = PricingEngine.computeAvailability(
             barGroups: itemGroups,
             ormCatalog: SeedRepository.instance.allCatalogPrices,
@@ -2740,6 +2769,10 @@ class _PricingWorkspaceWidgetState extends State<PricingWorkspaceWidget> {
             ),
             FilledButton(
               onPressed: () {
+                if (_isStaffLoggedIn()) {
+                  Navigator.pop(ctx);
+                  return;
+                }
                 final nextOpts = Map<String, String>.from(it.selectedOptions);
                 final thickChanged = userChangedThick || selThick != origThick;
                 final existingAluThick =
@@ -2808,6 +2841,7 @@ class _PricingWorkspaceWidgetState extends State<PricingWorkspaceWidget> {
           ],
         );
         },
+        ),
       ),
     );
   }
@@ -5503,32 +5537,42 @@ class _CustomPriceScreenState extends State<CustomPriceScreen>
                           ],
                         ),
                       ),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          Text(
-                            '฿${_bahtFmt.format(m.effectivePrice)} / ${m.unit}',
-                            style: const TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w700,
-                              color: ToolkitColors.slateDark,
-                            ),
-                          ),
-                          Text(
-                            m.customPrice != null
-                                ? 'ราคาที่แก้เอง'
-                                : (m.isEstimated
-                                    ? 'ราคาประมาณการ'
-                                    : 'ราคามาตรฐาน'),
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: m.customPrice != null
-                                  ? ToolkitColors.vipGoldText
-                                  : ToolkitColors.slateMuted,
-                            ),
-                          ),
-                        ],
-                      ),
+            const SizedBox(width: 8),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 132),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    '฿${_bahtFmt.format(m.effectivePrice)} / ${m.unit}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.end,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      color: ToolkitColors.slateDark,
+                    ),
+                  ),
+                  Text(
+                    m.customPrice != null
+                        ? 'ราคาที่แก้เอง'
+                        : (m.isEstimated
+                            ? 'ราคาประมาณการ'
+                            : 'ราคามาตรฐาน'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.end,
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: m.customPrice != null
+                          ? ToolkitColors.vipGoldText
+                          : ToolkitColors.slateMuted,
+                    ),
+                  ),
+                ],
+              ),
+            ),
                     ],
                   ),
                 ),
@@ -6078,19 +6122,10 @@ class _DealerProfileDiscountsDialogState
   }
 
   @override
-  Widget build(BuildContext context) {
-    if (_isStaffLoggedIn()) {
-      return AlertDialog(
-        title: const Text('จำกัดสิทธิ์การใช้งาน'),
-        content: const Text('เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, null),
-            child: const Text('ปิด'),
-          ),
-        ],
-      );
-    }
+  Widget build(BuildContext context) =>
+      _wrapOfficeOnlyDialog(context, _buildDialog);
+
+  Widget _buildDialog(BuildContext context) {
     final rawAlumetVal =
         double.tryParse((_ctrls['ALUMET']?.text ?? '').trim());
     final alumetVal =
@@ -6980,7 +7015,10 @@ class _InlineProfilePriceDialogState extends State<_InlineProfilePriceDialog> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      _wrapOfficeOnlyDialog(context, _buildDialog);
+
+  Widget _buildDialog(BuildContext context) {
     final grp = widget.line.group;
     final sku = widget.line.matchedSku;
     return PopScope(
@@ -7187,7 +7225,10 @@ class _InlineGlassRateDialogState extends State<_InlineGlassRateDialog> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      _wrapOfficeOnlyDialog(context, _buildDialog);
+
+  Widget _buildDialog(BuildContext context) {
     final rate = widget.rate;
     return PopScope(
       canPop: !_saving,
@@ -7337,7 +7378,10 @@ class _InlineHardwareRateDialogState extends State<_InlineHardwareRateDialog> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      _wrapOfficeOnlyDialog(context, _buildDialog);
+
+  Widget _buildDialog(BuildContext context) {
     final h = widget.line.item;
     final rate = widget.line.matchedRate;
     final unit = rate?.unit ??
@@ -7493,7 +7537,10 @@ class _EditSkuDialogState extends State<_EditSkuDialog> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      _wrapOfficeOnlyDialog(context, _buildDialog);
+
+  Widget _buildDialog(BuildContext context) {
     final sku = widget.sku;
     return PopScope(
       canPop: !_saving,
@@ -7666,7 +7713,10 @@ class _AddCustomSkuDialogState extends State<_AddCustomSkuDialog> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      _wrapOfficeOnlyDialog(context, _buildDialog);
+
+  Widget _buildDialog(BuildContext context) {
     return PopScope(
       canPop: !_saving,
       child: AlertDialog(
@@ -7921,7 +7971,10 @@ class _EditMaterialRateDialogState extends State<_EditMaterialRateDialog> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      _wrapOfficeOnlyDialog(context, _buildDialog);
+
+  Widget _buildDialog(BuildContext context) {
     final item = widget.item;
     return PopScope(
       canPop: !_saving,
@@ -8068,7 +8121,10 @@ class _AddCustomMaterialDialogState extends State<_AddCustomMaterialDialog> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      _wrapOfficeOnlyDialog(context, _buildDialog);
+
+  Widget _buildDialog(BuildContext context) {
     return PopScope(
       canPop: !_saving,
       child: AlertDialog(

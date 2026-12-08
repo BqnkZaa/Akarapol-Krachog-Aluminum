@@ -1,7 +1,7 @@
 name: toolkit_app
 description: "อัครพลกระจกอลูมิเนียม — ระบบคำนวณสูตรตัดประกอบ ถอดรายการ จัดเส้น ทำราคา และออกใบเสนอราคา"
 publish_to: 'none'
-version: 0.3.7+44
+version: 0.3.8+45
 
 environment:
   sdk: ^3.10.0

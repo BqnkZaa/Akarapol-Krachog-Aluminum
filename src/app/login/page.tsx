@@ -38,12 +38,22 @@ function LoginForm() {
         setLoading(false);
         return;
       }
-      const safeNext =
+      let safeNext = "/erp";
+      if (
         nextPath.startsWith("/") &&
         !nextPath.startsWith("//") &&
-        !nextPath.startsWith("/\\")
-          ? nextPath
-          : "/erp";
+        !nextPath.startsWith("/\\") &&
+        !/[\u0000-\u001f\u007f\\]/.test(nextPath)
+      ) {
+        try {
+          const parsed = new URL(nextPath, window.location.origin);
+          if (parsed.origin === window.location.origin) {
+            safeNext = `${parsed.pathname}${parsed.search}${parsed.hash}`;
+          }
+        } catch {
+          safeNext = "/erp";
+        }
+      }
       router.push(safeNext);
       router.refresh();
     } catch {

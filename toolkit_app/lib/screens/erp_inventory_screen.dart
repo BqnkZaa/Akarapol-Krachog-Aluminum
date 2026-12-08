@@ -41,12 +41,18 @@ double? _parseStockNum(String raw) {
 
 String _todayIsoDate() => DateFormat('yyyy-MM-dd').format(DateTime.now());
 
+final RegExp _csvPlainNumberRe = RegExp(r'^[+-]?\d+(?:\.\d+)?$');
+final RegExp _csvFormulaLeadRe = RegExp(r'^[=+\-@\t\r]|^\s+[=+\-@]');
+
 String _csvCell(Object? value) {
   final raw = (value ?? '').toString();
+  final safe = (!_csvPlainNumberRe.hasMatch(raw) && _csvFormulaLeadRe.hasMatch(raw))
+      ? "'$raw"
+      : raw;
   final needsQuote =
-      raw.contains(',') || raw.contains('"') || raw.contains('\n') || raw.contains('\r');
-  if (!needsQuote) return raw;
-  return '"${raw.replaceAll('"', '""')}"';
+      safe.contains(',') || safe.contains('"') || safe.contains('\n') || safe.contains('\r');
+  if (!needsQuote) return safe;
+  return '"${safe.replaceAll('"', '""')}"';
 }
 
 /// Builds a UTF-8 BOM CSV string for Hardware Stock Sheet (100% parity with Web export).
@@ -401,12 +407,25 @@ Future<void> openPoStockReceiveSheet(
     }
     return;
   }
+  final freshPo = await db.getErpDocument(po.id);
+  if (!context.mounted) return;
+  if (freshPo == null || freshPo.status == 'CANCELLED' || freshPo.deletedAt != null) {
+    if (ScaffoldMessenger.maybeOf(context) != null) {
+      showToolkitSnackBar(
+        context,
+        freshPo == null
+            ? 'ไม่พบใบสั่งซื้อ (PO) นี้ในระบบแล้ว'
+            : 'ไม่สามารถรับสินค้าเข้าคลังจากใบสั่งซื้อที่ถูกยกเลิกแล้วได้',
+      );
+    }
+    return;
+  }
   await db.ensureHardwareInventorySeeded(SeedRepository.instance.visibleHardwareRates);
   final results = await Future.wait<Object?>([
     db.listErpInventoryItems(),
     db.listErpStockTransactions(
       refType: 'PO',
-      refId: po.id,
+      refId: freshPo.id,
       limit: 200,
     ),
   ]);
@@ -420,7 +439,7 @@ Future<void> openPoStockReceiveSheet(
     useSafeArea: true,
     enableDrag: false,
     builder: (_) => _PoStockReceiveSheet(
-      po: po,
+      po: freshPo,
       inventory: inventory,
       priorTxns: priorTxns,
       session: session,
@@ -3936,6 +3955,17 @@ class _PoStockReceiveSheetState extends State<_PoStockReceiveSheet> {
         setState(() {
           _saving = false;
           _errorText = 'สิทธิ์เฉพาะบัญชีสำนักงาน (OFFICE) หรือเจ้าของกิจการ (OWNER) เท่านั้น';
+        });
+        return;
+      }
+      final freshPo = await db.getErpDocument(widget.po.id);
+      if (!mounted) return;
+      if (freshPo == null || freshPo.status == 'CANCELLED' || freshPo.deletedAt != null) {
+        setState(() {
+          _saving = false;
+          _errorText = freshPo == null
+              ? 'ไม่พบใบสั่งซื้อ (PO) นี้ในระบบแล้ว'
+              : 'ไม่สามารถรับสินค้าเข้าคลังจากใบสั่งซื้อที่ถูกยกเลิกแล้วได้';
         });
         return;
       }

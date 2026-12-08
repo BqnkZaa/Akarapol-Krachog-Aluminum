@@ -1490,6 +1490,27 @@ class _HardwarePriceEditDialogState extends State<_HardwarePriceEditDialog> {
 
   @override
   Widget build(BuildContext context) {
+    return ValueListenableBuilder<CloudSyncState>(
+      valueListenable: CloudSyncService.instance.state,
+      builder: (ctx, syncState, _) {
+        if (_isStaffLoggedIn(syncState)) {
+          return AlertDialog(
+            title: const Text('จำกัดสิทธิ์การใช้งาน'),
+            content: const Text('เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('ปิด'),
+              ),
+            ],
+          );
+        }
+        return _buildDialog(ctx);
+      },
+    );
+  }
+
+  Widget _buildDialog(BuildContext context) {
     final item = widget.item;
     return PopScope(
       canPop: !_saving,

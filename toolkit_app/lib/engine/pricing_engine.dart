@@ -1869,8 +1869,12 @@ class PricingEngine {
       if (mode == PricingMode.actualLength) {
         if (grp.exactCutSumMm > 0) {
           final usedM = grp.exactCutSumMm / 1000.0;
-          cost = round2(
+          final exactCost = round2(
               (usedM / stockM) * barPrice * (1.0 + safeWastePct / 100.0));
+          final estCost = grp.estimatedBars > 0
+              ? round2(grp.estimatedBars * barPrice)
+              : 0.0;
+          cost = round2(exactCost + estCost);
         } else {
           // Site-measured profile with estimated bars
           cost = round2(grp.totalBars * barPrice);

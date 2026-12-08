@@ -91,6 +91,7 @@ interface DocDetail {
 
 interface RelatedDoc {
   id: string;
+  parentDocId?: string | null;
   docType: string;
   docNumber: string;
   status: string;
@@ -808,12 +809,23 @@ export default function SalesDocDetailPage() {
   const sumSplitPct = round2(installments.reduce((acc, x) => acc + (Number(x.percent) || 0), 0));
   const hasLineDiscount = doc.items.some((it) => it.discount > 0);
   const hasItemImages = doc.items.some((it) => Boolean(normalizeWebImageUrl(it.imageUrl)));
+  const supersededByDoc =
+    doc.docType === "BL" || doc.docType === "INV"
+      ? related.find(
+          (r) =>
+            r.parentDocId === doc.id &&
+            r.status !== "CANCELLED" &&
+            (r.docType === "TIV" || r.docType === "RC")
+        )
+      : undefined;
+  const hasRecordedPayments = doc.paidAmount > 0.01 || doc.payments.length > 0;
   const canSplit =
     doc.docType === "QT" && doc.status !== "CANCELLED" && doc.status !== "COMPLETED";
   const canPay =
     ["BL", "TIV", "INV"].includes(doc.docType) &&
     doc.status !== "CANCELLED" &&
-    doc.status !== "COMPLETED";
+    doc.status !== "COMPLETED" &&
+    !supersededByDoc;
   const canPoReceive = doc.docType === "PO" && doc.status !== "CANCELLED";
   const printUrl = `/erp/print/document/${doc.id}`;
   const editUrl = `/erp/sales/${doc.id}/edit`;
@@ -945,17 +957,19 @@ export default function SalesDocDetailPage() {
             </>
           )}
 
-          {doc.docType === "BL" && doc.status !== "CANCELLED" && (
+          {doc.docType === "BL" && doc.status !== "CANCELLED" && !supersededByDoc && (
             <>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => convertSingle("TIV")}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold"
-              >
-                <ArrowRightCircle className="w-4 h-4" />
-                ออกใบกำกับภาษี (TIV)
-              </button>
+              {!hasRecordedPayments && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => convertSingle("TIV")}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold"
+                >
+                  <ArrowRightCircle className="w-4 h-4" />
+                  ออกใบกำกับภาษี (TIV)
+                </button>
+              )}
               <button
                 type="button"
                 disabled={busy}

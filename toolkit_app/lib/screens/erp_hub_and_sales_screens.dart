@@ -681,6 +681,7 @@ class ErpSalesDocsScreen extends StatefulWidget {
 }
 
 class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
+  List<ErpDocumentModel> _allDocs = [];
   List<ErpDocumentModel> _docs = [];
   String _typeFilter = 'ALL';
   CloudSession? _session;
@@ -733,6 +734,7 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
     CloudSession? nextSession = _session;
     bool nextSessionExpired = false;
     bool nextSessionFailed = false;
+    List<ErpDocumentModel> nextAllDocs = _allDocs;
     List<ErpDocumentModel> nextDocs = _docs;
     String? nextError;
     try {
@@ -743,7 +745,7 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
           );
       final docsFuture = db
           .listErpDocuments(
-            docType: widget.poOnly ? 'PO' : (_typeFilter == 'ALL' ? null : _typeFilter),
+            docType: widget.poOnly ? 'PO' : null,
             poOnly: widget.poOnly,
             salesOnly: !widget.poOnly,
           )
@@ -757,6 +759,7 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
         nextSession = null;
         nextSessionExpired = false;
         nextSessionFailed = true;
+        nextAllDocs = const <ErpDocumentModel>[];
         nextDocs = const <ErpDocumentModel>[];
         nextError = 'ตรวจสอบสิทธิ์การเข้าถึงไม่สำเร็จ: ${sessionRes.error}';
       } else {
@@ -765,11 +768,15 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
         final canOffice =
             !nextSessionExpired && (nextSession == null || nextSession.canAccessOffice);
         if (!canOffice) {
+          nextAllDocs = const <ErpDocumentModel>[];
           nextDocs = const <ErpDocumentModel>[];
         } else if (docsRes.error != null) {
           nextError = 'โหลดรายการเอกสารไม่สำเร็จ: ${docsRes.error}';
         } else {
-          nextDocs = docsRes.value ?? const <ErpDocumentModel>[];
+          nextAllDocs = docsRes.value ?? const <ErpDocumentModel>[];
+          nextDocs = (!widget.poOnly && _typeFilter != 'ALL')
+              ? nextAllDocs.where((d) => d.docType == _typeFilter).toList()
+              : nextAllDocs;
         }
       }
     } catch (e) {
@@ -784,11 +791,30 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
           _loading = false;
           _loadError = nextError;
           if (nextError == null || nextSessionFailed || nextSessionExpired) {
+            _allDocs = nextAllDocs;
             _docs = nextDocs;
           }
         });
       }
     }
+  }
+
+  static List<ErpDocumentModel> _activeSalesChildrenOf(
+    List<ErpDocumentModel> allDocs,
+    ErpDocumentModel src,
+  ) {
+    return allDocs.where((c) {
+      if (c.id == src.id || c.status == 'CANCELLED' || c.deletedAt != null) {
+        return false;
+      }
+      if (c.docType != 'BL' && c.docType != 'TIV' && c.docType != 'RC') {
+        return false;
+      }
+      if (src.docType == 'QT') {
+        return c.parentDocId == src.id || c.rootQtId == src.id;
+      }
+      return c.parentDocId == src.id;
+    }).toList();
   }
 
   Future<String> _nextLocalDocNumber(String docType) async {
@@ -936,26 +962,8 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
               TextButton(
                 onPressed: saving
                     ? null
-                    : () async {
-                        if (completedSplits.isNotEmpty) {
-                          if (!parentUpdated) {
-                            try {
-                              final db = AppDatabase.instance;
-                              final curQt = await db.getErpDocument(qt.id);
-                              if (curQt != null && curQt.status != 'CANCELLED') {
-                                final qtJson = curQt.toCloudJson();
-                                qtJson['status'] = 'PARTIAL';
-                                qtJson['updatedAt'] = DateTime.now().toUtc().toIso8601String();
-                                await db.upsertErpDocument(
-                                  ErpDocumentModel.fromCloudJson(qtJson, syncStatus: 'pending'),
-                                );
-                                parentUpdated = true;
-                              }
-                            } catch (_) {}
-                          }
-                          CloudSyncService.instance.syncNow();
-                          if (ctx.mounted) Navigator.pop(ctx, 'partial');
-                        } else {
+                    : () {
+                        if (ctx.mounted && ModalRoute.of(ctx)?.isCurrent == true) {
                           Navigator.pop(ctx, 'cancel');
                         }
                       },
@@ -1003,6 +1011,20 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
                               });
                             }
                             return;
+                          }
+                          if (completedSplits.isEmpty) {
+                            final allSales = await db.listErpDocuments(salesOnly: true);
+                            final existingChildren = _activeSalesChildrenOf(allSales, freshQt);
+                            if (existingChildren.isNotEmpty) {
+                              if (ctx.mounted) {
+                                setDlg(() {
+                                  saving = false;
+                                  errorText =
+                                      'ใบเสนอราคานี้มีเอกสารปลายทางที่ใช้งานอยู่แล้ว (${existingChildren.first.docNumber}) กรุณายกเลิกฉบับเดิมก่อนแบ่งงวดใหม่';
+                                });
+                              }
+                              return;
+                            }
                           }
 
                           final freshBaseForSplit = freshQt.vatMode == 'INCLUDE_VAT'
@@ -1118,7 +1140,24 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
           const SnackBar(content: Text('สร้างใบวางบิลแบ่งงวดเรียบร้อย (ซิงค์คลาวด์อัตโนมัติ)')),
         );
       }
-    } else if (result == 'partial') {
+    } else if (completedSplits.isNotEmpty) {
+      // Runs on BOTH Cancel button and Android Back so partial splits always update QT & sync
+      if (!parentUpdated) {
+        try {
+          final db = AppDatabase.instance;
+          final curQt = await db.getErpDocument(qt.id);
+          if (curQt != null && curQt.status != 'CANCELLED') {
+            final qtJson = curQt.toCloudJson();
+            qtJson['status'] = 'PARTIAL';
+            qtJson['updatedAt'] = DateTime.now().toUtc().toIso8601String();
+            await db.upsertErpDocument(
+              ErpDocumentModel.fromCloudJson(qtJson, syncStatus: 'pending'),
+            );
+            parentUpdated = true;
+          }
+        } catch (_) {}
+      }
+      CloudSyncService.instance.syncNow();
       await _load();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -1155,7 +1194,8 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
         }
         return;
       }
-      final freshSrc = await db.getErpDocument(src.id);
+      final allSales = await db.listErpDocuments(salesOnly: true);
+      final freshSrc = allSales.where((d) => d.id == src.id).firstOrNull;
       if (freshSrc == null || freshSrc.status == 'CANCELLED') {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -1164,14 +1204,71 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
         }
         return;
       }
-      if ((targetType == 'BL' || targetType == 'TIV') &&
-          (freshSrc.status == 'COMPLETED' || freshSrc.status == 'PAID')) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('เอกสารต้นทางปิดรายการแล้ว ไม่สามารถแปลงซ้ำได้')),
-          );
+      final activeChildren = _activeSalesChildrenOf(allSales, freshSrc);
+      if (targetType == 'RC') {
+        final existingRc = activeChildren.where((c) => c.docType == 'RC').firstOrNull;
+        if (existingRc != null) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text('เอกสารนี้มีใบเสร็จรับเงินที่ใช้งานอยู่แล้ว (${existingRc.docNumber})'),
+              ),
+            );
+          }
+          return;
         }
-        return;
+        if (freshSrc.docType == 'QT' || freshSrc.docType == 'BL' || freshSrc.docType == 'INV') {
+          final existingStep = activeChildren
+              .where((c) => c.docType == 'TIV' || c.docType == 'BL')
+              .firstOrNull;
+          if (existingStep != null) {
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(
+                    'เอกสารนี้ถูกแปลงเป็น ${existingStep.docNumber} แล้ว กรุณาออกใบเสร็จรับเงินจากเอกสารล่าสุด',
+                  ),
+                ),
+              );
+            }
+            return;
+          }
+        }
+      } else {
+        if (freshSrc.status == 'COMPLETED' || freshSrc.status == 'PAID') {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('เอกสารต้นทางปิดรายการแล้ว ไม่สามารถแปลงซ้ำได้')),
+            );
+          }
+          return;
+        }
+        if (activeChildren.isNotEmpty) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  'เอกสารนี้มีเอกสารปลายทางที่ใช้งานอยู่แล้ว (${activeChildren.first.docNumber}) กรุณายกเลิกฉบับเดิมก่อนแปลงใหม่',
+                ),
+              ),
+            );
+          }
+          return;
+        }
+        if ((freshSrc.docType == 'BL' || freshSrc.docType == 'INV') &&
+            targetType == 'TIV' &&
+            freshSrc.paidAmount > 0.01) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  'เอกสารนี้มีการรับชำระเงินแล้ว (฿${_moneyFmt.format(freshSrc.paidAmount)}) ไม่สามารถแปลงเป็นใบกำกับภาษีได้ กรุณารับชำระส่วนที่เหลือหรือออกใบเสร็จรับเงิน (RC) แทน',
+                ),
+              ),
+            );
+          }
+          return;
+        }
       }
       final now = DateTime.now();
       final newNum = await _nextLocalDocNumber(targetType);
@@ -1385,6 +1482,15 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
                       final d = _docs[idx];
                       final isCancelled = d.status == 'CANCELLED';
                       final isSettled = d.status == 'PAID' || d.status == 'COMPLETED';
+                      final activeChildren = _activeSalesChildrenOf(_allDocs, d);
+                      final hasAnyActiveChild = activeChildren.isNotEmpty;
+                      final hasActiveStep = activeChildren.any(
+                        (c) => c.docType == 'TIV' || c.docType == 'BL',
+                      );
+                      final hasActiveRc = activeChildren.any((c) => c.docType == 'RC');
+                      final hasActiveSuperseded = activeChildren.any(
+                        (c) => c.docType == 'TIV' || c.docType == 'RC',
+                      );
                       return Container(
                         padding: const EdgeInsets.all(14),
                         decoration: BoxDecoration(
@@ -1448,37 +1554,53 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
                                     onPressed: _busy
                                         ? null
                                         : () async {
-                                            await openPoStockReceiveSheet(context, d);
-                                            await _load();
+                                            if (_busy) return;
+                                            setState(() => _busy = true);
+                                            try {
+                                              await openPoStockReceiveSheet(context, d);
+                                              if (mounted) await _load();
+                                            } finally {
+                                              if (mounted) setState(() => _busy = false);
+                                            }
                                           },
                                     icon: const Icon(Icons.move_to_inbox_rounded, size: 15),
                                     label: const Text('รับเข้าสต็อก', style: TextStyle(fontSize: 11.5)),
                                   ),
-                                if (d.docType == 'QT' && !isCancelled && !isSettled)
+                                if (d.docType == 'QT' && !isCancelled && !isSettled && !hasAnyActiveChild)
                                   OutlinedButton.icon(
                                     onPressed: _busy ? null : () => _openSplitInstallmentsSheet(d),
                                     icon: const Icon(Icons.call_split_rounded, size: 15),
                                     label: const Text('แบ่งงวด', style: TextStyle(fontSize: 11.5)),
                                   ),
-                                if (d.docType == 'QT' && !isCancelled && !isSettled)
+                                if (d.docType == 'QT' && !isCancelled && !isSettled && !hasAnyActiveChild)
                                   OutlinedButton.icon(
                                     onPressed: _busy ? null : () => _convertDocument(d, 'BL'),
                                     icon: const Icon(Icons.arrow_forward_rounded, size: 15),
                                     label: const Text('→ BL', style: TextStyle(fontSize: 11.5)),
                                   ),
-                                if (d.docType == 'BL' && !isCancelled && !isSettled)
+                                if (d.docType == 'BL' &&
+                                    !isCancelled &&
+                                    !isSettled &&
+                                    !hasAnyActiveChild &&
+                                    d.paidAmount <= 0.01)
                                   OutlinedButton.icon(
                                     onPressed: _busy ? null : () => _convertDocument(d, 'TIV'),
                                     icon: const Icon(Icons.arrow_forward_rounded, size: 15),
                                     label: const Text('→ ใบกำกับ', style: TextStyle(fontSize: 11.5)),
                                   ),
-                                if ((d.docType == 'BL' || d.docType == 'TIV' || d.docType == 'INV') && !isCancelled)
+                                if ((d.docType == 'BL' || d.docType == 'TIV' || d.docType == 'INV') &&
+                                    !isCancelled &&
+                                    !hasActiveRc &&
+                                    !((d.docType == 'BL' || d.docType == 'INV') && hasActiveStep))
                                   OutlinedButton.icon(
                                     onPressed: _busy ? null : () => _convertDocument(d, 'RC'),
                                     icon: const Icon(Icons.receipt_outlined, size: 15),
                                     label: const Text('→ ใบเสร็จ', style: TextStyle(fontSize: 11.5)),
                                   ),
-                                if ((d.docType == 'BL' || d.docType == 'TIV' || d.docType == 'INV') && !isCancelled && !isSettled)
+                                if ((d.docType == 'BL' || d.docType == 'TIV' || d.docType == 'INV') &&
+                                    !isCancelled &&
+                                    !isSettled &&
+                                    !((d.docType == 'BL' || d.docType == 'INV') && hasActiveSuperseded))
                                   OutlinedButton.icon(
                                     onPressed: _busy ? null : () => _recordPaymentDialog(d),
                                     icon: const Icon(Icons.payments_outlined, size: 15),
@@ -2152,9 +2274,8 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
           resolvedStatus = resolvedPaidAmount >= totals.grandTotal - 0.01
               ? 'COMPLETED'
               : 'PARTIAL';
-        } else if (baseDoc.status == 'PARTIAL') {
-          resolvedStatus = 'PENDING';
         } else {
+          // Preserve PARTIAL on BL/INV converted to TIV (matching Web PATCH /documents/[id])
           resolvedStatus = baseDoc.status;
         }
       } else {
@@ -3280,6 +3401,28 @@ class _ErpRecordPaymentDialogState extends State<_ErpRecordPaymentDialog> {
                           });
                         }
                         return;
+                      }
+                      if (fresh.docType == 'BL' || fresh.docType == 'INV') {
+                        final allSales = await db.listErpDocuments(salesOnly: true);
+                        final supersededChild = allSales
+                            .where(
+                              (c) =>
+                                  c.parentDocId == fresh.id &&
+                                  c.deletedAt == null &&
+                                  c.status != 'CANCELLED' &&
+                                  (c.docType == 'TIV' || c.docType == 'RC'),
+                            )
+                            .firstOrNull;
+                        if (supersededChild != null) {
+                          if (mounted) {
+                            setState(() {
+                              _saving = false;
+                              _errorText =
+                                  'เอกสารนี้ถูกแปลงเป็น ${supersededChild.docNumber} แล้ว กรุณาบันทึกรับชำระที่เอกสารล่าสุด';
+                            });
+                          }
+                          return;
+                        }
                       }
                       if (fresh.grandTotal <= 0) {
                         if (mounted) {

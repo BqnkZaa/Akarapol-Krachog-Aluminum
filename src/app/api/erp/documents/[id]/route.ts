@@ -42,6 +42,7 @@ export async function GET(
     },
     select: {
       id: true,
+      parentDocId: true,
       docType: true,
       docNumber: true,
       status: true,

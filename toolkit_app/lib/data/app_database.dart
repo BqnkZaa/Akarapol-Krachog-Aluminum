@@ -632,8 +632,11 @@ class AppDatabase {
     ProjectPricingConfig config, {
     bool markProjectPending = true,
   }) async {
-    _cachedProjectPricingConfigs ??= {};
-    _cachedProjectPricingConfigs![projectId] = config;
+    // Only update cache if already hydrated; initializing an empty map on cold cache
+    // would hide every other project's saved pricing config from getProjectPricingConfig().
+    if (_cachedProjectPricingConfigs != null) {
+      _cachedProjectPricingConfigs![projectId] = config;
+    }
     final db = await database;
     await db.insert(
       'app_flags',
@@ -1261,6 +1264,7 @@ class AppDatabase {
       final scaled = clamped * 100.0;
       if (!scaled.isFinite) continue;
       final nextPrice = scaled.round() / 100.0;
+      if (!_isValidOverridePrice(nextPrice)) continue;
       final ov = _sanitizeProfileOverride(
         CustomPriceOverride(
           skuKey: s.skuKey,
@@ -2306,6 +2310,19 @@ class AppDatabase {
     });
   }
 
+  static bool isSameUtcTimestamp(String? a, String? b) {
+    if (a == null || b == null) return a == b;
+    final ta = a.trim();
+    final tb = b.trim();
+    if (ta == tb) return true;
+    final da = DateTime.tryParse(ta)?.toUtc();
+    final db = DateTime.tryParse(tb)?.toUtc();
+    if (da != null && db != null) {
+      return da.isAtSameMomentAs(db);
+    }
+    return false;
+  }
+
   Future<bool> applyCloudErpRowIfNotNewerPending({
     required String table,
     required String id,
@@ -2329,7 +2346,7 @@ class AppDatabase {
         final localUpdStr = existing.first['updated_at'] as String?;
         if (localSyncStatus != null && localSyncStatus != 'synced') {
           if (pushedUpdatedAt != null && pushedUpdatedAt.isNotEmpty) {
-            if (localUpdStr != pushedUpdatedAt) {
+            if (!isSameUtcTimestamp(localUpdStr, pushedUpdatedAt)) {
               return false;
             }
           } else if (syncStartedAt != null) {
@@ -2451,7 +2468,7 @@ class AppDatabase {
         final localUpdStr = existing.first['updated_at'] as String?;
         if (localSyncStatus != null && localSyncStatus != 'synced') {
           if (pushedUpdatedAt != null && pushedUpdatedAt.isNotEmpty) {
-            if (localUpdStr != pushedUpdatedAt) {
+            if (!isSameUtcTimestamp(localUpdStr, pushedUpdatedAt)) {
               return;
             }
           } else if (syncStartedAt != null) {

@@ -210,6 +210,7 @@ class _ErpPayrollScreenState extends State<ErpPayrollScreen> {
   bool _loading = true;
   String? _loadError;
   bool _exportingPdf = false;
+  bool _openingDialog = false;
   late CloudSyncState _lastSyncState;
 
   bool get _canPayroll =>
@@ -317,27 +318,57 @@ class _ErpPayrollScreenState extends State<ErpPayrollScreen> {
   }
 
   Future<void> _addOrEditEmployee({ErpEmployeeModel? existing}) async {
-    if (!_canPayroll) return;
-    String defaultCode = existing?.empCode ?? '001';
-    if (existing == null) {
-      final allEmps = await AppDatabase.instance.listErpEmployees(includeDeleted: true);
-      int maxSeq = 0;
-      for (final e in allEmps) {
-        final parsed = int.tryParse(e.empCode.trim()) ?? 0;
-        if (parsed > maxSeq) maxSeq = parsed;
+    if (!_canPayroll || _openingDialog) return;
+    setState(() => _openingDialog = true);
+    try {
+      final db = AppDatabase.instance;
+      bool canPayrollNow = false;
+      try {
+        final access = await db.getCloudAccessState();
+        canPayrollNow = !access.expired &&
+            (access.session == null || access.session!.canAccessPayroll);
+      } catch (_) {
+        canPayrollNow = false;
       }
-      defaultCode = (maxSeq + 1).toString().padLeft(3, '0');
-    }
-    if (!mounted) return;
+      if (!mounted) return;
+      if (!canPayrollNow || !_canPayroll) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('เฉพาะเจ้าของกิจการหรือบัญชีที่ได้รับสิทธิ์ค่าแรงเท่านั้น'),
+          ),
+        );
+        return;
+      }
+      String defaultCode = existing?.empCode ?? '001';
+      if (existing == null) {
+        final allEmps = await db.listErpEmployees(includeDeleted: true);
+        if (!mounted || !_canPayroll) return;
+        int maxSeq = 0;
+        for (final e in allEmps) {
+          final parsed = int.tryParse(e.empCode.trim()) ?? 0;
+          if (parsed > maxSeq) maxSeq = parsed;
+        }
+        defaultCode = (maxSeq + 1).toString().padLeft(3, '0');
+      }
+      if (!mounted) return;
 
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (_) => _ErpEmployeeDialog(
-        existing: existing,
-        defaultEmpCode: defaultCode,
-      ),
-    );
-    if (ok == true) await _load();
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (_) => _ErpEmployeeDialog(
+          existing: existing,
+          defaultEmpCode: defaultCode,
+        ),
+      );
+      if (ok == true && mounted) await _load();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('ไม่สามารถเปิดฟอร์มรายชื่อช่างได้: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _openingDialog = false);
+    }
   }
 
   Future<void> _createBiWeeklyPayrollRun() async {
@@ -937,8 +968,10 @@ class _ErpPayrollRunEditorScreenState extends State<ErpPayrollRunEditorScreen> {
   }
 
   Future<void> _editItemDialog(int idx) async {
-    if (!_canPayroll || _saving || idx < 0 || idx >= _items.length) return;
+    if (!_canPayroll || _saving || _itemsCleared || idx < 0 || idx >= _items.length) return;
     final it = _items[idx];
+    final targetId = it.id;
+    final targetEmpId = it.employeeId;
     final res = await showDialog<
         ({
           double workDays,
@@ -952,11 +985,16 @@ class _ErpPayrollRunEditorScreenState extends State<ErpPayrollRunEditorScreen> {
       context: context,
       builder: (_) => _ErpEditPayrollItemDialog(item: it),
     );
-    if (res != null && mounted && idx < _items.length) {
+    if (res != null && mounted && _canPayroll && !_itemsCleared) {
+      final liveIdx = _items.indexWhere(
+        (x) => (targetId.isNotEmpty && x.id == targetId) || x.employeeId == targetEmpId,
+      );
+      if (liveIdx < 0) return;
+      final liveItem = _items[liveIdx];
       setState(() {
         _hasLocalEdits = true;
-        _items[idx] = _recalc(
-          it,
+        _items[liveIdx] = _recalc(
+          liveItem,
           workDays: res.workDays,
           otAmount: res.otAmount,
           allowanceAmount: res.allowanceAmount,

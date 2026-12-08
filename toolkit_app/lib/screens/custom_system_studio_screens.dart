@@ -113,7 +113,7 @@ List<String> catalogSubSystemTitlesFor(
   final seen = <String>{};
   void addUnique(String raw) {
     final t = raw.trim();
-    if (t.isEmpty) return;
+    if (t.isEmpty || t == '__CUSTOM__' || t == 'ทั้งหมด') return;
     final key = t.toLowerCase();
     if (seen.add(key)) out.add(t);
   }
@@ -286,6 +286,89 @@ class _CustomSystemListScreenState extends State<CustomSystemListScreen> {
                 t.systemTitle.toLowerCase().contains(q);
           }).toList();
 
+          final mq = MediaQuery.of(ctx);
+          final availH = mq.size.height - mq.viewInsets.bottom - 48;
+          final useScrollLayout = availH < 440;
+          final listWidget = ListView.separated(
+            itemCount: filtered.length,
+            separatorBuilder: (_, _) => const Divider(height: 1),
+            itemBuilder: (_, i) {
+              final t = filtered[i];
+              return ListTile(
+                dense: true,
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 6,
+                  vertical: 2,
+                ),
+                title: Text(
+                  t.pattern.title,
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                subtitle: Text(
+                  '${t.categoryTitle} · ${t.brandTitle} · ${t.systemTitle}',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: ToolkitColors.slateMuted,
+                  ),
+                ),
+                trailing: const Icon(
+                  Icons.copy_all_rounded,
+                  size: 19,
+                  color: ToolkitColors.royalBlue,
+                ),
+                onTap: () {
+                  picked = t;
+                  Navigator.pop(ctx);
+                },
+              );
+            },
+          );
+          final headerWidgets = <Widget>[
+            Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    'เลือกต้นแบบระบบเพื่อคัดลอกสูตร',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                      color: ToolkitColors.slateDark,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => Navigator.pop(ctx),
+                  icon: const Icon(Icons.close_rounded),
+                ),
+              ],
+            ),
+            const Text(
+              'ระบบจะคัดลอกรายการชิ้นส่วน สูตรตัด กระจก และอุปกรณ์มาให้ คุณสามารถเปลี่ยนชื่อรุ่น รหัสเส้น และตัวเลขหักระยะได้ทันที',
+              style: TextStyle(
+                fontSize: 12.5,
+                color: ToolkitColors.slateMuted,
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              decoration: InputDecoration(
+                hintText:
+                    'ค้นหา เช่น บานเลื่อนสลับ, บานเปิดคู่, กระทุ้ง, ALUMET...',
+                prefixIcon: const Icon(Icons.search_rounded),
+                isDense: true,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+              onChanged: (v) => setModal(() => query = v),
+            ),
+            const SizedBox(height: 10),
+          ];
+
           return Dialog(
             backgroundColor: Colors.white,
             surfaceTintColor: Colors.transparent,
@@ -297,90 +380,24 @@ class _CustomSystemListScreenState extends State<CustomSystemListScreen> {
               constraints: const BoxConstraints(maxWidth: 560, maxHeight: 620),
               child: Padding(
                 padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      children: [
-                        const Expanded(
-                          child: Text(
-                            'เลือกต้นแบบระบบเพื่อคัดลอกสูตร',
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w800,
-                              color: ToolkitColors.slateDark,
-                            ),
-                          ),
+                child: useScrollLayout
+                    ? SingleChildScrollView(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            ...headerWidgets,
+                            SizedBox(height: 180, child: listWidget),
+                          ],
                         ),
-                        IconButton(
-                          visualDensity: VisualDensity.compact,
-                          onPressed: () => Navigator.pop(ctx),
-                          icon: const Icon(Icons.close_rounded),
-                        ),
-                      ],
-                    ),
-                    const Text(
-                      'ระบบจะคัดลอกรายการชิ้นส่วน สูตรตัด กระจก และอุปกรณ์มาให้ คุณสามารถเปลี่ยนชื่อรุ่น รหัสเส้น และตัวเลขหักระยะได้ทันที',
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        color: ToolkitColors.slateMuted,
+                      )
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          ...headerWidgets,
+                          Expanded(child: listWidget),
+                        ],
                       ),
-                    ),
-                    const SizedBox(height: 10),
-                    TextField(
-                      decoration: InputDecoration(
-                        hintText:
-                            'ค้นหา เช่น บานเลื่อนสลับ, บานเปิดคู่, กระทุ้ง, ALUMET...',
-                        prefixIcon: const Icon(Icons.search_rounded),
-                        isDense: true,
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                      ),
-                      onChanged: (v) => setModal(() => query = v),
-                    ),
-                    const SizedBox(height: 10),
-                    Expanded(
-                      child: ListView.separated(
-                        itemCount: filtered.length,
-                        separatorBuilder: (_, _) => const Divider(height: 1),
-                        itemBuilder: (_, i) {
-                          final t = filtered[i];
-                          return ListTile(
-                            dense: true,
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 2,
-                            ),
-                            title: Text(
-                              t.pattern.title,
-                              style: const TextStyle(
-                                fontSize: 13.5,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            subtitle: Text(
-                              '${t.categoryTitle} · ${t.brandTitle} · ${t.systemTitle}',
-                              style: const TextStyle(
-                                fontSize: 12,
-                                color: ToolkitColors.slateMuted,
-                              ),
-                            ),
-                            trailing: const Icon(
-                              Icons.copy_all_rounded,
-                              size: 19,
-                              color: ToolkitColors.royalBlue,
-                            ),
-                            onTap: () {
-                              picked = t;
-                              Navigator.pop(ctx);
-                            },
-                          );
-                        },
-                      ),
-                    ),
-                  ],
-                ),
               ),
             ),
           );
@@ -520,7 +537,11 @@ class _CustomSystemListScreenState extends State<CustomSystemListScreen> {
       priceBrandKey: nextPriceKey,
       brandLogoPath: sys.brandLogoPath,
       systemTitle:
-          targetSubTitle.isEmpty ? sys.systemTitle : targetSubTitle,
+          (targetSubTitle.isEmpty || targetSubTitle == '__CUSTOM__' || targetSubTitle == 'ทั้งหมด')
+              ? (sys.systemTitle == '__CUSTOM__' || sys.systemTitle == 'ทั้งหมด'
+                  ? 'ระบบกำหนดเอง'
+                  : sys.systemTitle)
+              : targetSubTitle,
       patternTitle: sys.patternTitle,
       patternSubtitle: sys.patternSubtitle,
       patternImagePath: sys.patternImagePath,
@@ -1346,6 +1367,13 @@ class _MoveCategoryDialogState extends State<_MoveCategoryDialog> {
                     ? _customSubCtrl.text.trim()
                     : _selectedSub.trim())
                 .trim();
+            if (targetSub == '__CUSTOM__' || targetSub == 'ทั้งหมด') {
+              showToolkitSnackBar(
+                context,
+                'ไม่สามารถใช้คำสงวนระบบ ("__CUSTOM__" หรือ "ทั้งหมด") เป็นชื่อหมวดหมู่ย่อยได้',
+              );
+              return;
+            }
             Navigator.pop(
               context,
               _MoveCategoryResult(
@@ -2249,6 +2277,13 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
     final sysTitle = _systemTitleCtrl.text.trim();
     if (patTitle.isEmpty) {
       showToolkitSnackBar(context, 'กรุณากรอกชื่อรูปแบบบาน');
+      return;
+    }
+    if (sysTitle == '__CUSTOM__' || sysTitle == 'ทั้งหมด') {
+      showToolkitSnackBar(
+        context,
+        'ไม่สามารถใช้คำสงวนระบบ ("__CUSTOM__" หรือ "ทั้งหมด") เป็นชื่อหมวดหมู่ย่อยได้',
+      );
       return;
     }
     if (_categoryId != 'cat1_market' && bTitle.isEmpty) {

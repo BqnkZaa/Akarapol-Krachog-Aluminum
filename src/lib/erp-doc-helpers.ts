@@ -101,7 +101,7 @@ export async function syncParentQtStatus(
       OR: [{ rootQtId: qtId }, { parentDocId: qtId }],
       docType: { in: ["BL", "TIV", "RC"] },
     },
-    select: { status: true, installmentTotal: true },
+    select: { status: true, installmentNo: true, installmentTotal: true },
   });
 
   if (children.length === 0) {
@@ -123,7 +123,21 @@ export async function syncParentQtStatus(
   }
 
   const allCompleted = children.every((c) => c.status === "COMPLETED");
-  const nextParentStatus = allCompleted ? "COMPLETED" : "PARTIAL";
+  const maxInstallmentTotal = children.reduce(
+    (max, c) => (c.installmentTotal && c.installmentTotal > max ? c.installmentTotal : max),
+    0
+  );
+  let allInstallmentsCovered = true;
+  if (maxInstallmentTotal > 1) {
+    const completedSlots = new Set<number>();
+    for (const c of children) {
+      if (c.status === "COMPLETED" && c.installmentNo != null && c.installmentNo > 0) {
+        completedSlots.add(c.installmentNo);
+      }
+    }
+    allInstallmentsCovered = completedSlots.size >= maxInstallmentTotal;
+  }
+  const nextParentStatus = allCompleted && allInstallmentsCovered ? "COMPLETED" : "PARTIAL";
   if (parent.status !== nextParentStatus) {
     await db.erpDocument.update({
       where: { id: qtId },

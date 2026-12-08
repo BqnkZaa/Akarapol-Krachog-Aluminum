@@ -516,26 +516,33 @@ class _ProfileCatalogPickerBodyState extends State<_ProfileCatalogPickerBody> {
                                 ),
                               ),
                               const SizedBox(width: 8),
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.end,
-                                children: [
-                                  if (!_isStaffLoggedIn())
+                              ConstrainedBox(
+                                constraints: const BoxConstraints(maxWidth: 120),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.end,
+                                  children: [
+                                    if (!_isStaffLoggedIn())
+                                      Text(
+                                        'เริ่ม ฿${_pickerBahtFmt.format(opt.minPrice)}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: ToolkitColors.royalBlue,
+                                        ),
+                                      ),
                                     Text(
-                                      'เริ่ม ฿${_pickerBahtFmt.format(opt.minPrice)}',
+                                      'ยาว ${opt.stockM.toStringAsFixed(1)} ม.',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
                                       style: const TextStyle(
-                                        fontSize: 12.5,
-                                        fontWeight: FontWeight.w700,
-                                        color: ToolkitColors.royalBlue,
+                                        fontSize: 11,
+                                        color: ToolkitColors.slateMuted,
                                       ),
                                     ),
-                                  Text(
-                                    'ยาว ${opt.stockM.toStringAsFixed(1)} ม.',
-                                    style: const TextStyle(
-                                      fontSize: 11,
-                                      color: ToolkitColors.slateMuted,
-                                    ),
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
                             ],
                           ),
@@ -899,12 +906,18 @@ class _HardwareCatalogPickerBodyState
                               ),
                               if (!_isStaffLoggedIn()) ...[
                                 const SizedBox(width: 8),
-                                Text(
-                                  '฿${_pickerBahtFmt.format(hw.effectivePrice)}/${hw.unit}',
-                                  style: const TextStyle(
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: ToolkitColors.royalBlue,
+                                ConstrainedBox(
+                                  constraints: const BoxConstraints(maxWidth: 124),
+                                  child: Text(
+                                    '฿${_pickerBahtFmt.format(hw.effectivePrice)}/${hw.unit}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    textAlign: TextAlign.end,
+                                    style: const TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: ToolkitColors.royalBlue,
+                                    ),
                                   ),
                                 ),
                               ],

@@ -326,6 +326,23 @@ export async function POST(
               `เอกสารนี้มีเอกสารปลายทางที่ใช้งานอยู่แล้ว (${activeChildren[0].docNumber}) กรุณายกเลิกฉบับเดิมก่อนแปลงใหม่`
             );
           }
+          if (
+            (source.docType === "BL" || source.docType === "INV") &&
+            targetType === "TIV"
+          ) {
+            const existingPaid = round2(
+              Math.max(
+                source.paidAmount,
+                source.payments.reduce((acc, p) => acc + p.amount, 0)
+              )
+            );
+            if (source.payments.length > 0 || existingPaid > 0.01) {
+              throw new ApiHttpError(
+                409,
+                `เอกสารนี้มีการรับชำระเงินแล้ว (${existingPaid.toFixed(2)} บาท) ไม่สามารถแปลงเป็นใบกำกับภาษีได้ กรุณารับชำระส่วนที่เหลือหรือออกใบเสร็จรับเงิน (RC) แทน`
+              );
+            }
+          }
         }
       }
 

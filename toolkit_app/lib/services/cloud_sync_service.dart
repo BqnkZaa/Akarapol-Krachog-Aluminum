@@ -1182,7 +1182,9 @@ class CloudSyncService {
         final localUpd = await db.getCustomSystemUpdatedAt(sysId);
         if (shouldForceEntity('customSystems', sysId)) {
           final pushedUpd = pushedEntityUpd('customSystems', sysId);
-          if (pushedUpd != null && localUpd != null && localUpd != pushedUpd) {
+          if (pushedUpd != null &&
+              localUpd != null &&
+              !AppDatabase.isSameUtcTimestamp(localUpd, pushedUpd)) {
             continue;
           }
         } else if (localUpd == null ||
@@ -1257,7 +1259,9 @@ class CloudSyncService {
         final localUpd = await db.getPriceOverrideUpdatedAt(key);
         if (shouldForceEntity('priceOverrides', key)) {
           final pushedUpd = pushedEntityUpd('priceOverrides', key);
-          if (pushedUpd != null && localUpd != null && localUpd != pushedUpd) {
+          if (pushedUpd != null &&
+              localUpd != null &&
+              !AppDatabase.isSameUtcTimestamp(localUpd, pushedUpd)) {
             continue;
           }
         } else if (localUpd == null ||

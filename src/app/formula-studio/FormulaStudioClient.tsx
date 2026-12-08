@@ -113,6 +113,7 @@ type StudioSystem = {
   createdAt: string;
   updatedAt: string;
   localOnly?: boolean;
+  localDirty?: boolean;
 };
 
 type BuiltinTablePayload = {
@@ -154,6 +155,7 @@ type BuiltinOverrideRecord = {
   hardware: HardwareSpec[];
   updatedAt: string;
   localOnly?: boolean;
+  localDirty?: boolean;
 };
 
 const STORAGE_KEY = "akkaraphon_pc_formula_studio_v1";
@@ -967,6 +969,25 @@ export default function FormulaStudioClient({
   };
 
   const handlePullFromCloud = async (silent = false) => {
+    if (cloudSyncing) return;
+    if (!silent) {
+      const hasDirtyLocal =
+        Object.values(builtinOverrides).some((v) => v.localDirty === true) ||
+        systems.some(
+          (s) =>
+            s.localDirty === true &&
+            !(s.id === STARTER_ID && s.updatedAt === STARTER_TS)
+        );
+      if (
+        hasDirtyLocal &&
+        typeof window !== "undefined" &&
+        !window.confirm(
+          "มีสูตรที่แก้ไขไว้ในเบราว์เซอร์แต่ยังไม่ได้กด \"บันทึกขึ้นคลาวด์\" หากดึงข้อมูลจากคลาวด์ตอนนี้จะเขียนทับงานที่แก้ไขไว้ ต้องการดำเนินการต่อหรือไม่?"
+        )
+      ) {
+        return;
+      }
+    }
     setCloudSyncing(true);
     if (!silent) setCloudError(null);
     try {
@@ -997,7 +1018,7 @@ export default function FormulaStudioClient({
               formulaTable: parsed.formulaTable ?? parsed,
               updatedAt: row.updatedAt,
             });
-            if (rec) pulledOverrides[rec.patternId] = { ...rec, localOnly: false };
+            if (rec) pulledOverrides[rec.patternId] = { ...rec, localOnly: false, localDirty: false };
           } catch {
             // skip invalid row
           }
@@ -1005,7 +1026,9 @@ export default function FormulaStudioClient({
         setBuiltinOverrides((prev) => {
           const next: Record<string, BuiltinOverrideRecord> = { ...pulledOverrides };
           for (const [k, v] of Object.entries(prev)) {
-            if (v.localOnly === true && !next[k]) {
+            if (silent && (v.localDirty === true || v.localOnly === true)) {
+              next[k] = v;
+            } else if (!silent && v.localOnly === true && !next[k]) {
               next[k] = v;
             }
           }
@@ -1024,6 +1047,7 @@ export default function FormulaStudioClient({
                 formulaTable: ft.formulaTable ?? ft,
               }),
               localOnly: false,
+              localDirty: false,
             });
           } catch {
             // skip invalid row
@@ -1031,6 +1055,22 @@ export default function FormulaStudioClient({
         }
         const pulledIds = new Set(pulledSystems.map((c) => c.id));
         setSystems((prev) => {
+          if (silent) {
+            const localDirtyById = new Map<string, StudioSystem>();
+            const localOnlyNew: StudioSystem[] = [];
+            for (const p of prev) {
+              if (p.id === STARTER_ID && p.updatedAt === STARTER_TS) continue;
+              if (p.localDirty === true || p.localOnly === true) {
+                if (pulledIds.has(p.id)) {
+                  localDirtyById.set(p.id, p);
+                } else {
+                  localOnlyNew.push(p);
+                }
+              }
+            }
+            const mergedPulled = pulledSystems.map((ps) => localDirtyById.get(ps.id) ?? ps);
+            return [...mergedPulled, ...localOnlyNew];
+          }
           const unsavedLocalDrafts = prev.filter(
             (p) =>
               p.localOnly === true &&
@@ -1118,12 +1158,14 @@ export default function FormulaStudioClient({
       setBuiltinOverrides((prev) => {
         const next: Record<string, BuiltinOverrideRecord> = {};
         for (const [k, v] of Object.entries(prev)) {
-          next[k] = savedOverrideIds.has(k) ? { ...v, localOnly: false } : v;
+          next[k] = savedOverrideIds.has(k) ? { ...v, localOnly: false, localDirty: false } : v;
         }
         return next;
       });
       setSystems((prev) =>
-        prev.map((s) => (savedSystemIds.has(s.id) ? { ...s, localOnly: false } : s))
+        prev.map((s) =>
+          savedSystemIds.has(s.id) ? { ...s, localOnly: false, localDirty: false } : s
+        )
       );
 
       setCloudLastSynced(new Date().toLocaleTimeString("th-TH"));
@@ -1444,6 +1486,7 @@ export default function FormulaStudioClient({
         [activeBuiltin.id]: {
           ...record,
           localOnly: prev[activeBuiltin.id] ? prev[activeBuiltin.id].localOnly : true,
+          localDirty: true,
         },
       }));
       return;
@@ -1456,6 +1499,7 @@ export default function FormulaStudioClient({
         return {
           ...updater(item),
           ...(wasUntouchedStarter ? { localOnly: true } : {}),
+          localDirty: true,
           updatedAt: new Date().toISOString(),
         };
       })
@@ -1733,6 +1777,7 @@ export default function FormulaStudioClient({
           byId.set(item.id, {
             ...item,
             localOnly: existing ? existing.localOnly : true,
+            localDirty: true,
           });
         }
         return Array.from(byId.values());
@@ -1748,6 +1793,7 @@ export default function FormulaStudioClient({
           next[ov.patternId] = {
             ...ov,
             localOnly: existing ? existing.localOnly : true,
+            localDirty: true,
           };
         }
         return next;
