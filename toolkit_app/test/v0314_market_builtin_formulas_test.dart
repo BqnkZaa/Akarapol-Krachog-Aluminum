@@ -349,13 +349,28 @@ void main() {
         final innerPosts = cuts
             .firstWhere((c) => c.code == 'กล่องเรียบแนวตั้ง')
             .qtyPerSet;
-        final doorThreshold = cuts
-            .firstWhere((c) => c.code == 'ธรณีสวิง (วงกบล่าง)')
+        final doorHeaderCover = cuts
+            .firstWhere((c) => c.name == 'ฝาตบแบ็คสั้นวงกบบน')
             .lengthMm!;
+        final isDoubleDoor =
+            pid == 'c1_mkt_swg_07' || pid == 'c1_mkt_swg_09' || pid == 'c1_mkt_swg_19';
+        if (isDoubleDoor) {
+          expect(
+            cuts.any((c) => c.code == 'ธรณีสวิง (วงกบล่าง)'),
+            isFalse,
+            reason: '$pid double swing entrance omits floor threshold',
+          );
+        } else {
+          expect(
+            cuts.firstWhere((c) => c.code == 'ธรณีสวิง (วงกบล่าง)').lengthMm,
+            closeTo(doorHeaderCover, 0.01),
+            reason: '$pid single swing threshold matches doorClearW',
+          );
+        }
         final fixedSill = cuts
             .firstWhere((c) => c.code == 'กล่องเรียบแนวขวางล่าง');
         final reconstructedW = (outerJambs + innerPosts) * 45.0 +
-            doorThreshold +
+            doorHeaderCover +
             fixedSill.qtyPerSet * fixedSill.lengthMm!;
         expect(
           reconstructedW,

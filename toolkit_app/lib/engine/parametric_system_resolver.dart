@@ -186,7 +186,11 @@ class ParametricSystemResolver {
       vars['W2'] = aux > 0 ? aux : w;
     } else if (pattern.tableMode == InputTableMode.smartPlus90FourCol ||
         pattern.auxType == AuxDimensionType.refHeightH1) {
-      final h1Val = aux > 0 ? aux : (h > 500 ? h - 400.0 : h * 0.75);
+      final h1Val = aux > 0
+          ? (h > 320 ? _safeClamp(aux, 180.0, h - 100.0) : aux)
+          : (h >= 900
+              ? h - 400.0
+              : _safeClamp(h * 0.72, 100.0, h > 220 ? h - 100.0 : h * 0.72));
       vars['H1'] = h1Val;
       vars['H_t'] = h - h1Val;
     } else if (pattern.auxType == AuxDimensionType.transomHeightHt) {
@@ -513,6 +517,19 @@ class ParametricSystemResolver {
           angle: '90° / 90°',
           brandOverride: cutBrandOverride,
         ),
+        if (resolvedProfileBrand == 'MARKET')
+          EvaluatedCutItem(
+            section: section,
+            code: 'ฉากข้อต่อ',
+            name: 'ฉากข้อต่อ 1×1 นิ้ว — $zoneLabel',
+            stockMm: 6400,
+            isSiteMeasured: false,
+            lengthMm: 95.0,
+            qtyPerSet: 4 + (safeCols - 1) * 2,
+            totalQty: (4 + (safeCols - 1) * 2) * qtyMult,
+            angle: '90° / 90°',
+            brandOverride: cutBrandOverride,
+          ),
       ]);
 
       glasses.add(
@@ -559,6 +576,91 @@ class ParametricSystemResolver {
     }
   }
 
+  /// Computes the operable opening width (mm) for `AREA_SQM` mosquito pricing so
+  /// multi-bay `cat1_market` swing storefronts and fixed+sliding combinations
+  /// charge mosquito mesh/pleated screen area only over operable openings
+  /// rather than 2×–8× across fixed storefront glass walls.
+  static double _resolveOperableMosquitoWidthMm(
+    PatternCardDef pattern,
+    double effW,
+  ) {
+    final pid = pattern.id;
+    final bfk = pattern.baseFormulaKey;
+    if (!pid.startsWith('c1_') &&
+        !bfk.startsWith('mkt_') &&
+        !bfk.startsWith('c1_')) {
+      return effW;
+    }
+    if (bfk.startsWith('mkt_swg_ext:')) {
+      final code = bfk.split(':').length > 1 ? bfk.split(':')[1] : '01';
+      int doors = 1;
+      int fixedBays = 0;
+      switch (code) {
+        case '01':
+        case '04':
+          doors = 1;
+          fixedBays = 1;
+          break;
+        case '02':
+        case '05':
+        case '10':
+        case '17':
+          doors = 1;
+          fixedBays = 2;
+          break;
+        case '07':
+          doors = 2;
+          fixedBays = 2;
+          break;
+        case '09':
+          doors = 2;
+          fixedBays = 1;
+          break;
+        case '11':
+          doors = 1;
+          fixedBays = 3;
+          break;
+        case '12':
+        case '20':
+          doors = 1;
+          fixedBays = 4;
+          break;
+        case '19':
+          doors = 2;
+          fixedBays = 6;
+          break;
+      }
+      if (fixedBays > 0) {
+        final postsDed = 45.0 * (fixedBays + 2);
+        final clearW =
+            ((effW - postsDed) * doors / (doors + fixedBays));
+        return _safeClamp(clearW, 100.0, effW);
+      }
+      return effW;
+    }
+    if (pid == 'c1_pat_union_case1' || pid == 'c1_pat_union_awn1') {
+      return _safeClamp(effW - 90.0, 100.0, effW);
+    }
+    if (pid == 'c1_pat_s2_1s1f' ||
+        pid == 'c1_mkt_1s1f_top' ||
+        pid == 'c1_mkt_1s1f_bot' ||
+        pid == 'c1_pat_s4_ctr' ||
+        pid == 'c1_mkt_s4_top' ||
+        pid == 'c1_mkt_s4_bot' ||
+        pid == 'c1_mkt_s4_top2' ||
+        pid == 'c1_mkt_s4_louv' ||
+        pid == 'c1_mkt_s4_louv_top3') {
+      return effW * 0.5;
+    }
+    if (pid == 'c1_mkt_s3_1f2s' || pid == 'c1_mkt_s4_2a_tb') {
+      return effW * (2.0 / 3.0);
+    }
+    if (pid == 'c1_mkt_1c_1f_2s' || pid == 'c1_mkt_1c_2s_1f_top4') {
+      return effW * 0.75;
+    }
+    return effW;
+  }
+
   static List<AggregatedHardwareItem> _aggregateHardware(
     List<HardwareItemSpec> perSetSpecs,
     List<SizeRowInput> sizeRows,
@@ -601,8 +703,9 @@ class ParametricSystemResolver {
                       (r.auxMm ?? 0) > 0
                   ? (r.widthMm + r.auxMm!)
                   : r.widthMm);
+          final mosqW = _resolveOperableMosquitoWidthMm(pattern, effW);
           final effH = hasTransomH1 ? (vars['H1'] ?? r.heightMm) : r.heightMm;
-          areaSum += ((effW * effH) / 1000000.0) * (r.qty > 0 ? r.qty : 1);
+          areaSum += ((mosqW * effH) / 1000000.0) * (r.qty > 0 ? r.qty : 1);
         }
         final roundedArea = ((areaSum * 100.0).round() / 100.0);
         out.add(
@@ -806,23 +909,55 @@ class ParametricSystemResolver {
       if (userOverride != null) {
         final cleanBase =
             SeedRepository.stripDynamicMosquitoItems(userOverride.formulaTable);
-        final rawMosq = (selectedOptions['mosquito'] ?? 'none').trim();
-        if (rawMosq.isEmpty || rawMosq == 'none' || rawMosq == 'false') {
-          return cleanBase;
-        }
         final ovCuts = cleanBase.cuts.map((c) => c.copyWith()).toList();
+        final ovGlasses = List<GlassPieceSpec>.from(cleanBase.glasses);
         final ovHw = List<HardwareItemSpec>.from(cleanBase.hardware);
-        _applyUniversalMosquitoModifier(
-          pattern: pattern,
-          opts: selectedOptions,
-          cuts: ovCuts,
-          hardware: ovHw,
-        );
+        final isMarketSliding = pattern.id == 'c1_pat_s2_alt' ||
+            pattern.id == 'c1_pat_s2_1s1f' ||
+            pattern.id == 'c1_pat_s4_ctr' ||
+            pattern.baseFormulaKey.startsWith('mkt_sld_ext:') ||
+            (pattern.baseFormulaKey.startsWith('mkt_ext:') &&
+                !pattern.baseFormulaKey.startsWith('mkt_ext:union_') &&
+                !pattern.baseFormulaKey.startsWith('mkt_ext:fix'));
+        if (isMarketSliding) {
+          _adaptPlainMarketOverrideForOptions(
+            pattern: pattern,
+            opts: selectedOptions,
+            cuts: ovCuts,
+            glasses: ovGlasses,
+          );
+          _applyCat1MarketSlidingHardwareOptions(
+            opts: selectedOptions,
+            hardware: ovHw,
+          );
+        } else if (pattern.id.startsWith('c1_pat_union_')) {
+          _applyCat1UnionModifiers(
+            opts: selectedOptions,
+            cuts: ovCuts,
+            hardware: ovHw,
+          );
+        }
+        if (!pattern.id.startsWith('cust_sys_')) {
+          _ensureCompleteHardwareAndCodes(
+            pattern: pattern,
+            tableKey: cleanBase.key,
+            hardware: ovHw,
+          );
+        }
+        final rawMosq = (selectedOptions['mosquito'] ?? 'none').trim();
+        if (rawMosq.isNotEmpty && rawMosq != 'none' && rawMosq != 'false') {
+          _applyUniversalMosquitoModifier(
+            pattern: pattern,
+            opts: selectedOptions,
+            cuts: ovCuts,
+            hardware: ovHw,
+          );
+        }
         return VerifiedFormulaTable(
           key: cleanBase.key,
           header: cleanBase.header,
           cuts: ovCuts,
-          glasses: cleanBase.glasses,
+          glasses: ovGlasses,
           hardware: ovHw,
         );
       }
@@ -833,15 +968,15 @@ class ParametricSystemResolver {
       final foldTable = _resolveFoldingTable(pattern, selectedOptions, seed);
       final foldCuts = foldTable.cuts.map((c) => c.copyWith()).toList();
       final foldHw = List<HardwareItemSpec>.from(foldTable.hardware);
+      _ensureCompleteHardwareAndCodes(
+        pattern: pattern,
+        tableKey: foldTable.key,
+        hardware: foldHw,
+      );
       _applyUniversalMosquitoModifier(
         pattern: pattern,
         opts: selectedOptions,
         cuts: foldCuts,
-        hardware: foldHw,
-      );
-      _ensureCompleteHardwareAndCodes(
-        pattern: pattern,
-        tableKey: foldTable.key,
         hardware: foldHw,
       );
       _syncAlumetOfficialProfileNames(
@@ -1074,13 +1209,6 @@ class ParametricSystemResolver {
       );
     }
 
-    _applyUniversalMosquitoModifier(
-      pattern: pattern,
-      opts: selectedOptions,
-      cuts: cuts,
-      hardware: hardware,
-    );
-
     if (!pattern.id.startsWith('cust_sys_')) {
       _ensureCompleteHardwareAndCodes(
         pattern: pattern,
@@ -1100,6 +1228,13 @@ class ParametricSystemResolver {
         seed: seed,
       );
     }
+
+    _applyUniversalMosquitoModifier(
+      pattern: pattern,
+      opts: selectedOptions,
+      cuts: cuts,
+      hardware: hardware,
+    );
 
     return VerifiedFormulaTable(
       key: base.key,
@@ -1163,8 +1298,124 @@ class ParametricSystemResolver {
         (pattern.foldingTotalPanels ?? 0) >= 4;
     final is3PanelSliding =
         isSliding && (pid.contains('_s3') || title.contains('3 บาน'));
+    final is4PanelCenterSliding = isSliding &&
+        (pid.contains('_s4') ||
+            title.contains('แบ่ง 4') ||
+            title.contains('4 บาน'));
 
     final mosqPanels = isDoubleLeaf ? 2 : 1;
+
+    // Determine effective clear-opening width/height expressions for Cat 1 Market
+    // outer-box frames, multi-bay swing storefronts, and combo sliding+union sets.
+    final isCat1Market = pid.startsWith('c1_') ||
+        pattern.baseFormulaKey.startsWith('mkt_') ||
+        pattern.baseFormulaKey.startsWith('c1_');
+    String wExpr = 'W';
+    double extraWDed = 0.0;
+    double extraHDed = 0.0;
+    int slidingDivisor = is4PanelCenterSliding
+        ? 4
+        : (is3PanelSliding ? 3 : 2);
+
+    if (isCat1Market) {
+      final fm = opts['frame_mode'] ?? 'plain';
+      final usageType = opts['usage_type'] ?? 'window';
+      final isDoorUsage = usageType == 'door' || usageType == 'ext_door';
+      final isBotTransom = pid.endsWith('_bot') ||
+          pattern.baseFormulaKey.endsWith('_bot');
+
+      if (pid.startsWith('c1_pat_union_')) {
+        extraWDed = 90.0;
+        extraHDed = 90.0;
+      } else if (pattern.baseFormulaKey.startsWith('mkt_swg_ext:')) {
+        final swgCode = pattern.baseFormulaKey.split(':').length > 1
+            ? pattern.baseFormulaKey.split(':')[1]
+            : '01';
+        int doors = 1;
+        int fixedBays = 0;
+        switch (swgCode) {
+          case '01':
+          case '04':
+            doors = 1;
+            fixedBays = 1;
+            break;
+          case '02':
+          case '05':
+          case '10':
+          case '17':
+            doors = 1;
+            fixedBays = 2;
+            break;
+          case '06':
+          case '08':
+          case '14':
+          case '22':
+            doors = 2;
+            break;
+          case '07':
+            doors = 2;
+            fixedBays = 2;
+            break;
+          case '09':
+            doors = 2;
+            fixedBays = 1;
+            break;
+          case '11':
+            doors = 1;
+            fixedBays = 3;
+            break;
+          case '12':
+          case '20':
+            doors = 1;
+            fixedBays = 4;
+            break;
+          case '19':
+            doors = 2;
+            fixedBays = 6;
+            break;
+        }
+        if (fixedBays > 0) {
+          final postsDed = 45 * (fixedBays + 2);
+          wExpr = '((W - $postsDed) * $doors / ${doors + fixedBays})';
+        } else {
+          extraWDed = 90.0;
+        }
+        extraHDed = 45.0;
+      } else if (isSliding && !pid.contains('hang') && !pid.contains('auto')) {
+        if (fm == 'smooth_box') {
+          extraWDed = 90.0;
+          if (isDoorUsage && !isBotTransom) {
+            extraHDed = hasTransomH1 ? 0.0 : 45.5;
+          } else {
+            extraHDed = hasTransomH1 ? 45.5 : 91.0;
+          }
+        } else if (fm == 'box_frame') {
+          extraWDed = 64.0;
+          extraHDed = (isDoorUsage && !isBotTransom) ? 30.0 : 70.0;
+        }
+        if (pattern.baseFormulaKey.startsWith('mkt_sld_ext:')) {
+          final spec = pattern.baseFormulaKey.split(':')[1];
+          if (spec == '2s_1a') {
+            slidingDivisor = 3;
+          } else if (spec == '1c_1f_2s' || spec == '1c_2s_1f_top4') {
+            slidingDivisor = 4;
+          } else if (spec == 's4_2a_tb') {
+            slidingDivisor = 6;
+          }
+        }
+      }
+    }
+
+    String buildHorizExpr(double baseDed, int divisor) {
+      final totalDed = FormulaEvaluator.formatMm(baseDed + extraWDed);
+      final inner = wExpr == 'W' ? 'W - $totalDed' : '($wExpr - $totalDed)';
+      return divisor > 1 ? '($inner) / $divisor' : inner;
+    }
+
+    String buildVertExpr(double baseDed) {
+      final totalDed = FormulaEvaluator.formatMm(baseDed + extraHDed);
+      return '$hVar - $totalDed';
+    }
 
     // 1. Pleated Screen (มุ้งจีบ — ชุดสำเร็จรูปคิดตาม ตร.ม. ไม่แยกเส้นตัด)
     if (raw == 'pleated') {
@@ -1202,15 +1453,25 @@ class ParametricSystemResolver {
       });
       if (!hasSecCuts) {
         final horizFormula = isSliding
-            ? (is3PanelSliding
-                ? '(W - 50) / 3'
-                : (isDoubleLeaf ? '(W - 60) / 2' : '(W - 50) / 2'))
-            : (isDoubleLeaf ? '(W - 60) / 2' : 'W - 50');
+            ? buildHorizExpr(
+                slidingDivisor >= 4
+                    ? 100.0
+                    : (isDoubleLeaf ? 60.0 : 50.0),
+                slidingDivisor,
+              )
+            : (isDoubleLeaf
+                ? buildHorizExpr(60.0, 2)
+                : buildHorizExpr(50.0, 1));
         final beadHorizFormula = isSliding
-            ? (is3PanelSliding
-                ? '(W - 110) / 3'
-                : (isDoubleLeaf ? '(W - 120) / 2' : '(W - 110) / 2'))
-            : (isDoubleLeaf ? '(W - 120) / 2' : 'W - 110');
+            ? buildHorizExpr(
+                slidingDivisor >= 4
+                    ? 160.0
+                    : (isDoubleLeaf ? 120.0 : 110.0),
+                slidingDivisor,
+              )
+            : (isDoubleLeaf
+                ? buildHorizExpr(120.0, 2)
+                : buildHorizExpr(110.0, 1));
 
         cuts.addAll([
           CutPieceSpec(
@@ -1221,7 +1482,7 @@ class ParametricSystemResolver {
             qty: 2 * mosqPanels,
             qtyText: '${2 * mosqPanels} ชิ้น',
             angle: '45° / 45°',
-            formula: '$hVar - 50',
+            formula: buildVertExpr(50.0),
             brandOverride: 'MOSQUITO',
           ),
           CutPieceSpec(
@@ -1243,7 +1504,7 @@ class ParametricSystemResolver {
             qty: 2 * mosqPanels,
             qtyText: '${2 * mosqPanels} ชิ้น',
             angle: '90° / 90°',
-            formula: '$hVar - 110',
+            formula: buildVertExpr(110.0),
             brandOverride: 'MOSQUITO',
           ),
           CutPieceSpec(
@@ -1297,15 +1558,25 @@ class ParametricSystemResolver {
           cuts.any((c) => c.section.contains('มุ้ง') || c.name.contains('มุ้ง'));
       if (!alreadyHasMosqCuts) {
         final horizFormula = isSliding
-            ? (is3PanelSliding
-                ? '(W - 47) / 3'
-                : (isDoubleLeaf ? '(W - 55) / 2' : '(W - 47) / 2'))
-            : (isDoubleLeaf ? '(W - 55) / 2' : 'W - 47');
+            ? buildHorizExpr(
+                slidingDivisor >= 4
+                    ? 95.0
+                    : (isDoubleLeaf ? 55.0 : 47.0),
+                slidingDivisor,
+              )
+            : (isDoubleLeaf
+                ? buildHorizExpr(55.0, 2)
+                : buildHorizExpr(47.0, 1));
         final barFormula = isSliding
-            ? (is3PanelSliding
-                ? '(W - 134) / 3'
-                : (isDoubleLeaf ? '(W - 142) / 2' : '(W - 134) / 2'))
-            : (isDoubleLeaf ? '(W - 142) / 2' : 'W - 134');
+            ? buildHorizExpr(
+                slidingDivisor >= 4
+                    ? 268.0
+                    : (isDoubleLeaf ? 142.0 : 134.0),
+                slidingDivisor,
+              )
+            : (isDoubleLeaf
+                ? buildHorizExpr(142.0, 2)
+                : buildHorizExpr(134.0, 1));
 
         cuts.addAll([
           CutPieceSpec(
@@ -1316,7 +1587,7 @@ class ParametricSystemResolver {
             qty: 2 * mosqPanels,
             qtyText: '${2 * mosqPanels} ชิ้น',
             angle: '45° / 45°',
-            formula: '$hVar - 54',
+            formula: buildVertExpr(54.0),
             brandOverride: 'MOSQUITO',
           ),
           CutPieceSpec(
@@ -1371,6 +1642,205 @@ class ParametricSystemResolver {
   // ---------------------------------------------------------------------------
   // Category 1 Modifiers (Market Sliding & Union)
   // ---------------------------------------------------------------------------
+  /// Dynamically adapts a plain-frame `cat1_market` sliding override (e.g. saved
+  /// from Web `/formula-studio`) when the user selects `smooth_box`, `box_frame`,
+  /// or `door`/`ext_door` on APK, so option switches remain active while
+  /// preserving any custom cut/glass deductions edited by the user.
+  static void _adaptPlainMarketOverrideForOptions({
+    required PatternCardDef pattern,
+    required Map<String, String> opts,
+    required List<CutPieceSpec> cuts,
+    required List<GlassPieceSpec> glasses,
+  }) {
+    final frameMode = opts['frame_mode'] ?? 'plain';
+    final usageType = opts['usage_type'] ?? 'window';
+    final isDoor = usageType == 'door' || usageType == 'ext_door';
+    final isBotTransom = pattern.id.endsWith('_bot') ||
+        pattern.baseFormulaKey.endsWith('_bot');
+    final hasPlainFrameOnly =
+        cuts.any((c) => c.code.contains('ไม่ติดกล่อง')) &&
+            !cuts.any((c) =>
+                c.code.contains('ติดกล่อง') && !c.code.contains('ไม่ติดกล่อง')) &&
+            !cuts.any((c) =>
+                c.section.contains('วงกบกล่องเรียบ') ||
+                (c.code.startsWith('กล่องเรียบ') &&
+                    !c.section.contains('ช่องแสง') &&
+                    !c.section.contains('ยูเนี่ยน')));
+    if (!hasPlainFrameOnly || frameMode == 'plain') return;
+
+    final hasTransom = pattern.auxType == AuxDimensionType.refHeightH1;
+    if (frameMode == 'smooth_box') {
+      final omitBottomBox = isDoor && !isBotTransom;
+      final hDed = hasTransom
+          ? (omitBottomBox ? 0.0 : 45.5)
+          : (omitBottomBox ? 45.5 : 91.0);
+      final updated = <CutPieceSpec>[
+        const CutPieceSpec(
+          section: 'วงกบกล่องเรียบ',
+          code: 'กล่องเรียบแนวตั้ง',
+          name: 'กล่องเรียบแนวตั้ง',
+          stockMm: 6400,
+          qty: 2,
+          qtyText: '2 ชิ้น',
+          angle: '90° / 90°',
+          formula: 'H',
+        ),
+        const CutPieceSpec(
+          section: 'วงกบกล่องเรียบ',
+          code: 'กล่องเรียบแนวขวางบน',
+          name: 'กล่องเรียบแนวขวางบน',
+          stockMm: 6400,
+          qty: 1,
+          qtyText: '1 ชิ้น',
+          angle: '90° / 90°',
+          formula: 'W - 90',
+        ),
+        if (!omitBottomBox)
+          const CutPieceSpec(
+            section: 'วงกบกล่องเรียบ',
+            code: 'กล่องเรียบแนวขวางล่าง',
+            name: 'กล่องเรียบแนวขวางล่าง',
+            stockMm: 6400,
+            qty: 1,
+            qtyText: '1 ชิ้น',
+            angle: '90° / 90°',
+            formula: 'W - 90',
+          ),
+        CutPieceSpec(
+          section: 'วงกบกล่องเรียบ',
+          code: 'ฉากข้อต่อ',
+          name: 'ฉากข้อต่อ',
+          stockMm: pattern.baseFormulaKey.startsWith('c1_s') ? 0 : 6400,
+          qty: (omitBottomBox ? 2 : 4) + (hasTransom ? 2 : 0),
+          qtyText: '${(omitBottomBox ? 2 : 4) + (hasTransom ? 2 : 0)} ชิ้น',
+          angle: '90° / 90°',
+          formula: '95 (ค่าคงที่)',
+        ),
+      ];
+      for (final c in cuts) {
+        if (c.section.contains('ช่องแสง')) {
+          if (c.code == 'กล่องเรียบแนวตั้ง' && c.formula == 'H - H1') continue;
+          if (c.code.startsWith('กล่องเรียบแนวขวาง') && c.qty == 2) {
+            updated.add(c.copyWith(qty: 1, qtyText: '1 ชิ้น'));
+            continue;
+          }
+          updated.add(c);
+          continue;
+        }
+        var f = c.formula;
+        if ((f == 'H' || f == 'H1') && hDed > 0) {
+          f = '$f - ${FormulaEvaluator.formatMm(hDed)}';
+        } else if (hDed > 0 && RegExp(r'^H1?\s*-\s*([0-9.]+)$').hasMatch(f)) {
+          f = f.replaceFirstMapped(RegExp(r'^(H1?)\s*-\s*([0-9.]+)$'), (m) {
+            final d = double.parse(m.group(2)!) + hDed;
+            return '${m.group(1)} - ${FormulaEvaluator.formatMm(d)}';
+          });
+        } else if (f.contains('W - ')) {
+          f = f.replaceFirstMapped(RegExp(r'W - ([0-9.]+)'), (m) {
+            final d = double.parse(m.group(1)!) + 90.0;
+            return 'W - ${FormulaEvaluator.formatMm(d)}';
+          });
+        }
+        updated.add(c.copyWith(formula: f));
+      }
+      cuts
+        ..clear()
+        ..addAll(updated);
+      for (int i = 0; i < glasses.length; i++) {
+        final g = glasses[i];
+        if (!g.name.contains('เลื่อน')) continue;
+        var wf = g.wFormula.replaceFirstMapped(RegExp(r'W - ([0-9.]+)'), (m) {
+          final d = double.parse(m.group(1)!) + 90.0;
+          return 'W - ${FormulaEvaluator.formatMm(d)}';
+        });
+        var hf = hDed > 0
+            ? g.hFormula.replaceFirstMapped(
+                RegExp(r'^(H1?)\s*-\s*([0-9.]+)$'),
+                (m) =>
+                    '${m.group(1)} - ${FormulaEvaluator.formatMm(double.parse(m.group(2)!) + hDed)}',
+              )
+            : g.hFormula;
+        glasses[i] = GlassPieceSpec(
+          name: g.name,
+          qty: g.qty,
+          qtyText: g.qtyText,
+          siteCut: g.siteCut,
+          wFormula: wf,
+          hFormula: hf,
+        );
+      }
+    } else if (frameMode == 'box_frame') {
+      final stileDelta = (isDoor && !isBotTransom) ? 30.0 : 70.0;
+      final updated = <CutPieceSpec>[];
+      for (final c in cuts) {
+        if (c.section.contains('ช่องแสง')) {
+          updated.add(c);
+          continue;
+        }
+        final keepPlainSill =
+            isDoor && !isBotTransom && c.code == 'เฟรมล่างไม่ติดกล่อง';
+        final cd = keepPlainSill
+            ? c.code
+            : c.code.replaceAll('ไม่ติดกล่อง', 'ติดกล่อง');
+        final nm = keepPlainSill
+            ? c.name
+            : c.name.replaceAll('ไม่ติดกล่อง', 'ติดกล่อง');
+        var f = c.formula;
+        if (RegExp(r'^H1?\s*-\s*([0-9.]+)$').hasMatch(f) &&
+            (c.code.contains('เสา'))) {
+          f = f.replaceFirstMapped(RegExp(r'^(H1?)\s*-\s*([0-9.]+)$'), (m) {
+            final d = double.parse(m.group(2)!) + stileDelta;
+            return '${m.group(1)} - ${FormulaEvaluator.formatMm(d)}';
+          });
+        } else if (f.contains('W - ')) {
+          f = f.replaceFirstMapped(RegExp(r'W - ([0-9.]+)'), (m) {
+            final d = double.parse(m.group(1)!) + 64.0;
+            return 'W - ${FormulaEvaluator.formatMm(d)}';
+          });
+        }
+        updated.add(c.copyWith(code: cd, name: nm, formula: f));
+      }
+      if (!updated.any((c) => c.code == 'ฉากข้อต่อ')) {
+        updated.add(
+          CutPieceSpec(
+            section: 'อุปกรณ์เสริม',
+            code: 'ฉากข้อต่อ',
+            name: 'ฉากข้อต่อ',
+            stockMm: pattern.baseFormulaKey.startsWith('c1_s') ? 0 : 6400,
+            qty: 2,
+            qtyText: '2 ชิ้น',
+            angle: '90° / 90°',
+            formula: '95 (ค่าคงที่)',
+          ),
+        );
+      }
+      cuts
+        ..clear()
+        ..addAll(updated);
+      for (int i = 0; i < glasses.length; i++) {
+        final g = glasses[i];
+        if (!g.name.contains('เลื่อน')) continue;
+        final wf = g.wFormula.replaceFirstMapped(RegExp(r'W - ([0-9.]+)'), (m) {
+          final d = double.parse(m.group(1)!) + 64.0;
+          return 'W - ${FormulaEvaluator.formatMm(d)}';
+        });
+        final hf = g.hFormula.replaceFirstMapped(
+          RegExp(r'^(H1?)\s*-\s*([0-9.]+)$'),
+          (m) =>
+              '${m.group(1)} - ${FormulaEvaluator.formatMm(double.parse(m.group(2)!) + stileDelta)}',
+        );
+        glasses[i] = GlassPieceSpec(
+          name: g.name,
+          qty: g.qty,
+          qtyText: g.qtyText,
+          siteCut: g.siteCut,
+          wFormula: wf,
+          hFormula: hf,
+        );
+      }
+    }
+  }
+
   static void _applyCat1MarketSlidingModifiers({
     required String patternId,
     required Map<String, String> opts,
@@ -1380,6 +1850,16 @@ class ParametricSystemResolver {
   }) {
     final frameMode = opts['frame_mode'] ?? 'plain';
     final usageType = opts['usage_type'] ?? 'window';
+    final isDoorUsage = usageType == 'door' || usageType == 'ext_door';
+
+    if (hardware.isEmpty) {
+      hardware.addAll(const [
+        HardwareItemSpec(code: '', name: 'ล้อบานเลื่อน', qtyText: '4 ตัว'),
+        HardwareItemSpec(code: '', name: 'มือจับฝังล็อก', qtyText: '2 ชุด'),
+        HardwareItemSpec(
+            code: '', name: 'ยางกันกระแทกแบบกลม', qtyText: '2 ตัว'),
+      ]);
+    }
 
     // Adjust c1_pat_s2_alt when frame_mode == 'plain' (base was c1_s2_boxframe)
     if (patternId == 'c1_pat_s2_alt' && frameMode == 'plain') {
@@ -1451,8 +1931,24 @@ class ParametricSystemResolver {
               formula: '(W - 153) / 2'),
         ]);
     } else if (patternId == 'c1_pat_s2_alt' &&
+        frameMode == 'smooth_box' &&
+        isDoorUsage) {
+      // Floor-standing door on smooth_box uses an inverted-U (ㄇ) portal without
+      // a 45.5 mm hollow bottom box beam under the floor track.
+      cuts.removeWhere((c) => c.code == 'กล่องเรียบแนวขวางล่าง');
+      for (int i = 0; i < cuts.length; i++) {
+        final c = cuts[i];
+        if (c.code == 'เฟรมข้างไม่ติดกล่อง') {
+          cuts[i] = c.copyWith(formula: 'H - 45.5');
+        } else if (c.code == 'เสากุญแจ' || c.code == 'เสาเกี่ยว') {
+          cuts[i] = c.copyWith(formula: 'H - 65.5');
+        } else if (c.code == 'ฉากข้อต่อ') {
+          cuts[i] = c.copyWith(qty: 2, qtyText: '2 ชิ้น');
+        }
+      }
+    } else if (patternId == 'c1_pat_s2_alt' &&
         frameMode == 'box_frame' &&
-        usageType != 'window') {
+        isDoorUsage) {
       // Doors / Exterior doors on box_frame use plain floor sill between box jambs (H - 50 instead of H - 90)
       for (int i = 0; i < cuts.length; i++) {
         if (cuts[i].code == 'เฟรมล่างติดกล่อง') {
@@ -1467,6 +1963,8 @@ class ParametricSystemResolver {
     } else if (patternId == 'c1_pat_s2_1s1f' || patternId == 'c1_pat_s4_ctr') {
       // Base tables c1_s2_1s1f and c1_s4_center are plain frame; adapt if smooth_box or box_frame
       if (frameMode == 'smooth_box') {
+        final double smoothHDed = isDoorUsage ? 45.5 : 91.0;
+        final String smoothHDedStr = FormulaEvaluator.formatMm(smoothHDed);
         final updated = <CutPieceSpec>[
           const CutPieceSpec(
               section: 'วงกบกล่องเรียบ',
@@ -1486,31 +1984,32 @@ class ParametricSystemResolver {
               qtyText: '1 ชิ้น',
               angle: '90°',
               formula: 'W - 90'),
-          const CutPieceSpec(
-              section: 'วงกบกล่องเรียบ',
-              code: 'กล่องเรียบแนวขวางล่าง',
-              name: 'กล่องเรียบแนวขวางล่าง',
-              stockMm: 6400,
-              qty: 1,
-              qtyText: '1 ชิ้น',
-              angle: '90°',
-              formula: 'W - 90'),
-          const CutPieceSpec(
+          if (!isDoorUsage)
+            const CutPieceSpec(
+                section: 'วงกบกล่องเรียบ',
+                code: 'กล่องเรียบแนวขวางล่าง',
+                name: 'กล่องเรียบแนวขวางล่าง',
+                stockMm: 6400,
+                qty: 1,
+                qtyText: '1 ชิ้น',
+                angle: '90°',
+                formula: 'W - 90'),
+          CutPieceSpec(
               section: 'อุปกรณ์เสริม',
               code: 'ฉากข้อต่อ',
               name: 'ฉากข้อต่อ',
               stockMm: 0,
-              qty: 4,
-              qtyText: '4 ชิ้น',
+              qty: isDoorUsage ? 2 : 4,
+              qtyText: isDoorUsage ? '2 ชิ้น' : '4 ชิ้น',
               angle: '90°',
               formula: '95 (ค่าคงที่)'),
         ];
         for (final c in cuts) {
           String f = c.formula;
           if (f == 'H') {
-            f = 'H - 91';
+            f = 'H - $smoothHDedStr';
           } else if (f.startsWith('H - ')) {
-            final d = double.parse(f.substring(4)) + 91;
+            final d = double.parse(f.substring(4)) + smoothHDed;
             f = 'H - ${FormulaEvaluator.formatMm(d)}';
           } else if (f.startsWith('W - ')) {
             final d = double.parse(f.substring(4)) + 90;
@@ -1531,7 +2030,7 @@ class ParametricSystemResolver {
         for (final c in cuts) {
           String f = c.formula;
           final keepPlainSill =
-              usageType != 'window' && c.code == 'เฟรมล่างไม่ติดกล่อง';
+              isDoorUsage && c.code == 'เฟรมล่างไม่ติดกล่อง';
           String nm = keepPlainSill
               ? c.name
               : c.name.replaceAll('ไม่ติดกล่อง', 'ติดกล่อง');
@@ -1539,7 +2038,7 @@ class ParametricSystemResolver {
               ? c.code
               : c.code.replaceAll('ไม่ติดกล่อง', 'ติดกล่อง');
           if (f == 'H - 20') {
-            f = usageType == 'window' ? 'H - 90' : 'H - 50';
+            f = isDoorUsage ? 'H - 50' : 'H - 90';
           } else if (f.startsWith('W - ')) {
             final d = double.parse(f.substring(4)) + 64;
             f = 'W - ${FormulaEvaluator.formatMm(d)}';
@@ -1578,8 +2077,10 @@ class ParametricSystemResolver {
             ? 64.0
             : (frameMode == 'smooth_box' ? 90.0 : 0.0));
     final double stileDed = frameMode == 'box_frame'
-        ? (usageType == 'window' ? 90.0 : 50.0)
-        : (frameMode == 'smooth_box' ? 111.0 : 20.0);
+        ? (isDoorUsage ? 50.0 : 90.0)
+        : (frameMode == 'smooth_box'
+            ? (isDoorUsage ? 65.5 : 111.0)
+            : 20.0);
     final String glassWDedStr =
         FormulaEvaluator.formatMm(sashWDed - 15.0 * panels);
     final String glassHDedStr = FormulaEvaluator.formatMm(stileDed + 82.0);
@@ -1606,8 +2107,10 @@ class ParametricSystemResolver {
     final usageType = opts['usage_type'] ?? 'window';
     final bumper = opts['bumper_rubber'] ?? 'round';
 
-    // Exterior door swaps 1 regular lock handle per set for keyed lock handle
-    if (usageType == 'ext_door') {
+    // Exterior door swaps 1 regular lock handle per set for keyed lock handle (idempotent)
+    if (usageType == 'ext_door' &&
+        !hardware.any(
+            (h) => h.code == 'MKT-SL-KEY' || h.name.contains('กุญแจ'))) {
       final idx = hardware.indexWhere((h) => h.name.contains('มือจับฝังล็อก'));
       if (idx >= 0) {
         final cur = hardware[idx];
@@ -1637,10 +2140,11 @@ class ParametricSystemResolver {
       }
     }
 
-    // Bumper rubber type (round = 2 per 2-panel set; square = 4 per 2-panel set)
+    // Bumper rubber type (round = 1 per moving panel; square = 2 per moving panel — idempotent)
     if (bumper == 'square') {
       for (int i = 0; i < hardware.length; i++) {
-        if (hardware[i].name.contains('ยางกันกระแทก')) {
+        if (hardware[i].name.contains('ยางกันกระแทก') &&
+            !hardware[i].name.contains('สี่เหลี่ยม')) {
           final m = RegExp(r'^(\d+)\s*(.*)$').firstMatch(hardware[i].qtyText);
           final baseN = m != null ? int.parse(m.group(1)!) : 2;
           final unit = m != null && m.group(2)!.trim().isNotEmpty
@@ -1665,7 +2169,7 @@ class ParametricSystemResolver {
     final side = opts['handle_side'] ?? 'ซ้าย';
 
     // Ensure Union glazing bead carries Toolkit's exact estimation formula 2*(W + H - 238) without stock bar packing
-    final hasBead = cuts.any((c) => c.name.contains('คิ้ว'));
+    final hasBead = cuts.any((c) => c.name.contains('คิ้ว') || c.code.contains('คิ้ว'));
     if (!hasBead) {
       cuts.add(
         const CutPieceSpec(
@@ -1683,17 +2187,22 @@ class ParametricSystemResolver {
 
     for (int i = 0; i < hardware.length; i++) {
       final h = hardware[i];
-      if (h.name.contains('บานพับกระทุ้งยูเนี่ยน')) {
+      if (h.name.contains('บานพับกระทุ้งยูเนี่ยน') || h.code == 'MKT-UN-HNG') {
+        final normQty =
+            h.qtyText.trim() == '2 ตัว' ? '1 คู่' : h.qtyText.trim();
         hardware[i] = HardwareItemSpec(
           code: h.code,
           name: 'บานพับกระทุ้งยูเนี่ยน $hingeSize',
-          qtyText: h.qtyText,
+          qtyText: normQty,
         );
-      } else if (h.name.contains('มือจับกระทุ้งยูเนี่ยน')) {
+      } else if (h.name.contains('มือจับกระทุ้งยูเนี่ยน') ||
+          h.code == 'MKT-UN-HDL') {
+        final normQty =
+            h.qtyText.trim() == '1 ตัว' ? '1 ชุด' : h.qtyText.trim();
         hardware[i] = HardwareItemSpec(
           code: h.code,
           name: 'มือจับกระทุ้งยูเนี่ยน ติด$side',
-          qtyText: h.qtyText,
+          qtyText: normQty,
         );
       }
     }
@@ -6951,18 +7460,28 @@ class ParametricSystemResolver {
     final isDoorUsage = usageType == 'door' || usageType == 'ext_door';
     final hasTransom = variant.endsWith('_top') || variant.endsWith('_bot');
     final isTop = variant.endsWith('_top');
+    final isBot = variant.endsWith('_bot');
+    final omitFloorBox = fm == 'smooth_box' && isDoorUsage && !isBot;
     final isS3 = variant == 's3';
     final is1s1f = variant.startsWith('1s1f');
     final isS4 = variant.startsWith('s4_ctr');
 
     final slideH = hasTransom ? 'H1' : 'H';
-    final frameSideDed = fm == 'smooth_box' ? (hasTransom ? 45.5 : 91.0) : 0.0;
+    final frameSideDed = fm == 'smooth_box'
+        ? (hasTransom
+            ? (omitFloorBox ? 0.0 : 45.5)
+            : (omitFloorBox ? 45.5 : 91.0))
+        : 0.0;
     final frameTopDed = fm == 'box_frame'
         ? 77
         : (fm == 'smooth_box' ? 103 : 13);
     final stileDed = fm == 'box_frame'
-        ? (isDoorUsage ? 50.0 : 90.0)
-        : (fm == 'smooth_box' ? (hasTransom ? 65.5 : 111.0) : 20.0);
+        ? ((isDoorUsage && !isBot) ? 50.0 : 90.0)
+        : (fm == 'smooth_box'
+            ? (hasTransom
+                ? (omitFloorBox ? 20.0 : 65.5)
+                : (omitFloorBox ? 65.5 : 111.0))
+            : 20.0);
     final double basePlainSashWDed = isS4
         ? 252.8
         : (isS3 ? 195.0 : (is1s1f ? 133.0 : 153.0));
@@ -6978,6 +7497,7 @@ class ParametricSystemResolver {
 
     final cuts = <CutPieceSpec>[];
     if (fm == 'box_frame') {
+      final int boxCleats = 2 + (hasTransom ? 4 : 0);
       cuts.addAll([
         CutPieceSpec(
           section: 'เฟรมและวงกบ',
@@ -7001,29 +7521,31 @@ class ParametricSystemResolver {
         ),
         CutPieceSpec(
           section: 'เฟรมและวงกบ',
-          code: isDoorUsage ? 'เฟรมล่างไม่ติดกล่อง' : 'เฟรมล่างติดกล่อง',
-          name: isDoorUsage ? 'เฟรมล่างไม่ติดกล่อง (ประตู)' : 'เฟรมล่างติดกล่อง',
+          code: (isDoorUsage && !isBot) ? 'เฟรมล่างไม่ติดกล่อง' : 'เฟรมล่างติดกล่อง',
+          name: (isDoorUsage && !isBot) ? 'เฟรมล่างไม่ติดกล่อง (ประตู)' : 'เฟรมล่างติดกล่อง',
           stockMm: 6400,
           qty: 1,
           qtyText: '1 ชิ้น',
           angle: '90° / 90°',
           formula: 'W - $frameTopDed',
         ),
-        const CutPieceSpec(
+        CutPieceSpec(
           section: 'เฟรมและวงกบ',
           code: 'ฉากข้อต่อ',
           name: 'ฉากข้อต่อ',
           stockMm: 6400,
-          qty: 2,
-          qtyText: '2 ชิ้น',
+          qty: boxCleats,
+          qtyText: '$boxCleats ชิ้น',
           angle: '90° / 90°',
           formula: '95 (ค่าคงที่)',
         ),
       ]);
     } else {
       if (fm == 'smooth_box') {
+        final int smoothCleats =
+            (omitFloorBox ? 2 : 4) + (hasTransom ? 2 : 0);
         cuts.addAll([
-          CutPieceSpec(
+          const CutPieceSpec(
             section: 'วงกบกล่องเรียบ',
             code: 'กล่องเรียบแนวตั้ง',
             name: 'กล่องเรียบแนวตั้ง',
@@ -7043,23 +7565,24 @@ class ParametricSystemResolver {
             angle: '90° / 90°',
             formula: 'W - 90',
           ),
-          const CutPieceSpec(
-            section: 'วงกบกล่องเรียบ',
-            code: 'กล่องเรียบแนวขวางล่าง',
-            name: 'กล่องเรียบแนวขวางล่าง',
-            stockMm: 6400,
-            qty: 1,
-            qtyText: '1 ชิ้น',
-            angle: '90° / 90°',
-            formula: 'W - 90',
-          ),
-          const CutPieceSpec(
+          if (!omitFloorBox)
+            const CutPieceSpec(
+              section: 'วงกบกล่องเรียบ',
+              code: 'กล่องเรียบแนวขวางล่าง',
+              name: 'กล่องเรียบแนวขวางล่าง',
+              stockMm: 6400,
+              qty: 1,
+              qtyText: '1 ชิ้น',
+              angle: '90° / 90°',
+              formula: 'W - 90',
+            ),
+          CutPieceSpec(
             section: 'วงกบกล่องเรียบ',
             code: 'ฉากข้อต่อ',
             name: 'ฉากข้อต่อ',
             stockMm: 6400,
-            qty: 4,
-            qtyText: '4 ชิ้น',
+            qty: smoothCleats,
+            qtyText: '$smoothCleats ชิ้น',
             angle: '90° / 90°',
             formula: '95 (ค่าคงที่)',
           ),
@@ -7094,7 +7617,9 @@ class ParametricSystemResolver {
           qty: 2,
           qtyText: '2 ชิ้น',
           angle: '90° / 90°',
-          formula: frameSideDed > 0 ? '$slideH - $frameSideDed' : slideH,
+          formula: frameSideDed > 0
+              ? '$slideH - ${FormulaEvaluator.formatMm(frameSideDed)}'
+              : slideH,
         ),
       ]);
     }
@@ -7212,6 +7737,17 @@ class ParametricSystemResolver {
           angle: '90° / 90°',
           formula: 'W - 90',
         ),
+        if (fm == 'plain')
+          CutPieceSpec(
+            section: tLabel,
+            code: 'ฉากข้อต่อ',
+            name: 'ฉากข้อต่อ$tLabel',
+            stockMm: 6400,
+            qty: 4,
+            qtyText: '4 ชิ้น',
+            angle: '90° / 90°',
+            formula: '95 (ค่าคงที่)',
+          ),
       ]);
       glasses.add(
         GlassPieceSpec(
@@ -7235,12 +7771,18 @@ class ParametricSystemResolver {
       HardwareItemSpec(
         code: 'MKT-SL-LCK',
         name: 'มือจับฝังล็อกชุดตลาด',
-        qtyText: '${is1s1f ? 1 : 2} ชุด',
+        qtyText: '${(is1s1f || isS4) ? 1 : 2} ชุด',
       ),
+      if (isS4)
+        const HardwareItemSpec(
+          code: 'MKT-SL-DMY',
+          name: 'มือจับฝังดัมมี่เรียบมีรู',
+          qtyText: '1 ชุด',
+        ),
       HardwareItemSpec(
         code: 'MKT-SL-BMP',
         name: 'ยางกันกระแทกบานเลื่อน',
-        qtyText: '${movingPanels * 2} ตัว',
+        qtyText: '$movingPanels ตัว',
       ),
       const HardwareItemSpec(
         code: 'GEN-SIL-01',

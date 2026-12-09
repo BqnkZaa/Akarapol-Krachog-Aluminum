@@ -222,6 +222,40 @@ class AluproImageRegistry {
     '010129': 'assets/profiles/nex_010129.png',
     '010009': 'assets/profiles/nex_010009.png',
     '010010': 'assets/profiles/nex_010010.png',
+    'MS-FIBER-F': 'assets/profiles/nex_2006.png',
+    'MS-FIBER-B': 'assets/profiles/nex_2005.png',
+    'MS-SEC-F': 'assets/profiles/nex_4011.png',
+    'MS-SEC-C': 'assets/profiles/nex_4012.png',
+    'กล่องเรียบ': 'assets/profiles/alu_mkt_3001.png',
+    'กล่องเรียบแนวตั้ง': 'assets/profiles/alu_mkt_3001.png',
+    'กล่องเรียบแนวขวางบน': 'assets/profiles/alu_mkt_3001.png',
+    'กล่องเรียบแนวขวางล่าง': 'assets/profiles/alu_mkt_3001.png',
+    'เสาวงกบ (กล่องเรียบ)': 'assets/profiles/alu_mkt_3001.png',
+    'เสาวงกบ (กล่องกุญแจ/กล่องเรียบ)': 'assets/profiles/alu_mkt_3001.png',
+    'ขวางวงกบบน': 'assets/profiles/alu_mkt_3001.png',
+    'ธรณีสวิง (วงกบล่าง)': 'assets/profiles/alu_mkt_3095.png',
+    'รางแขวนบน (กล่องรางแขวน)': 'assets/profiles/alu_mkt_3018.png',
+  };
+
+  static const Map<String, String> _marketHardwareOverrides = {
+    'MKT-SL-RLR': 'assets/alupro/cdc046ef.jpg',
+    'MKT-SL-LCK': 'assets/hardware/alu_akl_mtsl028.jpg',
+    'MKT-SL-KEY': 'assets/hardware/alu_akl_mtsl025.jpg',
+    'MKT-SL-DMY': 'assets/hardware/alu_akl_mtsl028.jpg',
+    'MKT-SL-BMP': 'assets/hardware/alu_aal_mtsl002.jpg',
+    'MKT-UN-HNG': 'assets/alupro/6357ebab.jpg',
+    'MKT-UN-HDL': 'assets/alupro/7ff3e10b.jpg',
+    'MKT-SW-CLS': 'assets/alupro/ffc37936.jpg',
+    'MKT-SW-LCK': 'assets/alupro/acfb50ec.jpg',
+    'MKT-SW-HDL': 'assets/hardware/vvp_vvp_h600.jpg',
+    'MKT-HG-RLR': 'assets/alupro/9ddf6d4d.jpg',
+    'MKT-HG-GID': 'assets/alupro/48de300e.jpg',
+    'MKT-HG-LCK': 'assets/hardware/alu_akl_mtsl025.jpg',
+    'MKT-LOUV-SET': 'assets/profiles/alu_mkt_4024.png',
+    'AUTO-OP-1': 'assets/alupro/9ddf6d4d.jpg',
+    'AUTO-OP-2': 'assets/alupro/9ddf6d4d.jpg',
+    'AUTO-SNS': 'assets/alupro/1d9819d2.jpg',
+    'AUTO-GUIDE': 'assets/alupro/48de300e.jpg',
   };
 
   static final RegExp _thaiCharRegex = RegExp(r'[ก-๙]');
@@ -269,8 +303,9 @@ class AluproImageRegistry {
   };
 
   bool _codeMatchesBrand(String cleanCode, String? brandKey) {
-    if (brandKey == null || brandKey.isEmpty) return true;
     final upper = cleanCode.toUpperCase();
+    if (upper.startsWith('MS-')) return true;
+    if (brandKey == null || brandKey.isEmpty) return true;
     switch (brandKey) {
       case 'MARKET':
         return _thaiCharRegex.hasMatch(cleanCode);
@@ -554,14 +589,45 @@ class AluproImageRegistry {
   String? resolveHardwareAsset({required String code, String name = ''}) {
     final clean = code.trim();
     if (clean.isNotEmpty) {
+      final upper = clean.toUpperCase();
+      final mktOv = _marketHardwareOverrides[upper];
+      if (mktOv != null) return _toAsset(mktOv);
       final catImg = _catalogHardwareImages[clean] ??
-          _catalogHardwareImages[clean.toUpperCase()];
+          _catalogHardwareImages[upper];
       if (catImg != null) return _toAsset(catImg);
-      final direct = _hardwareCodes[clean];
+      final direct = _hardwareCodes[clean] ?? _hardwareCodes[upper];
       if (direct != null) return _toAsset(direct);
     }
 
     final hay = '$clean $name'.toLowerCase();
+    if (hay.contains('มือจับฝังล็อก+กุญแจ') ||
+        hay.contains('มือจับฝังบานแขวน')) {
+      return 'assets/hardware/alu_akl_mtsl025.jpg';
+    }
+    if (hay.contains('มือจับฝังล็อก') || hay.contains('มือจับฝังดัมมี่')) {
+      return 'assets/hardware/alu_akl_mtsl028.jpg';
+    }
+    if (hay.contains('มือจับบานสวิง')) {
+      return 'assets/hardware/vvp_vvp_h600.jpg';
+    }
+    if (hay.contains('โช้คบานสวิง') || hay.contains('โช๊คบานสวิง')) {
+      return 'assets/alupro/ffc37936.jpg';
+    }
+    if (hay.contains('ชุดกุญแจบานสวิง')) {
+      return 'assets/alupro/acfb50ec.jpg';
+    }
+    if (hay.contains('ไกด์ประคองล่าง') || hay.contains('ตัวประคองพื้น')) {
+      return 'assets/alupro/48de300e.jpg';
+    }
+    if (hay.contains('ใบเกล็ด') || hay.contains('ลูกฟักอลูมิเนียม')) {
+      return 'assets/profiles/alu_mkt_4024.png';
+    }
+    if (hay.contains('มอเตอร์ประตูออโต้')) {
+      return 'assets/alupro/9ddf6d4d.jpg';
+    }
+    if (hay.contains('เซนเซอร์เปิดประตู')) {
+      return 'assets/alupro/1d9819d2.jpg';
+    }
     for (final rule in _hardwareKeywords) {
       if (hay.contains(rule.keywordLower)) {
         return _toAsset(rule.file);

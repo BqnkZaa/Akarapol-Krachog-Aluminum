@@ -897,15 +897,23 @@ class V0131AlbumFormulaBuilders {
     final lockStiles = is1f2s ? 1 : 2;
     final interlockStiles = slidePanels >= 3 ? 4 : 2;
     final deadStiles = slidePanels == 4 ? 2 : (is1f2s ? 1 : 0);
+    final omitFloorBox = isSmoothBox && isDoorUsage;
 
-    final double frameSideDed =
-        isSmoothBox ? (hasTop ? 45.5 : 91.0) : 0.0;
+    final double frameSideDed = isSmoothBox
+        ? (hasTop
+            ? (omitFloorBox ? 0.0 : 45.5)
+            : (omitFloorBox ? 45.5 : 91.0))
+        : 0.0;
     final String mainH = frameSideDed > 0
         ? '($slideH - ${FormulaEvaluator.formatMm(frameSideDed)})'
         : slideH;
     final double stileDed = isBox
         ? (isDoorUsage ? 50.0 : 90.0)
-        : (isSmoothBox ? (hasTop ? 65.5 : 111.0) : 20.0);
+        : (isSmoothBox
+            ? (hasTop
+                ? (omitFloorBox ? 20.0 : 65.5)
+                : (omitFloorBox ? 65.5 : 111.0))
+            : 20.0);
     final String stileDedStr = FormulaEvaluator.formatMm(stileDed);
     final String sashH = '$slideH - $stileDedStr';
 
@@ -956,10 +964,19 @@ class V0131AlbumFormulaBuilders {
     final String topW = topBays > 1
         ? '(W - ${90 + (topBays - 1) * 45}) / $topBays'
         : 'W - 90';
+    final int unionHorizBoxesPerBay =
+        (isSmoothBox ? (omitFloorBox ? 1 : 0) : 2) + (hasSideTopBot ? 2 : 0);
+    final int totalCleats =
+        (isSmoothBox ? (omitFloorBox ? 2 : 4) : (isBox ? 2 : 0)) +
+            (hasTop ? (isSmoothBox ? 2 : 4) + (topBays - 1) * 2 : 0) +
+            extraUnion *
+                ((isSmoothBox ? 2 : 4) +
+                    (omitFloorBox ? 2 : 0) +
+                    (hasSideTopBot ? 4 : 0));
 
     final cuts = <CutPieceSpec>[
-      if (isSmoothBox) ...const [
-        CutPieceSpec(
+      if (isSmoothBox) ...[
+        const CutPieceSpec(
           section: 'วงกบกล่องเรียบ',
           code: 'กล่องเรียบแนวตั้ง',
           name: 'กล่องเรียบแนวตั้ง',
@@ -969,7 +986,7 @@ class V0131AlbumFormulaBuilders {
           angle: '90° / 90°',
           formula: 'H',
         ),
-        CutPieceSpec(
+        const CutPieceSpec(
           section: 'วงกบกล่องเรียบ',
           code: 'กล่องเรียบแนวขวางบน',
           name: 'กล่องเรียบแนวขวางบน',
@@ -979,35 +996,26 @@ class V0131AlbumFormulaBuilders {
           angle: '90° / 90°',
           formula: 'W - 90',
         ),
-        CutPieceSpec(
-          section: 'วงกบกล่องเรียบ',
-          code: 'กล่องเรียบแนวขวางล่าง',
-          name: 'กล่องเรียบแนวขวางล่าง',
-          stockMm: 6400,
-          qty: 1,
-          qtyText: '1 ชิ้น',
-          angle: '90° / 90°',
-          formula: 'W - 90',
-        ),
-        CutPieceSpec(
-          section: 'อุปกรณ์เสริม',
-          code: 'ฉากข้อต่อ',
-          name: 'ฉากข้อต่อ',
-          stockMm: 0,
-          qty: 4,
-          qtyText: '4 ชิ้น',
-          angle: '90° / 90°',
-          formula: '95 (ค่าคงที่)',
-        ),
+        if (!omitFloorBox)
+          const CutPieceSpec(
+            section: 'วงกบกล่องเรียบ',
+            code: 'กล่องเรียบแนวขวางล่าง',
+            name: 'กล่องเรียบแนวขวางล่าง',
+            stockMm: 6400,
+            qty: 1,
+            qtyText: '1 ชิ้น',
+            angle: '90° / 90°',
+            formula: 'W - 90',
+          ),
       ],
-      if (isBox)
-        const CutPieceSpec(
+      if (totalCleats > 0)
+        CutPieceSpec(
           section: 'อุปกรณ์เสริม',
           code: 'ฉากข้อต่อ',
           name: 'ฉากข้อต่อ',
           stockMm: 6400,
-          qty: 2,
-          qtyText: '2 ชิ้น',
+          qty: totalCleats,
+          qtyText: '$totalCleats ชิ้น',
           angle: '90° / 90°',
           formula: '95 (ค่าคงที่)',
         ),
@@ -1095,7 +1103,7 @@ class V0131AlbumFormulaBuilders {
       if (hasLouver)
         CutPieceSpec(
           section: 'อกไก่แบ่งลูกฟักล่าง',
-          code: 'ขวางบน / ขวางล่าง',
+          code: 'กรอบบานขวางบน',
           name: 'ขวางแบ่งลูกฟักล่างบานเลื่อน',
           stockMm: 6400,
           qty: slidePanels,
@@ -1107,12 +1115,12 @@ class V0131AlbumFormulaBuilders {
         CutPieceSpec(
           section: 'เส้นแบ่งตารางลูกฟัก',
           code: 'ฝาแบ็คสั้น',
-          name: 'คิ้วแบ่งตารางแนวนอน (3 ชั้น)',
+          name: 'คิ้วแบ่งตารางแนวนอน (3 ชั้น · ซ้าย-ขวา)',
           stockMm: 6400,
-          qty: slidePanels * 3,
-          qtyText: '${slidePanels * 3} ชิ้น',
+          qty: slidePanels * 6,
+          qtyText: '${slidePanels * 6} ชิ้น',
           angle: '90° / 90°',
-          formula: sashW,
+          formula: '(($sashW) - 44) / 2',
         ),
         CutPieceSpec(
           section: 'เส้นแบ่งตารางลูกฟัก',
@@ -1138,7 +1146,7 @@ class V0131AlbumFormulaBuilders {
           angle: '90° / 90°',
           formula: isSmoothBox ? mainH : slideH,
         ),
-        if (!isSmoothBox || hasSideTopBot)
+        if (unionHorizBoxesPerBay > 0)
           CutPieceSpec(
             section: 'วงกบและเสาเชื่อมยูเนี่ยน',
             code: 'กล่องเรียบแนวขวางบน',
@@ -1146,12 +1154,33 @@ class V0131AlbumFormulaBuilders {
                 ? 'ขวางกล่องเรียบวงกบและคั่นช่องแสงยูเนี่ยน'
                 : 'ขวางบน-ล่างวงกบช่องยูเนี่ยน (กล่องเรียบ)',
             stockMm: 6400,
-            qty: extraUnion * ((isSmoothBox ? 0 : 2) + (hasSideTopBot ? 2 : 0)),
-            qtyText:
-                '${extraUnion * ((isSmoothBox ? 0 : 2) + (hasSideTopBot ? 2 : 0))} ชิ้น',
+            qty: extraUnion * unionHorizBoxesPerBay,
+            qtyText: '${extraUnion * unionHorizBoxesPerBay} ชิ้น',
             angle: '90° / 90°',
             formula: unionClearW,
           ),
+        if (hasSideTopBot) ...[
+          CutPieceSpec(
+            section: 'คิ้วกระจกช่องแสงฝั่งบานกระทุ้ง',
+            code: 'ฝาแบ็คสั้น',
+            name: 'คิ้วกระจกช่องแสงบน-ล่างยูเนี่ยน (แนวตั้ง)',
+            stockMm: 6400,
+            qty: extraUnion * 4,
+            qtyText: '${extraUnion * 4} ชิ้น',
+            angle: '90° / 90°',
+            formula: sideLightH,
+          ),
+          CutPieceSpec(
+            section: 'คิ้วกระจกช่องแสงฝั่งบานกระทุ้ง',
+            code: 'ฝาแบ็คสั้น',
+            name: 'คิ้วกระจกช่องแสงบน-ล่างยูเนี่ยน (แนวนอน)',
+            stockMm: 6400,
+            qty: extraUnion * 4,
+            qtyText: '${extraUnion * 4} ชิ้น',
+            angle: '90° / 90°',
+            formula: unionClearW,
+          ),
+        ],
         CutPieceSpec(
           section: unionIsAwning
               ? 'บานกระทุ้งข้าง (ยูเนี่ยน)'
@@ -1318,30 +1347,40 @@ class V0131AlbumFormulaBuilders {
       glasses: glasses,
       hardware: [
         HardwareItemSpec(
-          code: '',
+          code: 'MKT-SL-RLR',
           name: 'ล้อบานเลื่อน',
           qtyText: '${movingSlide * 2} ตัว',
         ),
         HardwareItemSpec(
-          code: '',
+          code: 'MKT-SL-LCK',
           name: 'มือจับฝังล็อก',
-          qtyText: '${movingSlide >= 2 ? 2 : 1} ชุด',
+          qtyText: '${(is1f2s || slidePanels == 4) ? 1 : 2} ชุด',
         ),
+        if (slidePanels == 4)
+          const HardwareItemSpec(
+            code: 'MKT-SL-DMY',
+            name: 'มือจับฝังดัมมี่เรียบมีรู',
+            qtyText: '1 ชุด',
+          ),
         HardwareItemSpec(
-          code: '',
+          code: 'MKT-SL-BMP',
           name: 'ยางกันกระแทกบานเลื่อน',
-          qtyText: '${movingSlide >= 2 ? 2 : 1} ตัว',
+          qtyText: '$movingSlide ตัว',
         ),
         if (extraUnion > 0) ...[
           HardwareItemSpec(
-            code: '',
-            name: 'บานพับกระทุ้งยูเนี่ยน 4 นิ้ว',
-            qtyText: '${extraUnion * 2} ตัว',
+            code: 'MKT-UN-HNG',
+            name: unionIsAwning
+                ? 'บานพับกระทุ้งยูเนี่ยน 6 นิ้ว'
+                : 'บานพับบานเปิดยูเนี่ยน 10 นิ้ว',
+            qtyText: '$extraUnion คู่',
           ),
           HardwareItemSpec(
-            code: '',
-            name: 'มือจับกระทุ้งยูเนี่ยน ติดซ้าย',
-            qtyText: '$extraUnion ตัว',
+            code: 'MKT-UN-HDL',
+            name: unionIsAwning
+                ? 'มือจับกระทุ้งยูเนี่ยน'
+                : 'มือจับบานเปิดยูเนี่ยน',
+            qtyText: '$extraUnion ชุด',
           ),
         ],
         if (hasLouver)
@@ -1446,10 +1485,12 @@ class V0131AlbumFormulaBuilders {
       case '15':
         doors = 1;
         topBays = 1;
+        hasMidRail = true;
         isFullSlat = true;
         break;
       case '16':
         doors = 1;
+        hasMidRail = true;
         isFullSlat = true;
         break;
       case '17':
@@ -1508,6 +1549,9 @@ class V0131AlbumFormulaBuilders {
     final String doorFullGlassH = hasTop ? 'H1 - 200' : 'H - 200';
     final String topH = '(H - H1) - 45';
     final String topTransomBarW = topOverDoorOnly ? doorClearW : 'W - 90';
+    final bool isAligned4TopOver2Door2Fix =
+        hasTop && !topOverDoorOnly && doors == 2 && fixedBays == 2 && topBays == 4;
+    final String topCenterBayW = '($doorClearW - 45) / 2';
     final String topBayW = topOverDoorOnly
         ? (topBays > 1
             ? '($doorClearW - ${(topBays - 1) * 45}) / $topBays'
@@ -1515,6 +1559,17 @@ class V0131AlbumFormulaBuilders {
         : (topBays > 1
             ? '(W - ${90 + (topBays - 1) * 45}) / $topBays'
             : 'W - 90');
+    final String fixedUpperClearH = '((($sideH) - 90) * 0.55)';
+    final bool isSplitTwoPaneDoor =
+        hasMidRail && !hasBottomLouver && !isHalfSlat && !isFullSlat;
+    final int swingCleats = 4 +
+        fixedBays * 4 +
+        (fixedHasBottomLouver ? fixedBays * 2 : 0) +
+        (hasTop ? 2 + (topBays - 1) * 2 : 0);
+    final int louverSets = (isFullSlat
+            ? doors * 2
+            : ((hasBottomLouver || isHalfSlat) ? doors : 0)) +
+        (fixedHasBottomLouver ? fixedBays : 0);
 
     final cuts = <CutPieceSpec>[
       const CutPieceSpec(
@@ -1537,16 +1592,17 @@ class V0131AlbumFormulaBuilders {
         angle: '90° / 90°',
         formula: 'W - 90',
       ),
-      CutPieceSpec(
-        section: 'วงกบบานสวิง',
-        code: 'ธรณีสวิง (วงกบล่าง)',
-        name: 'ธรณีสวิง (วงกบล่าง)',
-        stockMm: 6400,
-        qty: 1,
-        qtyText: '1 ชิ้น',
-        angle: '90° / 90°',
-        formula: fixedBays > 0 ? doorClearW : 'W - 90',
-      ),
+      if (doors == 1)
+        CutPieceSpec(
+          section: 'วงกบบานสวิง',
+          code: 'ธรณีสวิง (วงกบล่าง)',
+          name: 'ธรณีสวิง (วงกบล่าง)',
+          stockMm: 6400,
+          qty: 1,
+          qtyText: '1 ชิ้น',
+          angle: '90° / 90°',
+          formula: fixedBays > 0 ? doorClearW : 'W - 90',
+        ),
       CutPieceSpec(
         section: 'วงกบบานสวิง',
         code: 'ฝาแบ็คสั้น',
@@ -1555,7 +1611,7 @@ class V0131AlbumFormulaBuilders {
         qty: 1,
         qtyText: '1 ชิ้น',
         angle: '90° / 90°',
-        formula: hasTop ? topTransomBarW : (fixedBays > 0 ? doorClearW : 'W - 90'),
+        formula: fixedBays > 0 ? doorClearW : 'W - 90',
       ),
       if (fixedBays > 0) ...[
         CutPieceSpec(
@@ -1597,7 +1653,7 @@ class V0131AlbumFormulaBuilders {
           qty: fixedBays * 2,
           qtyText: '${fixedBays * 2} ชิ้น',
           angle: '90° / 90°',
-          formula: '$sideH - 45',
+          formula: fixedHasBottomLouver ? fixedUpperClearH : '$sideH - 45',
         ),
         CutPieceSpec(
           section: 'คิ้วกระจกช่องแสงข้าง',
@@ -1642,16 +1698,38 @@ class V0131AlbumFormulaBuilders {
           angle: '90° / 90°',
           formula: topH,
         ),
-        CutPieceSpec(
-          section: 'คิ้วกระจกช่องแสงบน',
-          code: 'ฝาแบ็คสั้น',
-          name: 'คิ้วกระจกช่องแสงบน (แนวนอน)',
-          stockMm: 6400,
-          qty: topBays * 2,
-          qtyText: '${topBays * 2} ชิ้น',
-          angle: '90° / 90°',
-          formula: topBayW,
-        ),
+        if (isAligned4TopOver2Door2Fix) ...[
+          CutPieceSpec(
+            section: 'คิ้วกระจกช่องแสงบน',
+            code: 'ฝาแบ็คสั้น',
+            name: 'คิ้วกระจกช่องแสงบนริมซ้าย-ขวา (แนวนอน)',
+            stockMm: 6400,
+            qty: 4,
+            qtyText: '4 ชิ้น',
+            angle: '90° / 90°',
+            formula: fixedBayW,
+          ),
+          CutPieceSpec(
+            section: 'คิ้วกระจกช่องแสงบน',
+            code: 'ฝาแบ็คสั้น',
+            name: 'คิ้วกระจกช่องแสงบนกลางเหนือประตูคู่ (แนวนอน)',
+            stockMm: 6400,
+            qty: 4,
+            qtyText: '4 ชิ้น',
+            angle: '90° / 90°',
+            formula: topCenterBayW,
+          ),
+        ] else
+          CutPieceSpec(
+            section: 'คิ้วกระจกช่องแสงบน',
+            code: 'ฝาแบ็คสั้น',
+            name: 'คิ้วกระจกช่องแสงบน (แนวนอน)',
+            stockMm: 6400,
+            qty: topBays * 2,
+            qtyText: '${topBays * 2} ชิ้น',
+            angle: '90° / 90°',
+            formula: topBayW,
+          ),
       ],
       // Door leaves
       CutPieceSpec(
@@ -1709,12 +1787,12 @@ class V0131AlbumFormulaBuilders {
         CutPieceSpec(
           section: 'เส้นแบ่งตารางลูกฟักประตู',
           code: 'ฝาแบ็คสั้น',
-          name: 'คิ้วแบ่งตารางประตู (แนวนอน 4 เส้น)',
+          name: 'คิ้วแบ่งตารางประตู (แนวนอน 4 ชั้น · ซ้าย-ขวา)',
           stockMm: 6400,
-          qty: 4,
-          qtyText: '4 ชิ้น',
+          qty: 8,
+          qtyText: '8 ชิ้น',
           angle: '90° / 90°',
-          formula: doorGlassW,
+          formula: '(($doorGlassW) - 44) / 2',
         ),
         CutPieceSpec(
           section: 'เส้นแบ่งตารางลูกฟักประตู',
@@ -1724,7 +1802,7 @@ class V0131AlbumFormulaBuilders {
           qty: 1,
           qtyText: '1 ชิ้น',
           angle: '90° / 90°',
-          formula: doorFullGlassH,
+          formula: '($doorFullGlassH) - 16',
         ),
       ],
       if (!isFullSlat) ...[
@@ -1733,8 +1811,8 @@ class V0131AlbumFormulaBuilders {
           code: 'คิ้วสวิง',
           name: 'คิ้วสวิงแนวตั้ง · วัดตามจริง',
           stockMm: 0,
-          qty: doors * 2,
-          qtyText: '${doors * 2} ชิ้น',
+          qty: doors * (isSplitTwoPaneDoor ? 4 : 2),
+          qtyText: '${doors * (isSplitTwoPaneDoor ? 4 : 2)} ชิ้น',
           angle: '-',
           formula: 'วัดตามจริง',
         ),
@@ -1743,8 +1821,8 @@ class V0131AlbumFormulaBuilders {
           code: 'คิ้วสวิง',
           name: 'คิ้วสวิงแนวนอน · วัดตามจริง',
           stockMm: 0,
-          qty: doors * 2,
-          qtyText: '${doors * 2} ชิ้น',
+          qty: doors * (isSplitTwoPaneDoor ? 4 : 2),
+          qtyText: '${doors * (isSplitTwoPaneDoor ? 4 : 2)} ชิ้น',
           angle: '-',
           formula: 'วัดตามจริง',
         ),
@@ -1754,8 +1832,8 @@ class V0131AlbumFormulaBuilders {
         code: 'ฉากข้อต่อ',
         name: 'ฉากข้อต่อ 1×1 นิ้ว',
         stockMm: 6400,
-        qty: 4 + fixedBays * 2 + (hasTop ? 2 : 0),
-        qtyText: '${4 + fixedBays * 2 + (hasTop ? 2 : 0)} ชิ้น',
+        qty: swingCleats,
+        qtyText: '$swingCleats ชิ้น',
         angle: '90° / 90°',
         formula: '95 (ค่าคงที่)',
       ),
@@ -1766,14 +1844,18 @@ class V0131AlbumFormulaBuilders {
         GlassPieceSpec(
           name: (hasBottomLouver || isHalfSlat)
               ? 'กระจกบานประตูสวิง (ครึ่งบน · $doors บาน)'
-              : 'กระจกบานประตูสวิง ($doors บาน)',
-          qty: doors,
-          qtyText: '$doors แผ่น',
+              : (isSplitTwoPaneDoor
+                  ? 'กระจกบานประตูสวิง (แบ่งบน-ล่าง · ${doors * 2} แผ่น)'
+                  : 'กระจกบานประตูสวิง ($doors บาน)'),
+          qty: isSplitTwoPaneDoor ? doors * 2 : doors,
+          qtyText: '${isSplitTwoPaneDoor ? doors * 2 : doors} แผ่น',
           siteCut: false,
           wFormula: doorGlassW,
           hFormula: (hasBottomLouver || isHalfSlat)
               ? '(($doorH) * 0.55) - 70'
-              : doorFullGlassH,
+              : (isSplitTwoPaneDoor
+                  ? '((($doorFullGlassH) - 45) / 2)'
+                  : doorFullGlassH),
         ),
       if (fixedBays > 0)
         GlassPieceSpec(
@@ -1785,18 +1867,36 @@ class V0131AlbumFormulaBuilders {
           siteCut: false,
           wFormula: '$fixedBayW - 6',
           hFormula: fixedHasBottomLouver
-              ? '((($sideH) - 45) * 0.55) - 25'
+              ? '$fixedUpperClearH - 6'
               : '($sideH) - 51',
         ),
       if (hasTop)
-        GlassPieceSpec(
-          name: 'กระจกช่องแสงบน ($topBays ช่อง)',
-          qty: topBays,
-          qtyText: '$topBays แผ่น',
-          siteCut: false,
-          wFormula: '$topBayW - 6',
-          hFormula: '$topH - 6',
-        ),
+        if (isAligned4TopOver2Door2Fix) ...[
+          GlassPieceSpec(
+            name: 'กระจกช่องแสงบนริมซ้าย-ขวา (2 ช่อง)',
+            qty: 2,
+            qtyText: '2 แผ่น',
+            siteCut: false,
+            wFormula: '$fixedBayW - 6',
+            hFormula: '$topH - 6',
+          ),
+          GlassPieceSpec(
+            name: 'กระจกช่องแสงบนกลางเหนือประตูคู่ (2 ช่อง)',
+            qty: 2,
+            qtyText: '2 แผ่น',
+            siteCut: false,
+            wFormula: '($topCenterBayW) - 6',
+            hFormula: '$topH - 6',
+          ),
+        ] else
+          GlassPieceSpec(
+            name: 'กระจกช่องแสงบน ($topBays ช่อง)',
+            qty: topBays,
+            qtyText: '$topBays แผ่น',
+            siteCut: false,
+            wFormula: '$topBayW - 6',
+            hFormula: '$topH - 6',
+          ),
     ];
 
     return VerifiedFormulaTable(
@@ -1820,11 +1920,11 @@ class V0131AlbumFormulaBuilders {
           name: 'ชุดกุญแจบานสวิง',
           qtyText: '1 ชุด',
         ),
-        if (hasBottomLouver || isFullSlat || isHalfSlat || fixedHasBottomLouver)
+        if (louverSets > 0)
           HardwareItemSpec(
             code: 'MKT-LOUV-SET',
             name: 'ชุดใบเกล็ด / แผ่นลูกฟักอลูมิเนียมชุดตลาด',
-            qtyText: '${fixedHasBottomLouver ? fixedBays : doors} ชุด',
+            qtyText: '$louverSets ชุด',
           ),
         const HardwareItemSpec(
           code: 'GEN-SIL-01',
@@ -1885,9 +1985,10 @@ class V0131AlbumFormulaBuilders {
     final String leafRailW = fixedBays > 0
         ? '((W / $totalCols) - 75)'
         : (movingDoors == 2 ? '(W - 120) / 2' : 'W - 100');
+    // Glass enters +7.5 mm into left and right vertical stiles (leafRailW + 15 mm)
     final String leafGlassW = fixedBays > 0
-        ? '((W / $totalCols) - 85)'
-        : (movingDoors == 2 ? '(W - 130) / 2' : 'W - 110');
+        ? '((W / $totalCols) - 60)'
+        : (movingDoors == 2 ? '(W - 90) / 2' : 'W - 85');
     final String fixedClearW = fixedBays > 0
         ? '((W / $totalCols) - 90)'
         : '0';
@@ -1895,6 +1996,9 @@ class V0131AlbumFormulaBuilders {
     final String topH = '(H - H1) - 90';
     final String topW =
         topBays > 1 ? '(W - ${90 + (topBays - 1) * 45}) / $topBays' : 'W - 90';
+    final int autoCleats =
+        fixedBays * 4 + (hasTop ? 4 + (topBays - 1) * 2 : 0);
+    final int trackPieces = fixedBays > 0 ? 1 : 2;
 
     final cuts = <CutPieceSpec>[
       CutPieceSpec(
@@ -1902,20 +2006,20 @@ class V0131AlbumFormulaBuilders {
         code: 'รางแขวนบน (รางแขวนใหญ่)',
         name: 'รางแขวนบนประตูออโต้ (รางใหญ่)',
         stockMm: 6400,
-        qty: 1,
-        qtyText: '1 ชิ้น',
+        qty: trackPieces,
+        qtyText: '$trackPieces ชิ้น',
         angle: '90° / 90°',
-        formula: fixedBays > 0 ? 'W' : 'W * 2',
+        formula: 'W',
       ),
       CutPieceSpec(
         section: 'รางออโต้ดอร์',
         code: 'รางแขวนบน (กล่องรางแขวน)',
         name: 'กล่องครอบรางออโต้ดอร์',
         stockMm: 6400,
-        qty: 1,
-        qtyText: '1 ชิ้น',
+        qty: trackPieces,
+        qtyText: '$trackPieces ชิ้น',
         angle: '90° / 90°',
-        formula: fixedBays > 0 ? 'W' : 'W * 2',
+        formula: 'W',
       ),
       CutPieceSpec(
         section: 'กรอบบานเลื่อนออโต้',
@@ -2053,6 +2157,17 @@ class V0131AlbumFormulaBuilders {
           formula: topW,
         ),
       ],
+      if (autoCleats > 0)
+        CutPieceSpec(
+          section: 'อุปกรณ์ยึดมุม',
+          code: 'ฉากข้อต่อ',
+          name: 'ฉากข้อต่อ 1×1 นิ้ว',
+          stockMm: 6400,
+          qty: autoCleats,
+          qtyText: '$autoCleats ชิ้น',
+          angle: '90° / 90°',
+          formula: '95 (ค่าคงที่)',
+        ),
     ];
 
     return VerifiedFormulaTable(
@@ -2113,6 +2228,11 @@ class V0131AlbumFormulaBuilders {
             name: 'ชุดใบเกล็ด / แผ่นลูกฟักอลูมิเนียมชุดตลาด',
             qtyText: '$movingDoors ชุด',
           ),
+        const HardwareItemSpec(
+          code: 'GEN-SIL-01',
+          name: 'ซิลิโคนยาแนว / PU',
+          qtyText: '1 หลอด',
+        ),
       ],
     );
   }

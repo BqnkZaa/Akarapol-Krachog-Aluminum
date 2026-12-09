@@ -162,7 +162,12 @@ export default function ErpCloudPricesPage() {
       const preserveExisting = editingRow !== null && editingRow.kind === kind;
 
       if (kind === "PROFILE") {
-        const effBrand = preserveExisting ? editingRow.brand : brand.trim();
+        const rawBrand = brand.trim();
+        const normalizedBrand =
+          rawBrand === "ชุดตลาด" || rawBrand === "ชุดท้องตลาด" || rawBrand.toUpperCase() === "MARKET"
+            ? "MARKET"
+            : rawBrand;
+        const effBrand = preserveExisting ? editingRow.brand : normalizedBrand;
         const effCode = preserveExisting ? editingRow.code : cleanCode;
         const effThickness = preserveExisting ? editingRow.thickness : thickness.trim();
         const effColor = preserveExisting ? editingRow.color : color.trim();
@@ -346,7 +351,7 @@ export default function ErpCloudPricesPage() {
                   disabled={Boolean(editingRow)}
                   value={brand}
                   onChange={(e) => setBrand(e.target.value)}
-                  placeholder="ICONIQ / ALUMET / ALUFRAME / ORM"
+                  placeholder="ICONIQ / ALUMET / ALUFRAME / ORM / MARKET"
                   className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm disabled:bg-slate-100 disabled:text-slate-500"
                 />
               </div>

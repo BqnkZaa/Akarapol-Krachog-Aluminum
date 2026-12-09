@@ -774,8 +774,17 @@ class _HardwareCatalogPickerBodyState
     super.initState();
     _lastSyncState = CloudSyncService.instance.state.value;
     CloudSyncService.instance.state.addListener(_onSyncStateChanged);
+    final baseRates = widget.multiSelect
+        ? SeedRepository.instance.hardwareRates
+            .where((h) =>
+                h.visibleInCatalog ||
+                h.code.startsWith('MKT-') ||
+                h.code.startsWith('AUTO-') ||
+                h.code == 'GEN-SIL-01')
+            .toList()
+        : SeedRepository.instance.visibleHardwareRates;
     _allHw = PricingEngine.mergeMaterialRates(
-      SeedRepository.instance.visibleHardwareRates,
+      baseRates,
       widget.materialOverrides,
       category: 'HARDWARE',
     )..sort((a, b) {
@@ -937,11 +946,13 @@ class _HardwareCatalogPickerBodyState
                       scrollDirection: Axis.horizontal,
                       padding: const EdgeInsets.symmetric(horizontal: 14),
                       children: [
-                        for (final b in const [
-                          ('ทั้งหมด', 'ทั้งหมด'),
-                          ('ALUMET', 'ALUMET'),
-                          ('VVP', 'VVP'),
-                          ('RP', 'RP Steel Glass'),
+                        for (final b in [
+                          const ('ทั้งหมด', 'ทั้งหมด'),
+                          if (widget.multiSelect)
+                            const ('OTHER', 'ชุดตลาด / ออโต้'),
+                          const ('ALUMET', 'ALUMET'),
+                          const ('VVP', 'VVP'),
+                          const ('RP', 'RP Steel Glass'),
                         ])
                           Padding(
                             padding: const EdgeInsets.only(right: 6),

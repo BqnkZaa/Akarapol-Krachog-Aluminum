@@ -30,7 +30,9 @@ class FormulaEvaluator {
     bool floorDivision = false,
   }) {
     final trimmed = rawFormula.trim();
-    if (trimmed.isEmpty || trimmed.contains('วัดตามจริง')) {
+    if (trimmed.isEmpty ||
+        trimmed.contains('วัดตามจริง') ||
+        trimmed.contains('หน้างาน')) {
       double? est;
       final estMatch = RegExp(r'ประมาณการรวม\s*(.+)\)\s*$').firstMatch(trimmed);
       if (estMatch != null) {

@@ -1405,6 +1405,15 @@ class _MoveCategoryDialogState extends State<_MoveCategoryDialog> {
 // =============================================================================
 // Editable Row Models for Custom System Editor
 // =============================================================================
+List<MaterialRateItem> _studioHardwareCatalogRates() =>
+    SeedRepository.instance.hardwareRates
+        .where((h) =>
+            h.visibleInCatalog ||
+            h.code.startsWith('MKT-') ||
+            h.code.startsWith('AUTO-') ||
+            h.code == 'GEN-SIL-01')
+        .toList();
+
 class _EditableCutRow {
   String section;
   final TextEditingController codeCtrl;
@@ -1984,7 +1993,7 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
       catalog: SeedRepository.instance.allCatalogPrices,
       customOverrides: const {},
     );
-    _catalogHardware = SeedRepository.instance.visibleHardwareRates;
+    _catalogHardware = _studioHardwareCatalogRates();
     _refreshCatalogCachesFromDb();
   }
 
@@ -2001,7 +2010,7 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
           customOverrides: pOv,
         );
         _catalogHardware = PricingEngine.mergeMaterialRates(
-          SeedRepository.instance.visibleHardwareRates,
+          _studioHardwareCatalogRates(),
           mOv,
           category: 'HARDWARE',
         );
@@ -2364,8 +2373,8 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
         final name =
             c.nameCtrl.text.trim().isEmpty ? code : c.nameCtrl.text.trim();
         final qty = (int.tryParse(c.qtyCtrl.text.trim()) ?? 1).clamp(1, 999);
-        final stockMm =
-            (int.tryParse(c.stockMmCtrl.text.trim()) ?? 6400).clamp(1000, 12000);
+        final rawStock = int.tryParse(c.stockMmCtrl.text.trim());
+        final stockMm = rawStock == 0 ? 0 : (rawStock ?? 6400).clamp(1000, 12000);
         final formula = c.formulaCtrl.text.trim().isEmpty
             ? 'วัดตามจริง'
             : c.formulaCtrl.text.trim();
@@ -4424,7 +4433,7 @@ class _FormulaOverrideEditorScreenState
       catalog: SeedRepository.instance.allCatalogPrices,
       customOverrides: const {},
     );
-    _catalogHardware = SeedRepository.instance.visibleHardwareRates;
+    _catalogHardware = _studioHardwareCatalogRates();
     _refreshCatalogCachesFromDb();
   }
 
@@ -4441,7 +4450,7 @@ class _FormulaOverrideEditorScreenState
           customOverrides: pOv,
         );
         _catalogHardware = PricingEngine.mergeMaterialRates(
-          SeedRepository.instance.visibleHardwareRates,
+          _studioHardwareCatalogRates(),
           mOv,
           category: 'HARDWARE',
         );
@@ -4624,8 +4633,8 @@ class _FormulaOverrideEditorScreenState
       final name = c.nameCtrl.text.trim();
       if (code.isEmpty && name.isEmpty) continue;
       final qty = (int.tryParse(c.qtyCtrl.text.trim()) ?? 1).clamp(1, 999);
-      final stockMm =
-          (int.tryParse(c.stockMmCtrl.text.trim()) ?? 6400).clamp(500, 12000);
+      final rawStock = int.tryParse(c.stockMmCtrl.text.trim());
+      final stockMm = rawStock == 0 ? 0 : (rawStock ?? 6400).clamp(500, 12000);
       final qtyFormula = c.qtyFormulaCtrl.text.trim();
       cutSpecs.add(
         CutPieceSpec(
@@ -5254,11 +5263,17 @@ class _FormulaOverrideEditorScreenState
     _EditableCutRow row,
     Map<String, double> vars,
   ) {
-    final res = FormulaEvaluator.evaluate(row.formulaCtrl.text, vars);
-    final preview = row.formulaCtrl.text.contains('วัดตามจริง')
+    final rawText = row.formulaCtrl.text.trim();
+    final isExplicitSite =
+        rawText.contains('วัดตามจริง') || rawText.contains('หน้างาน');
+    final res = FormulaEvaluator.evaluate(rawText, vars);
+    final isPositiveValid = res.valueMm != null && res.valueMm! > 0;
+    final preview = isExplicitSite
         ? 'วัดตามจริง'
         : (res.valueMm != null
-            ? '= ${FormulaEvaluator.formatMm(res.valueMm!)} มม.'
+            ? (res.valueMm! > 0
+                ? '= ${FormulaEvaluator.formatMm(res.valueMm!)} มม.'
+                : 'ค่าติดลบ/ศูนย์ (${FormulaEvaluator.formatMm(res.valueMm!)} มม.)')
             : 'ตรวจสอบสูตร');
     final codeClean = row.codeCtrl.text.trim();
     final nameClean = row.nameCtrl.text.trim();
@@ -5302,9 +5317,9 @@ class _FormulaOverrideEditorScreenState
               style: TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.w700,
-                color: res.valueMm != null
+                color: (isExplicitSite || isPositiveValid)
                     ? const Color(0xFF15803D)
-                    : const Color(0xFFB45309),
+                    : const Color(0xFFDC2626),
               ),
             ),
             IconButton(
@@ -5345,10 +5360,12 @@ class _FormulaOverrideEditorScreenState
               child: TextField(
                 key: ValueKey('override_cut_formula_$idx'),
                 controller: row.formulaCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'สูตรระยะตัด (เช่น W - 36, H - 90)',
+                decoration: InputDecoration(
+                  labelText: _usesH1
+                      ? 'สูตรระยะตัด (เช่น W - 90, H1 - 65, H - H1 - 90)'
+                      : 'สูตรระยะตัด (เช่น W - 36, H - 90)',
                   isDense: true,
-                  border: OutlineInputBorder(),
+                  border: const OutlineInputBorder(),
                 ),
                 onChanged: (_) => setState(() {}),
               ),
@@ -5377,6 +5394,38 @@ class _FormulaOverrideEditorScreenState
             ),
           ],
         ),
+        if (_usesH1) ...[
+          const SizedBox(height: 5),
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            children: [
+              for (final tok in const ['W', 'H', 'H1', 'H - H1 - 90', 'วัดตามจริง'])
+                ActionChip(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  label: Text(
+                    tok,
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: ToolkitColors.royalBlue,
+                    ),
+                  ),
+                  onPressed: () {
+                    setState(() {
+                      if (tok == 'วัดตามจริง') {
+                        row.formulaCtrl.text = tok;
+                      } else {
+                        final cur = row.formulaCtrl.text.trim();
+                        row.formulaCtrl.text = cur.isEmpty ? tok : '$cur $tok';
+                      }
+                    });
+                  },
+                ),
+            ],
+          ),
+        ],
         if (row.showQtyFormula) ...[
           const SizedBox(height: 6),
           TextField(
@@ -5554,11 +5603,15 @@ class _FormulaOverrideEditorScreenState
             Padding(
               padding: const EdgeInsets.only(top: 4),
               child: Text(
-                'ขนาดกระจกทดสอบ = ${FormulaEvaluator.formatMm(gw)} × ${FormulaEvaluator.formatMm(gh)} มม.',
-                style: const TextStyle(
+                (gw > 0 && gh > 0)
+                    ? 'ขนาดกระจกทดสอบ = ${FormulaEvaluator.formatMm(gw)} × ${FormulaEvaluator.formatMm(gh)} มม.'
+                    : 'ขนาดกระจกติดลบ/ศูนย์ (${FormulaEvaluator.formatMm(gw)} × ${FormulaEvaluator.formatMm(gh)} มม.) — ตรวจสอบ H1 < H',
+                style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w700,
-                  color: Color(0xFF15803D),
+                  color: (gw > 0 && gh > 0)
+                      ? const Color(0xFF15803D)
+                      : const Color(0xFFDC2626),
                 ),
               ),
             ),

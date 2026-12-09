@@ -238,11 +238,19 @@ const FORMULA_TOKENS = [
 // Safe pure-TS recursive descent evaluator (no eval / no Function)
 function evaluateFormula(
   rawExpr: string,
-  vars: Record<string, number>
+  vars: Record<string, number>,
+  allowNonPositive = false
 ): { ok: boolean; siteMeasured?: boolean; value?: number; error?: string } {
   const trimmed = rawExpr.trim();
   if (!trimmed) return { ok: false, error: "ว่าง" };
   if (trimmed.includes("วัดตามจริง") || trimmed.includes("หน้างาน")) {
+    const estMatch = trimmed.match(/ประมาณการรวม\s*(.+)\)\s*$/);
+    if (estMatch && estMatch[1]) {
+      const estRes = evaluateFormula(estMatch[1], vars);
+      if (!estRes.ok) {
+        return { ok: false, error: `ประมาณการรวมผิดพลาด: ${estRes.error}` };
+      }
+    }
     return { ok: true, siteMeasured: true };
   }
 
@@ -339,7 +347,11 @@ function evaluateFormula(
       return { ok: false, error: "รูปแบบสูตรไม่ถูกต้อง" };
     }
     if (!Number.isFinite(val)) return { ok: false, error: "ค่าผิดพลาด" };
-    return { ok: true, value: Math.round(val * 10) / 10 };
+    const rounded = Math.round(val * 10) / 10;
+    if (!allowNonPositive && rounded <= 0) {
+      return { ok: false, error: `ค่าติดลบ/ศูนย์ (${rounded} มม.)` };
+    }
+    return { ok: true, value: rounded };
   } catch (err) {
     return {
       ok: false,
@@ -666,7 +678,12 @@ function toAppCustomSystemJson(sys: StudioSystem) {
             section: c.section || "กรอบบาน",
             code: c.code.trim(),
             name: c.name.trim() || c.code.trim(),
-            stockMm: Number(c.stockMm) || 6400,
+            stockMm:
+              c.stockMm === 0 || String(c.stockMm) === "0"
+                ? 0
+                : Number(c.stockMm) > 0
+                ? Number(c.stockMm)
+                : 6400,
             qty: q,
             qtyText: qf ? `${qf} ชิ้น` : `${q} ชิ้น`,
             ...(qf ? { qtyFormula: qf } : {}),
@@ -802,7 +819,12 @@ function normalizeCutSpecs(rawList: unknown[]): CutSpec[] {
       section: String(c.section ?? "กรอบบาน"),
       code: String(c.code ?? ""),
       name: String(c.name ?? ""),
-      stockMm: Number(c.stockMm ?? 6400) || 6400,
+      stockMm:
+        c.stockMm === 0 || c.stockMm === "0"
+          ? 0
+          : Number(c.stockMm) > 0
+          ? Number(c.stockMm)
+          : 6400,
       qty,
       qtyText: String(c.qtyText ?? `${qty} ชิ้น`),
       qtyFormula,
@@ -864,7 +886,12 @@ function toAppFormulaOverrideJson(ov: BuiltinOverrideRecord) {
             section: c.section || "กรอบบาน",
             code: c.code.trim() || c.name.trim(),
             name: c.name.trim() || c.code.trim(),
-            stockMm: Number(c.stockMm) || 6400,
+            stockMm:
+              c.stockMm === 0 || String(c.stockMm) === "0"
+                ? 0
+                : Number(c.stockMm) > 0
+                ? Number(c.stockMm)
+                : 6400,
             qty: q,
             qtyText: qf ? `${qf} ชิ้น` : `${q} ชิ้น`,
             ...(qf ? { qtyFormula: qf } : {}),

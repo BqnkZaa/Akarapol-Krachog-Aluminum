@@ -302,6 +302,17 @@ export function matchHardwareToInventory<T extends InventoryLookupItem>(
     if (byCode) return { item: byCode, matchType: "CODE" };
   }
 
+  //If cleanCode is an explicit Market/Auto/Mosquito/Generic SKU that isn't in inventory,
+  // never fuzzy-match by generic Thai name onto a different brand's (e.g. ALUMET) SKU!
+  const isScopedNonAlumetCode =
+    cleanCode.startsWith("MKT") ||
+    cleanCode.startsWith("AUTO") ||
+    cleanCode.startsWith("MS") ||
+    cleanCode.startsWith("GEN");
+  if (isScopedNonAlumetCode) {
+    return { item: null, matchType: "NONE" };
+  }
+
   if (cleanName) {
     const byExactName = inventory.find(
       (it) => it.name.trim().toLowerCase() === cleanName

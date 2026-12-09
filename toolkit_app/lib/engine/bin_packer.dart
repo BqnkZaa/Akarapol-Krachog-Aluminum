@@ -42,6 +42,24 @@ class BinPacker {
     return (ov != null && ov.isNotEmpty) ? ov : fallbackBrand;
   }
 
+  /// Normalizes identical 1.8"×4" (`44.5×101.6 mm`) Thai Market smooth-box
+  /// orientation aliases onto canonical `กล่องเรียบ` so vertical jambs, headers,
+  /// and sills pack together onto shared 6.40 m bars instead of inflating bar
+  /// counts by 3×–4× in full-bar pricing.
+  static String _canonicalBarCode(String effBrand, String rawCode) {
+    if (effBrand.trim().toUpperCase() == 'MARKET') {
+      final c = rawCode.trim();
+      if (c == 'กล่องเรียบแนวตั้ง' ||
+          c == 'กล่องเรียบแนวขวางบน' ||
+          c == 'กล่องเรียบแนวขวางล่าง' ||
+          c == 'เสาวงกบ (กล่องเรียบ)' ||
+          c == 'ขวางวงกบบน') {
+        return 'กล่องเรียบ';
+      }
+    }
+    return rawCode;
+  }
+
   static String? _cleanOptionSpec(String? raw) {
     final t = raw?.trim() ?? '';
     if (t.isEmpty || t == 'ไม่ระบุ' || t == 'ตามรายการ') return null;
@@ -82,14 +100,15 @@ class BinPacker {
       for (final cut in setRes.cuts) {
         if (cut.stockMm <= 0) continue;
         final effBrand = _effectiveBrand(cut, brandKey);
+        final barCode = _canonicalBarCode(effBrand, cut.code);
         if (cut.isSiteMeasured) {
           if (cut.estimatedTotalMm != null && cut.estimatedTotalMm! > 0) {
-            final key = '$effBrand|${cut.code}|${cut.stockMm}';
+            final key = '$effBrand|$barCode|${cut.stockMm}';
             final bucket = buckets.putIfAbsent(
               key,
               () => _GroupBucket(
                 brand: effBrand,
-                code: cut.code,
+                code: barCode,
                 stockMm: cut.stockMm,
                 specThickness: cleanThick,
                 specColor: cleanColor,
@@ -99,12 +118,12 @@ class BinPacker {
             bucket.estimatedTotalMm += cut.estimatedTotalMm!;
           }
         } else if (cut.lengthMm != null && cut.lengthMm! > 0) {
-          final key = '$effBrand|${cut.code}|${cut.stockMm}';
+          final key = '$effBrand|$barCode|${cut.stockMm}';
           final bucket = buckets.putIfAbsent(
             key,
             () => _GroupBucket(
               brand: effBrand,
-              code: cut.code,
+              code: barCode,
               stockMm: cut.stockMm,
               specThickness: cleanThick,
               specColor: cleanColor,
@@ -213,19 +232,20 @@ class BinPacker {
         for (final cut in setRes.cuts) {
           if (cut.stockMm <= 0) continue;
           final effBrand = _effectiveBrand(cut, item.priceBrandKey);
+          final barCode = _canonicalBarCode(effBrand, cut.code);
           final bucketThick =
-              resolveBucketThickness(effBrand, cut.code, itemThick);
+              resolveBucketThickness(effBrand, barCode, itemThick);
           final specSuffix = separateByItemMaterialSpec
               ? '|${bucketThick ?? ""}|${itemColor ?? ""}'
               : '';
           if (cut.isSiteMeasured) {
             if (cut.estimatedTotalMm != null && cut.estimatedTotalMm! > 0) {
-              final key = '$effBrand|${cut.code}|${cut.stockMm}$specSuffix';
+              final key = '$effBrand|$barCode|${cut.stockMm}$specSuffix';
               final bucket = buckets.putIfAbsent(
                 key,
                 () => _GroupBucket(
                   brand: effBrand,
-                  code: cut.code,
+                  code: barCode,
                   stockMm: cut.stockMm,
                   specThickness: bucketThick,
                   specColor: itemColor,
@@ -235,12 +255,12 @@ class BinPacker {
               bucket.estimatedTotalMm += cut.estimatedTotalMm!;
             }
           } else if (cut.lengthMm != null && cut.lengthMm! > 0) {
-            final key = '$effBrand|${cut.code}|${cut.stockMm}$specSuffix';
+            final key = '$effBrand|$barCode|${cut.stockMm}$specSuffix';
             final bucket = buckets.putIfAbsent(
               key,
               () => _GroupBucket(
                 brand: effBrand,
-                code: cut.code,
+                code: barCode,
                 stockMm: cut.stockMm,
                 specThickness: bucketThick,
                 specColor: itemColor,

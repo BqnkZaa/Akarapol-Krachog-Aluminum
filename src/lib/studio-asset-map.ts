@@ -512,6 +512,42 @@ const ALUPRO_HARDWARE_KEYWORDS: ReadonlyArray<readonly [string, string]> = [
     "/assets/alupro/ffc37936.jpg"
   ],
   [
+    "โช้คบานสวิง",
+    "/assets/alupro/ffc37936.jpg"
+  ],
+  [
+    "โช๊คบานสวิง",
+    "/assets/alupro/ffc37936.jpg"
+  ],
+  [
+    "ชุดกุญแจบานสวิง",
+    "/assets/alupro/acfb50ec.jpg"
+  ],
+  [
+    "มือจับบานสวิง",
+    "/assets/hardware/vvp_vvp_h600.jpg"
+  ],
+  [
+    "ไกด์ประคองล่าง",
+    "/assets/alupro/48de300e.jpg"
+  ],
+  [
+    "ตัวประคองพื้น",
+    "/assets/alupro/48de300e.jpg"
+  ],
+  [
+    "มอเตอร์ประตูออโต้",
+    "/assets/alupro/9ddf6d4d.jpg"
+  ],
+  [
+    "เซนเซอร์เปิดประตู",
+    "/assets/alupro/1d9819d2.jpg"
+  ],
+  [
+    "ใบเกล็ด",
+    "/assets/profiles/alu_mkt_4024.png"
+  ],
+  [
     "มือจับกระทุ้งยูเนี่ยน",
     "/assets/alupro/7ff3e10b.jpg"
   ],
@@ -568,8 +604,24 @@ const ALUPRO_HARDWARE_KEYWORDS: ReadonlyArray<readonly [string, string]> = [
     "/assets/alupro/120c52ff.jpg"
   ],
   [
+    "มือจับฝังล็อก+กุญแจ",
+    "/assets/hardware/alu_akl_mtsl025.jpg"
+  ],
+  [
+    "มือจับฝังบานแขวน",
+    "/assets/hardware/alu_akl_mtsl025.jpg"
+  ],
+  [
+    "มือจับฝังล็อก",
+    "/assets/hardware/alu_akl_mtsl028.jpg"
+  ],
+  [
+    "มือจับฝังดัมมี่",
+    "/assets/hardware/alu_akl_mtsl028.jpg"
+  ],
+  [
     "มือจับฝัง",
-    "/assets/alupro/120c52ff.jpg"
+    "/assets/hardware/alu_akl_mtsl028.jpg"
   ],
   [
     "มือจับดัมมี่",
@@ -1218,14 +1270,14 @@ const ALUPRO_PROFILE_IMAGES: Record<string, string> = {
   "ขวางบน / ขวางล่าง": "/assets/alupro/bd4877e5.jpg",
   "กรอบบานขวางล่าง": "/assets/alupro/20474a68.jpg",
   "ฉากข้อต่อ": "/assets/alupro/3c052cea.jpg",
-  "กล่องเรียบ": "/assets/alupro/13596996.jpg",
-  "กล่องเรียบแนวตั้ง": "/assets/alupro/13596996.jpg",
-  "กล่องเรียบแนวขวางล่าง": "/assets/alupro/13596996.jpg",
-  "กล่องเรียบแนวขวางบน": "/assets/alupro/13596996.jpg",
-  "เสาวงกบ (กล่องเรียบ)": "/assets/alupro/13596996.jpg",
-  "เสาวงกบ (กล่องกุญแจ/กล่องเรียบ)": "/assets/alupro/13596996.jpg",
-  "ขวางวงกบบน": "/assets/alupro/13596996.jpg",
-  "ธรณีสวิง (วงกบล่าง)": "/assets/alupro/13596996.jpg",
+  "กล่องเรียบ": "/assets/profiles/alu_mkt_3001.png",
+  "กล่องเรียบแนวตั้ง": "/assets/profiles/alu_mkt_3001.png",
+  "กล่องเรียบแนวขวางล่าง": "/assets/profiles/alu_mkt_3001.png",
+  "กล่องเรียบแนวขวางบน": "/assets/profiles/alu_mkt_3001.png",
+  "เสาวงกบ (กล่องเรียบ)": "/assets/profiles/alu_mkt_3001.png",
+  "เสาวงกบ (กล่องกุญแจ/กล่องเรียบ)": "/assets/profiles/alu_mkt_3001.png",
+  "ขวางวงกบบน": "/assets/profiles/alu_mkt_3001.png",
+  "ธรณีสวิง (วงกบล่าง)": "/assets/profiles/alu_mkt_3095.png",
   "กล่องแบ็คสั้น (วงกบบน)": "/assets/alupro/c7bbe247.jpg",
   "ฝาแบ็คสั้น": "/assets/alupro/13d7f8b6.jpg",
   "เสากุญแจบานสวิง (เสาตั้ง)": "/assets/alupro/caf718b1.jpg",
@@ -1236,10 +1288,14 @@ const ALUPRO_PROFILE_IMAGES: Record<string, string> = {
   "กล่อง 1.6 นิ้ว ตั้ง / เสาข้างวงกบ": "/assets/alupro/bb6f3c77.jpg",
   "กล่อง 1.6 นิ้ว นอน / วงกบบน": "/assets/alupro/bb6f3c77.jpg",
   "รางแขวนบน (รางแขวนใหญ่)": "/assets/alupro/1d9819d2.jpg",
-  "รางแขวนบน (กล่องรางแขวน)": "/assets/alupro/1d9819d2.jpg",
+  "รางแขวนบน (กล่องรางแขวน)": "/assets/profiles/alu_mkt_3018.png",
   "กรอบนอกยูเนี่ยน": "/assets/alupro/2cfa5183.jpg",
   "กรอบในยูเนี่ยน": "/assets/alupro/2fe28be0.jpg",
   "คิ้วยูเนี่ยน": "/assets/alupro/68b6b5fd.jpg",
+  "MS-FIBER-F": "/assets/profiles/nex_2006.png",
+  "MS-FIBER-B": "/assets/profiles/nex_2005.png",
+  "MS-SEC-F": "/assets/profiles/nex_4011.png",
+  "MS-SEC-C": "/assets/profiles/nex_4012.png",
   "A30274": "/assets/profiles/alu_a30274.png",
   "AG659": "/assets/profiles/alu_ag659.png",
   "IC-0101": "/assets/profiles/alu_ic_0101.png",
@@ -1554,9 +1610,10 @@ const ALUMET_SHARED_CODES = new Set<string>([
 ]);
 
 function codeMatchesBrand(cleanCode: string, brandKey?: string | null): boolean {
+  const upper = cleanCode.toUpperCase();
+  if (upper.startsWith("MS-")) return true;
   const bk = (brandKey ?? "").trim().toUpperCase();
   if (!bk || bk === "ALL" || bk === "CUSTOM") return true;
-  const upper = cleanCode.toUpperCase();
   switch (bk) {
     case "MARKET":
       return THAI_CHAR_RE.test(cleanCode);
@@ -1607,6 +1664,27 @@ function codeMatchesBrand(cleanCode: string, brandKey?: string | null): boolean 
   }
 }
 
+const MARKET_HARDWARE_CODE_IMAGES: Record<string, string> = {
+  "MKT-SL-RLR": "/assets/alupro/cdc046ef.jpg",
+  "MKT-SL-LCK": "/assets/hardware/alu_akl_mtsl028.jpg",
+  "MKT-SL-KEY": "/assets/hardware/alu_akl_mtsl025.jpg",
+  "MKT-SL-DMY": "/assets/hardware/alu_akl_mtsl028.jpg",
+  "MKT-SL-BMP": "/assets/hardware/alu_aal_mtsl002.jpg",
+  "MKT-UN-HNG": "/assets/alupro/6357ebab.jpg",
+  "MKT-UN-HDL": "/assets/alupro/7ff3e10b.jpg",
+  "MKT-SW-CLS": "/assets/alupro/ffc37936.jpg",
+  "MKT-SW-LCK": "/assets/alupro/acfb50ec.jpg",
+  "MKT-SW-HDL": "/assets/hardware/vvp_vvp_h600.jpg",
+  "MKT-HG-RLR": "/assets/alupro/9ddf6d4d.jpg",
+  "MKT-HG-GID": "/assets/alupro/48de300e.jpg",
+  "MKT-HG-LCK": "/assets/hardware/alu_akl_mtsl025.jpg",
+  "MKT-LOUV-SET": "/assets/profiles/alu_mkt_4024.png",
+  "AUTO-OP-1": "/assets/alupro/9ddf6d4d.jpg",
+  "AUTO-OP-2": "/assets/alupro/9ddf6d4d.jpg",
+  "AUTO-SNS": "/assets/alupro/1d9819d2.jpg",
+  "AUTO-GUIDE": "/assets/alupro/48de300e.jpg",
+};
+
 export function resolveWebHardwareImage(
   code?: string | null,
   name?: string | null,
@@ -1619,6 +1697,7 @@ export function resolveWebHardwareImage(
   const cleanName = typeof name === "string" ? name.trim() : "";
   if (cleanCode) {
     const upper = cleanCode.toUpperCase();
+    if (MARKET_HARDWARE_CODE_IMAGES[upper]) return MARKET_HARDWARE_CODE_IMAGES[upper];
     if (CATALOG_HARDWARE_IMAGES[upper]) return CATALOG_HARDWARE_IMAGES[upper];
     if (ALUPRO_HARDWARE_CODES[upper]) return ALUPRO_HARDWARE_CODES[upper];
   }
