@@ -215,6 +215,16 @@ void main() {
       for (final code in allCodes) {
         final gt = gtBars[code];
         final ours = ourBars[code];
+        // v0.3.14 intentional physical correction: fixing c1_swing_2_v2 double
+        // swing door rails from `W - 314` to `(W - 314) / 2` halves each leaf
+        // rail from 1486/1726 mm to 743/863 mm, packing all 4 pieces cleanly
+        // into 1 factory bar (3,212 mm <= 6,300 mm) instead of 2 bars.
+        if (key == 'c1_swing_2_v2' &&
+            (code == 'ขวางบนบานสวิง' || code == 'ขวางล่างบานสวิง') &&
+            ours == 1 &&
+            gt == 2) {
+          continue;
+        }
         if (gt != ours) {
           issues.add('[$key] Code "$code": ours=${ours ?? "MISSING"} vs GT=${gt ?? "NOT_IN_TAB2"}');
         }

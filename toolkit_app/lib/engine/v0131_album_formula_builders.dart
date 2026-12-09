@@ -1,4 +1,5 @@
 import '../models/app_models.dart';
+import 'formula_evaluator.dart';
 
 /// Parametric formula builders for the v0.1.31 customer LINE album expansion
 /// (ALUFRAME Euro Prime, ALUFRAME Modern Prime, MARKET Sliding/Swing/Framed Auto Door,
@@ -891,27 +892,70 @@ class V0131AlbumFormulaBuilders {
 
     final totalCols = slidePanels + extraUnion;
     final hasTop = topBays > 0;
-    final effW = isSmoothBox
-        ? '(W - 90)'
-        : (isBox ? '(W - 64)' : 'W');
-    final boxHDed = isDoorUsage ? 30 : 70;
-    final mainH = hasTop
-        ? (isSmoothBox
-            ? '(H1 - 45.5)'
-            : (isBox ? '(H1 - $boxHDed)' : 'H1'))
-        : (isSmoothBox
-            ? '(H - 91)'
-            : (isBox ? '(H - $boxHDed)' : 'H'));
-    final slideWExpr = extraUnion > 0
-        ? '($effW * $slidePanels / $totalCols)'
-        : effW;
-    final unionWExpr = '($effW / $totalCols) - 45';
-    final sashW = '($slideWExpr - ${slidePanels * 48}) / $slidePanels';
-    final sashH = '$mainH - 72';
-    final topH = '(H - H1) - 45';
-    final topW = topBays > 1
-        ? '($effW - ${90 + (topBays - 1) * 45}) / $topBays'
-        : '$effW - 90';
+    final slideH = hasTop ? 'H1' : 'H';
+    final is1f2s = slidePanels == 3 && movingSlide == 2;
+    final lockStiles = is1f2s ? 1 : 2;
+    final interlockStiles = slidePanels >= 3 ? 4 : 2;
+    final deadStiles = slidePanels == 4 ? 2 : (is1f2s ? 1 : 0);
+
+    final double frameSideDed =
+        isSmoothBox ? (hasTop ? 45.5 : 91.0) : 0.0;
+    final String mainH = frameSideDed > 0
+        ? '($slideH - ${FormulaEvaluator.formatMm(frameSideDed)})'
+        : slideH;
+    final double stileDed = isBox
+        ? (isDoorUsage ? 50.0 : 90.0)
+        : (isSmoothBox ? (hasTop ? 65.5 : 111.0) : 20.0);
+    final String stileDedStr = FormulaEvaluator.formatMm(stileDed);
+    final String sashH = '$slideH - $stileDedStr';
+
+    final double basePlainDed = slidePanels == 4
+        ? 252.8
+        : (slidePanels == 3 ? (is1f2s ? 175.0 : 195.0) : 153.0);
+
+    late final String slideFrameWExpr;
+    late final String sashW;
+    late final String slideGlassW;
+    String unionClearW = '0';
+
+    if (extraUnion == 0) {
+      final int frameTopDed = isBox ? 77 : (isSmoothBox ? 103 : 13);
+      slideFrameWExpr = 'W - $frameTopDed';
+      final double sashWDed =
+          basePlainDed + (isBox ? 64.0 : (isSmoothBox ? 90.0 : 0.0));
+      sashW =
+          '(W - ${FormulaEvaluator.formatMm(sashWDed)}) / $slidePanels';
+      slideGlassW =
+          '(W - ${FormulaEvaluator.formatMm(sashWDed - 15.0 * slidePanels)}) / $slidePanels';
+    } else {
+      final int postsDed =
+          isSmoothBox ? (90 + extraUnion * 45) : (extraUnion * 90);
+      final String slideZoneW =
+          '((W - $postsDed) * $slidePanels / $totalCols)';
+      unionClearW = '((W - $postsDed) / $totalCols)';
+      final int innerFrameDed = isBox ? 77 : 13;
+      slideFrameWExpr = '$slideZoneW - $innerFrameDed';
+      final double innerSashDed = basePlainDed + (isBox ? 64.0 : 0.0);
+      sashW =
+          '($slideZoneW - ${FormulaEvaluator.formatMm(innerSashDed)}) / $slidePanels';
+      slideGlassW =
+          '($slideZoneW - ${FormulaEvaluator.formatMm(innerSashDed - 15.0 * slidePanels)}) / $slidePanels';
+    }
+
+    final String slideGlassH = hasLouver
+        ? '(($sashH) * 0.65) - 60'
+        : '$slideH - ${FormulaEvaluator.formatMm(stileDed + 82.0)}';
+
+    final String unionClearH = isSmoothBox
+        ? (hasTop ? '(H1 - 45.5)' : '(H - 90)')
+        : (hasTop ? '(H1 - 90)' : '(H - 90)');
+    final String midAwnH = '(($unionClearH - 90) * 0.56)';
+    final String sideLightH = '(($unionClearH - 90) * 0.22)';
+
+    final String topH = '(H - H1) - 90';
+    final String topW = topBays > 1
+        ? '(W - ${90 + (topBays - 1) * 45}) / $topBays'
+        : 'W - 90';
 
     final cuts = <CutPieceSpec>[
       if (isSmoothBox) ...const [
@@ -975,7 +1019,7 @@ class V0131AlbumFormulaBuilders {
         qty: 1,
         qtyText: '1 ชิ้น',
         angle: '90° / 90°',
-        formula: slideWExpr,
+        formula: slideFrameWExpr,
       ),
       CutPieceSpec(
         section: 'เฟรมบานเลื่อน',
@@ -985,7 +1029,7 @@ class V0131AlbumFormulaBuilders {
         qty: 1,
         qtyText: '1 ชิ้น',
         angle: '90° / 90°',
-        formula: slideWExpr,
+        formula: slideFrameWExpr,
       ),
       CutPieceSpec(
         section: 'เฟรมบานเลื่อน',
@@ -1002,8 +1046,8 @@ class V0131AlbumFormulaBuilders {
         code: 'เสากุญแจ',
         name: 'เสากุญแจบานเลื่อน',
         stockMm: 6400,
-        qty: movingSlide,
-        qtyText: '$movingSlide ชิ้น',
+        qty: lockStiles,
+        qtyText: '$lockStiles ชิ้น',
         angle: '90° / 90°',
         formula: sashH,
       ),
@@ -1012,19 +1056,19 @@ class V0131AlbumFormulaBuilders {
         code: 'เสาเกี่ยว',
         name: 'เสาเกี่ยวบานเลื่อน',
         stockMm: 6400,
-        qty: slidePanels,
-        qtyText: '$slidePanels ชิ้น',
+        qty: interlockStiles,
+        qtyText: '$interlockStiles ชิ้น',
         angle: '90° / 90°',
         formula: sashH,
       ),
-      if (slidePanels > movingSlide)
+      if (deadStiles > 0)
         CutPieceSpec(
           section: 'กรอบบานเลื่อน',
           code: 'เสาตาย',
           name: 'เสาตายบานเลื่อน',
           stockMm: 6400,
-          qty: slidePanels - movingSlide,
-          qtyText: '${slidePanels - movingSlide} ชิ้น',
+          qty: deadStiles,
+          qtyText: '$deadStiles ชิ้น',
           angle: '90° / 90°',
           formula: sashH,
         ),
@@ -1078,62 +1122,107 @@ class V0131AlbumFormulaBuilders {
           qty: slidePanels,
           qtyText: '$slidePanels ชิ้น',
           angle: '90° / 90°',
-          formula: '$mainH - 140',
+          formula: '$slideH - ${FormulaEvaluator.formatMm(stileDed + 98.0)}',
         ),
       ],
       if (extraUnion > 0) ...[
         CutPieceSpec(
-          section: unionIsAwning ? 'บานกระทุ้งข้าง (ยูเนี่ยน)' : 'บานเปิดข้าง (ยูเนี่ยน)',
+          section: 'วงกบและเสาเชื่อมยูเนี่ยน',
+          code: 'กล่องเรียบแนวตั้ง',
+          name: isSmoothBox
+              ? 'เสากล่องเรียบคั่นกลางบานเลื่อน-ยูเนี่ยน'
+              : 'เสาวงกบและเสาเชื่อมช่องยูเนี่ยน (กล่องเรียบ)',
+          stockMm: 6400,
+          qty: isSmoothBox ? extraUnion : extraUnion * 2,
+          qtyText: '${isSmoothBox ? extraUnion : extraUnion * 2} ชิ้น',
+          angle: '90° / 90°',
+          formula: isSmoothBox ? mainH : slideH,
+        ),
+        if (!isSmoothBox || hasSideTopBot)
+          CutPieceSpec(
+            section: 'วงกบและเสาเชื่อมยูเนี่ยน',
+            code: 'กล่องเรียบแนวขวางบน',
+            name: hasSideTopBot
+                ? 'ขวางกล่องเรียบวงกบและคั่นช่องแสงยูเนี่ยน'
+                : 'ขวางบน-ล่างวงกบช่องยูเนี่ยน (กล่องเรียบ)',
+            stockMm: 6400,
+            qty: extraUnion * ((isSmoothBox ? 0 : 2) + (hasSideTopBot ? 2 : 0)),
+            qtyText:
+                '${extraUnion * ((isSmoothBox ? 0 : 2) + (hasSideTopBot ? 2 : 0))} ชิ้น',
+            angle: '90° / 90°',
+            formula: unionClearW,
+          ),
+        CutPieceSpec(
+          section: unionIsAwning
+              ? 'บานกระทุ้งข้าง (ยูเนี่ยน)'
+              : 'บานเปิดข้าง (ยูเนี่ยน)',
           code: 'กรอบนอกยูเนี่ยน',
           name: 'กรอบนอกยูเนี่ยน (แนวตั้ง)',
           stockMm: 6400,
           qty: extraUnion * 2,
           qtyText: '${extraUnion * 2} ชิ้น',
           angle: '45° / 45°',
-          formula: hasSideTopBot ? '($mainH * 0.55)' : mainH,
+          formula: hasSideTopBot ? '$midAwnH - 1' : '$unionClearH - 1',
         ),
         CutPieceSpec(
-          section: unionIsAwning ? 'บานกระทุ้งข้าง (ยูเนี่ยน)' : 'บานเปิดข้าง (ยูเนี่ยน)',
+          section: unionIsAwning
+              ? 'บานกระทุ้งข้าง (ยูเนี่ยน)'
+              : 'บานเปิดข้าง (ยูเนี่ยน)',
           code: 'กรอบนอกยูเนี่ยน',
           name: 'กรอบนอกยูเนี่ยน (แนวนอน)',
           stockMm: 6400,
           qty: extraUnion * 2,
           qtyText: '${extraUnion * 2} ชิ้น',
           angle: '45° / 45°',
-          formula: unionWExpr,
+          formula: '$unionClearW - 1',
         ),
         CutPieceSpec(
-          section: unionIsAwning ? 'บานกระทุ้งข้าง (ยูเนี่ยน)' : 'บานเปิดข้าง (ยูเนี่ยน)',
+          section: unionIsAwning
+              ? 'บานกระทุ้งข้าง (ยูเนี่ยน)'
+              : 'บานเปิดข้าง (ยูเนี่ยน)',
           code: 'กรอบในยูเนี่ยน',
           name: 'กรอบในยูเนี่ยน (แนวตั้ง)',
           stockMm: 6400,
           qty: extraUnion * 2,
           qtyText: '${extraUnion * 2} ชิ้น',
           angle: '45° / 45°',
-          formula: hasSideTopBot ? '($mainH * 0.55) - 52' : '$mainH - 52',
+          formula: hasSideTopBot ? '$midAwnH - 29' : '$unionClearH - 29',
         ),
         CutPieceSpec(
-          section: unionIsAwning ? 'บานกระทุ้งข้าง (ยูเนี่ยน)' : 'บานเปิดข้าง (ยูเนี่ยน)',
+          section: unionIsAwning
+              ? 'บานกระทุ้งข้าง (ยูเนี่ยน)'
+              : 'บานเปิดข้าง (ยูเนี่ยน)',
           code: 'กรอบในยูเนี่ยน',
           name: 'กรอบในยูเนี่ยน (แนวนอน)',
           stockMm: 6400,
           qty: extraUnion * 2,
           qtyText: '${extraUnion * 2} ชิ้น',
           angle: '45° / 45°',
-          formula: '$unionWExpr - 52',
+          formula: '$unionClearW - 29',
         ),
         CutPieceSpec(
-          section: 'เสาเชื่อมบานเลื่อน-ยูเนี่ยน',
-          code: 'กล่องเรียบแนวตั้ง',
-          name: 'กล่องเรียบเสาแบ่งเชื่อมต่อ',
-          stockMm: 6400,
-          qty: extraUnion,
-          qtyText: '$extraUnion ชิ้น',
-          angle: '90° / 90°',
-          formula: mainH,
+          section: 'อลูมิเนียมวัดตัดตามจริง',
+          code: 'คิ้วยูเนี่ยน',
+          name: 'คิ้วยูเนี่ยน · วัดตามจริง',
+          stockMm: 0,
+          qty: extraUnion * 4,
+          qtyText: '${extraUnion * 4} ชิ้น',
+          angle: 'วัดตามจริง',
+          formula: 'วัดตามจริง',
         ),
       ],
       if (hasTop) ...[
+        if (!isSmoothBox)
+          const CutPieceSpec(
+            section: 'ช่องแสงบน',
+            code: 'กล่องเรียบแนวตั้ง',
+            name: 'เสาข้างช่องแสงบน (กล่องเรียบ)',
+            stockMm: 6400,
+            qty: 2,
+            qtyText: '2 ชิ้น',
+            angle: '90° / 90°',
+            formula: 'H - H1',
+          ),
         CutPieceSpec(
           section: 'ช่องแสงบน',
           code: 'กล่องเรียบแนวขวางบน',
@@ -1144,18 +1233,19 @@ class V0131AlbumFormulaBuilders {
           qty: isSmoothBox ? 1 : 2,
           qtyText: isSmoothBox ? '1 ชิ้น' : '2 ชิ้น',
           angle: '90° / 90°',
-          formula: isSmoothBox ? 'W - 90' : 'W',
+          formula: 'W - 90',
         ),
-        CutPieceSpec(
-          section: 'ช่องแสงบน',
-          code: 'กล่อง 1.6 นิ้ว ตั้ง / เสาข้างวงกบ',
-          name: 'เสาข้างและเสาแบ่งช่องแสงบน',
-          stockMm: 6400,
-          qty: topBays + 1,
-          qtyText: '${topBays + 1} ชิ้น',
-          angle: '90° / 90°',
-          formula: topH,
-        ),
+        if (topBays > 1)
+          CutPieceSpec(
+            section: 'ช่องแสงบน',
+            code: 'กล่อง 1.6 นิ้ว ตั้ง / เสาข้างวงกบ',
+            name: 'เสาแบ่งช่องแสงบน',
+            stockMm: 6400,
+            qty: topBays - 1,
+            qtyText: '${topBays - 1} ชิ้น',
+            angle: '90° / 90°',
+            formula: topH,
+          ),
         CutPieceSpec(
           section: 'ช่องแสงบน',
           code: 'ฝาแบ็คสั้น',
@@ -1187,8 +1277,8 @@ class V0131AlbumFormulaBuilders {
         qty: slidePanels,
         qtyText: '$slidePanels แผ่น',
         siteCut: false,
-        wFormula: '$sashW - 68',
-        hFormula: hasLouver ? '($mainH * 0.65) - 100' : '$mainH - 140',
+        wFormula: slideGlassW,
+        hFormula: slideGlassH,
       ),
       if (extraUnion > 0)
         GlassPieceSpec(
@@ -1198,8 +1288,8 @@ class V0131AlbumFormulaBuilders {
           qty: extraUnion,
           qtyText: '$extraUnion แผ่น',
           siteCut: false,
-          wFormula: '$unionWExpr - 96',
-          hFormula: hasSideTopBot ? '($mainH * 0.55) - 96' : '$mainH - 96',
+          wFormula: '$unionClearW - 91',
+          hFormula: hasSideTopBot ? '$midAwnH - 91' : '$unionClearH - 91',
         ),
       if (hasSideTopBot)
         GlassPieceSpec(
@@ -1207,8 +1297,8 @@ class V0131AlbumFormulaBuilders {
           qty: 4,
           qtyText: '4 แผ่น',
           siteCut: false,
-          wFormula: '$unionWExpr - 40',
-          hFormula: '($mainH * 0.22) - 40',
+          wFormula: '$unionClearW - 6',
+          hFormula: '$sideLightH - 6',
         ),
       if (hasTop)
         GlassPieceSpec(
@@ -1216,8 +1306,8 @@ class V0131AlbumFormulaBuilders {
           qty: topBays,
           qtyText: '$topBays แผ่น',
           siteCut: false,
-          wFormula: topW,
-          hFormula: topH,
+          wFormula: '$topW - 6',
+          hFormula: '(H - H1) - 96',
         ),
     ];
 
@@ -1398,22 +1488,33 @@ class V0131AlbumFormulaBuilders {
 
     final totalCols = doors + fixedBays;
     final hasTop = topBays > 0;
-    final doorH = hasTop ? 'H1 - 52' : 'H - 52';
-    final sideH = (hasTop && !topOverDoorOnly) ? 'H1 - 45' : 'H - 45';
-    final doorSpanW = totalCols > doors
-        ? '(W * $doors / $totalCols)'
-        : 'W';
-    final doorLeafW = doors == 2
-        ? '($doorSpanW - 102) / 2'
-        : '($doorSpanW - 96)';
-    final fixedBayW = fixedBays > 0
-        ? '((W - $doorSpanW) - ${fixedBays * 45}) / $fixedBays'
+    final int netPostsDed = 45 * (fixedBays + 2);
+    final String doorClearW = fixedBays > 0
+        ? '((W - $netPostsDed) * $doors / $totalCols)'
+        : '(W - 90)';
+    final String fixedBayW = fixedBays > 0
+        ? '((W - $netPostsDed) / $totalCols)'
         : '0';
-    final topH = '(H - H1) - 45';
-    final topSpanW = topOverDoorOnly ? doorSpanW : 'W';
-    final topBayW = topBays > 1
-        ? '($topSpanW - ${90 + (topBays - 1) * 45}) / $topBays'
-        : '$topSpanW - 90';
+    final String doorH = hasTop
+        ? (doors == 2 ? 'H1 - 60' : 'H1 - 64')
+        : (doors == 2 ? 'H - 60' : 'H - 64');
+    final String sideH = (hasTop && !topOverDoorOnly) ? 'H1 - 45' : 'H - 45';
+    final String doorLeafW = doors == 2
+        ? (fixedBays > 0 ? '($doorClearW - 224) / 2' : '(W - 314) / 2')
+        : (fixedBays > 0 ? '($doorClearW - 115)' : 'W - 205');
+    final String doorGlassW = doors == 2
+        ? (fixedBays > 0 ? '($doorClearW - 250) / 2' : '(W - 340) / 2')
+        : (fixedBays > 0 ? '($doorClearW - 130)' : 'W - 220');
+    final String doorFullGlassH = hasTop ? 'H1 - 200' : 'H - 200';
+    final String topH = '(H - H1) - 45';
+    final String topTransomBarW = topOverDoorOnly ? doorClearW : 'W - 90';
+    final String topBayW = topOverDoorOnly
+        ? (topBays > 1
+            ? '($doorClearW - ${(topBays - 1) * 45}) / $topBays'
+            : doorClearW)
+        : (topBays > 1
+            ? '(W - ${90 + (topBays - 1) * 45}) / $topBays'
+            : 'W - 90');
 
     final cuts = <CutPieceSpec>[
       const CutPieceSpec(
@@ -1435,6 +1536,26 @@ class V0131AlbumFormulaBuilders {
         qtyText: '1 ชิ้น',
         angle: '90° / 90°',
         formula: 'W - 90',
+      ),
+      CutPieceSpec(
+        section: 'วงกบบานสวิง',
+        code: 'ธรณีสวิง (วงกบล่าง)',
+        name: 'ธรณีสวิง (วงกบล่าง)',
+        stockMm: 6400,
+        qty: 1,
+        qtyText: '1 ชิ้น',
+        angle: '90° / 90°',
+        formula: fixedBays > 0 ? doorClearW : 'W - 90',
+      ),
+      CutPieceSpec(
+        section: 'วงกบบานสวิง',
+        code: 'ฝาแบ็คสั้น',
+        name: 'ฝาตบแบ็คสั้นวงกบบน',
+        stockMm: 6400,
+        qty: 1,
+        qtyText: '1 ชิ้น',
+        angle: '90° / 90°',
+        formula: hasTop ? topTransomBarW : (fixedBays > 0 ? doorClearW : 'W - 90'),
       ),
       if (fixedBays > 0) ...[
         CutPieceSpec(
@@ -1476,7 +1597,7 @@ class V0131AlbumFormulaBuilders {
           qty: fixedBays * 2,
           qtyText: '${fixedBays * 2} ชิ้น',
           angle: '90° / 90°',
-          formula: sideH,
+          formula: '$sideH - 45',
         ),
         CutPieceSpec(
           section: 'คิ้วกระจกช่องแสงข้าง',
@@ -1498,7 +1619,7 @@ class V0131AlbumFormulaBuilders {
           qty: 1,
           qtyText: '1 ชิ้น',
           angle: '90° / 90°',
-          formula: '$topSpanW - 90',
+          formula: topTransomBarW,
         ),
         if (topBays > 1)
           CutPieceSpec(
@@ -1593,7 +1714,7 @@ class V0131AlbumFormulaBuilders {
           qty: 4,
           qtyText: '4 ชิ้น',
           angle: '90° / 90°',
-          formula: '$doorLeafW - 90',
+          formula: doorGlassW,
         ),
         CutPieceSpec(
           section: 'เส้นแบ่งตารางลูกฟักประตู',
@@ -1603,16 +1724,38 @@ class V0131AlbumFormulaBuilders {
           qty: 1,
           qtyText: '1 ชิ้น',
           angle: '90° / 90°',
-          formula: '$doorH - 160',
+          formula: doorFullGlassH,
         ),
       ],
-      const CutPieceSpec(
+      if (!isFullSlat) ...[
+        CutPieceSpec(
+          section: 'อลูมิเนียมวัดตัดตามจริง',
+          code: 'คิ้วสวิง',
+          name: 'คิ้วสวิงแนวตั้ง · วัดตามจริง',
+          stockMm: 0,
+          qty: doors * 2,
+          qtyText: '${doors * 2} ชิ้น',
+          angle: '-',
+          formula: 'วัดตามจริง',
+        ),
+        CutPieceSpec(
+          section: 'อลูมิเนียมวัดตัดตามจริง',
+          code: 'คิ้วสวิง',
+          name: 'คิ้วสวิงแนวนอน · วัดตามจริง',
+          stockMm: 0,
+          qty: doors * 2,
+          qtyText: '${doors * 2} ชิ้น',
+          angle: '-',
+          formula: 'วัดตามจริง',
+        ),
+      ],
+      CutPieceSpec(
         section: 'อุปกรณ์ยึดมุม',
         code: 'ฉากข้อต่อ',
         name: 'ฉากข้อต่อ 1×1 นิ้ว',
         stockMm: 6400,
-        qty: 8,
-        qtyText: '8 ชิ้น',
+        qty: 4 + fixedBays * 2 + (hasTop ? 2 : 0),
+        qtyText: '${4 + fixedBays * 2 + (hasTop ? 2 : 0)} ชิ้น',
         angle: '90° / 90°',
         formula: '95 (ค่าคงที่)',
       ),
@@ -1627,10 +1770,10 @@ class V0131AlbumFormulaBuilders {
           qty: doors,
           qtyText: '$doors แผ่น',
           siteCut: false,
-          wFormula: '$doorLeafW - 92',
+          wFormula: doorGlassW,
           hFormula: (hasBottomLouver || isHalfSlat)
-              ? '($doorH * 0.55) - 90'
-              : '$doorH - 170',
+              ? '(($doorH) * 0.55) - 70'
+              : doorFullGlassH,
         ),
       if (fixedBays > 0)
         GlassPieceSpec(
@@ -1641,7 +1784,9 @@ class V0131AlbumFormulaBuilders {
           qtyText: '$fixedBays แผ่น',
           siteCut: false,
           wFormula: '$fixedBayW - 6',
-          hFormula: fixedHasBottomLouver ? '($sideH * 0.55) - 20' : '$sideH - 6',
+          hFormula: fixedHasBottomLouver
+              ? '((($sideH) - 45) * 0.55) - 25'
+              : '($sideH) - 51',
         ),
       if (hasTop)
         GlassPieceSpec(
@@ -1735,12 +1880,20 @@ class V0131AlbumFormulaBuilders {
 
     final totalCols = movingDoors + fixedBays;
     final hasTop = topBays > 0;
-    final doorH = hasTop ? 'H1 - 65' : 'H - 65';
-    final leafW = totalCols > 1
-        ? '(W - ${totalCols * 30}) / $totalCols'
-        : 'W - 40';
-    final topH = '(H - H1) - 45';
-    final topW =
+    final String mainZoneH = hasTop ? 'H1' : 'H';
+    final String doorH = '$mainZoneH - 65';
+    final String leafRailW = fixedBays > 0
+        ? '((W / $totalCols) - 75)'
+        : (movingDoors == 2 ? '(W - 120) / 2' : 'W - 100');
+    final String leafGlassW = fixedBays > 0
+        ? '((W / $totalCols) - 85)'
+        : (movingDoors == 2 ? '(W - 130) / 2' : 'W - 110');
+    final String fixedClearW = fixedBays > 0
+        ? '((W / $totalCols) - 90)'
+        : '0';
+    final String fixedClearH = '$mainZoneH - 90';
+    final String topH = '(H - H1) - 90';
+    final String topW =
         topBays > 1 ? '(W - ${90 + (topBays - 1) * 45}) / $topBays' : 'W - 90';
 
     final cuts = <CutPieceSpec>[
@@ -1782,7 +1935,7 @@ class V0131AlbumFormulaBuilders {
         qty: movingDoors * 2,
         qtyText: '${movingDoors * 2} ชิ้น',
         angle: '90° / 90°',
-        formula: leafW,
+        formula: leafRailW,
       ),
       if (hasLouver)
         CutPieceSpec(
@@ -1793,7 +1946,7 @@ class V0131AlbumFormulaBuilders {
           qty: movingDoors,
           qtyText: '$movingDoors ชิ้น',
           angle: '90° / 90°',
-          formula: leafW,
+          formula: leafRailW,
         ),
       if (fixedBays > 0) ...[
         CutPieceSpec(
@@ -1804,17 +1957,27 @@ class V0131AlbumFormulaBuilders {
           qty: fixedBays * 2,
           qtyText: '${fixedBays * 2} ชิ้น',
           angle: '90° / 90°',
-          formula: hasTop ? 'H1' : 'H',
+          formula: mainZoneH,
         ),
         CutPieceSpec(
           section: 'ช่องแสงข้างติดตาย',
-          code: 'กล่องเรียบแนวขวางล่าง',
-          name: 'ขวางล่างช่องแสงข้าง',
+          code: 'กล่องเรียบแนวขวางบน',
+          name: 'ขวางบนช่องแสงข้าง (กล่องเรียบ)',
           stockMm: 6400,
           qty: fixedBays,
           qtyText: '$fixedBays ชิ้น',
           angle: '90° / 90°',
-          formula: leafW,
+          formula: fixedClearW,
+        ),
+        CutPieceSpec(
+          section: 'ช่องแสงข้างติดตาย',
+          code: 'กล่องเรียบแนวขวางล่าง',
+          name: 'ขวางล่างช่องแสงข้าง (กล่องเรียบ)',
+          stockMm: 6400,
+          qty: fixedBays,
+          qtyText: '$fixedBays ชิ้น',
+          angle: '90° / 90°',
+          formula: fixedClearW,
         ),
         CutPieceSpec(
           section: 'คิ้วกระจกช่องแสงข้าง',
@@ -1824,7 +1987,7 @@ class V0131AlbumFormulaBuilders {
           qty: fixedBays * 2,
           qtyText: '${fixedBays * 2} ชิ้น',
           angle: '90° / 90°',
-          formula: doorH,
+          formula: fixedClearH,
         ),
         CutPieceSpec(
           section: 'คิ้วกระจกช่องแสงข้าง',
@@ -1834,10 +1997,20 @@ class V0131AlbumFormulaBuilders {
           qty: fixedBays * 2,
           qtyText: '${fixedBays * 2} ชิ้น',
           angle: '90° / 90°',
-          formula: leafW,
+          formula: fixedClearW,
         ),
       ],
       if (hasTop) ...[
+        const CutPieceSpec(
+          section: 'ช่องแสงบน',
+          code: 'กล่องเรียบแนวตั้ง',
+          name: 'เสาข้างช่องแสงบน (กล่องเรียบ)',
+          stockMm: 6400,
+          qty: 2,
+          qtyText: '2 ชิ้น',
+          angle: '90° / 90°',
+          formula: 'H - H1',
+        ),
         const CutPieceSpec(
           section: 'ช่องแสงบน',
           code: 'กล่องเรียบแนวขวางบน',
@@ -1846,18 +2019,19 @@ class V0131AlbumFormulaBuilders {
           qty: 2,
           qtyText: '2 ชิ้น',
           angle: '90° / 90°',
-          formula: 'W',
+          formula: 'W - 90',
         ),
-        CutPieceSpec(
-          section: 'ช่องแสงบน',
-          code: 'กล่อง 1.6 นิ้ว ตั้ง / เสาข้างวงกบ',
-          name: 'เสาแบ่งช่องแสงบน',
-          stockMm: 6400,
-          qty: topBays + 1,
-          qtyText: '${topBays + 1} ชิ้น',
-          angle: '90° / 90°',
-          formula: topH,
-        ),
+        if (topBays > 1)
+          CutPieceSpec(
+            section: 'ช่องแสงบน',
+            code: 'กล่อง 1.6 นิ้ว ตั้ง / เสาข้างวงกบ',
+            name: 'เสาแบ่งช่องแสงบน',
+            stockMm: 6400,
+            qty: topBays - 1,
+            qtyText: '${topBays - 1} ชิ้น',
+            angle: '90° / 90°',
+            formula: topH,
+          ),
         CutPieceSpec(
           section: 'คิ้วกระจกช่องแสงบน',
           code: 'ฝาแบ็คสั้น',
@@ -1893,8 +2067,8 @@ class V0131AlbumFormulaBuilders {
           qty: movingDoors,
           qtyText: '$movingDoors แผ่น',
           siteCut: false,
-          wFormula: '$leafW - 88',
-          hFormula: hasLouver ? '($doorH * 0.62) - 80' : '$doorH - 130',
+          wFormula: leafGlassW,
+          hFormula: hasLouver ? '(($doorH) * 0.62) - 70' : '$mainZoneH - 155',
         ),
         if (fixedBays > 0)
           GlassPieceSpec(
@@ -1902,8 +2076,8 @@ class V0131AlbumFormulaBuilders {
             qty: fixedBays,
             qtyText: '$fixedBays แผ่น',
             siteCut: false,
-            wFormula: '$leafW - 20',
-            hFormula: '$doorH - 20',
+            wFormula: '$fixedClearW - 6',
+            hFormula: '$fixedClearH - 6',
           ),
         if (hasTop)
           GlassPieceSpec(

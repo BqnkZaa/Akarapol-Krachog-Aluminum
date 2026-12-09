@@ -158,6 +158,14 @@ void main() {
               cut.name.contains('แนวตั้ง')) {
             continue;
           }
+          // v0.3.14 intentional physical correction: raw Toolkit v0.1.7 omitted
+          // '/ 2' on double swing door top/bottom rails (`W - 314` instead of
+          // `(W - 314) / 2`, making each leaf rail 1,486 mm wide while its
+          // glass was 730 mm wide).
+          if (key == 'c1_swing_2_v2' &&
+              (cut.code == 'ขวางบนบานสวิง' || cut.code == 'ขวางล่างบานสวิง')) {
+            continue;
+          }
           totalCutChecks++;
           final val = res.valueMm!;
           final matched = gtLens.any((g) => (g - val).abs() <= 0.6);

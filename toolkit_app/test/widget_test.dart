@@ -88,14 +88,8 @@ void main() {
         if (!gls.siteCut) {
           final gw = FormulaEvaluator.evaluateNumber(gls.wFormula, vars);
           final gh = FormulaEvaluator.evaluateNumber(gls.hFormula, vars);
-          if (tbl.key.startsWith('c1_s2') || tbl.key.startsWith('c1_s4')) {
-            // Intentional Toolkit v0.1.7 quirk: Cat 1 sliding glass is 0 x 0
-            expect(gw, 0.0);
-            expect(gh, 0.0);
-          } else {
-            expect(gw > 0, isTrue, reason: 'Glass W <= 0 on ${tbl.key}: ${gls.wFormula}');
-            expect(gh > 0, isTrue, reason: 'Glass H <= 0 on ${tbl.key}: ${gls.hFormula}');
-          }
+          expect(gw > 0, isTrue, reason: 'Glass W <= 0 on ${tbl.key}: ${gls.wFormula}');
+          expect(gh > 0, isTrue, reason: 'Glass H <= 0 on ${tbl.key}: ${gls.hFormula}');
         }
       }
     }

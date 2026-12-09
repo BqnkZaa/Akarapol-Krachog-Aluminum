@@ -426,7 +426,8 @@ class ParametricSystemResolver {
     final String? cutBrandOverride =
         resolvedProfileBrand != baseBrand ? resolvedProfileBrand : null;
 
-    const frameDed = 60.0;
+    final bool isMarketButtBox = resolvedProfileBrand == 'MARKET';
+    final double frameDed = isMarketButtBox ? 90.0 : 60.0;
     const mullionThick = 45.0;
     const glassClearance = 6.0;
 
@@ -438,6 +439,8 @@ class ParametricSystemResolver {
     }) {
       if (!zoneW.isFinite || !zoneH.isFinite || zoneW <= 0 || zoneH <= 0) return;
       final safeCols = cols.clamp(1, 99);
+      final horizFrameLen =
+          isMarketButtBox ? _safeClamp(zoneW - 90.0, 50.0, zoneW) : zoneW;
       final innerH = _safeClamp(zoneH - frameDed, 50.0, zoneH);
       final bayW = _safeClamp(
         (zoneW - frameDed - (safeCols - 1) * mullionThick) / safeCols,
@@ -455,7 +458,7 @@ class ParametricSystemResolver {
           name: '$frameLabel — $zoneLabel (บน-ล่าง)',
           stockMm: 6400,
           isSiteMeasured: false,
-          lengthMm: zoneW,
+          lengthMm: horizFrameLen,
           qtyPerSet: 2,
           totalQty: 2 * qtyMult,
           angle: '90° / 90°',
@@ -955,11 +958,14 @@ class ParametricSystemResolver {
     }
 
     // 3. Apply Exact Option & Pattern Modifiers per System
-    if (pattern.id.startsWith('c1_pat_s')) {
+    if (pattern.id == 'c1_pat_s2_alt' ||
+        pattern.id == 'c1_pat_s2_1s1f' ||
+        pattern.id == 'c1_pat_s4_ctr') {
       _applyCat1MarketSlidingModifiers(
         patternId: pattern.id,
         opts: selectedOptions,
         cuts: cuts,
+        glasses: glasses,
         hardware: hardware,
       );
     } else if (key.startsWith('mkt_sld_ext:') ||
@@ -1369,6 +1375,7 @@ class ParametricSystemResolver {
     required String patternId,
     required Map<String, String> opts,
     required List<CutPieceSpec> cuts,
+    required List<GlassPieceSpec> glasses,
     required List<HardwareItemSpec> hardware,
   }) {
     final frameMode = opts['frame_mode'] ?? 'plain';
@@ -1560,6 +1567,34 @@ class ParametricSystemResolver {
           ..addAll(updated);
       }
     }
+
+    // Sync exact Thai Market sliding glass formula (sashRailW + 15 mm into stile grooves; stileH - 82 mm)
+    final int panels = patternId == 'c1_pat_s4_ctr' ? 4 : 2;
+    final double basePlainSashWDed = patternId == 'c1_pat_s4_ctr'
+        ? 252.8
+        : (patternId == 'c1_pat_s2_1s1f' ? 133.0 : 153.0);
+    final double sashWDed = basePlainSashWDed +
+        (frameMode == 'box_frame'
+            ? 64.0
+            : (frameMode == 'smooth_box' ? 90.0 : 0.0));
+    final double stileDed = frameMode == 'box_frame'
+        ? (usageType == 'window' ? 90.0 : 50.0)
+        : (frameMode == 'smooth_box' ? 111.0 : 20.0);
+    final String glassWDedStr =
+        FormulaEvaluator.formatMm(sashWDed - 15.0 * panels);
+    final String glassHDedStr = FormulaEvaluator.formatMm(stileDed + 82.0);
+    glasses
+      ..clear()
+      ..add(
+        GlassPieceSpec(
+          name: 'กระจกบานเลื่อน',
+          qty: panels,
+          qtyText: '$panels แผ่น',
+          siteCut: false,
+          wFormula: '(W - $glassWDedStr) / $panels',
+          hFormula: 'H - $glassHDedStr',
+        ),
+      );
 
     _applyCat1MarketSlidingHardwareOptions(opts: opts, hardware: hardware);
   }
@@ -6873,13 +6908,13 @@ class ParametricSystemResolver {
           angle: '90° / 90°',
           formula: bays > 1 ? '(W - ${90 + (bays - 1) * 45}) / $bays' : 'W - 90',
         ),
-        const CutPieceSpec(
+        CutPieceSpec(
           section: 'อุปกรณ์ยึดมุม',
           code: 'ฉากข้อต่อ',
           name: 'ฉากข้อต่อ 1×1 นิ้ว',
           stockMm: 6400,
-          qty: 4,
-          qtyText: '4 ชิ้น',
+          qty: 4 + (bays - 1) * 2,
+          qtyText: '${4 + (bays - 1) * 2} ชิ้น',
           angle: '90° / 90°',
           formula: '95 (ค่าคงที่)',
         ),
@@ -6928,11 +6963,13 @@ class ParametricSystemResolver {
     final stileDed = fm == 'box_frame'
         ? (isDoorUsage ? 50.0 : 90.0)
         : (fm == 'smooth_box' ? (hasTransom ? 65.5 : 111.0) : 20.0);
-    final sashWDed = fm == 'box_frame'
-        ? (isS4 ? 330 : (isS3 ? 275 : 217))
-        : (fm == 'smooth_box'
-            ? (isS4 ? 355 : (isS3 ? 300 : 243))
-            : (isS4 ? 253 : (isS3 ? 195 : 133)));
+    final double basePlainSashWDed = isS4
+        ? 252.8
+        : (isS3 ? 195.0 : (is1s1f ? 133.0 : 153.0));
+    final double sashWDed = basePlainSashWDed +
+        (fm == 'box_frame' ? 64.0 : (fm == 'smooth_box' ? 90.0 : 0.0));
+    final String sashWDedStr = FormulaEvaluator.formatMm(sashWDed);
+    final String stileDedStr = FormulaEvaluator.formatMm(stileDed);
 
     final panels = isS4 ? 4 : (isS3 ? 3 : 2);
     final lockStiles = is1s1f ? 1 : 2;
@@ -7071,7 +7108,7 @@ class ParametricSystemResolver {
         qty: lockStiles,
         qtyText: '$lockStiles ชิ้น',
         angle: '90° / 90°',
-        formula: '$slideH - $stileDed',
+        formula: '$slideH - $stileDedStr',
       ),
       CutPieceSpec(
         section: 'กรอบบาน',
@@ -7081,7 +7118,7 @@ class ParametricSystemResolver {
         qty: interlockStiles,
         qtyText: '$interlockStiles ชิ้น',
         angle: '90° / 90°',
-        formula: '$slideH - $stileDed',
+        formula: '$slideH - $stileDedStr',
       ),
       if (deadStiles > 0)
         CutPieceSpec(
@@ -7092,7 +7129,7 @@ class ParametricSystemResolver {
           qty: deadStiles,
           qtyText: '$deadStiles ชิ้น',
           angle: '90° / 90°',
-          formula: '$slideH - $stileDed',
+          formula: '$slideH - $stileDedStr',
         ),
       CutPieceSpec(
         section: 'กรอบบาน',
@@ -7102,7 +7139,7 @@ class ParametricSystemResolver {
         qty: panels,
         qtyText: '$panels ชิ้น',
         angle: '90° / 90°',
-        formula: '(W - $sashWDed) / $panels',
+        formula: '(W - $sashWDedStr) / $panels',
       ),
       CutPieceSpec(
         section: 'กรอบบาน',
@@ -7112,18 +7149,21 @@ class ParametricSystemResolver {
         qty: panels,
         qtyText: '$panels ชิ้น',
         angle: '90° / 90°',
-        formula: '(W - $sashWDed) / $panels',
+        formula: '(W - $sashWDedStr) / $panels',
       ),
     ]);
 
+    final String glassWDedStr =
+        FormulaEvaluator.formatMm(sashWDed - 15.0 * panels);
+    final String glassHDedStr = FormulaEvaluator.formatMm(stileDed + 82.0);
     final glasses = <GlassPieceSpec>[
       GlassPieceSpec(
         name: 'กระจกบานเลื่อน',
         qty: panels,
         qtyText: '$panels แผ่น',
         siteCut: false,
-        wFormula: '(W - ${sashWDed + 14 * panels}) / $panels',
-        hFormula: '$slideH - ${stileDed + 92}',
+        wFormula: '(W - $glassWDedStr) / $panels',
+        hFormula: '$slideH - $glassHDedStr',
       ),
     ];
 
@@ -7160,7 +7200,7 @@ class ParametricSystemResolver {
           qty: 2,
           qtyText: '2 ชิ้น',
           angle: '90° / 90°',
-          formula: isSmoothTransom ? 'H - H1 - 45' : 'H - H1 - 90',
+          formula: 'H - H1 - 90',
         ),
         CutPieceSpec(
           section: tLabel,
@@ -7180,7 +7220,7 @@ class ParametricSystemResolver {
           qtyText: '1 แผ่น',
           siteCut: false,
           wFormula: 'W - 96',
-          hFormula: isSmoothTransom ? 'H - H1 - 51' : 'H - H1 - 96',
+          hFormula: 'H - H1 - 96',
         ),
       );
     }

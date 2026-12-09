@@ -220,12 +220,12 @@
     ],
     "glasses": [
       {
-        "name": "กระจก",
+        "name": "กระจกบานเลื่อน",
         "qty": 2,
         "qtyText": "2 แผ่น",
         "siteCut": false,
-        "wFormula": "0",
-        "hFormula": "0"
+        "wFormula": "(W - 103) / 2",
+        "hFormula": "H - 102"
       }
     ],
     "hardware": [
@@ -333,12 +333,12 @@
     ],
     "glasses": [
       {
-        "name": "กระจก",
+        "name": "กระจกบานเลื่อน",
         "qty": 2,
         "qtyText": "2 แผ่น",
         "siteCut": false,
-        "wFormula": "0",
-        "hFormula": "0"
+        "wFormula": "(W - 187) / 2",
+        "hFormula": "H - 172"
       }
     ],
     "hardware": [
@@ -476,12 +476,12 @@
     ],
     "glasses": [
       {
-        "name": "กระจก",
+        "name": "กระจกบานเลื่อน",
         "qty": 2,
         "qtyText": "2 แผ่น",
         "siteCut": false,
-        "wFormula": "0",
-        "hFormula": "0"
+        "wFormula": "(W - 213) / 2",
+        "hFormula": "H - 193"
       }
     ],
     "hardware": []
@@ -571,7 +571,16 @@
         "formula": "(W - 252.8) / 4"
       }
     ],
-    "glasses": [],
+    "glasses": [
+      {
+        "name": "กระจกบานเลื่อน",
+        "qty": 4,
+        "qtyText": "4 แผ่น",
+        "siteCut": false,
+        "wFormula": "(W - 192.8) / 4",
+        "hFormula": "H - 102"
+      }
+    ],
     "hardware": [
       {
         "code": "",
@@ -744,7 +753,7 @@
         "qty": 2,
         "qtyText": "2 ชิ้น",
         "angle": "90° / 90°",
-        "formula": "W - 314"
+        "formula": "(W - 314) / 2"
       },
       {
         "section": "อลูมิเนียม",
@@ -754,15 +763,15 @@
         "qty": 2,
         "qtyText": "2 ชิ้น",
         "angle": "90° / 90°",
-        "formula": "W - 314"
+        "formula": "(W - 314) / 2"
       },
       {
         "section": "อลูมิเนียมวัดตัดตามจริง",
         "code": "คิ้วสวิง",
         "name": "คิ้วสวิงแนวตั้ง · วัดตามจริง",
         "stockMm": 6400,
-        "qty": 2,
-        "qtyText": "2 ชิ้น",
+        "qty": 4,
+        "qtyText": "4 ชิ้น",
         "angle": "-",
         "formula": "วัดตามจริง"
       },
@@ -771,8 +780,8 @@
         "code": "คิ้วสวิง",
         "name": "คิ้วสวิงแนวนอน · วัดตามจริง",
         "stockMm": 6400,
-        "qty": 2,
-        "qtyText": "2 ชิ้น",
+        "qty": 4,
+        "qtyText": "4 ชิ้น",
         "angle": "-",
         "formula": "วัดตามจริง"
       }
@@ -866,12 +875,12 @@
     ],
     "glasses": [
       {
-        "name": "กระจก Market Union",
+        "name": "กระจกบานกระทุ้งยูเนี่ยน",
         "qty": 1,
         "qtyText": "1 แผ่น",
-        "siteCut": true,
-        "wFormula": "",
-        "hFormula": ""
+        "siteCut": false,
+        "wFormula": "W - 181",
+        "hFormula": "H - 181"
       }
     ],
     "hardware": [
@@ -964,12 +973,12 @@
     ],
     "glasses": [
       {
-        "name": "กระจก Market Union",
+        "name": "กระจกบานเปิดยูเนี่ยน",
         "qty": 1,
         "qtyText": "1 แผ่น",
-        "siteCut": true,
-        "wFormula": "",
-        "hFormula": ""
+        "siteCut": false,
+        "wFormula": "W - 181",
+        "hFormula": "H - 181"
       }
     ],
     "hardware": [

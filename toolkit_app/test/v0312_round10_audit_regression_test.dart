@@ -233,7 +233,7 @@ void main() {
         expect(mktBoxDoor.sets.first.cuts.any((c) => c.code == 'เฟรมล่างไม่ติดกล่อง'), isTrue);
         expect(mktBoxDoor.sets.first.cuts.any((c) => c.code == 'ฉากข้อต่อ'), isTrue);
         final topFrameBox = mktBoxDoor.sets.first.cuts.firstWhere((c) => c.code == 'เฟรมบนติดกล่อง');
-        expect(topFrameBox.lengthMm, closeTo(2936.0, 0.5));
+        expect(topFrameBox.lengthMm, closeTo(2923.0, 0.5)); // W - 77 matching c1_s2_boxframe
 
         final mktSmooth = ParametricSystemResolver.calculate(
           brandTitle: 'ชุดตลาด',
