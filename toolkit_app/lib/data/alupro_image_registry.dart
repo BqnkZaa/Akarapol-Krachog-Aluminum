@@ -226,15 +226,15 @@ class AluproImageRegistry {
     'MS-FIBER-B': 'assets/profiles/nex_2005.png',
     'MS-SEC-F': 'assets/profiles/nex_4011.png',
     'MS-SEC-C': 'assets/profiles/nex_4012.png',
-    'กล่องเรียบ': 'assets/profiles/alu_mkt_3001.png',
-    'กล่องเรียบแนวตั้ง': 'assets/profiles/alu_mkt_3001.png',
-    'กล่องเรียบแนวขวางบน': 'assets/profiles/alu_mkt_3001.png',
-    'กล่องเรียบแนวขวางล่าง': 'assets/profiles/alu_mkt_3001.png',
-    'เสาวงกบ (กล่องเรียบ)': 'assets/profiles/alu_mkt_3001.png',
-    'เสาวงกบ (กล่องกุญแจ/กล่องเรียบ)': 'assets/profiles/alu_mkt_3001.png',
-    'ขวางวงกบบน': 'assets/profiles/alu_mkt_3001.png',
-    'ธรณีสวิง (วงกบล่าง)': 'assets/profiles/alu_mkt_3095.png',
-    'รางแขวนบน (กล่องรางแขวน)': 'assets/profiles/alu_mkt_3018.png',
+    'กล่องเรียบ': 'assets/profiles/alu_mkt_3013.png',
+    'กล่องเรียบแนวตั้ง': 'assets/profiles/alu_mkt_3013.png',
+    'กล่องเรียบแนวขวางบน': 'assets/profiles/alu_mkt_3013.png',
+    'กล่องเรียบแนวขวางล่าง': 'assets/profiles/alu_mkt_3013.png',
+    'เสาวงกบ (กล่องเรียบ)': 'assets/profiles/alu_mkt_3013.png',
+    'เสาวงกบ (กล่องกุญแจ/กล่องเรียบ)': 'assets/profiles/alu_mkt_3013.png',
+    'ขวางวงกบบน': 'assets/profiles/alu_mkt_3013.png',
+    'ธรณีสวิง (วงกบล่าง)': 'assets/profiles/alu_mkt_3067.png',
+    'รางแขวนบน (กล่องรางแขวน)': 'assets/profiles/alu_mkt_3060.png',
   };
 
   static const Map<String, String> _marketHardwareOverrides = {
@@ -251,7 +251,7 @@ class AluproImageRegistry {
     'MKT-HG-RLR': 'assets/alupro/9ddf6d4d.jpg',
     'MKT-HG-GID': 'assets/alupro/48de300e.jpg',
     'MKT-HG-LCK': 'assets/hardware/alu_akl_mtsl025.jpg',
-    'MKT-LOUV-SET': 'assets/profiles/alu_mkt_4024.png',
+    'MKT-LOUV-SET': 'assets/profiles/alu_io_0208.png',
     'AUTO-OP-1': 'assets/alupro/9ddf6d4d.jpg',
     'AUTO-OP-2': 'assets/alupro/9ddf6d4d.jpg',
     'AUTO-SNS': 'assets/alupro/1d9819d2.jpg',
@@ -620,7 +620,7 @@ class AluproImageRegistry {
       return 'assets/alupro/48de300e.jpg';
     }
     if (hay.contains('ใบเกล็ด') || hay.contains('ลูกฟักอลูมิเนียม')) {
-      return 'assets/profiles/alu_mkt_4024.png';
+      return 'assets/profiles/alu_io_0208.png';
     }
     if (hay.contains('มอเตอร์ประตูออโต้')) {
       return 'assets/alupro/9ddf6d4d.jpg';

@@ -1552,8 +1552,8 @@ class CatalogDefinitions {
             ),
             PatternCardDef(
               id: 'c1_mkt_s4_top',
-              title: 'บานเลื่อนแบ่ง 4 เปิดกลาง + ช่องแสงบน',
-              subtitle: 'เลื่อน 4 เปิดกลาง พร้อมช่องแสงบน',
+              title: 'บานเลื่อนแบ่ง 4 เปิดกลาง + ช่องแสงบน 4 ช่อง',
+              subtitle: 'เลื่อน 4 เปิดกลาง พร้อมช่องแสงบนแบ่ง 4 ช่อง',
               baseFormulaKey: 'mkt_ext:s4_ctr_top',
               auxType: AuxDimensionType.refHeightH1,
               auxLabel: 'H1 ความสูงส่วนชุดบานเลื่อน (มม.) · ช่องแสงบน = H − H1',
@@ -1561,8 +1561,8 @@ class CatalogDefinitions {
             ),
             PatternCardDef(
               id: 'c1_mkt_s4_bot',
-              title: 'บานเลื่อนแบ่ง 4 เปิดกลาง + ช่องแสงล่าง',
-              subtitle: 'เลื่อน 4 เปิดกลาง พร้อมช่องแสงล่าง',
+              title: 'บานเลื่อนแบ่ง 4 เปิดกลาง + ช่องแสงล่าง 4 ช่อง',
+              subtitle: 'เลื่อน 4 เปิดกลาง พร้อมช่องแสงล่างแบ่ง 4 ช่อง',
               baseFormulaKey: 'mkt_ext:s4_ctr_bot',
               auxType: AuxDimensionType.refHeightH1,
               auxLabel: 'H1 ความสูงส่วนชุดบานเลื่อน (มม.) · ช่องแสงล่าง = H − H1',

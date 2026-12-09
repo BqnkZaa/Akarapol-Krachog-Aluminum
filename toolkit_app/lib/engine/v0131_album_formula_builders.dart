@@ -1854,7 +1854,7 @@ class V0131AlbumFormulaBuilders {
           hFormula: (hasBottomLouver || isHalfSlat)
               ? '(($doorH) * 0.55) - 70'
               : (isSplitTwoPaneDoor
-                  ? '((($doorFullGlassH) - 45) / 2)'
+                  ? '((($doorFullGlassH) - 56) / 2)'
                   : doorFullGlassH),
         ),
       if (fixedBays > 0)
@@ -2004,7 +2004,9 @@ class V0131AlbumFormulaBuilders {
       CutPieceSpec(
         section: 'รางออโต้ดอร์',
         code: 'รางแขวนบน (รางแขวนใหญ่)',
-        name: 'รางแขวนบนประตูออโต้ (รางใหญ่)',
+        name: fixedBays > 0
+            ? 'รางแขวนบนประตูออโต้ (รางใหญ่)'
+            : 'รางแขวนบนประตูออโต้ (รางใหญ่ · ช่วงเปิด+ระยะเลื่อนรวม 2×W)',
         stockMm: 6400,
         qty: trackPieces,
         qtyText: '$trackPieces ชิ้น',
@@ -2014,7 +2016,9 @@ class V0131AlbumFormulaBuilders {
       CutPieceSpec(
         section: 'รางออโต้ดอร์',
         code: 'รางแขวนบน (กล่องรางแขวน)',
-        name: 'กล่องครอบรางออโต้ดอร์',
+        name: fixedBays > 0
+            ? 'กล่องครอบรางออโต้ดอร์'
+            : 'กล่องครอบรางออโต้ดอร์ (ช่วงเปิด+ระยะเลื่อนรวม 2×W)',
         stockMm: 6400,
         qty: trackPieces,
         qtyText: '$trackPieces ชิ้น',

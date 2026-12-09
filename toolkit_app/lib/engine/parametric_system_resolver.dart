@@ -7465,6 +7465,7 @@ class ParametricSystemResolver {
     final isS3 = variant == 's3';
     final is1s1f = variant.startsWith('1s1f');
     final isS4 = variant.startsWith('s4_ctr');
+    final int transomBays = isS4 ? 4 : 1;
 
     final slideH = hasTransom ? 'H1' : 'H';
     final frameSideDed = fm == 'smooth_box'
@@ -7497,7 +7498,8 @@ class ParametricSystemResolver {
 
     final cuts = <CutPieceSpec>[];
     if (fm == 'box_frame') {
-      final int boxCleats = 2 + (hasTransom ? 4 : 0);
+      final int boxCleats =
+          2 + (hasTransom ? 4 + (transomBays - 1) * 2 : 0);
       cuts.addAll([
         CutPieceSpec(
           section: 'เฟรมและวงกบ',
@@ -7543,7 +7545,8 @@ class ParametricSystemResolver {
     } else {
       if (fm == 'smooth_box') {
         final int smoothCleats =
-            (omitFloorBox ? 2 : 4) + (hasTransom ? 2 : 0);
+            (omitFloorBox ? 2 : 4) +
+                (hasTransom ? 2 + (transomBays - 1) * 2 : 0);
         cuts.addAll([
           const CutPieceSpec(
             section: 'วงกบกล่องเรียบ',
@@ -7695,6 +7698,12 @@ class ParametricSystemResolver {
     if (hasTransom) {
       final tLabel = isTop ? 'ช่องแสงบน' : 'ช่องแสงล่าง';
       final isSmoothTransom = fm == 'smooth_box';
+      final String transomBayW = transomBays > 1
+          ? '(W - ${90 + (transomBays - 1) * 45}) / $transomBays'
+          : 'W - 90';
+      final String transomGlassW = transomBays > 1
+          ? '(W - ${90 + (transomBays - 1) * 45 + 6 * transomBays}) / $transomBays'
+          : 'W - 96';
       cuts.addAll([
         if (!isSmoothTransom)
           CutPieceSpec(
@@ -7717,13 +7726,24 @@ class ParametricSystemResolver {
           angle: '90° / 90°',
           formula: 'W - 90',
         ),
+        if (transomBays > 1)
+          CutPieceSpec(
+            section: tLabel,
+            code: 'กล่อง 1.6 นิ้ว ตั้ง / เสาข้างวงกบ',
+            name: 'เสาแบ่ง$tLabel',
+            stockMm: 6400,
+            qty: transomBays - 1,
+            qtyText: '${transomBays - 1} ชิ้น',
+            angle: '90° / 90°',
+            formula: 'H - H1 - 90',
+          ),
         CutPieceSpec(
           section: tLabel,
           code: 'ฝาแบ็คสั้น',
           name: 'คิ้วกระจก$tLabel (แนวตั้ง)',
           stockMm: 6400,
-          qty: 2,
-          qtyText: '2 ชิ้น',
+          qty: transomBays * 2,
+          qtyText: '${transomBays * 2} ชิ้น',
           angle: '90° / 90°',
           formula: 'H - H1 - 90',
         ),
@@ -7732,10 +7752,10 @@ class ParametricSystemResolver {
           code: 'ฝาแบ็คสั้น',
           name: 'คิ้วกระจก$tLabel (แนวนอน)',
           stockMm: 6400,
-          qty: 2,
-          qtyText: '2 ชิ้น',
+          qty: transomBays * 2,
+          qtyText: '${transomBays * 2} ชิ้น',
           angle: '90° / 90°',
-          formula: 'W - 90',
+          formula: transomBayW,
         ),
         if (fm == 'plain')
           CutPieceSpec(
@@ -7743,19 +7763,21 @@ class ParametricSystemResolver {
             code: 'ฉากข้อต่อ',
             name: 'ฉากข้อต่อ$tLabel',
             stockMm: 6400,
-            qty: 4,
-            qtyText: '4 ชิ้น',
+            qty: 4 + (transomBays - 1) * 2,
+            qtyText: '${4 + (transomBays - 1) * 2} ชิ้น',
             angle: '90° / 90°',
             formula: '95 (ค่าคงที่)',
           ),
       ]);
       glasses.add(
         GlassPieceSpec(
-          name: 'กระจก$tLabel',
-          qty: 1,
-          qtyText: '1 แผ่น',
+          name: transomBays > 1
+              ? 'กระจก$tLabel ($transomBays ช่อง)'
+              : 'กระจก$tLabel',
+          qty: transomBays,
+          qtyText: '$transomBays แผ่น',
           siteCut: false,
-          wFormula: 'W - 96',
+          wFormula: transomGlassW,
           hFormula: 'H - H1 - 96',
         ),
       );

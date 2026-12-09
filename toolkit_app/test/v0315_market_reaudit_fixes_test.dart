@@ -248,7 +248,62 @@ void main() {
       final doorGlass08 = out08.sets.first.glasses
           .firstWhere((g) => g.name.contains('ประตูสวิง'));
       expect(doorGlass08.totalPanels, 4);
-      expect(doorGlass08.heightMm, closeTo((1850.0 - 45.0) / 2.0, 0.01));
+      // 3031 ขวางบนประตูสวิง (อกไก่กลาง) is 51.0 mm + 5.0 mm rubber clearance = 56.0 mm
+      expect(doorGlass08.heightMm, closeTo((1850.0 - 56.0) / 2.0, 0.01));
+
+      // c1_mkt_s4_top & c1_mkt_s4_bot match mkt_sld_4_top4.jpg / mkt_sld_4_bot4.jpg (4 transom bays + 3 mullions)
+      for (final pid in const ['c1_mkt_s4_top', 'c1_mkt_s4_bot']) {
+        final s4Pat = CatalogDefinitions.findPatternById(pid)!.pattern;
+        final outS4T = ParametricSystemResolver.calculate(
+          brandTitle: 'ชุดตลาด',
+          priceBrandKey: 'MARKET',
+          systemTitle: 'บานเลื่อน',
+          pattern: s4Pat,
+          selectedOptions: const {'frame_mode': 'plain'},
+          sizeRows: const [
+            SizeRowInput(widthMm: 3200, heightMm: 2400, auxMm: 1900, qty: 1),
+          ],
+        );
+        final mullions = outS4T.sets.first.cuts
+            .firstWhere((c) => c.code == 'กล่อง 1.6 นิ้ว ตั้ง / เสาข้างวงกบ');
+        expect(mullions.qtyPerSet, 3, reason: '$pid has 3 transom mullions');
+        expect(mullions.lengthMm, closeTo(410.0, 0.01));
+        final transGlass = outS4T.sets.first.glasses
+            .firstWhere((g) => g.name.contains('4 ช่อง'));
+        expect(transGlass.totalPanels, 4, reason: '$pid emits 4 transom glass panes');
+        expect(transGlass.widthMm, closeTo((3200.0 - 249.0) / 4.0, 0.01));
+        expect(transGlass.heightMm, closeTo(404.0, 0.01));
+      }
+
+      // Authentic ALUMET Mini Catalogue Ver.2020 CAD asset mappings (3013, 3067, 3060, iO-0208)
+      expect(
+        AluproImageRegistry.instance.resolveProfileAsset(
+          code: 'กล่องเรียบแนวตั้ง',
+          brandKey: 'MARKET',
+        ),
+        'assets/profiles/alu_mkt_3013.png',
+      );
+      expect(
+        AluproImageRegistry.instance.resolveProfileAsset(
+          code: 'ธรณีสวิง (วงกบล่าง)',
+          brandKey: 'MARKET',
+        ),
+        'assets/profiles/alu_mkt_3067.png',
+      );
+      expect(
+        AluproImageRegistry.instance.resolveProfileAsset(
+          code: 'รางแขวนบน (กล่องรางแขวน)',
+          brandKey: 'MARKET',
+        ),
+        'assets/profiles/alu_mkt_3060.png',
+      );
+      expect(
+        AluproImageRegistry.instance.resolveHardwareAsset(
+          code: 'MKT-LOUV-SET',
+          name: 'ชุดใบเกล็ด / แผ่นลูกฟักอลูมิเนียมชุดตลาด',
+        ),
+        'assets/profiles/alu_io_0208.png',
+      );
 
       // swg_17: side fixed vertical bead matches upper glass + 6 mm
       final swg17 = CatalogDefinitions.findPatternById('c1_mkt_swg_17')!.pattern;
