@@ -109,6 +109,7 @@ class ParametricSystemResolver {
           _appendSupplementalLightPieces(
             priceBrandKey: priceBrandKey,
             supplementalBrandOverride: selectedOptions['supp_light_brand'],
+            baseHasZeroAluminumCuts: table.cuts.isEmpty,
             row: row,
             setIndex: i + 1,
             cuts: evaluatedCuts,
@@ -238,9 +239,13 @@ class ParametricSystemResolver {
 
   /// Appends exact aluminum frame, mullion dividers, glazing beads, and glass
   /// dimensions for any user-enabled supplemental left/right sidelights & top transom.
+  /// Supports `FRAMELESS` (`0 เส้นอลูมิเนียม`) as the default for VVP/RP shower &
+  /// frameless patterns (or any 0-aluminum pattern) so no unsolicited aluminum bars
+  /// are injected unless the user explicitly chooses a framed brand (`MARKET`/`ALUMET`/`ALUFRAME`).
   static void _appendSupplementalLightPieces({
     required String priceBrandKey,
     String? supplementalBrandOverride,
+    bool baseHasZeroAluminumCuts = false,
     required SizeRowInput row,
     required int setIndex,
     required List<EvaluatedCutItem> cuts,
@@ -248,14 +253,79 @@ class ParametricSystemResolver {
   }) {
     final baseBrand = priceBrandKey.trim().toUpperCase();
     final overrideClean = (supplementalBrandOverride ?? '').trim().toUpperCase();
-    final bool isFramelessBase = baseBrand == 'VVP' || baseBrand == 'RP';
+    final bool isFramelessBase =
+        baseBrand == 'VVP' || baseBrand == 'RP' || baseHasZeroAluminumCuts;
     final String effectiveBrand;
     if (overrideClean.isNotEmpty && overrideClean != 'AUTO') {
       effectiveBrand = overrideClean;
     } else if (isFramelessBase) {
-      effectiveBrand = 'MARKET';
+      effectiveBrand = 'FRAMELESS';
     } else {
       effectiveBrand = baseBrand;
+    }
+
+    final qtyMult = row.qty > 0 ? row.qty : 1;
+
+    // Pure frameless supplemental lights: 0 aluminum cuts, tempered glass panels only (-4 mm clearance)
+    if (effectiveBrand == 'FRAMELESS' || effectiveBrand == 'NONE') {
+      const framelessClearance = 4.0;
+      void addFramelessZone({
+        required String zoneLabel,
+        required double zoneW,
+        required double zoneH,
+        required int cols,
+      }) {
+        if (!zoneW.isFinite || !zoneH.isFinite || zoneW <= 0 || zoneH <= 0) {
+          return;
+        }
+        final safeCols = cols.clamp(1, 99);
+        final perPanelW = zoneW / safeCols;
+        final glassW =
+            _safeClamp(perPanelW - framelessClearance, 40.0, perPanelW);
+        final glassH = _safeClamp(zoneH - framelessClearance, 40.0, zoneH);
+        glasses.add(
+          EvaluatedGlassItem(
+            name: safeCols > 1
+                ? 'กระจก$zoneLabel (บานเปลือย · แบ่ง $safeCols ช่อง)'
+                : 'กระจก$zoneLabel (บานเปลือย)',
+            siteCut: false,
+            widthMm: glassW,
+            heightMm: glassH,
+            totalPanels: safeCols * qtyMult,
+            setIndex: setIndex,
+          ),
+        );
+      }
+
+      final sideH =
+          row.topTransomFullWidth ? row.heightMm : row.totalOverallHeightMm;
+      if ((row.leftSideWidthMm ?? 0) > 0) {
+        addFramelessZone(
+          zoneLabel: 'ช่องแสงซ้าย',
+          zoneW: row.leftSideWidthMm!,
+          zoneH: sideH,
+          cols: row.leftSideCols,
+        );
+      }
+      if ((row.rightSideWidthMm ?? 0) > 0) {
+        addFramelessZone(
+          zoneLabel: 'ช่องแสงขวา',
+          zoneW: row.rightSideWidthMm!,
+          zoneH: sideH,
+          cols: row.rightSideCols,
+        );
+      }
+      if ((row.topTransomHeightMm ?? 0) > 0) {
+        final topW =
+            row.topTransomFullWidth ? row.totalOverallWidthMm : row.widthMm;
+        addFramelessZone(
+          zoneLabel: 'ช่องแสงบน',
+          zoneW: topW,
+          zoneH: row.topTransomHeightMm!,
+          cols: row.topTransomCols,
+        );
+      }
+      return;
     }
 
     // Pick verified priced fixed-frame / mullion / glazing-bead profile codes per brand
@@ -356,7 +426,6 @@ class ParametricSystemResolver {
     final String? cutBrandOverride =
         resolvedProfileBrand != baseBrand ? resolvedProfileBrand : null;
 
-    final qtyMult = row.qty > 0 ? row.qty : 1;
     const frameDed = 60.0;
     const mullionThick = 45.0;
     const glassClearance = 6.0;

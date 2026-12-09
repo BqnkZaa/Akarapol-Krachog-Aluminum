@@ -329,6 +329,7 @@ class CutPieceSpec {
   final String formula;
   final String? brandOverride;
   final String? qtyFormula;
+  final String? imageUrl;
 
   const CutPieceSpec({
     required this.section,
@@ -341,6 +342,7 @@ class CutPieceSpec {
     required this.formula,
     this.brandOverride,
     this.qtyFormula,
+    this.imageUrl,
   });
 
   factory CutPieceSpec.fromJson(Map<String, dynamic> j) => CutPieceSpec(
@@ -356,6 +358,9 @@ class CutPieceSpec {
         qtyFormula: (j['qtyFormula'] as String?)?.trim().isNotEmpty == true
             ? (j['qtyFormula'] as String).trim()
             : null,
+        imageUrl: (j['imageUrl'] as String?)?.trim().isNotEmpty == true
+            ? (j['imageUrl'] as String).trim()
+            : null,
       );
 
   CutPieceSpec copyWith({
@@ -369,6 +374,7 @@ class CutPieceSpec {
     String? formula,
     String? brandOverride,
     String? qtyFormula,
+    String? imageUrl,
   }) =>
       CutPieceSpec(
         section: section ?? this.section,
@@ -381,6 +387,7 @@ class CutPieceSpec {
         formula: formula ?? this.formula,
         brandOverride: brandOverride ?? this.brandOverride,
         qtyFormula: qtyFormula ?? this.qtyFormula,
+        imageUrl: imageUrl ?? this.imageUrl,
       );
 
   Map<String, dynamic> toJson() => {
@@ -396,6 +403,8 @@ class CutPieceSpec {
           'brandOverride': brandOverride!.trim(),
         if (qtyFormula != null && qtyFormula!.trim().isNotEmpty)
           'qtyFormula': qtyFormula!.trim(),
+        if (imageUrl != null && imageUrl!.trim().isNotEmpty)
+          'imageUrl': imageUrl!.trim(),
       };
 }
 
@@ -446,23 +455,30 @@ class HardwareItemSpec {
   final String code;
   final String name;
   final String qtyText;
+  final String? imageUrl;
 
   const HardwareItemSpec({
     required this.code,
     required this.name,
     required this.qtyText,
+    this.imageUrl,
   });
 
   factory HardwareItemSpec.fromJson(Map<String, dynamic> j) => HardwareItemSpec(
         code: j['code'] as String? ?? '',
         name: j['name'] as String? ?? '',
         qtyText: j['qtyText'] as String? ?? '1 ชิ้น',
+        imageUrl: (j['imageUrl'] as String?)?.trim().isNotEmpty == true
+            ? (j['imageUrl'] as String).trim()
+            : null,
       );
 
   Map<String, dynamic> toJson() => {
         'code': code,
         'name': name,
         'qtyText': qtyText,
+        if (imageUrl != null && imageUrl!.trim().isNotEmpty)
+          'imageUrl': imageUrl!.trim(),
       };
 }
 

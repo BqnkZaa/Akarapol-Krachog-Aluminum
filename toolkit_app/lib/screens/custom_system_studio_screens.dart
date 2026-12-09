@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import '../data/alupro_image_registry.dart';
 import '../data/app_database.dart';
 import '../data/catalog_definitions.dart';
 import '../data/seed_repository.dart';
@@ -1417,6 +1418,7 @@ class _EditableCutRow {
   bool userEditedInitPrice = false;
   bool showQtyFormula;
   String? imagePath;
+  String? imageUrl;
 
   _EditableCutRow({
     this.section = 'วงกบ / เฟรม',
@@ -1429,6 +1431,7 @@ class _EditableCutRow {
     this.angle = '90° / 90°',
     String initPrice = '',
     this.imagePath,
+    this.imageUrl,
   })  : codeCtrl = TextEditingController(text: code),
         nameCtrl = TextEditingController(text: name),
         formulaCtrl = TextEditingController(text: formula),
@@ -1486,12 +1489,14 @@ class _EditableHwRow {
   final TextEditingController nameCtrl;
   final TextEditingController qtyTextCtrl;
   final TextEditingController unitPriceCtrl;
+  String? imageUrl;
 
   _EditableHwRow({
     String code = '',
     String name = '',
     String qtyText = '1 ชุด',
     String unitPrice = '',
+    this.imageUrl,
   })  : codeCtrl = TextEditingController(text: code),
         nameCtrl = TextEditingController(text: name),
         qtyTextCtrl = TextEditingController(text: qtyText),
@@ -2098,6 +2103,7 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
             stockMm: c.stockMm,
             angle: c.angle,
             imagePath: init.profileImagePaths[c.code],
+            imageUrl: c.imageUrl,
           ),
         );
       }
@@ -2119,6 +2125,7 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
             code: h.code,
             name: h.name,
             qtyText: h.qtyText,
+            imageUrl: h.imageUrl,
           ),
         );
       }
@@ -2375,6 +2382,7 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
             angle: c.angle,
             formula: formula,
             qtyFormula: qtyFormula.isNotEmpty ? qtyFormula : null,
+            imageUrl: c.imageUrl,
           ),
         );
 
@@ -2448,6 +2456,7 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
             code: code,
             name: effName,
             qtyText: qt,
+            imageUrl: h.imageUrl,
           ),
         );
 
@@ -2565,6 +2574,64 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
     }
   }
 
+  Future<void> _pickMultiProfilesForCustomSystem() async {
+    final prefBrand = _categoryId == 'cat1_market'
+        ? 'MARKET'
+        : _priceBrandKeyCtrl.text.trim();
+    final pickedList = await showMultiProfileCatalogPicker(
+      context: context,
+      currentBrandKey: prefBrand,
+      customOverrides: _priceOverrides,
+    );
+    if (pickedList == null || pickedList.isEmpty || !mounted) return;
+    setState(() {
+      for (final opt in pickedList) {
+        _cuts.add(
+          _EditableCutRow(
+            section: 'กรอบบาน',
+            code: opt.code,
+            name: opt.name,
+            formula: 'W',
+            qty: 2,
+            stockMm: opt.stockMm,
+          ),
+        );
+      }
+    });
+    showToolkitSnackBar(
+      context,
+      'เพิ่มรหัสเส้นที่เลือก ${pickedList.length} รายการเข้าตารางแล้ว',
+    );
+  }
+
+  Future<void> _pickMultiHardwareForCustomSystem() async {
+    final pickedList = await showMultiHardwareCatalogPicker(
+      context: context,
+      materialOverrides: _matOverrides,
+    );
+    if (pickedList == null || pickedList.isEmpty || !mounted) return;
+    setState(() {
+      for (final hw in pickedList) {
+        final unit = hw.unit.trim().isNotEmpty ? hw.unit.trim() : 'ชิ้น';
+        final priceStr = hw.effectivePrice > 0
+            ? _fmtEditablePrice(hw.effectivePrice)
+            : '';
+        _hardware.add(
+          _EditableHwRow(
+            code: hw.code,
+            name: hw.name,
+            qtyText: '1 $unit',
+            unitPrice: priceStr,
+          ),
+        );
+      }
+    });
+    showToolkitSnackBar(
+      context,
+      'เพิ่มอุปกรณ์ที่เลือก ${pickedList.length} รายการเข้าตารางแล้ว',
+    );
+  }
+
   Future<void> _bulkCopyFromPattern(_PatternCopyScope scope) async {
     final res = await _showBulkCopyFromPatternDialog(
       context,
@@ -2603,6 +2670,7 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
               qtyFormula: c.qtyFormula,
               stockMm: c.stockMm,
               angle: c.angle,
+              imageUrl: c.imageUrl,
             ),
           );
         }
@@ -2625,6 +2693,7 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
               name: h.name,
               qtyText: h.qtyText,
               unitPrice: priceStr,
+              imageUrl: h.imageUrl,
             ),
           );
         }
@@ -3288,6 +3357,18 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
                   runSpacing: 6,
                   alignment: WrapAlignment.end,
                   children: [
+                    FilledButton.tonalIcon(
+                      key: const ValueKey('btn_custom_pick_multi_profiles'),
+                      style: FilledButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      onPressed: _pickMultiProfilesForCustomSystem,
+                      icon: const Icon(Icons.checklist_rounded, size: 16),
+                      label: const Text(
+                        'เลือกจากคลัง (ติ๊กหลายอัน)',
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                      ),
+                    ),
                     OutlinedButton.icon(
                       key: const ValueKey('btn_custom_copy_cuts_from_pattern'),
                       style: OutlinedButton.styleFrom(
@@ -3436,23 +3517,39 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
             children: [
               Padding(
                 padding: const EdgeInsets.only(bottom: 10),
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: OutlinedButton.icon(
-                    key: const ValueKey('btn_custom_copy_hw_from_pattern'),
-                    style: OutlinedButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
-                      foregroundColor: ToolkitColors.royalBlue,
-                      side: const BorderSide(color: Color(0xFFBFDBFE)),
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  alignment: WrapAlignment.end,
+                  children: [
+                    FilledButton.tonalIcon(
+                      key: const ValueKey('btn_custom_pick_multi_hw'),
+                      style: FilledButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      onPressed: _pickMultiHardwareForCustomSystem,
+                      icon: const Icon(Icons.checklist_rounded, size: 16),
+                      label: const Text(
+                        'เลือกจากคลัง (ติ๊กหลายอัน)',
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                      ),
                     ),
-                    onPressed: () =>
-                        _bulkCopyFromPattern(_PatternCopyScope.hardwareOnly),
-                    icon: const Icon(Icons.copy_all_rounded, size: 16),
-                    label: const Text(
-                      'คัดลอกอุปกรณ์จากรุ่นอื่น (ทั้งชุด)',
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                    OutlinedButton.icon(
+                      key: const ValueKey('btn_custom_copy_hw_from_pattern'),
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        foregroundColor: ToolkitColors.royalBlue,
+                        side: const BorderSide(color: Color(0xFFBFDBFE)),
+                      ),
+                      onPressed: () =>
+                          _bulkCopyFromPattern(_PatternCopyScope.hardwareOnly),
+                      icon: const Icon(Icons.copy_all_rounded, size: 16),
+                      label: const Text(
+                        'คัดลอกอุปกรณ์จากรุ่นอื่น (ทั้งชุด)',
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                      ),
                     ),
-                  ),
+                  ],
                 ),
               ),
               if (_hardware.isEmpty)
@@ -3516,6 +3613,20 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
     final previewOk =
         isExplicitSite || (!evalRes.isSiteMeasured && evalRes.valueMm != null);
     final showDynamicQty = _dimMode == 'WH_LIGHTS' || row.showQtyFormula;
+    final codeClean = row.codeCtrl.text.trim();
+    final nameClean = row.nameCtrl.text.trim();
+    final prefBrand = _categoryId == 'cat1_market'
+        ? 'MARKET'
+        : _priceBrandKeyCtrl.text.trim();
+    final profImg = (row.imagePath != null && row.imagePath!.trim().isNotEmpty)
+        ? row.imagePath!.trim()
+        : (row.imageUrl != null && row.imageUrl!.trim().isNotEmpty)
+            ? row.imageUrl!.trim()
+            : AluproImageRegistry.instance.resolveProfileAsset(
+                code: codeClean,
+                name: nameClean,
+                brandKey: prefBrand,
+              );
 
     return Column(
       key: ObjectKey(row),
@@ -3523,6 +3634,19 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
       children: [
         Row(
           children: [
+            if (profImg != null) ...[
+              AluproThumbnail(
+                key: ValueKey('custom_cut_thumb_$idx'),
+                assetPath: profImg,
+                width: 42,
+                height: 34,
+                zoomTitle:
+                    codeClean.isNotEmpty ? '$codeClean — $nameClean' : nameClean,
+                zoomSubtitle: prefBrand,
+                showZoomBadge: true,
+              ),
+              const SizedBox(width: 8),
+            ],
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
               decoration: BoxDecoration(
@@ -4071,12 +4195,46 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
   }
 
   Widget _buildHwEditorItem(int idx, _EditableHwRow row) {
+    final codeClean = row.codeCtrl.text.trim();
+    final nameClean = row.nameCtrl.text.trim();
+    final hwImg = (row.imageUrl != null && row.imageUrl!.trim().isNotEmpty)
+        ? row.imageUrl!.trim()
+        : AluproImageRegistry.instance.resolveHardwareAsset(
+            code: codeClean,
+            name: nameClean,
+          );
     return Column(
       key: ObjectKey(row),
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
           children: [
+            if (hwImg != null)
+              AluproThumbnail(
+                key: ValueKey('custom_hw_thumb_$idx'),
+                assetPath: hwImg,
+                width: 44,
+                height: 38,
+                zoomTitle:
+                    codeClean.isNotEmpty ? '$codeClean — $nameClean' : nameClean,
+                showZoomBadge: true,
+              )
+            else
+              Container(
+                width: 44,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: ToolkitColors.softBlueBg,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: ToolkitColors.cardBorder),
+                ),
+                child: const Icon(
+                  Icons.hardware_rounded,
+                  size: 18,
+                  color: ToolkitColors.royalBlue,
+                ),
+              ),
+            const SizedBox(width: 8),
             Text(
               'อุปกรณ์ #${idx + 1}',
               style: const TextStyle(
@@ -4103,6 +4261,7 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
             ),
           ],
         ),
+        const SizedBox(height: 6),
         HardwareAutocompleteFields(
           codeFieldKey: ValueKey('custom_hw_code_$idx'),
           nameFieldKey: ValueKey('custom_hw_name_$idx'),
@@ -4112,6 +4271,7 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
           hardwareItems: _catalogHardware,
           preferredBrand: _priceBrandKeyCtrl.text.trim(),
           materialOverrides: _matOverrides,
+          onTextChanged: () => setState(() {}),
           onHardwarePicked: (hw) {
             setState(() {
               row.unitPriceCtrl.text = _fmtEditablePrice(hw.effectivePrice);
@@ -4290,24 +4450,30 @@ class _FormulaOverrideEditorScreenState
   }
 
   Future<void> _pickProfileFromCatalog() async {
-    final picked = await showProfileCatalogPicker(
+    final pickedList = await showMultiProfileCatalogPicker(
       context: context,
       currentBrandKey: widget.priceBrandKey,
       customOverrides: _priceOverrides,
     );
-    if (picked != null && mounted) {
+    if (pickedList != null && pickedList.isNotEmpty && mounted) {
       setState(() {
-        _cuts.add(
-          _EditableCutRow(
-            section: 'กรอบบาน',
-            code: picked.code,
-            name: picked.name,
-            formula: 'W',
-            qty: 1,
-            stockMm: picked.stockMm,
-          ),
-        );
+        for (final picked in pickedList) {
+          _cuts.add(
+            _EditableCutRow(
+              section: 'กรอบบาน',
+              code: picked.code,
+              name: picked.name,
+              formula: 'W',
+              qty: 1,
+              stockMm: picked.stockMm,
+            ),
+          );
+        }
       });
+      showToolkitSnackBar(
+        context,
+        'เพิ่มรหัสเส้นที่เลือก ${pickedList.length} รายการเข้าสูตรแล้ว',
+      );
     }
   }
 
@@ -4370,6 +4536,7 @@ class _FormulaOverrideEditorScreenState
           qtyFormula: c.qtyFormula,
           stockMm: c.stockMm,
           angle: c.angle,
+          imageUrl: c.imageUrl,
         ),
       );
     }
@@ -4391,6 +4558,7 @@ class _FormulaOverrideEditorScreenState
           code: h.code,
           name: h.name,
           qtyText: h.qtyText,
+          imageUrl: h.imageUrl,
         ),
       );
     }
@@ -4472,6 +4640,7 @@ class _FormulaOverrideEditorScreenState
               ? 'วัดตามจริง'
               : c.formulaCtrl.text.trim(),
           qtyFormula: qtyFormula.isNotEmpty ? qtyFormula : null,
+          imageUrl: c.imageUrl,
         ),
       );
     }
@@ -4507,6 +4676,7 @@ class _FormulaOverrideEditorScreenState
           qtyText: h.qtyTextCtrl.text.trim().isEmpty
               ? '1 ชิ้น'
               : h.qtyTextCtrl.text.trim(),
+          imageUrl: h.imageUrl,
         ),
       );
     }
@@ -4593,20 +4763,26 @@ class _FormulaOverrideEditorScreenState
   Future<void> _pickHardwareFromCatalog() async {
     final matOv = await AppDatabase.instance.getAllCustomMaterialRates();
     if (!mounted) return;
-    final picked = await showHardwareCatalogPicker(
+    final pickedList = await showMultiHardwareCatalogPicker(
       context: context,
       materialOverrides: matOv,
     );
-    if (picked != null && mounted) {
+    if (pickedList != null && pickedList.isNotEmpty && mounted) {
       setState(() {
-        _hardware.add(
-          _EditableHwRow(
-            code: picked.code,
-            name: picked.name,
-            qtyText: '1 ${picked.unit.isNotEmpty ? picked.unit : "ชิ้น"}',
-          ),
-        );
+        for (final picked in pickedList) {
+          _hardware.add(
+            _EditableHwRow(
+              code: picked.code,
+              name: picked.name,
+              qtyText: '1 ${picked.unit.isNotEmpty ? picked.unit : "ชิ้น"}',
+            ),
+          );
+        }
       });
+      showToolkitSnackBar(
+        context,
+        'เพิ่มอุปกรณ์ที่เลือก ${pickedList.length} รายการเข้าสูตรแล้ว',
+      );
     }
   }
 
@@ -4643,6 +4819,7 @@ class _FormulaOverrideEditorScreenState
               qtyFormula: c.qtyFormula,
               stockMm: c.stockMm,
               angle: c.angle,
+              imageUrl: c.imageUrl,
             ),
           );
         }
@@ -4660,6 +4837,7 @@ class _FormulaOverrideEditorScreenState
               code: h.code,
               name: h.name,
               qtyText: h.qtyText,
+              imageUrl: h.imageUrl,
             ),
           );
         }
@@ -5082,12 +5260,34 @@ class _FormulaOverrideEditorScreenState
         : (res.valueMm != null
             ? '= ${FormulaEvaluator.formatMm(res.valueMm!)} มม.'
             : 'ตรวจสอบสูตร');
+    final codeClean = row.codeCtrl.text.trim();
+    final nameClean = row.nameCtrl.text.trim();
+    final profImg = (row.imageUrl != null && row.imageUrl!.trim().isNotEmpty)
+        ? row.imageUrl!.trim()
+        : AluproImageRegistry.instance.resolveProfileAsset(
+            code: codeClean,
+            name: nameClean,
+            brandKey: widget.priceBrandKey,
+          );
     return Column(
       key: ObjectKey(row),
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
           children: [
+            if (profImg != null) ...[
+              AluproThumbnail(
+                key: ValueKey('override_cut_thumb_$idx'),
+                assetPath: profImg,
+                width: 42,
+                height: 34,
+                zoomTitle:
+                    codeClean.isNotEmpty ? '$codeClean — $nameClean' : nameClean,
+                zoomSubtitle: widget.brandTitle,
+                showZoomBadge: true,
+              ),
+              const SizedBox(width: 8),
+            ],
             Text(
               'เส้น #${idx + 1}',
               style: const TextStyle(
@@ -5368,12 +5568,46 @@ class _FormulaOverrideEditorScreenState
   }
 
   Widget _buildOverrideHwRow(int idx, _EditableHwRow row) {
+    final codeClean = row.codeCtrl.text.trim();
+    final nameClean = row.nameCtrl.text.trim();
+    final hwImg = (row.imageUrl != null && row.imageUrl!.trim().isNotEmpty)
+        ? row.imageUrl!.trim()
+        : AluproImageRegistry.instance.resolveHardwareAsset(
+            code: codeClean,
+            name: nameClean,
+          );
     return Column(
       key: ObjectKey(row),
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
           children: [
+            if (hwImg != null)
+              AluproThumbnail(
+                key: ValueKey('override_hw_thumb_$idx'),
+                assetPath: hwImg,
+                width: 44,
+                height: 38,
+                zoomTitle:
+                    codeClean.isNotEmpty ? '$codeClean — $nameClean' : nameClean,
+                showZoomBadge: true,
+              )
+            else
+              Container(
+                width: 44,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: ToolkitColors.softBlueBg,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: ToolkitColors.cardBorder),
+                ),
+                child: const Icon(
+                  Icons.hardware_rounded,
+                  size: 18,
+                  color: ToolkitColors.royalBlue,
+                ),
+              ),
+            const SizedBox(width: 8),
             Text(
               'อุปกรณ์ #${idx + 1}',
               style: const TextStyle(
@@ -5418,6 +5652,7 @@ class _FormulaOverrideEditorScreenState
           hardwareItems: _catalogHardware,
           preferredBrand: widget.priceBrandKey,
           materialOverrides: _matOverrides,
+          onTextChanged: () => setState(() {}),
           onHardwarePicked: (hw) {
             setState(() {
               final curQty = row.qtyTextCtrl.text.trim();

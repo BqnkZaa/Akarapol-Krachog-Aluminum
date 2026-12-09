@@ -205,13 +205,37 @@ Future<CatalogProfileOption?> showProfileCatalogPicker({
   );
 }
 
+/// Multi-select full-catalog Aluminum Profile Picker for Formula Studio (batch add without picking one by one).
+Future<List<CatalogProfileOption>?> showMultiProfileCatalogPicker({
+  required BuildContext context,
+  required String currentBrandKey,
+  Map<String, CustomPriceOverride> customOverrides = const {},
+}) {
+  return showModalBottomSheet<List<CatalogProfileOption>>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    backgroundColor: Colors.white,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+    ),
+    builder: (_) => _ProfileCatalogPickerBody(
+      currentBrandKey: currentBrandKey,
+      customOverrides: customOverrides,
+      multiSelect: true,
+    ),
+  );
+}
+
 class _ProfileCatalogPickerBody extends StatefulWidget {
   final String currentBrandKey;
   final Map<String, CustomPriceOverride> customOverrides;
+  final bool multiSelect;
 
   const _ProfileCatalogPickerBody({
     required this.currentBrandKey,
     required this.customOverrides,
+    this.multiSelect = false,
   });
 
   @override
@@ -226,7 +250,24 @@ class _ProfileCatalogPickerBodyState extends State<_ProfileCatalogPickerBody> {
   final TextEditingController _searchCtrl = TextEditingController();
   String _selectedBrand = 'ทั้งหมด';
   String _query = '';
+  final Set<String> _selectedKeys = <String>{};
+  final List<CatalogProfileOption> _selectedOrdered = <CatalogProfileOption>[];
   late CloudSyncState _lastSyncState;
+
+  String _profileKey(CatalogProfileOption o) => '${o.brand}|${o.code}';
+
+  void _toggleSelected(CatalogProfileOption opt) {
+    final k = _profileKey(opt);
+    setState(() {
+      if (_selectedKeys.contains(k)) {
+        _selectedKeys.remove(k);
+        _selectedOrdered.removeWhere((e) => _profileKey(e) == k);
+      } else {
+        _selectedKeys.add(k);
+        _selectedOrdered.add(opt);
+      }
+    });
+  }
 
   @override
   void initState() {
@@ -323,29 +364,34 @@ class _ProfileCatalogPickerBodyState extends State<_ProfileCatalogPickerBody> {
       padding: EdgeInsets.only(bottom: kbInset),
       child: SizedBox(
         height: _keyboardSafePickerHeight(context),
-        child: CustomScrollView(
-          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-          slivers: [
-            SliverToBoxAdapter(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 8, 6),
-                    child: Row(
+        child: Column(
+          children: [
+            Expanded(
+              child: CustomScrollView(
+                keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                slivers: [
+                  SliverToBoxAdapter(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 12, 8, 6),
+                          child: Row(
                             children: [
-                              const Text(
-                                'เลือกหน้าตัดอลูมิเนียมจากแคตตาล็อก',
-                                style: TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w700,
-                                  color: ToolkitColors.slateDark,
-                                ),
-                              ),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      widget.multiSelect
+                                          ? 'เลือกหน้าตัดอลูมิเนียม (ติ๊กได้หลายรายการ)'
+                                          : 'เลือกหน้าตัดอลูมิเนียมจากแคตตาล็อก',
+                                      style: const TextStyle(
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.w700,
+                                        color: ToolkitColors.slateDark,
+                                      ),
+                                    ),
                               Text(
                                 autoExpandedCrossBrand
                                     ? 'ไม่พบใน $_selectedBrand · แสดงผลข้ามแบรนด์ทั้งหมด ${filtered.length} หน้าตัด'
@@ -441,6 +487,8 @@ class _ProfileCatalogPickerBodyState extends State<_ProfileCatalogPickerBody> {
                   separatorBuilder: (_, _) => const Divider(height: 1),
                   itemBuilder: (_, i) {
                       final opt = filtered[i];
+                      final isChecked =
+                          widget.multiSelect && _selectedKeys.contains(_profileKey(opt));
                       final profImg = AluproImageRegistry.instance
                           .resolveProfileAsset(
                         code: opt.code,
@@ -450,17 +498,39 @@ class _ProfileCatalogPickerBodyState extends State<_ProfileCatalogPickerBody> {
                       return InkWell(
                         key: ValueKey('pick_profile_${opt.brand}_${opt.code}'),
                         borderRadius: BorderRadius.circular(10),
-                        onTap: () => Navigator.pop(context, opt),
-                        child: Padding(
+                        onTap: () {
+                          if (widget.multiSelect) {
+                            _toggleSelected(opt);
+                          } else {
+                            Navigator.pop(context, opt);
+                          }
+                        },
+                        child: Container(
+                          color: isChecked ? ToolkitColors.softBlueBg : null,
                           padding: const EdgeInsets.symmetric(
                               vertical: 9, horizontal: 4),
                           child: Row(
                             children: [
+                              if (widget.multiSelect) ...[
+                                Icon(
+                                  isChecked
+                                      ? Icons.check_box_rounded
+                                      : Icons.check_box_outline_blank_rounded,
+                                  size: 21,
+                                  color: isChecked
+                                      ? ToolkitColors.royalBlue
+                                      : ToolkitColors.slateMuted,
+                                ),
+                                const SizedBox(width: 8),
+                              ],
                               if (profImg != null)
                                 AluproThumbnail(
                                   assetPath: profImg,
                                   width: 50,
                                   height: 38,
+                                  zoomTitle: '${opt.code} — ${opt.name}',
+                                  zoomSubtitle: opt.brand,
+                                  enableTapToZoom: true,
                                   showZoomBadge: false,
                                 )
                               else
@@ -563,9 +633,59 @@ class _ProfileCatalogPickerBodyState extends State<_ProfileCatalogPickerBody> {
                       );
                     },
                   ),
-          ),
-        ],
-      ),
+              ),
+          ],
+        ),
+            ),
+            if (widget.multiSelect)
+              Container(
+                padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+                decoration: const BoxDecoration(
+                  color: Color(0xFFF8FAFC),
+                  border: Border(top: BorderSide(color: ToolkitColors.cardBorder)),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'เลือกไว้ ${_selectedOrdered.length} รหัสเส้น',
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: ToolkitColors.slateDark,
+                        ),
+                      ),
+                    ),
+                    if (_selectedOrdered.isNotEmpty)
+                      TextButton(
+                        onPressed: () => setState(() {
+                          _selectedKeys.clear();
+                          _selectedOrdered.clear();
+                        }),
+                        child: const Text('ล้าง', style: TextStyle(fontSize: 12)),
+                      ),
+                    FilledButton.icon(
+                      key: const ValueKey('btn_confirm_multi_profiles'),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: ToolkitColors.royalBlue,
+                      ),
+                      onPressed: _selectedOrdered.isEmpty
+                          ? null
+                          : () => Navigator.pop(
+                                context,
+                                List<CatalogProfileOption>.from(_selectedOrdered),
+                              ),
+                      icon: const Icon(Icons.check_rounded, size: 17),
+                      label: Text(
+                        'เพิ่มที่เลือก (${_selectedOrdered.length})',
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -589,10 +709,34 @@ Future<MaterialRateItem?> showHardwareCatalogPicker({
   );
 }
 
+/// Multi-select Hardware Catalog Picker for Formula Studio (batch add without picking one by one).
+Future<List<MaterialRateItem>?> showMultiHardwareCatalogPicker({
+  required BuildContext context,
+  Map<String, CustomMaterialRateOverride> materialOverrides = const {},
+}) {
+  return showModalBottomSheet<List<MaterialRateItem>>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    backgroundColor: Colors.white,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+    ),
+    builder: (_) => _HardwareCatalogPickerBody(
+      materialOverrides: materialOverrides,
+      multiSelect: true,
+    ),
+  );
+}
+
 class _HardwareCatalogPickerBody extends StatefulWidget {
   final Map<String, CustomMaterialRateOverride> materialOverrides;
+  final bool multiSelect;
 
-  const _HardwareCatalogPickerBody({required this.materialOverrides});
+  const _HardwareCatalogPickerBody({
+    required this.materialOverrides,
+    this.multiSelect = false,
+  });
 
   @override
   State<_HardwareCatalogPickerBody> createState() =>
@@ -606,7 +750,24 @@ class _HardwareCatalogPickerBodyState
   String _query = '';
   String _brandFilter = 'ทั้งหมด'; // ทั้งหมด | ALUMET | VVP | RP
   String _subCatFilter = 'ทั้งหมด';
+  final Set<String> _selectedKeys = <String>{};
+  final List<MaterialRateItem> _selectedOrdered = <MaterialRateItem>[];
   late CloudSyncState _lastSyncState;
+
+  String _hwKey(MaterialRateItem h) => '${h.rateKey}|${h.code}|${h.name}';
+
+  void _toggleSelected(MaterialRateItem hw) {
+    final k = _hwKey(hw);
+    setState(() {
+      if (_selectedKeys.contains(k)) {
+        _selectedKeys.remove(k);
+        _selectedOrdered.removeWhere((e) => _hwKey(e) == k);
+      } else {
+        _selectedKeys.add(k);
+        _selectedOrdered.add(hw);
+      }
+    });
+  }
 
   @override
   void initState() {
@@ -698,29 +859,34 @@ class _HardwareCatalogPickerBodyState
       padding: EdgeInsets.only(bottom: kbInset),
       child: SizedBox(
         height: _keyboardSafePickerHeight(context),
-        child: CustomScrollView(
-          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-          slivers: [
-            SliverToBoxAdapter(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 8, 6),
-                    child: Row(
+        child: Column(
+          children: [
+            Expanded(
+              child: CustomScrollView(
+                keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                slivers: [
+                  SliverToBoxAdapter(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 12, 8, 6),
+                          child: Row(
                             children: [
-                              const Text(
-                                'คลังอุปกรณ์ ALUMET · VVP · RP',
-                                style: TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w700,
-                                  color: ToolkitColors.slateDark,
-                                ),
-                              ),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      widget.multiSelect
+                                          ? 'เลือกอุปกรณ์จากคลัง (ติ๊กได้หลายรายการ)'
+                                          : 'คลังอุปกรณ์ ALUMET · VVP · RP',
+                                      style: const TextStyle(
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.w700,
+                                        color: ToolkitColors.slateDark,
+                                      ),
+                                    ),
                               Text(
                                 _isStaffLoggedIn()
                                     ? 'พบ ${filtered.length} รายการ (พร้อมรูปภาพ)'
@@ -842,22 +1008,49 @@ class _HardwareCatalogPickerBodyState
                   separatorBuilder: (_, _) => const Divider(height: 1),
                   itemBuilder: (_, i) {
                       final hw = filtered[i];
+                      final isChecked =
+                          widget.multiSelect && _selectedKeys.contains(_hwKey(hw));
                       final hwImg = hw.imageAssetPath ??
                           AluproImageRegistry.instance
                               .resolveHardwareAsset(code: hw.code, name: hw.name);
                       return InkWell(
+                        key: ValueKey('pick_hw_${hw.code}_$i'),
                         borderRadius: BorderRadius.circular(10),
-                        onTap: () => Navigator.pop(context, hw),
-                        child: Padding(
+                        onTap: () {
+                          if (widget.multiSelect) {
+                            _toggleSelected(hw);
+                          } else {
+                            Navigator.pop(context, hw);
+                          }
+                        },
+                        child: Container(
+                          color: isChecked ? ToolkitColors.softBlueBg : null,
                           padding: const EdgeInsets.symmetric(
                               vertical: 9, horizontal: 4),
                           child: Row(
                             children: [
+                              if (widget.multiSelect) ...[
+                                Icon(
+                                  isChecked
+                                      ? Icons.check_box_rounded
+                                      : Icons.check_box_outline_blank_rounded,
+                                  size: 21,
+                                  color: isChecked
+                                      ? ToolkitColors.royalBlue
+                                      : ToolkitColors.slateMuted,
+                                ),
+                                const SizedBox(width: 8),
+                              ],
                               if (hwImg != null)
                                 AluproThumbnail(
                                   assetPath: hwImg,
                                   width: 50,
                                   height: 42,
+                                  zoomTitle: hw.code.isNotEmpty
+                                      ? '${hw.code} — ${hw.name}'
+                                      : hw.name,
+                                  zoomSubtitle: hw.brand,
+                                  enableTapToZoom: true,
                                   showZoomBadge: false,
                                 )
                               else
@@ -955,9 +1148,59 @@ class _HardwareCatalogPickerBodyState
                       );
                     },
                   ),
-          ),
-        ],
-      ),
+              ),
+          ],
+        ),
+            ),
+            if (widget.multiSelect)
+              Container(
+                padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+                decoration: const BoxDecoration(
+                  color: Color(0xFFF8FAFC),
+                  border: Border(top: BorderSide(color: ToolkitColors.cardBorder)),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'เลือกไว้ ${_selectedOrdered.length} รายการอุปกรณ์',
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: ToolkitColors.slateDark,
+                        ),
+                      ),
+                    ),
+                    if (_selectedOrdered.isNotEmpty)
+                      TextButton(
+                        onPressed: () => setState(() {
+                          _selectedKeys.clear();
+                          _selectedOrdered.clear();
+                        }),
+                        child: const Text('ล้าง', style: TextStyle(fontSize: 12)),
+                      ),
+                    FilledButton.icon(
+                      key: const ValueKey('btn_confirm_multi_hw'),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: ToolkitColors.royalBlue,
+                      ),
+                      onPressed: _selectedOrdered.isEmpty
+                          ? null
+                          : () => Navigator.pop(
+                                context,
+                                List<MaterialRateItem>.from(_selectedOrdered),
+                              ),
+                      icon: const Icon(Icons.check_rounded, size: 17),
+                      label: Text(
+                        'เพิ่มที่เลือก (${_selectedOrdered.length})',
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }

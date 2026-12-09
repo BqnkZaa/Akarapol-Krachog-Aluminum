@@ -24,8 +24,16 @@ import {
   CloudUpload,
   RefreshCw,
   LayoutDashboard,
+  Camera,
+  Layers2,
 } from "lucide-react";
 import { todayBangkokIso } from "@/lib/bangkok-date";
+import { resolveWebPatternImage } from "@/lib/pattern-image-map";
+import {
+  resolveWebHardwareImage,
+  resolveWebProfileImage,
+  sanitizeStudioCustomImageUrl,
+} from "@/lib/studio-asset-map";
 
 export type CatalogProfile = {
   brand: string;
@@ -73,6 +81,7 @@ type CutSpec = {
   qtyFormula?: string;
   angle: string;
   formula: string;
+  imageUrl?: string;
 };
 
 type GlassSpec = {
@@ -89,7 +98,44 @@ type HardwareSpec = {
   code: string;
   name: string;
   qtyText: string;
+  imageUrl?: string;
 };
+
+type PatternCopyScope = "cuts" | "hardware" | "both";
+
+function StudioThumbImg({
+  src,
+  alt,
+  className,
+  fallbackKind = "hw",
+}: {
+  src: string;
+  alt: string;
+  className?: string;
+  fallbackKind?: "hw" | "profile" | "pattern";
+}) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  if (!src || failedSrc === src) {
+    if (fallbackKind === "profile") {
+      return <Layers className="w-4 h-4 text-slate-300" />;
+    }
+    if (fallbackKind === "pattern") {
+      return <Layers2 className="w-4 h-4 text-slate-300" />;
+    }
+    return <Wrench className="w-4 h-4 text-slate-300" />;
+  }
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={src}
+      alt={alt}
+      loading="lazy"
+      decoding="async"
+      onError={() => setFailedSrc(src)}
+      className={className ?? "w-full h-full object-contain"}
+    />
+  );
+}
 
 type DimMode = "WH" | "WH_H1" | "WH_LIGHTS" | "CORNER_W1W2";
 
@@ -614,6 +660,7 @@ function toAppCustomSystemJson(sys: StudioSystem) {
         .map((c) => {
           const qf = c.qtyFormula?.trim() ?? "";
           const q = Math.max(1, Number(c.qty) || 1);
+          const cleanImg = sanitizeStudioCustomImageUrl(c.imageUrl);
           return {
             section: c.section || "กรอบบาน",
             code: c.code.trim(),
@@ -624,6 +671,7 @@ function toAppCustomSystemJson(sys: StudioSystem) {
             ...(qf ? { qtyFormula: qf } : {}),
             angle: c.angle || "90° / 90°",
             formula: c.formula.trim() || "วัดตามจริง",
+            ...(cleanImg ? { imageUrl: cleanImg } : {}),
           };
         }),
       glasses: sys.glasses
@@ -643,11 +691,15 @@ function toAppCustomSystemJson(sys: StudioSystem) {
         }),
       hardware: sys.hardware
         .filter((h) => h.code.trim() !== "" || h.name.trim() !== "")
-        .map((h) => ({
-          code: h.code.trim(),
-          name: h.name.trim() || h.code.trim(),
-          qtyText: h.qtyText.trim() || "1 ชิ้น",
-        })),
+        .map((h) => {
+          const cleanImg = sanitizeStudioCustomImageUrl(h.imageUrl);
+          return {
+            code: h.code.trim(),
+            name: h.name.trim() || h.code.trim(),
+            qtyText: h.qtyText.trim() || "1 ชิ้น",
+            ...(cleanImg ? { imageUrl: cleanImg } : {}),
+          };
+        }),
     },
     profileImagePaths: parsedProfileImagePaths,
     enabled: sys.enabled,
@@ -663,52 +715,9 @@ function fromAppCustomSystemJson(raw: Record<string, unknown>): StudioSystem {
   const glassesRaw = Array.isArray(ft.glasses) ? ft.glasses : [];
   const hwRaw = Array.isArray(ft.hardware) ? ft.hardware : [];
 
-  const cuts: CutSpec[] = cutsRaw.map((item) => {
-    const c = item as Record<string, unknown>;
-    const qty = Math.max(1, Number(c.qty ?? 1) || 1);
-    const qtyFormula =
-      typeof c.qtyFormula === "string" && c.qtyFormula.trim()
-        ? c.qtyFormula.trim()
-        : undefined;
-    return {
-      section: String(c.section ?? "กรอบบาน"),
-      code: String(c.code ?? ""),
-      name: String(c.name ?? ""),
-      stockMm: Number(c.stockMm ?? 6400) || 6400,
-      qty,
-      qtyText: String(c.qtyText ?? `${qty} ชิ้น`),
-      qtyFormula,
-      angle: String(c.angle ?? "90° / 90°"),
-      formula: String(c.formula ?? "W"),
-    };
-  });
-
-  const glasses: GlassSpec[] = glassesRaw.map((item) => {
-    const g = item as Record<string, unknown>;
-    const qty = Math.max(1, Number(g.qty ?? 1) || 1);
-    const qtyFormula =
-      typeof g.qtyFormula === "string" && g.qtyFormula.trim()
-        ? g.qtyFormula.trim()
-        : undefined;
-    return {
-      name: String(g.name ?? "กระจก"),
-      qty,
-      qtyText: String(g.qtyText ?? `${qty} แผ่น`),
-      qtyFormula,
-      siteCut: Boolean(g.siteCut),
-      wFormula: String(g.wFormula ?? ""),
-      hFormula: String(g.hFormula ?? ""),
-    };
-  });
-
-  const hardware: HardwareSpec[] = hwRaw.map((item) => {
-    const h = item as Record<string, unknown>;
-    return {
-      code: String(h.code ?? ""),
-      name: String(h.name ?? ""),
-      qtyText: String(h.qtyText ?? "1 ชิ้น"),
-    };
-  });
+  const cuts: CutSpec[] = normalizeCutSpecs(cutsRaw);
+  const glasses: GlassSpec[] = normalizeGlassSpecs(glassesRaw);
+  const hardware: HardwareSpec[] = normalizeHwSpecs(hwRaw);
 
   const hasLightsVars =
     cuts.some((c) =>
@@ -785,6 +794,9 @@ function normalizeCutSpecs(rawList: unknown[]): CutSpec[] {
       typeof c.qtyFormula === "string" && c.qtyFormula.trim()
         ? c.qtyFormula.trim()
         : undefined;
+    const cleanImg = sanitizeStudioCustomImageUrl(
+      typeof c.imageUrl === "string" ? c.imageUrl : undefined
+    );
     return {
       section: String(c.section ?? "กรอบบาน"),
       code: String(c.code ?? ""),
@@ -795,6 +807,7 @@ function normalizeCutSpecs(rawList: unknown[]): CutSpec[] {
       qtyFormula,
       angle: String(c.angle ?? "90° / 90°"),
       formula: String(c.formula ?? "W"),
+      ...(cleanImg ? { imageUrl: cleanImg } : {}),
     };
   });
 }
@@ -822,10 +835,14 @@ function normalizeGlassSpecs(rawList: unknown[]): GlassSpec[] {
 function normalizeHwSpecs(rawList: unknown[]): HardwareSpec[] {
   return rawList.map((item) => {
     const h = item as Record<string, unknown>;
+    const cleanImg = sanitizeStudioCustomImageUrl(
+      typeof h.imageUrl === "string" ? h.imageUrl : undefined
+    );
     return {
       code: String(h.code ?? ""),
       name: String(h.name ?? ""),
       qtyText: String(h.qtyText ?? "1 ชิ้น"),
+      ...(cleanImg ? { imageUrl: cleanImg } : {}),
     };
   });
 }
@@ -841,6 +858,7 @@ function toAppFormulaOverrideJson(ov: BuiltinOverrideRecord) {
         .map((c) => {
           const qf = c.qtyFormula?.trim() ?? "";
           const q = Math.max(1, Number(c.qty) || 1);
+          const cleanImg = sanitizeStudioCustomImageUrl(c.imageUrl);
           return {
             section: c.section || "กรอบบาน",
             code: c.code.trim() || c.name.trim(),
@@ -851,6 +869,7 @@ function toAppFormulaOverrideJson(ov: BuiltinOverrideRecord) {
             ...(qf ? { qtyFormula: qf } : {}),
             angle: c.angle || "90° / 90°",
             formula: c.formula.trim() || "วัดตามจริง",
+            ...(cleanImg ? { imageUrl: cleanImg } : {}),
           };
         }),
       glasses: ov.glasses
@@ -870,14 +889,59 @@ function toAppFormulaOverrideJson(ov: BuiltinOverrideRecord) {
         }),
       hardware: ov.hardware
         .filter((h) => h.code.trim() !== "" || h.name.trim() !== "")
-        .map((h) => ({
-          code: h.code.trim(),
-          name: h.name.trim() || h.code.trim(),
-          qtyText: h.qtyText.trim() || "1 ชิ้น",
-        })),
+        .map((h) => {
+          const cleanImg = sanitizeStudioCustomImageUrl(h.imageUrl);
+          return {
+            code: h.code.trim(),
+            name: h.name.trim() || h.code.trim(),
+            qtyText: h.qtyText.trim() || "1 ชิ้น",
+            ...(cleanImg ? { imageUrl: cleanImg } : {}),
+          };
+        }),
     },
     updatedAt: ov.updatedAt || new Date().toISOString(),
   };
+}
+
+async function compressImageFileToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("อ่านไฟล์รูปภาพไม่สำเร็จ"));
+    reader.onload = () => {
+      const img = new window.Image();
+      img.onerror = () => reject(new Error("ไฟล์รูปภาพไม่ถูกต้อง"));
+      img.onload = () => {
+        const maxSide = 260;
+        let w = img.naturalWidth || 260;
+        let h = img.naturalHeight || 260;
+        if (w > maxSide || h > maxSide) {
+          const ratio = Math.min(maxSide / w, maxSide / h);
+          w = Math.max(1, Math.round(w * ratio));
+          h = Math.max(1, Math.round(h * ratio));
+        }
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          reject(new Error("ไม่สามารถประมวลผลรูปภาพได้"));
+          return;
+        }
+        ctx.fillStyle = "#FFFFFF";
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        const dataUrl = canvas.toDataURL("image/jpeg", 0.8);
+        const safe = sanitizeStudioCustomImageUrl(dataUrl);
+        if (!safe) {
+          reject(new Error("ขนาดรูปภาพใหญ่เกินกำหนด กรุณาเลือกรูปอื่น"));
+          return;
+        }
+        resolve(safe);
+      };
+      img.src = String(reader.result ?? "");
+    };
+    reader.readAsDataURL(file);
+  });
 }
 
 function fromAppFormulaOverrideJson(
@@ -947,9 +1011,36 @@ export default function FormulaStudioClient({
   );
   const [profileSearch, setProfileSearch] = useState("");
   const [profileBrandFilter, setProfileBrandFilter] = useState("ALL");
+  const [selectedProfileKeys, setSelectedProfileKeys] = useState<string[]>([]);
   const [showHwPicker, setShowHwPicker] = useState(false);
   const [hwSearch, setHwSearch] = useState("");
   const [hwBrandFilter, setHwBrandFilter] = useState("ALL");
+  const [hwSubCatFilter, setHwSubCatFilter] = useState("ALL");
+  const [selectedHwKeys, setSelectedHwKeys] = useState<string[]>([]);
+
+  // Bulk copy from any other built-in or custom pattern
+  const [copyFromPatternOpen, setCopyFromPatternOpen] = useState(false);
+  const [copyPatternScope, setCopyPatternScope] =
+    useState<PatternCopyScope>("hardware");
+  const [copyPatternReplace, setCopyPatternReplace] = useState(true);
+  const [copyPatternSearch, setCopyPatternSearch] = useState("");
+  const [copyPatternBrand, setCopyPatternBrand] = useState("ALL");
+
+  // Image zoom lightbox & custom photo upload (per row)
+  const [zoomLightbox, setZoomLightbox] = useState<{
+    src: string;
+    title: string;
+    subtitle?: string;
+    kind: "hw" | "profile";
+    rowIdx?: number;
+    hasCustomImage?: boolean;
+  } | null>(null);
+  const [uploadingRowTarget, setUploadingRowTarget] = useState<{
+    kind: "hw" | "profile";
+    rowIdx: number;
+  } | null>(null);
+  const rowImageInputRef = useRef<HTMLInputElement | null>(null);
+
   const [customSubInputOpen, setCustomSubInputOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -1872,20 +1963,238 @@ export default function FormulaStudioClient({
     [catalog.hardware]
   );
 
+  const allHwSubCats = useMemo(() => {
+    const set = new Set<string>();
+    for (const h of catalog.hardware) {
+      if (hwBrandFilter !== "ALL" && h.brand !== hwBrandFilter) continue;
+      if (h.subCategory?.trim()) set.add(h.subCategory.trim());
+    }
+    return ["ALL", ...Array.from(set)];
+  }, [catalog.hardware, hwBrandFilter]);
+
   const filteredHardware = useMemo(() => {
     const q = hwSearch.trim().toLowerCase();
-    return catalog.hardware
-      .filter((h) => {
-        if (hwBrandFilter !== "ALL" && h.brand !== hwBrandFilter) return false;
-        if (!q) return true;
-        return (
-          h.code.toLowerCase().includes(q) ||
-          h.name.toLowerCase().includes(q) ||
-          h.subCategory.toLowerCase().includes(q)
-        );
+    const tokens = q.split(/\s+/).filter(Boolean);
+    return catalog.hardware.filter((h) => {
+      if (hwBrandFilter !== "ALL" && h.brand !== hwBrandFilter) return false;
+      if (hwSubCatFilter !== "ALL" && h.subCategory !== hwSubCatFilter) {
+        return false;
+      }
+      if (tokens.length === 0) return true;
+      const hay = `${h.code} ${h.name} ${h.subCategory} ${h.brand}`.toLowerCase();
+      return tokens.every((t) => hay.includes(t));
+    });
+  }, [catalog.hardware, hwSearch, hwBrandFilter, hwSubCatFilter]);
+
+  const copySourceTemplates = useMemo(() => {
+    const list: Array<{
+      key: string;
+      id: string;
+      title: string;
+      brandTitle: string;
+      priceBrandKey: string;
+      systemTitle: string;
+      categoryTitle: string;
+      imageUrl: string;
+      isEdited: boolean;
+      isCustom: boolean;
+      cuts: CutSpec[];
+      hardware: HardwareSpec[];
+    }> = [];
+
+    for (const s of systems) {
+      if (s.id === STARTER_ID && s.updatedAt === STARTER_TS && systems.length === 1) {
+        continue;
+      }
+      list.push({
+        key: `custom:${s.id}`,
+        id: s.id,
+        title: s.patternTitle || s.id,
+        brandTitle: s.brandTitle || s.priceBrandKey,
+        priceBrandKey: (s.priceBrandKey || "CUSTOM").trim().toUpperCase(),
+        systemTitle: s.systemTitle,
+        categoryTitle: "สูตรสร้างใหม่ของร้าน",
+        imageUrl:
+          sanitizeStudioCustomImageUrl(s.patternImagePath) ||
+          resolveWebPatternImage(s.id),
+        isEdited: false,
+        isCustom: true,
+        cuts: s.cuts,
+        hardware: s.hardware,
+      });
+    }
+
+    if (builtinsData) {
+      for (const p of builtinsData.patterns) {
+        const ov = builtinOverrides[p.id];
+        const tbl = builtinsData.tables[p.tableRef];
+        const cuts = ov ? ov.cuts : tbl?.cuts ?? [];
+        const hardware = ov ? ov.hardware : tbl?.hardware ?? [];
+        list.push({
+          key: `builtin:${p.id}`,
+          id: p.id,
+          title: p.title,
+          brandTitle: p.brandTitle,
+          priceBrandKey: (p.priceBrandKey || "").trim().toUpperCase(),
+          systemTitle: p.systemTitle,
+          categoryTitle: p.categoryTitle,
+          imageUrl: resolveWebPatternImage(p.id),
+          isEdited: Boolean(ov),
+          isCustom: false,
+          cuts,
+          hardware,
+        });
+      }
+    }
+    return list;
+  }, [builtinsData, builtinOverrides, systems]);
+
+  const copyPatternBrandOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const t of copySourceTemplates) {
+      if (t.priceBrandKey) set.add(t.priceBrandKey);
+    }
+    return ["ALL", ...Array.from(set).sort()];
+  }, [copySourceTemplates]);
+
+  const filteredCopyTemplates = useMemo(() => {
+    const q = copyPatternSearch.trim().toLowerCase();
+    const tokens = q.split(/\s+/).filter(Boolean);
+    return copySourceTemplates
+      .filter((t) => {
+        if (activeSystem && t.id === activeSystem.id) return false;
+        if (copyPatternBrand !== "ALL" && t.priceBrandKey !== copyPatternBrand) {
+          return false;
+        }
+        if (copyPatternScope === "cuts" && t.cuts.length === 0) return false;
+        if (copyPatternScope === "hardware" && t.hardware.length === 0) {
+          return false;
+        }
+        if (
+          copyPatternScope === "both" &&
+          t.cuts.length === 0 &&
+          t.hardware.length === 0
+        ) {
+          return false;
+        }
+        if (tokens.length === 0) return true;
+        const hay =
+          `${t.title} ${t.brandTitle} ${t.priceBrandKey} ${t.systemTitle} ${t.categoryTitle} ${t.id}`.toLowerCase();
+        return tokens.every((tok) => hay.includes(tok));
       })
-      .slice(0, 120);
-  }, [catalog.hardware, hwSearch, hwBrandFilter]);
+      .slice(0, 200);
+  }, [
+    copySourceTemplates,
+    activeSystem,
+    copyPatternBrand,
+    copyPatternScope,
+    copyPatternSearch,
+  ]);
+
+  const openCopyFromPatternModal = (scope: PatternCopyScope) => {
+    setCopyPatternScope(scope);
+    setCopyPatternSearch("");
+    const activeBrand = (activeSystem?.priceBrandKey ?? "").trim().toUpperCase();
+    const hasActiveBrandMatches =
+      activeBrand &&
+      copySourceTemplates.some(
+        (t) =>
+          t.id !== activeSystem?.id &&
+          t.priceBrandKey === activeBrand &&
+          (scope === "cuts"
+            ? t.cuts.length > 0
+            : scope === "hardware"
+            ? t.hardware.length > 0
+            : t.cuts.length > 0 || t.hardware.length > 0)
+      );
+    setCopyPatternBrand(hasActiveBrandMatches ? activeBrand : "ALL");
+    setCopyFromPatternOpen(true);
+  };
+
+  const applyCopyFromTemplate = (tpl: (typeof copySourceTemplates)[number]) => {
+    const clonedCuts: CutSpec[] = tpl.cuts.map((c) => ({ ...c }));
+    const clonedHw: HardwareSpec[] = tpl.hardware.map((h) => ({ ...h }));
+    const copyCuts =
+      copyPatternScope === "cuts" || copyPatternScope === "both";
+    const copyHw =
+      copyPatternScope === "hardware" || copyPatternScope === "both";
+
+    updateActive((cur) => ({
+      ...cur,
+      cuts: copyCuts
+        ? copyPatternReplace
+          ? clonedCuts
+          : [...cur.cuts, ...clonedCuts]
+        : cur.cuts,
+      hardware: copyHw
+        ? copyPatternReplace
+          ? clonedHw
+          : [...cur.hardware, ...clonedHw]
+        : cur.hardware,
+    }));
+
+    setCopyFromPatternOpen(false);
+    const summary =
+      copyPatternScope === "cuts"
+        ? `คัดลอกเส้นอลูมิเนียม ${clonedCuts.length} รายการ`
+        : copyPatternScope === "hardware"
+        ? `คัดลอกอุปกรณ์ ${clonedHw.length} รายการ`
+        : `คัดลอกเส้น ${clonedCuts.length} รายการ + อุปกรณ์ ${clonedHw.length} รายการ`;
+    showToast(`${summary} จาก "${tpl.title}" เรียบร้อยแล้ว`);
+  };
+
+  const triggerRowImageUpload = (kind: "hw" | "profile", rowIdx: number) => {
+    setUploadingRowTarget({ kind, rowIdx });
+    if (rowImageInputRef.current) {
+      rowImageInputRef.current.value = "";
+      rowImageInputRef.current.click();
+    }
+  };
+
+  const handleRowImageFileChange = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    const target = uploadingRowTarget;
+    e.target.value = "";
+    if (!file || !target) return;
+    try {
+      const dataUrl = await compressImageFileToDataUrl(file);
+      if (target.kind === "hw") {
+        updateActive((cur) => ({
+          ...cur,
+          hardware: cur.hardware.map((item, i) =>
+            i === target.rowIdx ? { ...item, imageUrl: dataUrl } : item
+          ),
+        }));
+        setZoomLightbox((prev) =>
+          prev && prev.kind === "hw" && prev.rowIdx === target.rowIdx
+            ? { ...prev, src: dataUrl, hasCustomImage: true }
+            : prev
+        );
+        showToast("แนบรูปภาพอุปกรณ์เรียบร้อยแล้ว");
+      } else {
+        updateActive((cur) => ({
+          ...cur,
+          cuts: cur.cuts.map((item, i) =>
+            i === target.rowIdx ? { ...item, imageUrl: dataUrl } : item
+          ),
+        }));
+        setZoomLightbox((prev) =>
+          prev && prev.kind === "profile" && prev.rowIdx === target.rowIdx
+            ? { ...prev, src: dataUrl, hasCustomImage: true }
+            : prev
+        );
+        showToast("แนบรูปหน้าตัดเส้นอลูมิเนียมเรียบร้อยแล้ว");
+      }
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : "อัปโหลดรูปภาพไม่สำเร็จ"
+      );
+    } finally {
+      setUploadingRowTarget(null);
+    }
+  };
 
   const isKnownBrand = activeCat.brands.some(
     (b) => b.id === activeSystem?.brandId
@@ -2949,9 +3258,43 @@ export default function FormulaStudioClient({
                       รายการ)
                     </h2>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
+                      data-testid="btn-copy-cuts-from-pattern"
+                      onClick={() => openCopyFromPatternModal("cuts")}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-900 text-xs font-semibold hover:bg-indigo-100 cursor-pointer"
+                    >
+                      <CopyPlus className="w-3.5 h-3.5" />
+                      <span>คัดลอกเส้นจากรุ่นอื่น</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="btn-copy-all-from-pattern"
+                      onClick={() => openCopyFromPatternModal("both")}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-teal-200 bg-teal-50 text-teal-900 text-xs font-semibold hover:bg-teal-100 cursor-pointer"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>คัดลอกเส้น+อุปกรณ์ทั้งชุด</span>
+                    </button>
+                    {activeSystem.cuts.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          updateActive((cur) => ({ ...cur, cuts: [] }));
+                          showToast(
+                            "ล้างตารางเส้นเป็น 0 เส้นอลูมิเนียมแล้ว (สำหรับบานเปลือย / ชาวเวอร์)"
+                          );
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 text-xs font-semibold hover:bg-rose-100 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>ล้างเป็น 0 เส้น</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      data-testid="btn-open-profile-picker"
                       onClick={() => {
                         setProfileBrandFilter(
                           allProfileBrands.includes(activeSystem.priceBrandKey)
@@ -2959,6 +3302,7 @@ export default function FormulaStudioClient({
                             : "ALL"
                         );
                         setProfileSearch("");
+                        setSelectedProfileKeys([]);
                         setProfilePickerRowIdx(-1);
                       }}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-blue-200 bg-blue-50 text-[#0F2557] text-xs font-semibold hover:bg-blue-100 cursor-pointer"
@@ -2994,10 +3338,20 @@ export default function FormulaStudioClient({
                   </div>
                 </div>
 
+                {activeSystem.cuts.length === 0 && (
+                  <div className="rounded-lg border border-teal-200 bg-teal-50/70 px-3.5 py-2.5 text-xs font-semibold text-teal-900 flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-teal-700 shrink-0" />
+                    <span>
+                      ไม่ใช้เส้นอลูมิเนียม (0 เส้น) — เหมาะสำหรับชุดชาวเวอร์และบานเปลือย (คำนวณเฉพาะกระจกและอุปกรณ์)
+                    </span>
+                  </div>
+                )}
+
                 <div className="overflow-x-auto">
-                  <table className="w-full text-xs border-collapse min-w-[820px]">
+                  <table className="w-full text-xs border-collapse min-w-[880px]">
                     <thead>
                       <tr className="bg-slate-50 border-y border-slate-200 text-slate-600 text-left">
+                        <th className="py-2 px-2 w-[64px] text-center">รูปหน้าตัด</th>
                         <th className="py-2 px-2 w-[125px]">หมวด</th>
                         <th className="py-2 px-2 w-[145px]">รหัสหน้าตัด</th>
                         <th className="py-2 px-2">ชื่อชิ้นส่วน</th>
@@ -3014,8 +3368,59 @@ export default function FormulaStudioClient({
                     <tbody className="divide-y divide-slate-100">
                       {activeSystem.cuts.map((cut, idx) => {
                         const evalRes = evaluateFormula(cut.formula, testVars);
+                        const profThumb = resolveWebProfileImage(
+                          cut.code,
+                          activeSystem.priceBrandKey,
+                          cut.imageUrl
+                        );
                         return (
                           <tr key={idx} className="hover:bg-slate-50/60">
+                            <td className="py-1.5 px-1.5">
+                              <div className="relative group w-12 h-10 mx-auto">
+                                <button
+                                  type="button"
+                                  title={
+                                    profThumb
+                                      ? "คลิกเพื่อขยายดูรูปหน้าตัด / เปลี่ยนรูป"
+                                      : "คลิกเพื่อแนบรูปหน้าตัดเส้นอลูมิเนียม"
+                                  }
+                                  onClick={() => {
+                                    if (profThumb) {
+                                      setZoomLightbox({
+                                        src: profThumb,
+                                        title: cut.code
+                                          ? `${cut.code} — ${cut.name || "หน้าตัดอลูมิเนียม"}`
+                                          : cut.name || "หน้าตัดอลูมิเนียม",
+                                        subtitle: `${activeSystem.brandTitle} · ยาวมาตรฐาน ${cut.stockMm} มม.`,
+                                        kind: "profile",
+                                        rowIdx: idx,
+                                        hasCustomImage: Boolean(cut.imageUrl),
+                                      });
+                                    } else {
+                                      triggerRowImageUpload("profile", idx);
+                                    }
+                                  }}
+                                  className="w-12 h-10 rounded-lg border border-slate-200 bg-white flex items-center justify-center p-1 hover:border-blue-400 transition-colors cursor-pointer overflow-hidden"
+                                >
+                                  <StudioThumbImg
+                                    src={profThumb}
+                                    alt={cut.code || cut.name || "profile"}
+                                    fallbackKind="profile"
+                                  />
+                                </button>
+                                <button
+                                  type="button"
+                                  title="อัปโหลดรูปหน้าตัดกำหนดเอง"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    triggerRowImageUpload("profile", idx);
+                                  }}
+                                  className="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity absolute -right-1 -bottom-1 w-5 h-5 rounded-full bg-[#0F2557] text-white flex items-center justify-center shadow-xs cursor-pointer"
+                                >
+                                  <Camera className="w-2.5 h-2.5" />
+                                </button>
+                              </div>
+                            </td>
                             <td className="py-1.5 px-1.5">
                               <select
                                 value={cut.section || SECTION_OPTIONS[0]}
@@ -3483,12 +3888,24 @@ export default function FormulaStudioClient({
                       รายการ)
                     </h2>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
+                      data-testid="btn-copy-hw-from-pattern"
+                      onClick={() => openCopyFromPatternModal("hardware")}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-900 text-xs font-semibold hover:bg-indigo-100 cursor-pointer"
+                    >
+                      <CopyPlus className="w-3.5 h-3.5" />
+                      <span>คัดลอกอุปกรณ์จากรุ่นอื่น (ทั้งชุด)</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="btn-open-hw-picker"
                       onClick={() => {
                         setHwSearch("");
                         setHwBrandFilter("ALL");
+                        setHwSubCatFilter("ALL");
+                        setSelectedHwKeys([]);
                         setShowHwPicker(true);
                       }}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-blue-200 bg-blue-50 text-[#0F2557] text-xs font-semibold hover:bg-blue-100 cursor-pointer"
@@ -3518,9 +3935,13 @@ export default function FormulaStudioClient({
                 </div>
 
                 <div className="overflow-x-auto">
-                  <table className="w-full text-xs border-collapse min-w-[540px]">
+                  <table
+                    data-testid="studio-hardware-table"
+                    className="w-full text-xs border-collapse min-w-[600px]"
+                  >
                     <thead>
                       <tr className="bg-slate-50 border-y border-slate-200 text-slate-600 text-left">
+                        <th className="py-2 px-2 w-[68px] text-center">รูปอุปกรณ์</th>
                         <th className="py-2 px-2 w-[150px]">รหัสอุปกรณ์</th>
                         <th className="py-2 px-2">ชื่อรายการอุปกรณ์</th>
                         <th className="py-2 px-2 w-[120px]">จำนวน / หน่วย</th>
@@ -3528,80 +3949,134 @@ export default function FormulaStudioClient({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {activeSystem.hardware.map((h, idx) => (
-                        <tr key={idx}>
-                          <td className="py-1.5 px-1.5">
-                            <input
-                              type="text"
-                              value={h.code}
-                              onChange={(e) =>
-                                updateActive((cur) => ({
-                                  ...cur,
-                                  hardware: cur.hardware.map((x, i) =>
-                                    i === idx
-                                      ? { ...x, code: e.target.value }
-                                      : x
-                                  ),
-                                }))
-                              }
-                              placeholder="เช่น AKL-SL001"
-                              className="w-full rounded border border-slate-200 px-2 py-1.5 font-mono text-xs"
-                            />
-                          </td>
-                          <td className="py-1.5 px-1.5">
-                            <input
-                              type="text"
-                              value={h.name}
-                              onChange={(e) =>
-                                updateActive((cur) => ({
-                                  ...cur,
-                                  hardware: cur.hardware.map((x, i) =>
-                                    i === idx
-                                      ? { ...x, name: e.target.value }
-                                      : x
-                                  ),
-                                }))
-                              }
-                              placeholder="ชื่ออุปกรณ์"
-                              className="w-full rounded border border-slate-200 px-2 py-1.5 text-xs"
-                            />
-                          </td>
-                          <td className="py-1.5 px-1.5">
-                            <input
-                              type="text"
-                              value={h.qtyText}
-                              onChange={(e) =>
-                                updateActive((cur) => ({
-                                  ...cur,
-                                  hardware: cur.hardware.map((x, i) =>
-                                    i === idx
-                                      ? { ...x, qtyText: e.target.value }
-                                      : x
-                                  ),
-                                }))
-                              }
-                              placeholder="เช่น 2 คู่, 1 ชุด"
-                              className="w-full rounded border border-slate-200 px-2 py-1.5 text-xs"
-                            />
-                          </td>
-                          <td className="py-1.5 px-1 text-center">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                updateActive((cur) => ({
-                                  ...cur,
-                                  hardware: cur.hardware.filter(
-                                    (_, i) => i !== idx
-                                  ),
-                                }))
-                              }
-                              className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
+                      {activeSystem.hardware.map((h, idx) => {
+                        const hwThumb = resolveWebHardwareImage(
+                          h.code,
+                          h.name,
+                          h.imageUrl
+                        );
+                        return (
+                          <tr key={idx} className="hover:bg-slate-50/60">
+                            <td className="py-1.5 px-1.5">
+                              <div className="relative group w-12 h-11 mx-auto">
+                                <button
+                                  type="button"
+                                  data-testid={`hw-thumb-btn-${idx}`}
+                                  title={
+                                    hwThumb
+                                      ? "คลิกเพื่อขยายดูรูปอุปกรณ์ / เปลี่ยนรูป"
+                                      : "คลิกเพื่อแนบรูปภาพอุปกรณ์"
+                                  }
+                                  onClick={() => {
+                                    if (hwThumb) {
+                                      setZoomLightbox({
+                                        src: hwThumb,
+                                        title: h.code
+                                          ? `${h.code} — ${h.name || "อุปกรณ์ประกอบ"}`
+                                          : h.name || "อุปกรณ์ประกอบ",
+                                        subtitle: `จำนวนต่อชุด: ${h.qtyText || "1 ชิ้น"}`,
+                                        kind: "hw",
+                                        rowIdx: idx,
+                                        hasCustomImage: Boolean(h.imageUrl),
+                                      });
+                                    } else {
+                                      triggerRowImageUpload("hw", idx);
+                                    }
+                                  }}
+                                  className="w-12 h-11 rounded-lg border border-slate-200 bg-white flex items-center justify-center p-1 hover:border-blue-400 transition-colors cursor-pointer overflow-hidden"
+                                >
+                                  <StudioThumbImg
+                                    src={hwThumb}
+                                    alt={h.code || h.name || "hardware"}
+                                    fallbackKind="hw"
+                                  />
+                                </button>
+                                <button
+                                  type="button"
+                                  title="อัปโหลดรูปภาพอุปกรณ์กำหนดเอง"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    triggerRowImageUpload("hw", idx);
+                                  }}
+                                  className="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity absolute -right-1 -bottom-1 w-5 h-5 rounded-full bg-[#0F2557] text-white flex items-center justify-center shadow-xs cursor-pointer"
+                                >
+                                  <Camera className="w-2.5 h-2.5" />
+                                </button>
+                              </div>
+                            </td>
+                            <td className="py-1.5 px-1.5">
+                              <input
+                                type="text"
+                                value={h.code}
+                                onChange={(e) =>
+                                  updateActive((cur) => ({
+                                    ...cur,
+                                    hardware: cur.hardware.map((x, i) =>
+                                      i === idx
+                                        ? { ...x, code: e.target.value }
+                                        : x
+                                    ),
+                                  }))
+                                }
+                                placeholder="เช่น AKL-SL001"
+                                className="w-full rounded border border-slate-200 px-2 py-1.5 font-mono text-xs"
+                              />
+                            </td>
+                            <td className="py-1.5 px-1.5">
+                              <input
+                                type="text"
+                                value={h.name}
+                                onChange={(e) =>
+                                  updateActive((cur) => ({
+                                    ...cur,
+                                    hardware: cur.hardware.map((x, i) =>
+                                      i === idx
+                                        ? { ...x, name: e.target.value }
+                                        : x
+                                    ),
+                                  }))
+                                }
+                                placeholder="ชื่ออุปกรณ์"
+                                className="w-full rounded border border-slate-200 px-2 py-1.5 text-xs"
+                              />
+                            </td>
+                            <td className="py-1.5 px-1.5">
+                              <input
+                                type="text"
+                                value={h.qtyText}
+                                onChange={(e) =>
+                                  updateActive((cur) => ({
+                                    ...cur,
+                                    hardware: cur.hardware.map((x, i) =>
+                                      i === idx
+                                        ? { ...x, qtyText: e.target.value }
+                                        : x
+                                    ),
+                                  }))
+                                }
+                                placeholder="เช่น 2 คู่, 1 ชุด"
+                                className="w-full rounded border border-slate-200 px-2 py-1.5 text-xs"
+                              />
+                            </td>
+                            <td className="py-1.5 px-1 text-center">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateActive((cur) => ({
+                                    ...cur,
+                                    hardware: cur.hardware.filter(
+                                      (_, i) => i !== idx
+                                    ),
+                                  }))
+                                }
+                                className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -3611,203 +4086,830 @@ export default function FormulaStudioClient({
         </div>
       </main>
 
-      {/* Profile Picker Modal */}
+      {/* Hidden File Input for Per-Row Custom Hardware / Profile Image Upload */}
+      <input
+        ref={rowImageInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        onChange={handleRowImageFileChange}
+        className="hidden"
+      />
+
+      {/* Profile Picker Modal (supports Multi-Select when adding new rows + Single-Pick when replacing an existing row) */}
       {profilePickerRowIdx !== null && (
         <div className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-2xl max-h-[82vh] flex flex-col">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-2xl max-h-[85vh] flex flex-col">
             <div className="p-4 border-b border-slate-200 flex items-center justify-between">
               <div>
                 <h3 className="text-sm font-bold text-slate-900">
                   เลือกหน้าตัดอลูมิเนียมจากคลัง ({catalog.profiles.length} รหัส)
                 </h3>
                 <p className="text-xs text-slate-500">
-                  คลิกเลือกรหัสเพื่อเติมรหัส ชื่อชิ้นส่วน และความยาวเส้นอัตโนมัติ
+                  {profilePickerRowIdx === -1
+                    ? "ติ๊กเลือกหลายรหัสพร้อมกันแล้วกดเพิ่มทีเดียว หรือกดปุ่ม + เพิ่มทันที"
+                    : "คลิกเลือกรหัสเพื่อแทนที่รหัส ชื่อชิ้นส่วน และความยาวเส้นของแถวนี้"}
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setProfilePickerRowIdx(null)}
+                onClick={() => {
+                  setSelectedProfileKeys([]);
+                  setProfilePickerRowIdx(null);
+                }}
                 className="p-1.5 text-slate-400 hover:text-slate-700 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="p-3 border-b border-slate-100 flex flex-wrap gap-2">
-              <input
-                type="text"
-                autoFocus
-                value={profileSearch}
-                onChange={(e) => setProfileSearch(e.target.value)}
-                placeholder="พิมพ์ค้นหาบางคำ เช่น A5-001, 5070, 801, เฟรมบน, ALUMET..."
-                className="flex-1 min-w-[200px] rounded-lg border border-slate-300 px-3 py-1.5 text-sm focus:border-[#0F2557] focus:outline-none"
-              />
-              <select
-                value={profileBrandFilter}
-                onChange={(e) => setProfileBrandFilter(e.target.value)}
-                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold"
-              >
-                {allProfileBrands.map((b) => (
-                  <option key={b} value={b}>
-                    {b === "ALL" ? "ทุกแบรนด์" : b}
-                  </option>
-                ))}
-              </select>
+            <div className="p-3 border-b border-slate-100 space-y-2">
+              <div className="flex flex-wrap gap-2">
+                <input
+                  type="text"
+                  autoFocus
+                  value={profileSearch}
+                  onChange={(e) => setProfileSearch(e.target.value)}
+                  placeholder="พิมพ์ค้นหาบางคำ เช่น A5-001, 5070, 801, เฟรมบน, ALUMET..."
+                  className="flex-1 min-w-[200px] rounded-lg border border-slate-300 px-3 py-1.5 text-sm focus:border-[#0F2557] focus:outline-none"
+                />
+                <select
+                  value={profileBrandFilter}
+                  onChange={(e) => setProfileBrandFilter(e.target.value)}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold"
+                >
+                  {allProfileBrands.map((b) => (
+                    <option key={b} value={b}>
+                      {b === "ALL" ? "ทุกแบรนด์" : b}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {profilePickerRowIdx === -1 && filteredProfiles.length > 0 && (
+                <div className="flex items-center justify-between text-xs text-slate-500">
+                  <span>
+                    แสดง {filteredProfiles.length} รายการ · เลือกไว้{" "}
+                    <strong className="text-[#0F2557]">
+                      {selectedProfileKeys.length}
+                    </strong>{" "}
+                    รายการ
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const visibleKeys = filteredProfiles.map(
+                          (p) => `${p.brand}|${p.code}`
+                        );
+                        setSelectedProfileKeys((prev) =>
+                          Array.from(new Set([...prev, ...visibleKeys]))
+                        );
+                      }}
+                      className="text-blue-700 hover:underline font-semibold cursor-pointer"
+                    >
+                      เลือกทั้งหมดที่แสดง
+                    </button>
+                    {selectedProfileKeys.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedProfileKeys([])}
+                        className="text-rose-600 hover:underline font-semibold cursor-pointer"
+                      >
+                        ล้างที่เลือก
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
             <div className="overflow-y-auto divide-y divide-slate-100 flex-1">
-              {filteredProfiles.map((p) => (
-                <button
-                  key={`${p.brand}-${p.code}`}
-                  type="button"
-                  onClick={() => {
-                    if (profilePickerRowIdx === -1) {
-                      updateActive((cur) => ({
-                        ...cur,
-                        cuts: [
-                          ...cur.cuts,
-                          {
-                            section: "กรอบบาน",
-                            code: p.code,
-                            name: p.name,
-                            stockMm: p.stockMm,
-                            qty: 2,
-                            qtyText: "2 ชิ้น",
-                            angle: "90° / 90°",
-                            formula: "H - 50",
-                          },
-                        ],
-                      }));
-                    } else {
-                      const target = profilePickerRowIdx;
-                      updateActive((cur) => ({
-                        ...cur,
-                        cuts: cur.cuts.map((c, i) =>
-                          i === target
-                            ? {
-                                ...c,
-                                code: p.code,
-                                name: p.name,
-                                stockMm: p.stockMm,
-                              }
-                            : c
-                        ),
-                      }));
-                    }
-                    setProfilePickerRowIdx(null);
-                  }}
-                  className="w-full text-left px-4 py-2.5 hover:bg-blue-50/70 flex items-center justify-between gap-3 cursor-pointer"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="text-[11px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-[#0F2557]">
-                        {p.brand}
-                      </span>
-                      <span className="font-mono text-xs font-bold text-slate-900">
-                        {p.code}
-                      </span>
+              {filteredProfiles.map((p) => {
+                const pKey = `${p.brand}|${p.code}`;
+                const isChecked = selectedProfileKeys.includes(pKey);
+                const profImg = resolveWebProfileImage(p.code, p.brand);
+                return (
+                  <div
+                    key={pKey}
+                    onClick={() => {
+                      if (profilePickerRowIdx === -1) {
+                        setSelectedProfileKeys((prev) =>
+                          prev.includes(pKey)
+                            ? prev.filter((k) => k !== pKey)
+                            : [...prev, pKey]
+                        );
+                      } else {
+                        const target = profilePickerRowIdx;
+                        updateActive((cur) => ({
+                          ...cur,
+                          cuts: cur.cuts.map((c, i) =>
+                            i === target
+                              ? {
+                                  ...c,
+                                  code: p.code,
+                                  name: p.name,
+                                  stockMm: p.stockMm,
+                                }
+                              : c
+                          ),
+                        }));
+                        setProfilePickerRowIdx(null);
+                      }
+                    }}
+                    className={`w-full text-left px-4 py-2.5 flex items-center justify-between gap-3 cursor-pointer transition-colors ${
+                      isChecked ? "bg-blue-50/90" : "hover:bg-blue-50/60"
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      {profilePickerRowIdx === -1 && (
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={() => {}}
+                          className="w-4 h-4 accent-[#0F2557] shrink-0 pointer-events-none"
+                        />
+                      )}
+                      <div
+                        onClick={(e) => {
+                          if (profImg) {
+                            e.stopPropagation();
+                            setZoomLightbox({
+                              src: profImg,
+                              title: `${p.code} — ${p.name}`,
+                              subtitle: `${p.brand} · ยาวมาตรฐาน ${p.stockMm} มม.`,
+                              kind: "profile",
+                            });
+                          }
+                        }}
+                        className="w-11 h-9 rounded-lg border border-slate-200 bg-white flex items-center justify-center p-1 shrink-0 overflow-hidden"
+                      >
+                        <StudioThumbImg
+                          src={profImg}
+                          alt={p.code}
+                          fallbackKind="profile"
+                        />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="text-[11px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-[#0F2557]">
+                            {p.brand}
+                          </span>
+                          <span className="font-mono text-xs font-bold text-slate-900">
+                            {p.code}
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-600 truncate mt-0.5">
+                          {p.name}
+                        </p>
+                      </div>
                     </div>
-                    <p className="text-xs text-slate-600 truncate mt-0.5">
-                      {p.name}
-                    </p>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="text-[11px] font-mono text-slate-500">
+                        {p.stockMm} มม.
+                      </span>
+                      {profilePickerRowIdx === -1 && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            updateActive((cur) => ({
+                              ...cur,
+                              cuts: [
+                                ...cur.cuts,
+                                {
+                                  section: "กรอบบาน",
+                                  code: p.code,
+                                  name: p.name,
+                                  stockMm: p.stockMm,
+                                  qty: 2,
+                                  qtyText: "2 ชิ้น",
+                                  angle: "90° / 90°",
+                                  formula: "H - 50",
+                                },
+                              ],
+                            }));
+                            showToast(`เพิ่มรหัสเส้น "${p.code}" แล้ว`);
+                          }}
+                          className="px-2 py-1 rounded-md border border-blue-200 bg-white text-[#0F2557] text-[11px] font-semibold hover:bg-blue-100 cursor-pointer"
+                        >
+                          + เพิ่ม
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <span className="text-[11px] font-mono text-slate-500 shrink-0">
-                    {p.stockMm} มม.
-                  </span>
-                </button>
-              ))}
+                );
+              })}
               {filteredProfiles.length === 0 && (
                 <p className="p-8 text-center text-sm text-slate-400">
                   ไม่พบรหัสหน้าตัดที่ค้นหา
                 </p>
               )}
             </div>
+            {profilePickerRowIdx === -1 && (
+              <div className="p-3 border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-3 rounded-b-2xl">
+                <span className="text-xs text-slate-600">
+                  เลือกไว้{" "}
+                  <strong className="text-[#0F2557]">
+                    {selectedProfileKeys.length}
+                  </strong>{" "}
+                  รหัสเส้น
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedProfileKeys([]);
+                      setProfilePickerRowIdx(null);
+                    }}
+                    className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                  >
+                    ปิด
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="btn-batch-add-profiles"
+                    disabled={selectedProfileKeys.length === 0}
+                    onClick={() => {
+                      const pickedMap = new Map(
+                        catalog.profiles.map((p) => [`${p.brand}|${p.code}`, p])
+                      );
+                      const newRows: CutSpec[] = [];
+                      for (const k of selectedProfileKeys) {
+                        const hit = pickedMap.get(k);
+                        if (hit) {
+                          newRows.push({
+                            section: "กรอบบาน",
+                            code: hit.code,
+                            name: hit.name,
+                            stockMm: hit.stockMm,
+                            qty: 2,
+                            qtyText: "2 ชิ้น",
+                            angle: "90° / 90°",
+                            formula: "H - 50",
+                          });
+                        }
+                      }
+                      if (newRows.length > 0) {
+                        updateActive((cur) => ({
+                          ...cur,
+                          cuts: [...cur.cuts, ...newRows],
+                        }));
+                        showToast(
+                          `เพิ่มรหัสเส้นที่เลือก ${newRows.length} รายการเข้าตารางแล้ว`
+                        );
+                      }
+                      setSelectedProfileKeys([]);
+                      setProfilePickerRowIdx(null);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-[#0F2557] text-white text-xs font-semibold hover:bg-[#17357A] disabled:opacity-45 cursor-pointer"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>
+                      เพิ่มรหัสเส้นที่เลือก ({selectedProfileKeys.length} รายการ)
+                    </span>
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}
 
-      {/* Hardware Picker Modal */}
+      {/* Hardware Picker Modal (with Hardware Photos + Multi-Select Checkboxes) */}
       {showHwPicker && (
         <div className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-2xl max-h-[82vh] flex flex-col">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-2xl max-h-[85vh] flex flex-col">
             <div className="p-4 border-b border-slate-200 flex items-center justify-between">
               <div>
                 <h3 className="text-sm font-bold text-slate-900">
-                  เลือกอุปกรณ์จากคลัง ({catalog.hardware.length} รายการ)
+                  เลือกอุปกรณ์จากคลัง ({catalog.hardware.length} รายการ · พร้อมรูปภาพ)
                 </h3>
                 <p className="text-xs text-slate-500">
-                  คลิกที่รายการเพื่อเพิ่มเข้าตารางอุปกรณ์ทันที (ALUMET · VVP · RP)
+                  ติ๊กเลือกหลายอุปกรณ์พร้อมกันแล้วกดเพิ่มทีเดียว หรือกด + เพิ่มทีละชิ้น (ALUMET · VVP · RP)
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setShowHwPicker(false)}
+                onClick={() => {
+                  setSelectedHwKeys([]);
+                  setShowHwPicker(false);
+                }}
                 className="p-1.5 text-slate-400 hover:text-slate-700 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="p-3 border-b border-slate-100 flex flex-wrap gap-2">
-              <input
-                type="text"
-                autoFocus
-                value={hwSearch}
-                onChange={(e) => setHwSearch(e.target.value)}
-                placeholder="ค้นหา เช่น ล้อ, มือจับ, บานพับ, มัลติพอยท์, VVP..."
-                className="flex-1 min-w-[200px] rounded-lg border border-slate-300 px-3 py-1.5 text-sm focus:border-[#0F2557] focus:outline-none"
-              />
-              <select
-                value={hwBrandFilter}
-                onChange={(e) => setHwBrandFilter(e.target.value)}
-                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold"
-              >
-                {allHwBrands.map((b) => (
-                  <option key={b} value={b}>
-                    {b === "ALL" ? "ทุกแบรนด์" : b}
-                  </option>
-                ))}
-              </select>
+            <div className="p-3 border-b border-slate-100 space-y-2">
+              <div className="flex flex-wrap gap-2">
+                <input
+                  type="text"
+                  autoFocus
+                  value={hwSearch}
+                  onChange={(e) => setHwSearch(e.target.value)}
+                  placeholder="ค้นหา เช่น ล้อ, มือจับ, บานพับ, มัลติพอยท์, VVP..."
+                  className="flex-1 min-w-[180px] rounded-lg border border-slate-300 px-3 py-1.5 text-sm focus:border-[#0F2557] focus:outline-none"
+                />
+                <select
+                  value={hwBrandFilter}
+                  onChange={(e) => {
+                    setHwBrandFilter(e.target.value);
+                    setHwSubCatFilter("ALL");
+                  }}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold"
+                >
+                  {allHwBrands.map((b) => (
+                    <option key={b} value={b}>
+                      {b === "ALL" ? "ทุกแบรนด์" : b}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={hwSubCatFilter}
+                  onChange={(e) => setHwSubCatFilter(e.target.value)}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold"
+                >
+                  {allHwSubCats.map((sc) => (
+                    <option key={sc} value={sc}>
+                      {sc === "ALL" ? "ทุกหมวดอุปกรณ์" : sc}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {filteredHardware.length > 0 && (
+                <div className="flex items-center justify-between text-xs text-slate-500">
+                  <span>
+                    พบ {filteredHardware.length} รายการ · เลือกไว้{" "}
+                    <strong className="text-[#0F2557]">
+                      {selectedHwKeys.length}
+                    </strong>{" "}
+                    รายการ
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const visibleKeys = filteredHardware.map(
+                          (h) => `${h.code}|${h.name}`
+                        );
+                        setSelectedHwKeys((prev) =>
+                          Array.from(new Set([...prev, ...visibleKeys]))
+                        );
+                      }}
+                      className="text-blue-700 hover:underline font-semibold cursor-pointer"
+                    >
+                      เลือกทั้งหมดที่แสดง
+                    </button>
+                    {selectedHwKeys.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedHwKeys([])}
+                        className="text-rose-600 hover:underline font-semibold cursor-pointer"
+                      >
+                        ล้างที่เลือก
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
             <div className="overflow-y-auto divide-y divide-slate-100 flex-1">
-              {filteredHardware.map((h) => (
+              {filteredHardware.map((h, i) => {
+                const hwKey = `${h.code}|${h.name}`;
+                const isChecked = selectedHwKeys.includes(hwKey);
+                const hwImg = resolveWebHardwareImage(h.code, h.name);
+                return (
+                  <div
+                    key={`${hwKey}-${i}`}
+                    data-testid={`hw-picker-row-${i}`}
+                    onClick={() => {
+                      setSelectedHwKeys((prev) =>
+                        prev.includes(hwKey)
+                          ? prev.filter((k) => k !== hwKey)
+                          : [...prev, hwKey]
+                      );
+                    }}
+                    className={`w-full text-left px-4 py-2.5 flex items-center justify-between gap-3 cursor-pointer transition-colors ${
+                      isChecked ? "bg-blue-50/90" : "hover:bg-blue-50/60"
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={isChecked}
+                        onChange={() => {}}
+                        className="w-4 h-4 accent-[#0F2557] shrink-0 pointer-events-none"
+                      />
+                      <div
+                        onClick={(e) => {
+                          if (hwImg) {
+                            e.stopPropagation();
+                            setZoomLightbox({
+                              src: hwImg,
+                              title: `${h.code} — ${h.name}`,
+                              subtitle: `${h.brand}${
+                                h.subCategory ? ` · ${h.subCategory}` : ""
+                              } · ฿${h.price.toLocaleString()} / ${h.unit}`,
+                              kind: "hw",
+                            });
+                          }
+                        }}
+                        title={hwImg ? "คลิกเพื่อขยายดูรูปอุปกรณ์" : undefined}
+                        className="w-11 h-11 rounded-lg border border-slate-200 bg-white flex items-center justify-center p-1 shrink-0 overflow-hidden hover:border-blue-400"
+                      >
+                        <StudioThumbImg
+                          src={hwImg}
+                          alt={h.code || h.name}
+                          fallbackKind="hw"
+                        />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {h.brand && (
+                            <span className="text-[11px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-[#0F2557]">
+                              {h.brand}
+                            </span>
+                          )}
+                          {h.subCategory && (
+                            <span className="text-[10.5px] font-medium px-1.5 py-0.5 rounded bg-slate-50 text-slate-600 border border-slate-200">
+                              {h.subCategory}
+                            </span>
+                          )}
+                          <span className="font-mono text-xs font-bold text-slate-900">
+                            {h.code}
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-700 truncate mt-0.5">
+                          {h.name}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="text-xs font-mono text-emerald-700">
+                        ฿{h.price.toLocaleString()} / {h.unit}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          updateActive((cur) => ({
+                            ...cur,
+                            hardware: [
+                              ...cur.hardware,
+                              {
+                                code: h.code,
+                                name: h.name,
+                                qtyText: `1 ${h.unit}`,
+                              },
+                            ],
+                          }));
+                          showToast(`เพิ่มอุปกรณ์ "${h.name}" แล้ว`);
+                        }}
+                        className="px-2 py-1 rounded-md border border-blue-200 bg-white text-[#0F2557] text-[11px] font-semibold hover:bg-blue-100 cursor-pointer"
+                      >
+                        + เพิ่ม
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+              {filteredHardware.length === 0 && (
+                <p className="p-8 text-center text-sm text-slate-400">
+                  ไม่พบอุปกรณ์ที่ค้นหา
+                </p>
+              )}
+            </div>
+            <div className="p-3 border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-3 rounded-b-2xl">
+              <span className="text-xs text-slate-600">
+                เลือกไว้{" "}
+                <strong className="text-[#0F2557]">
+                  {selectedHwKeys.length}
+                </strong>{" "}
+                รายการอุปกรณ์
+              </span>
+              <div className="flex items-center gap-2">
                 <button
-                  key={`${h.code}-${h.name}`}
                   type="button"
                   onClick={() => {
-                    updateActive((cur) => ({
-                      ...cur,
-                      hardware: [
-                        ...cur.hardware,
-                        {
-                          code: h.code,
-                          name: h.name,
-                          qtyText: `1 ${h.unit}`,
-                        },
-                      ],
-                    }));
-                    showToast(`เพิ่มอุปกรณ์ "${h.name}" แล้ว`);
+                    setSelectedHwKeys([]);
+                    setShowHwPicker(false);
                   }}
-                  className="w-full text-left px-4 py-2.5 hover:bg-blue-50/70 flex items-center justify-between gap-3 cursor-pointer"
+                  className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
                 >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      {h.brand && (
-                        <span className="text-[11px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-[#0F2557]">
-                          {h.brand}
-                        </span>
-                      )}
-                      <span className="font-mono text-xs font-bold text-slate-900">
-                        {h.code}
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-600 truncate mt-0.5">
-                      {h.name}
-                    </p>
-                  </div>
-                  <span className="text-xs font-mono text-emerald-700 shrink-0">
-                    ฿{h.price.toLocaleString()} / {h.unit}
+                  ปิด
+                </button>
+                <button
+                  type="button"
+                  data-testid="btn-batch-add-hw"
+                  disabled={selectedHwKeys.length === 0}
+                  onClick={() => {
+                    const hwMap = new Map(
+                      catalog.hardware.map((h) => [`${h.code}|${h.name}`, h])
+                    );
+                    const batch: HardwareSpec[] = [];
+                    for (const k of selectedHwKeys) {
+                      const hit = hwMap.get(k);
+                      if (hit) {
+                        batch.push({
+                          code: hit.code,
+                          name: hit.name,
+                          qtyText: `1 ${hit.unit}`,
+                        });
+                      }
+                    }
+                    if (batch.length > 0) {
+                      updateActive((cur) => ({
+                        ...cur,
+                        hardware: [...cur.hardware, ...batch],
+                      }));
+                      showToast(
+                        `เพิ่มอุปกรณ์ที่เลือก ${batch.length} รายการเข้าตารางแล้ว`
+                      );
+                    }
+                    setSelectedHwKeys([]);
+                    setShowHwPicker(false);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-[#0F2557] text-white text-xs font-semibold hover:bg-[#17357A] disabled:opacity-45 cursor-pointer"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  <span>
+                    เพิ่มอุปกรณ์ที่เลือก ({selectedHwKeys.length} รายการ)
                   </span>
                 </button>
-              ))}
+              </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Bulk Copy Cuts / Hardware from Any Other Pattern Modal */}
+      {copyFromPatternOpen && (
+        <div className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4">
+          <div
+            data-testid="copy-from-pattern-modal"
+            className="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-3xl max-h-[86vh] flex flex-col"
+          >
+            <div className="p-4 border-b border-slate-200 flex items-center justify-between gap-3">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  คัดลอกเส้นอลูมิเนียม / อุปกรณ์จากรูปแบบอื่น (ไม่ต้องเลือกทีละอัน)
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  เลือกรูปแบบต้นแบบจากคลัง {copySourceTemplates.length} แบบ ระบบจะดึงรายการเส้นหรืออุปกรณ์ทั้งชุดมาวางให้ทันที
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCopyFromPatternOpen(false)}
+                className="p-1.5 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-3.5 border-b border-slate-100 space-y-3 bg-slate-50/70">
+              {/* Scope + Replace/Append Toggles */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 gap-0.5">
+                  {(
+                    [
+                      ["cuts", "เฉพาะเส้นอลูมิเนียม"],
+                      ["hardware", "เฉพาะอุปกรณ์ประกอบ"],
+                      ["both", "ทั้งเส้น + อุปกรณ์"],
+                    ] as const
+                  ).map(([sc, label]) => (
+                    <button
+                      key={sc}
+                      type="button"
+                      onClick={() => setCopyPatternScope(sc)}
+                      className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                        copyPatternScope === sc
+                          ? "bg-[#0F2557] text-white"
+                          : "text-slate-600 hover:bg-slate-100"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 gap-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setCopyPatternReplace(true)}
+                    className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                      copyPatternReplace
+                        ? "bg-indigo-600 text-white"
+                        : "text-slate-600 hover:bg-slate-100"
+                    }`}
+                  >
+                    แทนที่รายการเดิม
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCopyPatternReplace(false)}
+                    className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                      !copyPatternReplace
+                        ? "bg-emerald-600 text-white"
+                        : "text-slate-600 hover:bg-slate-100"
+                    }`}
+                  >
+                    เพิ่มต่อท้ายรายการเดิม
+                  </button>
+                </div>
+              </div>
+
+              {/* Search & Brand Filter */}
+              <div className="flex flex-wrap gap-2">
+                <input
+                  type="text"
+                  autoFocus
+                  value={copyPatternSearch}
+                  onChange={(e) => setCopyPatternSearch(e.target.value)}
+                  placeholder="ค้นหาชื่อรุ่น เช่น บานเลื่อน 2 บาน, บานเปิดคู่, บานกระทุ้ง, ICONIQ, Smart X, ALUFRAME..."
+                  className="flex-1 min-w-[220px] rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm focus:border-[#0F2557] focus:outline-none"
+                />
+                <select
+                  value={copyPatternBrand}
+                  onChange={(e) => setCopyPatternBrand(e.target.value)}
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold"
+                >
+                  {copyPatternBrandOptions.map((b) => (
+                    <option key={b} value={b}>
+                      {b === "ALL" ? "ทุกแบรนด์" : b}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="text-[11.5px] text-slate-500">
+                พบ <strong className="text-slate-800">{filteredCopyTemplates.length}</strong> รูปแบบที่พร้อมคัดลอก — คลิกปุ่ม &ldquo;คัดลอกชุดนี้&rdquo; เพื่อวางทันที
+              </div>
+            </div>
+
+            <div className="overflow-y-auto divide-y divide-slate-100 flex-1">
+              {filteredCopyTemplates.map((tpl, idx) => (
+                <div
+                  key={tpl.key}
+                  data-testid={`copy-template-row-${idx}`}
+                  className="px-4 py-3 hover:bg-blue-50/50 flex items-center justify-between gap-3"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-14 h-11 rounded-lg border border-slate-200 bg-white flex items-center justify-center p-1 shrink-0 overflow-hidden">
+                      <StudioThumbImg
+                        src={tpl.imageUrl}
+                        alt={tpl.title}
+                        fallbackKind="pattern"
+                      />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[11px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-[#0F2557]">
+                          {tpl.priceBrandKey || tpl.brandTitle}
+                        </span>
+                        {tpl.isCustom && (
+                          <span className="text-[10.5px] font-bold px-1.5 py-0.5 rounded bg-purple-50 text-purple-800 border border-purple-200">
+                            สูตรสร้างใหม่
+                          </span>
+                        )}
+                        {tpl.isEdited && (
+                          <span className="text-[10.5px] font-bold px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
+                            สูตรที่ร้านแก้ไขไว้
+                          </span>
+                        )}
+                        <p className="text-xs sm:text-sm font-bold text-slate-900 truncate">
+                          {tpl.title}
+                        </p>
+                      </div>
+                      <p className="text-xs text-slate-500 truncate mt-0.5">
+                        {tpl.brandTitle} · {tpl.systemTitle}
+                      </p>
+                      <div className="flex items-center gap-2 mt-1 text-[11px]">
+                        <span className="px-1.5 py-0.5 rounded bg-blue-50 text-blue-800 font-semibold">
+                          เส้นอลูมิเนียม {tpl.cuts.length} รายการ
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 font-semibold">
+                          อุปกรณ์ {tpl.hardware.length} รายการ
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid={`btn-apply-copy-template-${idx}`}
+                    onClick={() => applyCopyFromTemplate(tpl)}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#0F2557] text-white text-xs font-semibold hover:bg-[#17357A] shrink-0 cursor-pointer"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>คัดลอกชุดนี้</span>
+                  </button>
+                </div>
+              ))}
+              {filteredCopyTemplates.length === 0 && (
+                <div className="p-10 text-center space-y-2">
+                  <p className="text-sm text-slate-500">
+                    ไม่พบรูปแบบที่ตรงกับคำค้นหาในแบรนด์นี้
+                  </p>
+                  {copyPatternBrand !== "ALL" && (
+                    <button
+                      type="button"
+                      onClick={() => setCopyPatternBrand("ALL")}
+                      className="text-xs font-semibold text-blue-700 hover:underline cursor-pointer"
+                    >
+                      แสดงรูปแบบจากทุกแบรนด์ทั้งหมด
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Image Zoom & Custom Image Upload Lightbox */}
+      {zoomLightbox && (
+        <div
+          onClick={() => setZoomLightbox(null)}
+          className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md p-5 space-y-4"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <h3 className="text-sm font-bold text-slate-900 break-words">
+                  {zoomLightbox.title}
+                </h3>
+                {zoomLightbox.subtitle && (
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {zoomLightbox.subtitle}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setZoomLightbox(null)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-4 flex items-center justify-center min-h-[240px] max-h-[360px]">
+              <StudioThumbImg
+                src={zoomLightbox.src}
+                alt={zoomLightbox.title}
+                fallbackKind={zoomLightbox.kind}
+                className="max-h-[320px] max-w-full object-contain"
+              />
+            </div>
+            {zoomLightbox.rowIdx !== undefined && (
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() =>
+                    triggerRowImageUpload(
+                      zoomLightbox.kind,
+                      zoomLightbox.rowIdx!
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-blue-200 bg-blue-50 text-[#0F2557] text-xs font-semibold hover:bg-blue-100 cursor-pointer"
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                  <span>อัปโหลดรูปภาพใหม่จากคอม</span>
+                </button>
+                {zoomLightbox.hasCustomImage && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const targetIdx = zoomLightbox.rowIdx!;
+                      if (zoomLightbox.kind === "hw") {
+                        updateActive((cur) => ({
+                          ...cur,
+                          hardware: cur.hardware.map((item, i) => {
+                            if (i !== targetIdx) return item;
+                            const next = { ...item };
+                            delete next.imageUrl;
+                            return next;
+                          }),
+                        }));
+                      } else {
+                        updateActive((cur) => ({
+                          ...cur,
+                          cuts: cur.cuts.map((item, i) => {
+                            if (i !== targetIdx) return item;
+                            const next = { ...item };
+                            delete next.imageUrl;
+                            return next;
+                          }),
+                        }));
+                      }
+                      setZoomLightbox(null);
+                      showToast("คืนค่ารูปภาพมาตรฐานจากคลังแล้ว");
+                    }}
+                    className="inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 text-xs font-semibold hover:bg-rose-100 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>คืนค่ารูปมาตรฐาน</span>
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}

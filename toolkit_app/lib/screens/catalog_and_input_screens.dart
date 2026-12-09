@@ -2405,12 +2405,21 @@ class _SizeAndSpecInputScreenState extends State<SizeAndSpecInputScreen> {
 
   Widget _buildSupplementalLightsToggle() {
     final upperBrand = _priceBrandKey.trim().toUpperCase();
-    final isFrameless = upperBrand == 'VVP' || upperBrand == 'RP';
+    final baseTableHasZeroCuts = ParametricSystemResolver.resolveFormulaTable(
+      pattern: _pattern,
+      selectedOptions: _selectedOpts,
+      seed: SeedRepository.instance,
+    ).cuts.isEmpty;
+    final isFrameless = upperBrand == 'VVP' ||
+        upperBrand == 'RP' ||
+        _pattern.id.startsWith('c5_') ||
+        _pattern.baseFormulaKey.startsWith('c5_') ||
+        baseTableHasZeroCuts;
     final selectedSuppBrand =
         (_selectedOpts['supp_light_brand']?.trim().toUpperCase().isNotEmpty ==
                 true)
             ? _selectedOpts['supp_light_brand']!.trim().toUpperCase()
-            : 'MARKET';
+            : 'FRAMELESS';
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
@@ -2450,7 +2459,7 @@ class _SizeAndSpecInputScreenState extends State<SizeAndSpecInputScreen> {
           if (_enableSupplementalLights && isFrameless) ...[
             const Divider(height: 8),
             const Text(
-              'โปรไฟล์กรอบช่องแสงเสริม (ชุดบานเปลือย VVP / RP):',
+              'รูปแบบช่องแสงเสริม (ชุดชาวเวอร์ / บานเปลือย VVP · RP):',
               style: TextStyle(
                 fontSize: 11.5,
                 fontWeight: FontWeight.w700,
@@ -2463,7 +2472,8 @@ class _SizeAndSpecInputScreenState extends State<SizeAndSpecInputScreen> {
               runSpacing: 4,
               children: [
                 for (final item in const [
-                  ('MARKET', 'กล่องชุดตลาด (แนะนำ)'),
+                  ('FRAMELESS', 'บานเปลือย / ตัวหนีบ (0 เส้นอลูมิเนียม)'),
+                  ('MARKET', 'กล่องชุดตลาด'),
                   ('ALUMET', 'ALUMET'),
                   ('ALUFRAME', 'ALUFRAME'),
                 ])

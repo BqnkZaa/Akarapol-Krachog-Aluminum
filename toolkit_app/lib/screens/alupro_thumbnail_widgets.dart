@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import '../data/alupro_image_registry.dart';
@@ -10,16 +11,50 @@ Widget buildAssetOrFileImage(
   FilterQuality filterQuality = FilterQuality.medium,
   Widget Function(BuildContext, Object, StackTrace?)? errorBuilder,
 }) {
-  if (path.startsWith('assets/')) {
+  final clean = path.trim();
+  if (clean.startsWith('assets/')) {
     return Image.asset(
-      path,
+      clean,
+      fit: fit,
+      filterQuality: filterQuality,
+      errorBuilder: errorBuilder,
+    );
+  }
+  if (clean.startsWith('/assets/')) {
+    return Image.asset(
+      clean.substring(1),
+      fit: fit,
+      filterQuality: filterQuality,
+      errorBuilder: errorBuilder,
+    );
+  }
+  if (clean.startsWith('data:image/') && clean.contains(';base64,')) {
+    try {
+      final b64 = clean.substring(clean.indexOf(';base64,') + 8);
+      final bytes = base64Decode(b64);
+      return Image.memory(
+        bytes,
+        fit: fit,
+        filterQuality: filterQuality,
+        errorBuilder: errorBuilder,
+      );
+    } catch (e, st) {
+      if (errorBuilder != null) {
+        return Builder(builder: (ctx) => errorBuilder(ctx, e, st));
+      }
+      return const SizedBox.shrink();
+    }
+  }
+  if (clean.startsWith('https://') || clean.startsWith('http://')) {
+    return Image.network(
+      clean,
       fit: fit,
       filterQuality: filterQuality,
       errorBuilder: errorBuilder,
     );
   }
   return Image.file(
-    File(path),
+    File(clean),
     fit: fit,
     filterQuality: filterQuality,
     errorBuilder: errorBuilder,
