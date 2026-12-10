@@ -222,9 +222,9 @@ class _ErpHubScreenState extends State<ErpHubScreen> {
     }
     if (!mounted) return;
     final canOffice =
-        !sessionFailed && !expired && (session == null || session.canAccessOffice);
+        !sessionFailed && !expired && (session != null && session.canAccessOffice);
     final canPayroll =
-        !sessionFailed && !expired && (session == null || session.canAccessPayroll);
+        !sessionFailed && !expired && (session != null && session.canAccessPayroll);
     setState(() {
       _session = session;
       _sessionExpired = expired;
@@ -279,11 +279,11 @@ class _ErpHubScreenState extends State<ErpHubScreen> {
     final canOffice = _sessionLoaded &&
         !_sessionFailed &&
         !_sessionExpired &&
-        (_session == null || _session!.canAccessOffice);
+        (_session != null && _session!.canAccessOffice);
     final canPayroll = _sessionLoaded &&
         !_sessionFailed &&
         !_sessionExpired &&
-        (_session == null || _session!.canAccessPayroll);
+        (_session != null && _session!.canAccessPayroll);
 
     return Scaffold(
       appBar: AppBar(
@@ -508,7 +508,9 @@ class _ErpHubScreenState extends State<ErpHubScreen> {
                                 ? 'ตรวจสอบสิทธิ์การเข้าถึงไม่สำเร็จ'
                                 : _sessionExpired
                                     ? 'เซสชันหมดอายุหรือถูกยกเลิกสิทธิ์'
-                                    : 'บัญชีสิทธิ์ช่างหน้างาน (STAFF)',
+                                    : _session == null
+                                        ? 'โหมดช่างหน้างาน (ใช้งานได้ทันทีโดยไม่ต้อง Login)'
+                                        : 'บัญชีสิทธิ์ช่างหน้างาน (STAFF)',
                             style: const TextStyle(
                               fontWeight: FontWeight.w700,
                               fontSize: 15,
@@ -522,8 +524,11 @@ class _ErpHubScreenState extends State<ErpHubScreen> {
                     Text(
                       _sessionFailed || _sessionExpired
                           ? 'เมนูเอกสารบัญชี ต้นทุน และค่าแรงถูกล็อกชั่วคราว กรุณากดแถบคลาวด์ด้านบนเพื่อเข้าสู่ระบบใหม่อีกครั้ง'
-                          : 'บัญชีนี้สามารถใช้งานคำนวณสูตรตัด วัดขนาด ซิงค์โปรเจกต์หน้างาน และเบิก/คืนอุปกรณ์จากคลังสต็อกได้ตามปกติ '
-                              'ส่วนเมนูเอกสารบัญชี ใบเสนอราคา ค่าใช้จ่าย ต้นทุน และค่าแรงสงวนสิทธิ์เฉพาะบัญชีสำนักงาน (OFFICE) หรือเจ้าของกิจการ (OWNER)',
+                          : _session == null
+                              ? 'สามารถใช้งานคำนวณสูตรตัด 700 แบบ วัดขนาด จัดเส้น และตรวจ/เบิกคลังอุปกรณ์หน้างานได้ทันทีโดยไม่แสดงราคาต้นทุน '
+                                  'หากต้องการดูราคา ทำราคา หรือจัดการเอกสารบัญชี ERP กรุณากดการ์ดคลาวด์ด้านบนเพื่อเข้าสู่ระบบบัญชีเจ้าของกิจการ (OWNER) หรือสำนักงาน (OFFICE)'
+                              : 'บัญชีนี้สามารถใช้งานคำนวณสูตรตัด วัดขนาด ซิงค์โปรเจกต์หน้างาน และเบิก/คืนอุปกรณ์จากคลังสต็อกได้ตามปกติ '
+                                  'ส่วนเมนูเอกสารบัญชี ใบเสนอราคา ค่าใช้จ่าย ต้นทุน และค่าแรงสงวนสิทธิ์เฉพาะบัญชีสำนักงาน (OFFICE) หรือเจ้าของกิจการ (OWNER)',
                       style: const TextStyle(
                         fontSize: 13,
                         height: 1.45,
@@ -702,7 +707,7 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
       _sessionLoaded &&
       !_sessionFailed &&
       !_sessionExpired &&
-      (_session == null || _session!.canAccessOffice);
+      (_session != null && _session!.canAccessOffice);
 
   @override
   void initState() {
@@ -770,7 +775,7 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
         nextSession = sessionRes.value;
         nextSessionExpired = sessionRes.expired;
         final canOffice =
-            !nextSessionExpired && (nextSession == null || nextSession.canAccessOffice);
+            !nextSessionExpired && (nextSession != null && nextSession.canAccessOffice);
         if (!canOffice) {
           nextAllDocs = const <ErpDocumentModel>[];
           nextDocs = const <ErpDocumentModel>[];
@@ -847,7 +852,7 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
       try {
         final access = await db.getCloudAccessState();
         canOfficeNow = !access.expired &&
-            (access.session == null || access.session!.canAccessOffice);
+            (access.session != null && access.session!.canAccessOffice);
       } catch (_) {
         canOfficeNow = false;
       }
@@ -987,7 +992,7 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
                           try {
                             final access = await db.getCloudAccessState();
                             canOfficeNow = !access.expired &&
-                                (access.session == null || access.session!.canAccessOffice);
+                                (access.session != null && access.session!.canAccessOffice);
                           } catch (_) {
                             canOfficeNow = false;
                           }
@@ -1184,7 +1189,7 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
       try {
         final access = await db.getCloudAccessState();
         canOfficeNow = !access.expired &&
-            (access.session == null || access.session!.canAccessOffice);
+            (access.session != null && access.session!.canAccessOffice);
       } catch (_) {
         canOfficeNow = false;
       }
@@ -1374,7 +1379,7 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
       try {
         final access = await AppDatabase.instance.getCloudAccessState();
         canOfficeNow = !access.expired &&
-            (access.session == null || access.session!.canAccessOffice);
+            (access.session != null && access.session!.canAccessOffice);
       } catch (_) {
         canOfficeNow = false;
       }
@@ -1667,7 +1672,7 @@ class _ErpContactsScreenState extends State<ErpContactsScreen> {
       _sessionLoaded &&
       !_sessionFailed &&
       !_sessionExpired &&
-      (_session == null || _session!.canAccessOffice);
+      (_session != null && _session!.canAccessOffice);
 
   @override
   void initState() {
@@ -1728,7 +1733,7 @@ class _ErpContactsScreenState extends State<ErpContactsScreen> {
         nextSession = sessionRes.value;
         nextSessionExpired = sessionRes.expired;
         final canOffice =
-            !nextSessionExpired && (nextSession == null || nextSession.canAccessOffice);
+            !nextSessionExpired && (nextSession != null && nextSession.canAccessOffice);
         if (!canOffice) {
           nextContacts = const <ErpContactModel>[];
         } else if (contactsRes.error != null) {
@@ -2177,7 +2182,7 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
       final db = AppDatabase.instance;
       final access = await db.getCloudAccessState();
       final canOfficeNow =
-          !access.expired && (access.session == null || access.session!.canAccessOffice);
+          !access.expired && (access.session != null && access.session!.canAccessOffice);
       if (!canOfficeNow) {
         if (mounted) {
           setState(() {
@@ -3369,7 +3374,7 @@ class _ErpRecordPaymentDialogState extends State<_ErpRecordPaymentDialog> {
                       try {
                         final access = await db.getCloudAccessState();
                         canOfficeNow = !access.expired &&
-                            (access.session == null || access.session!.canAccessOffice);
+                            (access.session != null && access.session!.canAccessOffice);
                       } catch (_) {
                         canOfficeNow = false;
                       }
@@ -3578,7 +3583,7 @@ class _ErpAddContactDialogState extends State<_ErpAddContactDialog> {
                     try {
                       final access = await AppDatabase.instance.getCloudAccessState();
                       final canOfficeNow = !access.expired &&
-                          (access.session == null || access.session!.canAccessOffice);
+                          (access.session != null && access.session!.canAccessOffice);
                       if (!canOfficeNow) {
                         if (mounted) {
                           setState(() {

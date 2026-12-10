@@ -10,6 +10,7 @@ import 'package:toolkit_app/data/app_database.dart';
 import 'package:toolkit_app/data/seed_repository.dart';
 import 'package:toolkit_app/engine/pricing_engine.dart';
 import 'package:toolkit_app/screens/result_and_pricing_screens.dart';
+import 'test_auth_helper.dart';
 
 const _expected109NewCodes = <String>[
   // Sliding (35)
@@ -74,6 +75,7 @@ void main() {
     databaseFactory = databaseFactoryFfi;
     final memDb = await databaseFactoryFfi.openDatabase(inMemoryDatabasePath);
     await AppDatabase.instance.initForTesting(memDb);
+    await signInTestOwner();
     await SeedRepository.instance.ensureLoaded(testAssetsDir: 'assets/data');
     final imgMapJson = jsonDecode(
       File('assets/data/alupro_image_map.json').readAsStringSync(),

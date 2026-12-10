@@ -14,6 +14,7 @@ import 'package:toolkit_app/screens/alupro_thumbnail_widgets.dart';
 import 'package:toolkit_app/screens/catalog_and_input_screens.dart';
 import 'package:toolkit_app/screens/custom_system_studio_screens.dart';
 import 'package:toolkit_app/services/cloud_sync_service.dart';
+import 'test_auth_helper.dart';
 
 PatternCardDef _findPattern(String id) {
   for (final cat in CatalogDefinitions.categories) {
@@ -247,7 +248,11 @@ void main() {
     testWidgets(
       'Requests #1 & #2 UI (APK Studio): FormulaOverrideEditorScreen & CustomSystemEditorScreen display hardware thumbnails and batch-add multiple items via multi-select catalog picker',
       (tester) async {
-        final db = await tester.runAsync(() => freshDb());
+        final db = await tester.runAsync(() async {
+          final d = await freshDb();
+          await signInTestOwner();
+          return d;
+        });
 
         await tester.binding.setSurfaceSize(const Size(900, 1100));
         addTearDown(() => tester.binding.setSurfaceSize(null));

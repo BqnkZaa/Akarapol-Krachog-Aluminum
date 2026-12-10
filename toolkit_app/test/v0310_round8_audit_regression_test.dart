@@ -18,6 +18,7 @@ import 'package:toolkit_app/screens/home_and_aux_screens.dart';
 import 'package:toolkit_app/screens/material_editor_sheets.dart';
 import 'package:toolkit_app/screens/result_and_pricing_screens.dart';
 import 'package:toolkit_app/services/cloud_sync_service.dart';
+import 'test_auth_helper.dart';
 
 class _Round8MockTransport implements CloudHttpTransport {
   Future<CloudHttpResponse> Function(
@@ -454,6 +455,7 @@ void main() {
       (tester) async {
         final db = await tester.runAsync(() async {
           final d = await freshDb();
+          await signInTestOwner();
           await AppDatabase.instance.upsertCustomMaterialRate(
             const CustomMaterialRateOverride(
               rateKey: 'HW|R8-SCREW|สกรูทดสอบ',
@@ -538,7 +540,11 @@ void main() {
     testWidgets(
       'Test 8: Landscape + 220px soft keyboard produces ZERO RenderFlex overflow on CustomPriceScreen, HardwareCatalogScreen, and MaterialEditorSheets',
       (tester) async {
-        final db = await tester.runAsync(() => freshDb());
+        final db = await tester.runAsync(() async {
+          final d = await freshDb();
+          await signInTestOwner();
+          return d;
+        });
         tester.view.physicalSize = const Size(800, 390);
         tester.view.devicePixelRatio = 1.0;
         tester.view.viewInsets = const FakeViewPadding(bottom: 220);

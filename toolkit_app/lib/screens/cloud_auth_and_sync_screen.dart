@@ -129,7 +129,7 @@ class _CloudAuthAndSyncScreenState extends State<CloudAuthAndSyncScreen> {
       _passwordCtrl.clear();
       setState(() {
         _busy = false;
-        _statusMsg = 'ออกจากระบบคลาวด์แล้ว (ข้อมูลออฟไลน์ในเครื่องยังคงอยู่ครบ)';
+        _statusMsg = 'ออกจากระบบคลาวด์แล้ว — แอปสลับกลับเป็นโหมดช่างหน้างาน (ซ่อนราคาทั้งหมด)';
         _isError = false;
       });
     } catch (e) {
@@ -200,7 +200,7 @@ class _CloudAuthAndSyncScreenState extends State<CloudAuthAndSyncScreen> {
                                         ? 'ข้อมูลเซสชันเสียหาย กรุณาเข้าสู่ระบบใหม่'
                                         : syncState.sessionExpired
                                             ? 'เซสชันหมดอายุหรือถูกยกเลิกสิทธิ์'
-                                            : 'โหมดออฟไลน์ (ยังไม่เชื่อมต่อคลาวด์)',
+                                            : 'โหมดช่างหน้างาน (ใช้งานได้ทันทีโดยไม่ต้อง Login)',
                                 style: const TextStyle(
                                   fontWeight: FontWeight.w700,
                                   fontSize: 15,
@@ -212,7 +212,7 @@ class _CloudAuthAndSyncScreenState extends State<CloudAuthAndSyncScreen> {
                                     ? 'สิทธิ์: ${syncState.userRole} • รอซิงค์ ${syncState.pendingCount} รายการ'
                                     : (syncState.sessionExpired || syncState.sessionError)
                                         ? 'ฟีเจอร์ต้นทุนและสำนักงานถูกล็อกชั่วคราว กรุณาเข้าสู่ระบบใหม่อีกครั้ง'
-                                        : 'ล็อกอินเพื่อซิงค์โปรเจกต์ สูตรตัด เอกสารขาย และค่าแรงกับคอมพิวเตอร์',
+                                        : 'คำนวณระยะตัด ถอดรายการ และจัดเส้นออฟไลน์ได้ทันที (ซ่อนราคาต้นทุน) • ล็อกอิน OWNER / OFFICE เพื่อเปิดระบบทำราคาและ ERP',
                                 style: const TextStyle(
                                   fontSize: 12.5,
                                   color: ToolkitColors.slateMuted,

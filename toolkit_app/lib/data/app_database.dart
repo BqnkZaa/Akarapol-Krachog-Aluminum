@@ -3352,9 +3352,9 @@ class AppDatabase {
       }
     }
     final canOffice =
-        !failClosed && (effectiveSession == null || effectiveSession.canAccessOffice);
+        !failClosed && effectiveSession != null && effectiveSession.canAccessOffice;
     final canPayroll =
-        !failClosed && (effectiveSession == null || effectiveSession.canAccessPayroll);
+        !failClosed && effectiveSession != null && effectiveSession.canAccessPayroll;
 
     int total = 0;
 

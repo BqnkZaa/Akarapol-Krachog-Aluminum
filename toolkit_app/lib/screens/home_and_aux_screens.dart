@@ -334,18 +334,28 @@ class HomeScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 12),
 
-                  // Phase 2 v0.2.0 Online ERP Hub Card
-                  _HomeWideCard(
-                    icon: Icons.business_center_rounded,
-                    iconColor: const Color(0xFF0F766E),
-                    title: 'ศูนย์ธุรกิจออนไลน์ ERP (เอกสารขาย • ค่าแรง • 50 ทวิ)',
-                    subtitle: 'QT/BL/TIV/RC แบ่งจ่าย • ค่าแรงช่าง • ใบสั่งซื้อ • ซิงค์กับคอมพิวเตอร์',
-                    onTap: () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => const ErpHubScreen(),
-                        ),
+                  // Phase 2 Online ERP Hub Card (role-aware copy)
+                  ValueListenableBuilder<CloudSyncState>(
+                    valueListenable: CloudSyncService.instance.state,
+                    builder: (context, syncSt, _) {
+                      final isStaff = _isStaffLoggedIn(syncSt);
+                      return _HomeWideCard(
+                        icon: Icons.business_center_rounded,
+                        iconColor: const Color(0xFF0F766E),
+                        title: isStaff
+                            ? 'ซิงค์งานโปรเจกต์ & คลังสต็อกอุปกรณ์'
+                            : 'ศูนย์ธุรกิจออนไลน์ ERP (เอกสารขาย • ค่าแรง • 50 ทวิ)',
+                        subtitle: isStaff
+                            ? 'ส่งงานวัดขนาดเข้าออฟฟิศ • เบิก/คืนอุปกรณ์หน้างานตามโปรเจกต์'
+                            : 'QT/BL/TIV/RC แบ่งจ่าย • ค่าแรงช่าง • ใบสั่งซื้อ • ซิงค์กับคอมพิวเตอร์',
+                        onTap: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => const ErpHubScreen(),
+                            ),
+                          );
+                        },
                       );
                     },
                   ),
@@ -368,22 +378,32 @@ class HomeScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 12),
 
-                  // Full-width VIP Package Card
-                  _HomeWideCard(
-                    icon: Icons.workspace_premium_rounded,
-                    iconColor: ToolkitColors.vipGoldText,
-                    title: 'เติมเงิน / ต่ออายุ VIP',
-                    subtitle: 'ตรวจสอบสถานะแพ็กเกจและสิทธิ์การใช้งาน VIP',
-                    onTap: () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => const MemberPackageScreen(),
+                  // Full-width VIP Package Card (Hidden in Technician Mode)
+                  ValueListenableBuilder<CloudSyncState>(
+                    valueListenable: CloudSyncService.instance.state,
+                    builder: (context, syncSt, _) {
+                      if (_isStaffLoggedIn(syncSt)) {
+                        return const SizedBox.shrink();
+                      }
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 14),
+                        child: _HomeWideCard(
+                          icon: Icons.workspace_premium_rounded,
+                          iconColor: ToolkitColors.vipGoldText,
+                          title: 'เติมเงิน / ต่ออายุ VIP',
+                          subtitle: 'ตรวจสอบสถานะแพ็กเกจและสิทธิ์การใช้งาน VIP',
+                          onTap: () {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => const MemberPackageScreen(),
+                              ),
+                            );
+                          },
                         ),
                       );
                     },
                   ),
-                  const SizedBox(height: 14),
 
                   // VIP Tools Quick Shortcuts Card (Hidden for logged-in STAFF)
                   ValueListenableBuilder<CloudSyncState>(
@@ -638,21 +658,35 @@ class _VipChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-      decoration: BoxDecoration(
-        color: ToolkitColors.vipGoldBg,
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: ToolkitColors.vipGoldBorder),
-      ),
-      child: const Text(
-        'VIP',
-        style: TextStyle(
-          fontSize: 11,
-          fontWeight: FontWeight.w800,
-          color: ToolkitColors.vipGoldText,
-        ),
-      ),
+    return ValueListenableBuilder<CloudSyncState>(
+      valueListenable: CloudSyncService.instance.state,
+      builder: (context, syncSt, _) {
+        final isStaff = _isStaffLoggedIn(syncSt);
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+          decoration: BoxDecoration(
+            color: isStaff
+                ? const Color(0xFFECFDF5)
+                : ToolkitColors.vipGoldBg,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
+              color: isStaff
+                  ? const Color(0xFF6EE7B7)
+                  : ToolkitColors.vipGoldBorder,
+            ),
+          ),
+          child: Text(
+            isStaff ? 'โหมดช่าง' : 'VIP',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w800,
+              color: isStaff
+                  ? const Color(0xFF047857)
+                  : ToolkitColors.vipGoldText,
+            ),
+          ),
+        );
+      },
     );
   }
 }
@@ -1780,103 +1814,167 @@ class MemberPackageScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     const vipFeatures = [
-      'ปลดล็อกระบบคำนวณครบทุกหมวดหมู่ (ชุดตลาด / ชุดพัฒนา / ชุดยูโร / บานเฟี้ยม)',
-      'กรอกขนาดหลายชุดพร้อมกันในครั้งเดียว (+ เพิ่มขนาดอื่น)',
+      'ปลดล็อกระบบคำนวณครบทุกหมวดหมู่ (ชุดตลาด / ชุดพัฒนา / ชุดยูโร / บานเฟี้ยม / บานเปลือย)',
+      'กรอกขนาดหลายชุดพร้อมกันในครั้งเดียว (+ เพิ่มขนาดอื่น และช่องแสงซ้าย/ขวา/บน)',
       'ระบบจัดเส้นอัตโนมัติ (1D Bin-Packing) คำนวณเศษคงเหลือและใบเลื่อย 4 มม.',
-      'ระบบทำราคาอลูมิเนียมพร้อมฐานข้อมูลราคาเส้น ORM 1,139 รายการ และตั้งราคาเองได้',
+      'ระบบทำราคาอลูมิเนียมพร้อมฐานข้อมูลราคาวัสดุคลาวด์ และตั้งราคาเองได้',
       'บันทึกแฟ้มงานในโปรเจกต์ของฉัน จัดเส้นรวมทั้งโครงการ และส่งออก PDF 4 หมวด',
-      'ออกใบเสนอราคา PDF (แยกรายการ / เหมาทั้งโครงการ) พร้อมโลโก้ร้านและประวัติเอกสาร',
-      'ทำงานแบบ Offline 100% บนอุปกรณ์ ไม่ต้องเชื่อมต่ออินเทอร์เน็ต',
+      'เชื่อมระบบ Online ERP (QT / BL / TIV / RC / PO / คลังสต็อก / ค่าแรง / 50 ทวิ)',
+      'ทำงานแบบ Offline 100% บนอุปกรณ์ และซิงค์ข้อมูลหลายเครื่องกับคอมพิวเตอร์',
+    ];
+    const staffFeatures = [
+      'ใช้งานหน้างานได้ทันทีโดยไม่ต้อง Login และทำงานแบบ Offline 100%',
+      'เลือกแบบบานครบทั้ง 700 แบบ ทุกหมวดหมู่ (ชุดตลาด / พัฒนา / ยูโร / เฟี้ยม / เปลือย)',
+      'กรอกขนาดหน้างาน (มม.) พร้อมช่องแสง คำนวณระยะตัด ถอดรายการวัสดุ และจัดเส้น 6.4 ม.',
+      'บันทึกแฟ้มงานในโปรเจกต์ของฉัน และส่งออกใบตัด PDF สำหรับช่าง (ซ่อนราคาทั้งหมด 100%)',
+      'ล็อกอินบัญชีช่าง (STAFF) เพื่อซิงค์ส่งงานเข้าออฟฟิศ หรือเบิก/คืนอุปกรณ์คลังสต็อก',
+      'สำหรับเจ้าของกิจการ (OWNER) หรือออฟฟิศ (OFFICE): เข้าสู่ระบบเพื่อเปิดหน้าทำราคาและ ERP',
     ];
 
-    return Scaffold(
-      appBar: AppBar(title: const Text('สมาชิกและแพ็กเกจ')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          Container(
-            padding: const EdgeInsets.all(18),
-            decoration: BoxDecoration(
-              gradient: const LinearGradient(
-                colors: [Color(0xFF1E293B), Color(0xFF334155)],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: const Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(Icons.workspace_premium_rounded,
-                        color: Color(0xFFFBBF24), size: 28),
-                    SizedBox(width: 10),
-                    Text(
-                      'แพ็กเกจปัจจุบัน: VIP',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w700,
-                        color: Colors.white,
-                      ),
-                    ),
-                  ],
-                ),
-                SizedBox(height: 8),
-                Text(
-                  'อัครพลกระจกอลูมิเนียม · เปิดใช้งานสิทธิ์ VIP ถาวรครบทุกฟีเจอร์ (Offline 100%)',
-                  style: TextStyle(fontSize: 13.5, color: Color(0xFFE2E8F0)),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 16),
-          Container(
+    return ValueListenableBuilder<CloudSyncState>(
+      valueListenable: CloudSyncService.instance.state,
+      builder: (context, syncSt, _) {
+        final isStaff = _isStaffLoggedIn(syncSt);
+        final features = isStaff ? staffFeatures : vipFeatures;
+        return Scaffold(
+          appBar: AppBar(title: const Text('บัญชีและสิทธิ์การใช้งาน')),
+          body: ListView(
             padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: ToolkitColors.cardBorder),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'ขอบเขตสิทธิ์การใช้งานสมาชิก VIP',
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w700,
-                    color: ToolkitColors.slateDark,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(18),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: isStaff
+                        ? const [Color(0xFF065F46), Color(0xFF047857)]
+                        : const [Color(0xFF1E293B), Color(0xFF334155)],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
                   ),
+                  borderRadius: BorderRadius.circular(16),
                 ),
-                const SizedBox(height: 12),
-                ...vipFeatures.map(
-                  (f) => Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
                       children: [
-                        const Icon(Icons.check_circle_rounded,
-                            size: 18, color: ToolkitColors.successGreen),
+                        Icon(
+                          isStaff
+                              ? Icons.engineering_rounded
+                              : Icons.workspace_premium_rounded,
+                          color: isStaff
+                              ? const Color(0xFFA7F3D0)
+                              : const Color(0xFFFBBF24),
+                          size: 28,
+                        ),
                         const SizedBox(width: 10),
                         Expanded(
                           child: Text(
-                            f,
+                            isStaff
+                                ? (syncSt.loggedIn
+                                    ? 'โหมดช่างหน้างาน (${syncSt.userDisplayName ?? 'STAFF'})'
+                                    : 'โหมดปัจจุบัน: โหมดช่างหน้างาน (ซ่อนราคา)')
+                                : 'สิทธิ์ปัจจุบัน: ${syncSt.userRole ?? 'VIP'} (${syncSt.userDisplayName ?? 'เต็มสิทธิ์'})',
                             style: const TextStyle(
-                              fontSize: 13.5,
-                              color: ToolkitColors.slateBody,
+                              fontSize: 17.5,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white,
                             ),
                           ),
                         ),
                       ],
                     ),
+                    const SizedBox(height: 8),
+                    Text(
+                      isStaff
+                          ? 'คำนวณระยะตัด ถอดรายการ และจัดเส้นหน้างานได้ครบ 100% โดยไม่แสดงราคาต้นทุน'
+                          : 'อัครพลกระจกอลูมิเนียม · เปิดใช้งานสิทธิ์ทำราคา ใบเสนอราคา และ Online ERP ครบทุกฟีเจอร์',
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        color: Color(0xFFE2E8F0),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: ToolkitColors.royalBlue,
+                  minimumSize: const Size.fromHeight(48),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
                   ),
                 ),
-              ],
-            ),
+                onPressed: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const CloudAuthAndSyncScreen(),
+                    ),
+                  );
+                },
+                icon: Icon(
+                  syncSt.loggedIn ? Icons.cloud_sync_rounded : Icons.login_rounded,
+                ),
+                label: Text(
+                  syncSt.loggedIn
+                      ? 'จัดการบัญชีคลาวด์ / ซิงค์ข้อมูล / สลับบัญชี'
+                      : 'เข้าสู่ระบบ (สำหรับเจ้าของร้าน / ออฟฟิศ หรือซิงค์งาน)',
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: ToolkitColors.cardBorder),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      isStaff
+                          ? 'ขอบเขตการใช้งานโหมดช่างหน้างาน'
+                          : 'ขอบเขตสิทธิ์การใช้งานเจ้าของกิจการ / ออฟฟิศ',
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: ToolkitColors.slateDark,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    ...features.map(
+                      (f) => Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Icon(Icons.check_circle_rounded,
+                                size: 18, color: ToolkitColors.successGreen),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                f,
+                                style: const TextStyle(
+                                  fontSize: 13.5,
+                                  color: ToolkitColors.slateBody,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 }

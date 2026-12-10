@@ -419,7 +419,7 @@ Future<void> openPoStockReceiveSheet(
     try {
       final access = await db.getCloudAccessState();
       session = access.session;
-      blocked = access.expired || (session != null && !session.canAccessOffice);
+      blocked = access.expired || session == null || !session.canAccessOffice;
     } catch (_) {
       blocked = true;
     }
@@ -520,7 +520,7 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
       _sessionLoaded &&
       !_sessionFailed &&
       !_sessionExpired &&
-      (_session == null || _session!.canAccessOffice);
+      (_session != null && _session!.canAccessOffice);
   String get _actorName => _session?.displayName ?? 'ผู้ใช้แอป';
 
   @override
@@ -768,7 +768,7 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
       try {
         final access = await AppDatabase.instance.getCloudAccessState();
         canOfficeNow = !access.expired &&
-            (access.session == null || access.session!.canAccessOffice);
+            (access.session != null && access.session!.canAccessOffice);
       } catch (_) {
         canOfficeNow = false;
       }
@@ -852,7 +852,7 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
       try {
         final access = await db.getCloudAccessState();
         canOfficeNow = !access.expired &&
-            (access.session == null || access.session!.canAccessOffice);
+            (access.session != null && access.session!.canAccessOffice);
       } catch (_) {
         canOfficeNow = false;
       }
@@ -948,7 +948,7 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
     try {
       final access = await AppDatabase.instance.getCloudAccessState();
       canOfficeNow = !access.expired &&
-          (access.session == null || access.session!.canAccessOffice);
+          (access.session != null && access.session!.canAccessOffice);
     } catch (_) {
       canOfficeNow = false;
     }
@@ -2154,7 +2154,7 @@ class _QuickStockMoveDialogState extends State<_QuickStockMoveDialog> {
       try {
         final access = await db.getCloudAccessState();
         canOfficeNow = !access.expired &&
-            (access.session == null || access.session!.canAccessOffice);
+            (access.session != null && access.session!.canAccessOffice);
       } catch (_) {
         canOfficeNow = false;
       }
@@ -2531,7 +2531,7 @@ class _InventoryItemDetailSheetState extends State<_InventoryItemDetailSheet> {
       final db = AppDatabase.instance;
       final access = await db.getCloudAccessState();
       final canOfficeNow =
-          !access.expired && (access.session == null || access.session!.canAccessOffice);
+          !access.expired && (access.session != null && access.session!.canAccessOffice);
       if (!canOfficeNow) {
         if (mounted) {
           setState(() {
@@ -2625,7 +2625,7 @@ class _InventoryItemDetailSheetState extends State<_InventoryItemDetailSheet> {
       final db = AppDatabase.instance;
       final access = await db.getCloudAccessState();
       final canOfficeNow =
-          !access.expired && (access.session == null || access.session!.canAccessOffice);
+          !access.expired && (access.session != null && access.session!.canAccessOffice);
       if (!canOfficeNow) {
         if (mounted) {
           setState(() {
@@ -3094,7 +3094,7 @@ class _CreateCustomSkuSheetState extends State<_CreateCustomSkuSheet> {
       final db = AppDatabase.instance;
       final access = await db.getCloudAccessState();
       final canOfficeNow =
-          !access.expired && (access.session == null || access.session!.canAccessOffice);
+          !access.expired && (access.session != null && access.session!.canAccessOffice);
       if (!canOfficeNow) {
         if (mounted) {
           setState(() {
@@ -3413,7 +3413,7 @@ class _ProjectStockIssueSheetState extends State<_ProjectStockIssueSheet> {
   bool get _canOffice =>
       !widget.sessionFailed &&
       !widget.sessionExpired &&
-      (widget.session == null || widget.session!.canAccessOffice);
+      (widget.session != null && widget.session!.canAccessOffice);
 
   @override
   void initState() {
@@ -3533,7 +3533,7 @@ class _ProjectStockIssueSheetState extends State<_ProjectStockIssueSheet> {
         final access = await db.getCloudAccessState();
         canCreateUnmatchedSku = canCreateUnmatchedSku &&
             !access.expired &&
-            (access.session == null || access.session!.canAccessOffice);
+            (access.session != null && access.session!.canAccessOffice);
       } catch (_) {
         canCreateUnmatchedSku = false;
       }
@@ -4036,12 +4036,12 @@ class _PoStockReceiveSheetState extends State<_PoStockReceiveSheet> {
     });
     try {
       bool canOfficeNow =
-          widget.session == null || widget.session!.canAccessOffice;
+          widget.session != null && widget.session!.canAccessOffice;
       try {
         final access = await db.getCloudAccessState();
         canOfficeNow = canOfficeNow &&
             !access.expired &&
-            (access.session == null || access.session!.canAccessOffice);
+            (access.session != null && access.session!.canAccessOffice);
       } catch (_) {
         canOfficeNow = false;
       }

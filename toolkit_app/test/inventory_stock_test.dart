@@ -12,6 +12,7 @@ import 'package:toolkit_app/screens/erp_hub_and_sales_screens.dart';
 import 'package:toolkit_app/screens/erp_inventory_screen.dart';
 import 'package:toolkit_app/screens/projects_and_quotation_screens.dart';
 import 'package:toolkit_app/services/cloud_sync_service.dart';
+import 'test_auth_helper.dart';
 
 class _InventorySyncMockTransport implements CloudHttpTransport {
   final List<({Uri uri, Map<String, dynamic> body, Map<String, String>? headers})>
@@ -136,7 +137,9 @@ void main() {
 
     test('Test 2: recordLocalStockMovement for IN, OUT, ADJUST, RETURN + exact qtyBefore/qtyAfter', () async {
       final db = await databaseFactoryFfi.openDatabase(inMemoryDatabasePath);
+      addTearDown(() async => db.close());
       await AppDatabase.instance.initForTesting(db);
+      await signInTestOwner();
       await AppDatabase.instance.ensureHardwareInventorySeeded(
         SeedRepository.instance.visibleHardwareRates,
       );
@@ -234,8 +237,6 @@ void main() {
         refId: 'prj_abc',
       );
       expect(projTxns.length, 2);
-
-      await db.close();
     });
 
     test('Test 3: isLowStock, suggestedReorderQty edge cases & localAssetImagePath normalization', () {
@@ -596,6 +597,7 @@ void main() {
           await AppDatabase.instance.initForTesting(db);
           CloudSyncService.instance.transport =
               _InventorySyncMockTransport()..offline = true;
+          await signInTestOwner();
 
           await AppDatabase.instance.ensureHardwareInventorySeeded(
             SeedRepository.instance.visibleHardwareRates,
@@ -858,6 +860,7 @@ void main() {
           await AppDatabase.instance.initForTesting(db);
           CloudSyncService.instance.transport =
               _InventorySyncMockTransport()..offline = true;
+          await signInTestOwner();
 
           await AppDatabase.instance.ensureHardwareInventorySeeded(
             SeedRepository.instance.visibleHardwareRates,

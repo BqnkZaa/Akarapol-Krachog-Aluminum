@@ -19,6 +19,7 @@ import 'package:toolkit_app/pdf/single_cut_pdf.dart';
 import 'package:toolkit_app/screens/catalog_and_input_screens.dart';
 import 'package:toolkit_app/screens/custom_system_studio_screens.dart';
 import 'package:toolkit_app/screens/projects_and_quotation_screens.dart';
+import 'test_auth_helper.dart';
 
 PatternCardDef _findPatternById(String patternId) {
   for (final cat in CatalogDefinitions.categories) {
@@ -70,6 +71,7 @@ void main() {
     databaseFactory = databaseFactoryFfi;
     final memDb = await databaseFactoryFfi.openDatabase(inMemoryDatabasePath);
     await AppDatabase.instance.initForTesting(memDb);
+    await signInTestOwner();
     await AppDatabase.instance.markPricingNoticeSeen();
     await SeedRepository.instance.ensureLoaded(testAssetsDir: 'assets/data');
     final imgMapJson = jsonDecode(

@@ -103,25 +103,23 @@ class CloudSyncState {
     this.syncRevision = 0,
   });
 
-  /// True when the device must behave as restricted STAFF (fail-CLOSED on expired/corrupted sessions).
-  /// Never-logged-in Offline VIP devices (`!loggedIn && !sessionExpired && !sessionError`) return false.
+  /// True when the device must behave as restricted STAFF / Technician Mode
+  /// (fail-CLOSED on unauthenticated `!loggedIn`, expired, or corrupted sessions).
+  /// Only authenticated `OWNER` or `OFFICE` sessions return `false`.
   bool get isRestrictedStaff {
-    if (sessionExpired || sessionError) return true;
-    if (!loggedIn) return false;
+    if (sessionExpired || sessionError || !loggedIn) return true;
     final r = (userRole ?? '').trim().toUpperCase();
     return r != 'OWNER' && r != 'OFFICE';
   }
 
   bool get canAccessOffice {
-    if (sessionExpired || sessionError) return false;
-    if (!loggedIn) return true;
+    if (sessionExpired || sessionError || !loggedIn) return false;
     final r = (userRole ?? '').trim().toUpperCase();
     return r == 'OWNER' || r == 'OFFICE';
   }
 
   bool get canAccessPayroll {
-    if (sessionExpired || sessionError) return false;
-    if (!loggedIn) return true;
+    if (sessionExpired || sessionError || !loggedIn) return false;
     final r = (userRole ?? '').trim().toUpperCase();
     if (r == 'OWNER') return true;
     if (r == 'OFFICE') return canViewPayroll;
@@ -2287,8 +2285,14 @@ class CloudSyncService {
       if (_sessionGeneration != syncGen) return _abortedSyncResult;
       _syncInFlight = false;
       final db = AppDatabase.instance;
-      final pending = await db.countPendingSyncItems(session: activeSession);
-      final lastSynced = await db.getLastSyncedAt();
+      int pending = 0;
+      String? lastSynced;
+      try {
+        pending = await db.countPendingSyncItems(session: activeSession);
+        lastSynced = await db.getLastSyncedAt();
+      } catch (_) {
+        return _abortedSyncResult;
+      }
       if (_sessionGeneration != syncGen) return _abortedSyncResult;
       state.value = CloudSyncState(
         loggedIn: true,

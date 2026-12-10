@@ -37,7 +37,7 @@ type ApkMeta = {
 const DIRECT_APK_URL =
   "https://akarapol-krachog-aluminum.vercel.app/downloads/akkaraphon-toolkit.apk";
 const MIRROR_APK_URL =
-  "https://github.com/BqnkZaa/Akarapol-Krachog-Aluminum/releases/download/v0.3.16/akkaraphon-toolkit.apk";
+  "https://github.com/BqnkZaa/Akarapol-Krachog-Aluminum/releases/download/v0.3.17/akkaraphon-toolkit.apk";
 
 async function loadApkMeta(): Promise<ApkMeta> {
   const metaPath = path.join(
@@ -53,7 +53,7 @@ async function loadApkMeta(): Promise<ApkMeta> {
     return {
       appName: "อัครพลกระจกอลูมิเนียม",
       packageId: "com.akkaraphon.toolkit",
-      version: "0.3.16 (Online ERP + Hardware Stock)",
+      version: "0.3.17 (Online ERP + Hardware Stock)",
       fileName: "akkaraphon-toolkit.apk",
       sizeMb: "52.51",
       sha256: "-",
@@ -111,8 +111,8 @@ export default async function DownloadLandingPage() {
       desc: "หากเป็นการติดตั้งครั้งแรก ระบบ Android จะแสดงหน้าต่างความปลอดภัย ให้เลือก การตั้งค่า (Settings) แล้วเปิดอนุญาตการติดตั้งจากเบราว์เซอร์ที่ใช้",
     },
     {
-      title: "กดยืนยันการติดตั้งและเข้าใช้งานได้ทันที",
-      desc: "กดปุ่ม ติดตั้ง (Install) รอระบบประมวลผลสักครู่ จากนั้นกด เปิด (Open) เพื่อเข้าใช้งานระบบพร้อมสิทธิ์ VIP แบบไม่ต้องเชื่อมต่ออินเทอร์เน็ต",
+      title: "ช่างใช้งานหน้างานได้ทันทีโดยไม่ต้อง Login · เจ้าของและออฟฟิศล็อกอินเพื่อดูราคา",
+      desc: "กดปุ่ม ติดตั้ง (Install) แล้วกด เปิด (Open) ช่างสามารถเลือกแบบ กรอกขนาด คำนวณระยะตัด ถอดรายการ และจัดเส้นแบบออฟไลน์ได้ทันทีโดยระบบซ่อนราคาต้นทุน 100% ส่วนเจ้าของกิจการหรือออฟฟิศแตะปุ่ม \"คลาวด์\" มุมขวาบนเพื่อล็อกอินเปิดระบบทำราคา ใบเสนอราคา และ Online ERP",
     },
   ];
 

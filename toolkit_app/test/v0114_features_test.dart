@@ -14,6 +14,7 @@ import 'package:toolkit_app/models/app_models.dart';
 import 'package:toolkit_app/screens/catalog_and_input_screens.dart';
 import 'package:toolkit_app/screens/custom_system_studio_screens.dart';
 import 'package:toolkit_app/screens/home_and_aux_screens.dart';
+import 'test_auth_helper.dart';
 
 void main() {
   setUpAll(() async {
@@ -38,6 +39,7 @@ void main() {
     databaseFactory = databaseFactoryFfi;
     final memDb = await databaseFactoryFfi.openDatabase(inMemoryDatabasePath);
     await AppDatabase.instance.initForTesting(memDb);
+    await signInTestOwner();
     await SeedRepository.instance.ensureLoaded(testAssetsDir: 'assets/data');
   });
 

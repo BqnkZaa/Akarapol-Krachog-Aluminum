@@ -17,6 +17,7 @@ import 'package:toolkit_app/models/app_models.dart';
 import 'package:toolkit_app/pdf/project_pdf.dart';
 import 'package:toolkit_app/pdf/single_cut_pdf.dart';
 import 'package:toolkit_app/screens/result_and_pricing_screens.dart';
+import 'test_auth_helper.dart';
 
 PatternCardDef _findSmartXFoldingPattern(String titleContains) {
   for (final cat in CatalogDefinitions.categories) {
@@ -88,6 +89,7 @@ void main() {
     databaseFactory = databaseFactoryFfi;
     final memDb = await databaseFactoryFfi.openDatabase(inMemoryDatabasePath);
     await AppDatabase.instance.initForTesting(memDb);
+    await signInTestOwner();
     await AppDatabase.instance.markPricingNoticeSeen();
     await SeedRepository.instance.ensureLoaded(testAssetsDir: 'assets/data');
     final imgMapJson = jsonDecode(

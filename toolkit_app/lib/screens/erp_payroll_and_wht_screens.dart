@@ -221,7 +221,7 @@ class _ErpPayrollScreenState extends State<ErpPayrollScreen> {
       _sessionLoaded &&
       !_sessionFailed &&
       !_sessionExpired &&
-      (_session == null || _session!.canAccessPayroll);
+      (_session != null && _session!.canAccessPayroll);
 
   @override
   void initState() {
@@ -290,7 +290,7 @@ class _ErpPayrollScreenState extends State<ErpPayrollScreen> {
         nextSession = sessionRes.value;
         nextSessionExpired = sessionRes.expired;
         final canPayroll =
-            !nextSessionExpired && (nextSession == null || nextSession.canAccessPayroll);
+            !nextSessionExpired && (nextSession != null && nextSession.canAccessPayroll);
         if (!canPayroll) {
           nextRuns = const <ErpPayrollRunModel>[];
           nextEmployees = const <ErpEmployeeModel>[];
@@ -330,7 +330,7 @@ class _ErpPayrollScreenState extends State<ErpPayrollScreen> {
       try {
         final access = await db.getCloudAccessState();
         canPayrollNow = !access.expired &&
-            (access.session == null || access.session!.canAccessPayroll);
+            (access.session != null && access.session!.canAccessPayroll);
       } catch (_) {
         canPayrollNow = false;
       }
@@ -400,7 +400,7 @@ class _ErpPayrollScreenState extends State<ErpPayrollScreen> {
       try {
         final access = await AppDatabase.instance.getCloudAccessState();
         canPayrollNow = !access.expired &&
-            (access.session == null || access.session!.canAccessPayroll);
+            (access.session != null && access.session!.canAccessPayroll);
       } catch (_) {
         canPayrollNow = false;
       }
@@ -663,7 +663,7 @@ class _ErpPayrollRunEditorScreenState extends State<ErpPayrollRunEditorScreen> {
       _sessionLoaded &&
       !_sessionFailed &&
       !_sessionExpired &&
-      (_session == null || _session!.canAccessPayroll);
+      (_session != null && _session!.canAccessPayroll);
 
   @override
   void initState() {
@@ -730,7 +730,7 @@ class _ErpPayrollRunEditorScreenState extends State<ErpPayrollRunEditorScreen> {
         nextSession = sessionRes.value;
         nextSessionExpired = sessionRes.expired;
         final canPayroll =
-            !nextSessionExpired && (nextSession == null || nextSession.canAccessPayroll);
+            !nextSessionExpired && (nextSession != null && nextSession.canAccessPayroll);
         if (!canPayroll) {
           clearSensitiveItems = true;
           nextPriorMap = const <String, double>{};
@@ -878,7 +878,7 @@ class _ErpPayrollRunEditorScreenState extends State<ErpPayrollRunEditorScreen> {
       try {
         final access = await db.getCloudAccessState();
         canPayrollNow = !access.expired &&
-            (access.session == null || access.session!.canAccessPayroll);
+            (access.session != null && access.session!.canAccessPayroll);
       } catch (_) {
         canPayrollNow = false;
       }
@@ -901,7 +901,7 @@ class _ErpPayrollRunEditorScreenState extends State<ErpPayrollRunEditorScreen> {
       try {
         final postAccess = await db.getCloudAccessState();
         stillAllowed = !postAccess.expired &&
-            (postAccess.session == null || postAccess.session!.canAccessPayroll);
+            (postAccess.session != null && postAccess.session!.canAccessPayroll);
       } catch (_) {
         stillAllowed = false;
       }
@@ -1062,7 +1062,7 @@ class _ErpPayrollRunEditorScreenState extends State<ErpPayrollRunEditorScreen> {
       }
       final preAllowed = !preFailed &&
           !preExpired &&
-          (preSession == null || preSession.canAccessPayroll);
+          (preSession != null && preSession.canAccessPayroll);
       if (!preAllowed) {
         if (!mounted) return;
         setState(() {
@@ -1102,7 +1102,7 @@ class _ErpPayrollRunEditorScreenState extends State<ErpPayrollRunEditorScreen> {
       }
       final postAllowed = !postFailed &&
           !postExpired &&
-          (postSession == null || postSession.canAccessPayroll);
+          (postSession != null && postSession.canAccessPayroll);
       if (!postAllowed) {
         if (!mounted) return;
         setState(() {
@@ -1190,7 +1190,7 @@ class _ErpPayrollRunEditorScreenState extends State<ErpPayrollRunEditorScreen> {
       }
       final allowed = !liveFailed &&
           !liveExpired &&
-          (liveSession == null || liveSession.canAccessPayroll);
+          (liveSession != null && liveSession.canAccessPayroll);
       if (!allowed) {
         if (!mounted) return;
         setState(() {
@@ -1488,7 +1488,7 @@ class _ErpExpensesAndWhtScreenState extends State<ErpExpensesAndWhtScreen> {
       _sessionLoaded &&
       !_sessionFailed &&
       !_sessionExpired &&
-      (_session == null || _session!.canAccessOffice);
+      (_session != null && _session!.canAccessOffice);
 
   @override
   void initState() {
@@ -1557,7 +1557,7 @@ class _ErpExpensesAndWhtScreenState extends State<ErpExpensesAndWhtScreen> {
         nextSession = sessionRes.value;
         nextSessionExpired = sessionRes.expired;
         final canOffice =
-            !nextSessionExpired && (nextSession == null || nextSession.canAccessOffice);
+            !nextSessionExpired && (nextSession != null && nextSession.canAccessOffice);
         if (!canOffice) {
           nextExpenses = const <ErpExpenseModel>[];
           nextCerts = const <ErpWhtCertModel>[];
@@ -1615,7 +1615,7 @@ class _ErpExpensesAndWhtScreenState extends State<ErpExpensesAndWhtScreen> {
       try {
         final access = await AppDatabase.instance.getCloudAccessState();
         canOfficeNow = !access.expired &&
-            (access.session == null || access.session!.canAccessOffice);
+            (access.session != null && access.session!.canAccessOffice);
       } catch (_) {
         canOfficeNow = false;
       }
@@ -1971,7 +1971,7 @@ class _ErpEmployeeDialogState extends State<_ErpEmployeeDialog> {
                     try {
                       final access = await AppDatabase.instance.getCloudAccessState();
                       final canPayrollNow = !access.expired &&
-                          (access.session == null || access.session!.canAccessPayroll);
+                          (access.session != null && access.session!.canAccessPayroll);
                       if (!canPayrollNow) {
                         if (mounted) {
                           setState(() {
@@ -2163,7 +2163,7 @@ class _ErpCreatePayrollRunDialogState extends State<_ErpCreatePayrollRunDialog> 
                       final db = AppDatabase.instance;
                       final access = await db.getCloudAccessState();
                       final canPayrollNow = !access.expired &&
-                          (access.session == null || access.session!.canAccessPayroll);
+                          (access.session != null && access.session!.canAccessPayroll);
                       if (!canPayrollNow) {
                         if (mounted) {
                           setState(() {
@@ -2536,7 +2536,7 @@ class _ErpExpenseDialogState extends State<_ErpExpenseDialog> {
                       final db = AppDatabase.instance;
                       final access = await db.getCloudAccessState();
                       final canOfficeNow = !access.expired &&
-                          (access.session == null || access.session!.canAccessOffice);
+                          (access.session != null && access.session!.canAccessOffice);
                       if (!canOfficeNow) {
                         if (mounted) {
                           setState(() {
@@ -2775,7 +2775,7 @@ class _ErpWhtCertDialogState extends State<_ErpWhtCertDialog> {
                       final db = AppDatabase.instance;
                       final access = await db.getCloudAccessState();
                       final canOfficeNow = !access.expired &&
-                          (access.session == null || access.session!.canAccessOffice);
+                          (access.session != null && access.session!.canAccessOffice);
                       if (!canOfficeNow) {
                         if (mounted) {
                           setState(() {

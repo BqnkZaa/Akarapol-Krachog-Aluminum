@@ -11,6 +11,7 @@ import 'package:toolkit_app/models/app_models.dart';
 import 'package:toolkit_app/screens/catalog_and_input_screens.dart';
 import 'package:toolkit_app/screens/custom_system_studio_screens.dart';
 import 'package:toolkit_app/screens/material_editor_sheets.dart';
+import 'test_auth_helper.dart';
 
 PatternCardDef _findPatternById(String id) {
   for (final cat in CatalogDefinitions.categories) {
@@ -50,7 +51,9 @@ void main() {
     sqfliteFfiInit();
     databaseFactory = databaseFactoryFfi;
     await SeedRepository.instance.ensureLoaded();
-    await AppDatabase.instance.database;
+    final memDb = await databaseFactoryFfi.openDatabase(inMemoryDatabasePath);
+    await AppDatabase.instance.initForTesting(memDb);
+    await signInTestOwner();
   });
 
   group('v0.1.30 ALUFRAME Official Names (Catalog + Formula Tables)', () {

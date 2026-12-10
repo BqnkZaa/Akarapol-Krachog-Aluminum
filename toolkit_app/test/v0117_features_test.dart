@@ -11,6 +11,7 @@ import 'package:toolkit_app/data/seed_repository.dart';
 import 'package:toolkit_app/engine/parametric_system_resolver.dart';
 import 'package:toolkit_app/models/app_models.dart';
 import 'package:toolkit_app/screens/result_and_pricing_screens.dart';
+import 'test_auth_helper.dart';
 
 void main() {
   setUpAll(() async {
@@ -35,6 +36,7 @@ void main() {
     databaseFactory = databaseFactoryFfi;
     final memDb = await databaseFactoryFfi.openDatabase(inMemoryDatabasePath);
     await AppDatabase.instance.initForTesting(memDb);
+    await signInTestOwner();
     await SeedRepository.instance.ensureLoaded(testAssetsDir: 'assets/data');
     final imgMapJson = jsonDecode(
       File('assets/data/alupro_image_map.json').readAsStringSync(),

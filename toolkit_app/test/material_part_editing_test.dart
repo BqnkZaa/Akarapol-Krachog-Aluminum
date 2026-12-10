@@ -13,6 +13,7 @@ import 'package:toolkit_app/engine/pricing_engine.dart';
 import 'package:toolkit_app/models/app_models.dart';
 import 'package:toolkit_app/screens/projects_and_quotation_screens.dart';
 import 'package:toolkit_app/screens/result_and_pricing_screens.dart';
+import 'test_auth_helper.dart';
 
 CalculationOutput _buildSampleNexOutput() {
   final nexBrand = CatalogDefinitions.categories[1].brands
@@ -54,6 +55,7 @@ void main() {
     databaseFactory = databaseFactoryFfi;
     final memDb = await databaseFactoryFfi.openDatabase(inMemoryDatabasePath);
     await AppDatabase.instance.initForTesting(memDb);
+    await signInTestOwner();
     await SeedRepository.instance.ensureLoaded(testAssetsDir: 'assets/data');
   });
 

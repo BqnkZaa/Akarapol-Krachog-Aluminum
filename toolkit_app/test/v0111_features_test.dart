@@ -13,6 +13,7 @@ import 'package:toolkit_app/engine/quotation_spec_formatter.dart';
 import 'package:toolkit_app/models/app_models.dart';
 import 'package:toolkit_app/screens/projects_and_quotation_screens.dart';
 import 'package:toolkit_app/screens/result_and_pricing_screens.dart';
+import 'test_auth_helper.dart';
 
 Future<void> _pumpUntilFound(WidgetTester tester, Finder finder) async {
   for (int i = 0; i < 60; i++) {
@@ -69,6 +70,7 @@ void main() {
     databaseFactory = databaseFactoryFfi;
     final memDb = await databaseFactoryFfi.openDatabase(inMemoryDatabasePath);
     await AppDatabase.instance.initForTesting(memDb);
+    await signInTestOwner();
     await SeedRepository.instance.ensureLoaded(testAssetsDir: 'assets/data');
   });
 

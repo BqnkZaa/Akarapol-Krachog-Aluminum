@@ -18,6 +18,7 @@ import 'package:toolkit_app/pdf/erp_wht_50tawi_pdf.dart';
 import 'package:toolkit_app/screens/erp_hub_and_sales_screens.dart';
 import 'package:toolkit_app/screens/erp_payroll_and_wht_screens.dart';
 import 'package:toolkit_app/services/cloud_sync_service.dart';
+import 'test_auth_helper.dart';
 
 class _MockTransport implements CloudHttpTransport {
   final List<({Uri uri, Map<String, dynamic> body, Map<String, String>? headers})> calls = [];
@@ -835,6 +836,7 @@ void main() {
     test('P0-7 & P1-5: Cold-restart preserves dirty price keys; bulk/reset/import mark dirty & count pending', () async {
       final db = await databaseFactoryFfi.openDatabase(inMemoryDatabasePath);
       await AppDatabase.instance.initForTesting(db);
+      await signInTestOwner();
 
       // Edit SKU #1
       await AppDatabase.instance.upsertCustomPrice(const CustomPriceOverride(
@@ -1156,6 +1158,7 @@ void main() {
         db = await databaseFactoryFfi.openDatabase(inMemoryDatabasePath);
         await AppDatabase.instance.initForTesting(db);
         CloudSyncService.instance.transport = _MockTransport()..offline = true;
+        await signInTestOwner();
 
         await AppDatabase.instance.upsertErpExpense(ErpExpenseModel(
           id: 'exp_2pct',
@@ -1246,6 +1249,7 @@ void main() {
       expect(savedWht.linkedExpenseId, 'exp_2pct');
       expect(savedWht.note, 'keep-wht');
 
+      await flushRealAsync(tester);
       await tester.runAsync(() => db.close());
     });
 
@@ -1255,6 +1259,7 @@ void main() {
         db = await databaseFactoryFfi.openDatabase(inMemoryDatabasePath);
         await AppDatabase.instance.initForTesting(db);
         CloudSyncService.instance.transport = _MockTransport()..offline = true;
+        await signInTestOwner();
       });
 
       await tester.binding.setSurfaceSize(const Size(360, 740));

@@ -15,6 +15,7 @@ import 'package:toolkit_app/pdf/single_cut_pdf.dart';
 import 'package:toolkit_app/screens/custom_system_studio_screens.dart';
 import 'package:toolkit_app/screens/erp_inventory_screen.dart';
 import 'package:toolkit_app/services/cloud_sync_service.dart';
+import 'test_auth_helper.dart';
 
 class _Round9MockTransport implements CloudHttpTransport {
   Future<CloudHttpResponse> Function(
@@ -343,6 +344,7 @@ void main() {
       (tester) async {
         final db = await tester.runAsync(() async {
           final d = await freshDb();
+          await signInTestOwner();
           await AppDatabase.instance.saveFormulaOverride(
             PatternFormulaOverride(
               patternId: 'cust_r9_shadow',

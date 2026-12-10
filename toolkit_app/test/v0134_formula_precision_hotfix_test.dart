@@ -9,6 +9,7 @@ import 'package:toolkit_app/engine/material_mutation_helper.dart';
 import 'package:toolkit_app/engine/parametric_system_resolver.dart';
 import 'package:toolkit_app/models/app_models.dart';
 import 'package:toolkit_app/screens/result_and_pricing_screens.dart';
+import 'test_auth_helper.dart';
 
 void main() {
   setUpAll(() async {
@@ -16,6 +17,7 @@ void main() {
     await SeedRepository.instance.ensureLoaded(testAssetsDir: 'assets/data');
     final db = await databaseFactoryFfi.openDatabase(inMemoryDatabasePath);
     await AppDatabase.instance.initForTesting(db);
+    await signInTestOwner();
   });
 
   tearDown(() async {

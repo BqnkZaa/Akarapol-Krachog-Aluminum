@@ -13,6 +13,7 @@ import 'package:toolkit_app/engine/parametric_system_resolver.dart';
 import 'package:toolkit_app/engine/pricing_engine.dart';
 import 'package:toolkit_app/models/app_models.dart';
 import 'package:toolkit_app/screens/projects_and_quotation_screens.dart';
+import 'test_auth_helper.dart';
 
 SavedProjectItem _makeProjectItem({
   required String patternId,
@@ -77,6 +78,7 @@ void main() {
     databaseFactory = databaseFactoryFfi;
     final memDb = await databaseFactoryFfi.openDatabase(inMemoryDatabasePath);
     await AppDatabase.instance.initForTesting(memDb);
+    await signInTestOwner();
     await SeedRepository.instance.ensureLoaded(testAssetsDir: 'assets/data');
     AluproImageRegistry.instance.loadFromJson(
       jsonDecode(File('assets/data/alupro_image_map.json').readAsStringSync())

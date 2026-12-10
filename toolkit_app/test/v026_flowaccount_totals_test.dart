@@ -11,6 +11,7 @@ import 'package:toolkit_app/models/erp_models.dart';
 import 'package:toolkit_app/pdf/erp_document_pdf.dart';
 import 'package:toolkit_app/screens/erp_hub_and_sales_screens.dart';
 import 'package:toolkit_app/services/cloud_sync_service.dart';
+import 'test_auth_helper.dart';
 
 class _OfflineMockTransport implements CloudHttpTransport {
   @override
@@ -249,6 +250,7 @@ void main() {
           db = await databaseFactoryFfi.openDatabase(inMemoryDatabasePath);
           await AppDatabase.instance.initForTesting(db);
           CloudSyncService.instance.transport = _OfflineMockTransport();
+          await signInTestOwner();
 
           // Seed a synced doc with custom WHT rate 10% and showStamp: false
           await AppDatabase.instance.upsertErpDocument(
@@ -460,6 +462,7 @@ void main() {
         expect(convertedBl.showStamp, isFalse);
         expect(convertedBl.netPayable, 94640.0);
 
+        await flushRealAsync(tester);
         await tester.runAsync(() => db.close());
       },
     );

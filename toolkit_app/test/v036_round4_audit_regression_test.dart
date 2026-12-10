@@ -13,6 +13,7 @@ import 'package:toolkit_app/pdf/erp_wht_50tawi_pdf.dart';
 import 'package:toolkit_app/pdf/quotation_pdf.dart';
 import 'package:toolkit_app/screens/erp_inventory_screen.dart';
 import 'package:toolkit_app/services/cloud_sync_service.dart';
+import 'test_auth_helper.dart';
 
 class _Round4MockTransport implements CloudHttpTransport {
   final List<({Uri uri, Map<String, dynamic> body, Map<String, String>? headers})>
@@ -156,6 +157,7 @@ void main() {
 
     test('Test 3: purgeSyncedErpCache clears dirty formula overrides and custom systems', () async {
       final db = await freshDb();
+      await signInTestOwner();
       final now = DateTime.now().toUtc();
       const emptyFormula = VerifiedFormulaTable(
         key: 'test_r4_formula',
