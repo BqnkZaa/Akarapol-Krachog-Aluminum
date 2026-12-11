@@ -2898,19 +2898,23 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
     _payTermsCtrl = TextEditingController(
       text: edit != null
           ? edit.paymentTerms
-          : 'มัดจำ 50% ก่อนผลิต ส่วนที่เหลือชำระวันส่งมอบ/ติดตั้งเสร็จ',
+          : ShopSelectionDefaults.defaultQuotationPaymentTerms,
     );
     _leadTimeCtrl = TextEditingController(
       text: edit != null
           ? edit.leadTime
-          : '15–20 วันทำการ หลังยืนยันแบบและรับมัดจำ',
+          : ShopSelectionDefaults.defaultQuotationLeadTime,
     );
     _warrantyCtrl = TextEditingController(
       text: edit != null
           ? edit.warranty
-          : 'รับประกันงานติดตั้งและอุปกรณ์ 1 ปี',
+          : ShopSelectionDefaults.defaultQuotationWarranty,
     );
-    _remarksCtrl = TextEditingController(text: edit?.remarks ?? '');
+    _remarksCtrl = TextEditingController(
+      text: edit != null
+          ? edit.remarks
+          : ShopSelectionDefaults.defaultQuotationRemarks,
+    );
 
     _openingAreaSqM =
         widget.openingAreaSqM ?? _workingProject.totalOpeningAreaSqM;
@@ -3113,15 +3117,14 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
       if (defs.qtVatEnabled != null) {
         _vatEnabled = defs.qtVatEnabled!;
       }
-      if (defs.qtPaymentTerms != null && defs.qtPaymentTerms!.trim().isNotEmpty) {
-        _payTermsCtrl.text = defs.qtPaymentTerms!;
-      }
-      if (defs.qtLeadTime != null && defs.qtLeadTime!.trim().isNotEmpty) {
-        _leadTimeCtrl.text = defs.qtLeadTime!;
-      }
-      if (defs.qtWarranty != null && defs.qtWarranty!.trim().isNotEmpty) {
-        _warrantyCtrl.text = defs.qtWarranty!;
-      }
+      _payTermsCtrl.text =
+          ShopSelectionDefaults.resolveEffectivePaymentTerms(defs.qtPaymentTerms);
+      _leadTimeCtrl.text =
+          ShopSelectionDefaults.resolveEffectiveLeadTime(defs.qtLeadTime);
+      _warrantyCtrl.text =
+          ShopSelectionDefaults.resolveEffectiveWarranty(defs.qtWarranty);
+      _remarksCtrl.text =
+          ShopSelectionDefaults.resolveEffectiveRemarks(defs.qtRemarks);
     });
   }
 
@@ -3139,13 +3142,24 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
         qtPaymentTerms: _payTermsCtrl.text.trim(),
         qtLeadTime: _leadTimeCtrl.text.trim(),
         qtWarranty: _warrantyCtrl.text.trim(),
+        qtRemarks: _remarksCtrl.text.trim(),
       ),
     );
     if (!mounted) return;
     showToolkitSnackBar(
       context,
-      'บันทึกค่าตั้งต้นใบเสนอราคา (รูปแบบ/รูปภาพ/VAT/เงื่อนไข) เป็นค่าเริ่มต้นร้านแล้ว',
+      'ล็อกเงื่อนไขและหมายเหตุชุดนี้เป็นข้อความตัวอย่างตั้งต้นของร้านแล้ว',
     );
+  }
+
+  void _resetTermsToStandardTemplate() {
+    setState(() {
+      _payTermsCtrl.text = ShopSelectionDefaults.defaultQuotationPaymentTerms;
+      _leadTimeCtrl.text = ShopSelectionDefaults.defaultQuotationLeadTime;
+      _warrantyCtrl.text = ShopSelectionDefaults.defaultQuotationWarranty;
+      _remarksCtrl.text = ShopSelectionDefaults.defaultQuotationRemarks;
+    });
+    showToolkitSnackBar(context, 'คืนค่าข้อความตัวอย่างมาตรฐานทั้ง 4 ช่องแล้ว');
   }
 
   List<double> _resolveItemMaterialCosts(
@@ -3758,10 +3772,11 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
                 _buildGlobalMaterialSpecCard(),
                 const SizedBox(height: 12),
 
-                // 3. กำหนดราคาขายตามโหมด
+                // 3. กำหนดราคาขายตามโหมด (wrapped in RepaintBoundary for smooth keyboard typing in Section 5)
                 if (_mode == 'ITEMIZED')
-                  _card(
-                    title: '3. กำหนดราคาขายแยกรายการ (ยืนยันทุกบรรทัด)',
+                  RepaintBoundary(
+                    child: _card(
+                      title: '3. กำหนดราคาขายแยกรายการ (ยืนยันทุกบรรทัด)',
                     children: [
                       _buildProfitLaborAdjusterPanel(),
                       ...List.generate(_lines.length, (i) {
@@ -3828,7 +3843,8 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
                         );
                       }),
                     ],
-                  )
+                  ),
+                )
                 else if (_mode == 'LUMP_SUM')
                   _card(
                     title: '3. กำหนดราคาเหมารวมทั้งโครงการ',
@@ -3958,6 +3974,44 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
                     _tf(_leadTimeCtrl, 'ระยะเวลาดำเนินงาน / ติดตั้ง'),
                     _tf(_warrantyCtrl, 'การรับประกันงานติดตั้ง'),
                     _tf(_remarksCtrl, 'หมายเหตุเพิ่มเติม', maxLines: 2),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        OutlinedButton.icon(
+                          key: const ValueKey('qt_btn_lock_terms_default'),
+                          style: OutlinedButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            foregroundColor: ToolkitColors.royalBlue,
+                          ),
+                          onPressed: _saveQuotationDefaultsAsShopDefault,
+                          icon: const Icon(Icons.push_pin_outlined, size: 15),
+                          label: const Text(
+                            'ล็อกข้อความชุดนี้เป็นค่าตั้งต้น',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        TextButton.icon(
+                          key: const ValueKey('qt_btn_reset_terms_template'),
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            foregroundColor: ToolkitColors.slateBody,
+                          ),
+                          onPressed: _resetTermsToStandardTemplate,
+                          icon: const Icon(Icons.restore_rounded, size: 15),
+                          label: const Text(
+                            'คืนค่าตัวอย่างมาตรฐาน',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ],
                 ),
               ],

@@ -32,6 +32,25 @@ interface LineItem {
   discount: number;
 }
 
+const DEFAULT_QT_PAY_TERMS =
+  "มัดจำ 50% เมื่อสั่งผลิต ชำระ 30% เมื่อติดตั้งโครงเสร็จ ชำระ 20% เมื่อติดตั้งเสร็จ";
+const DEFAULT_QT_DOC_NOTE =
+  "ยืนราคา 30 วัน นับจากวันที่เสนอราคา · ระยะเวลาดำเนินงาน 30-45 วันทำการ หลังยืนยันแบบและรับมัดจำ · รับประกันงานติดตั้งและอุปกรณ์ 5 ปี · ราคานี้ยังไม่รวมทำความสะอาดกระจกและอลูมิเนียม";
+const LEGACY_DEFAULT_PAY_TERMS = "มัดจำ 50% ก่อนผลิต ส่วนที่เหลือชำระวันส่งมอบงาน";
+const LEGACY_DEFAULT_DOC_NOTE = "ยืนราคา 30 วัน นับจากวันที่เสนอราคา";
+
+function resolveCompanyPayTerms(raw?: string | null): string {
+  const clean = (raw ?? "").trim();
+  if (!clean || clean === LEGACY_DEFAULT_PAY_TERMS) return DEFAULT_QT_PAY_TERMS;
+  return clean;
+}
+
+function resolveCompanyDocNote(raw?: string | null): string {
+  const clean = (raw ?? "").trim();
+  if (!clean || clean === LEGACY_DEFAULT_DOC_NOTE) return DEFAULT_QT_DOC_NOTE;
+  return clean;
+}
+
 export default function DocumentForm({ editDocId }: { editDocId?: string }) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -63,8 +82,8 @@ export default function DocumentForm({ editDocId }: { editDocId?: string }) {
   const [whtEnabled, setWhtEnabled] = useState(false);
   const [whtRate, setWhtRate] = useState(3);
   const [showStamp, setShowStamp] = useState(true);
-  const [notes, setNotes] = useState("ยืนราคา 30 วัน นับจากวันที่เสนอราคา");
-  const [paymentTerms, setPaymentTerms] = useState("มัดจำ 50% ก่อนผลิต ส่วนที่เหลือชำระวันส่งมอบงาน");
+  const [notes, setNotes] = useState(DEFAULT_QT_DOC_NOTE);
+  const [paymentTerms, setPaymentTerms] = useState(DEFAULT_QT_PAY_TERMS);
   const [items, setItems] = useState<LineItem[]>([
     { itemCode: "01", description: "", subText: "", imageUrl: "", quantity: 1, unit: "ชุด", unitPrice: 0, discount: 0 },
   ]);
@@ -108,8 +127,8 @@ export default function DocumentForm({ editDocId }: { editDocId?: string }) {
           setVatMode((d.company.defaultVatMode as VatMode) || "EXCLUDE_VAT");
           setVatRate(d.company.defaultVatRate ?? 7);
           setWhtRate(d.company.defaultWhtRate ?? 3);
-          setNotes(d.company.defaultDocNote ?? "");
-          setPaymentTerms(d.company.defaultPayTerms ?? "");
+          setNotes(resolveCompanyDocNote(d.company.defaultDocNote));
+          setPaymentTerms(resolveCompanyPayTerms(d.company.defaultPayTerms));
         }
       })
       .catch(() => {

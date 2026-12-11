@@ -261,6 +261,7 @@ export default function Sidebar() {
     pathname?.startsWith("/download") ||
     pathname?.startsWith("/formula-studio") ||
     pathname?.startsWith("/erp") ||
+    pathname?.startsWith("/share") ||
     pathname?.startsWith("/login")
   ) {
     return null;

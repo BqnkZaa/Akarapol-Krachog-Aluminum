@@ -30,6 +30,7 @@ import {
   PoReceiveStockModal,
   ProjectIssueStockModal,
 } from "@/components/erp/InventoryModals";
+import ShareToLineButtons from "@/components/erp/ShareToLineButtons";
 
 interface InventoryStats {
   totalItems: number;
@@ -546,6 +547,7 @@ export default function ErpInventoryPage() {
             <Printer className="w-4 h-4" />
             ใบตรวจนับ A4
           </Link>
+          <ShareToLineButtons kind="inventory" onCopiedToast={notify} />
           {canSeeCost && (
             <a
               href="/api/erp/inventory/export?type=stock"

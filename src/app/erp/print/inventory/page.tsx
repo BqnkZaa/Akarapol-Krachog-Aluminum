@@ -6,6 +6,7 @@ import { Package, Printer, ArrowLeft } from "lucide-react";
 import { formatMoney, formatThaiDate } from "@/lib/erp-calc";
 import { todayBangkokIso } from "@/lib/bangkok-date";
 import { InventoryItemDto } from "@/components/erp/InventoryModals";
+import ShareToLineButtons from "@/components/erp/ShareToLineButtons";
 
 export default function PrintInventoryCountSheetPage() {
   const [items, setItems] = useState<InventoryItemDto[]>([]);
@@ -124,6 +125,7 @@ export default function PrintInventoryCountSheetPage() {
               </option>
             ))}
           </select>
+          <ShareToLineButtons kind="inventory" />
           <button
             type="button"
             onClick={() => window.print()}

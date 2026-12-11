@@ -7,6 +7,25 @@ import { nextDocNumber } from "@/lib/erp-sequence";
 import { normalizeWebImageUrl, resolveWebPatternImage } from "@/lib/pattern-image-map";
 import { mapPrismaErrorResponse, parseJsonBodyOptional } from "@/lib/erp-api-helpers";
 
+const DEFAULT_QT_PAY_TERMS =
+  "มัดจำ 50% เมื่อสั่งผลิต ชำระ 30% เมื่อติดตั้งโครงเสร็จ ชำระ 20% เมื่อติดตั้งเสร็จ";
+const DEFAULT_QT_DOC_NOTE =
+  "ยืนราคา 30 วัน นับจากวันที่เสนอราคา · ระยะเวลาดำเนินงาน 30-45 วันทำการ หลังยืนยันแบบและรับมัดจำ · รับประกันงานติดตั้งและอุปกรณ์ 5 ปี · ราคานี้ยังไม่รวมทำความสะอาดกระจกและอลูมิเนียม";
+const LEGACY_DEFAULT_PAY_TERMS = "มัดจำ 50% ก่อนผลิต ส่วนที่เหลือชำระวันส่งมอบงาน";
+const LEGACY_DEFAULT_DOC_NOTE = "ยืนราคา 30 วัน นับจากวันที่เสนอราคา";
+
+function resolveDefaultPayTerms(raw?: string | null): string {
+  const clean = (raw ?? "").trim();
+  if (!clean || clean === LEGACY_DEFAULT_PAY_TERMS) return DEFAULT_QT_PAY_TERMS;
+  return clean;
+}
+
+function resolveDefaultDocNote(raw?: string | null): string {
+  const clean = (raw ?? "").trim();
+  if (!clean || clean === LEGACY_DEFAULT_DOC_NOTE) return DEFAULT_QT_DOC_NOTE;
+  return clean;
+}
+
 export async function POST(
   request: Request,
   context: { params: Promise<{ id: string }> }
@@ -310,8 +329,8 @@ export async function POST(
           netPayable: calc.netPayable,
           bahtText: calc.bahtText,
           showStamp,
-          notes: company?.defaultDocNote ?? "",
-          paymentTerms: company?.defaultPayTerms ?? "",
+          notes: resolveDefaultDocNote(company?.defaultDocNote),
+          paymentTerms: resolveDefaultPayTerms(company?.defaultPayTerms),
           createdById: auth.user.id,
           items: {
             create: docLines.map((l, idx) => ({

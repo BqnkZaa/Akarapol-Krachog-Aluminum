@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Plus, Printer, ShoppingCart } from "lucide-react";
 import { formatMoney, formatThaiDate } from "@/lib/erp-calc";
 import { DOC_STATUS_META } from "@/components/erp/erp-labels";
+import ShareToLineButtons from "@/components/erp/ShareToLineButtons";
 
 interface PoRow {
   id: string;
@@ -125,6 +126,7 @@ export default function ErpPoPage() {
                       </span>
                     </td>
                     <td className="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
+                      <ShareToLineButtons kind="doc" docId={d.id} compact />
                       <Link
                         href={`/erp/print/document/${d.id}`}
                         target="_blank"

@@ -1765,6 +1765,50 @@ class ShopSelectionDefaults {
   static const Map<String, double> defaultBrandProfileDiscounts =
       <String, double>{};
 
+  static const String defaultQuotationPaymentTerms =
+      'มัดจำ 50% เมื่อสั่งผลิต ชำระ 30% เมื่อติดตั้งโครงเสร็จ ชำระ 20% เมื่อติดตั้งเสร็จ';
+  static const String defaultQuotationLeadTime =
+      '30-45 วันทำการ หลังยืนยันแบบและรับมัดจำ';
+  static const String defaultQuotationWarranty =
+      'รับประกันงานติดตั้งและอุปกรณ์ 5 ปี';
+  static const String defaultQuotationRemarks =
+      'ราคานี้ยังไม่รวมทำความสะอาดกระจกและอลูมิเนียม';
+
+  static const String _legacyPaymentTerms =
+      'มัดจำ 50% ก่อนผลิต ส่วนที่เหลือชำระวันส่งมอบ/ติดตั้งเสร็จ';
+  static const String _legacyLeadTime =
+      '15–20 วันทำการ หลังยืนยันแบบและรับมัดจำ';
+  static const String _legacyWarranty = 'รับประกันงานติดตั้งและอุปกรณ์ 1 ปี';
+
+  static String resolveEffectivePaymentTerms(String? saved) {
+    final s = (saved ?? '').trim();
+    if (s.isEmpty || s == _legacyPaymentTerms) {
+      return defaultQuotationPaymentTerms;
+    }
+    return saved!;
+  }
+
+  static String resolveEffectiveLeadTime(String? saved) {
+    final s = (saved ?? '').trim();
+    if (s.isEmpty || s == _legacyLeadTime) {
+      return defaultQuotationLeadTime;
+    }
+    return saved!;
+  }
+
+  static String resolveEffectiveWarranty(String? saved) {
+    final s = (saved ?? '').trim();
+    if (s.isEmpty || s == _legacyWarranty) {
+      return defaultQuotationWarranty;
+    }
+    return saved!;
+  }
+
+  static String resolveEffectiveRemarks(String? saved) {
+    if (saved == null) return defaultQuotationRemarks;
+    return saved;
+  }
+
   static Map<String, double> normalizeBrandProfileDiscounts(Object? raw) {
     Object? decoded = raw;
     if (decoded is String) {
@@ -1812,6 +1856,7 @@ class ShopSelectionDefaults {
   final String? qtPaymentTerms;
   final String? qtLeadTime;
   final String? qtWarranty;
+  final String? qtRemarks;
   final int? endTrimAllowanceMm;
 
   const ShopSelectionDefaults({
@@ -1832,6 +1877,7 @@ class ShopSelectionDefaults {
     this.qtPaymentTerms,
     this.qtLeadTime,
     this.qtWarranty,
+    this.qtRemarks,
     this.endTrimAllowanceMm,
   });
 
@@ -1853,6 +1899,7 @@ class ShopSelectionDefaults {
     String? qtPaymentTerms,
     String? qtLeadTime,
     String? qtWarranty,
+    String? qtRemarks,
     int? endTrimAllowanceMm,
   }) =>
       ShopSelectionDefaults(
@@ -1877,6 +1924,7 @@ class ShopSelectionDefaults {
         qtPaymentTerms: qtPaymentTerms ?? this.qtPaymentTerms,
         qtLeadTime: qtLeadTime ?? this.qtLeadTime,
         qtWarranty: qtWarranty ?? this.qtWarranty,
+        qtRemarks: qtRemarks ?? this.qtRemarks,
         endTrimAllowanceMm: endTrimAllowanceMm ?? this.endTrimAllowanceMm,
       );
 
@@ -1900,6 +1948,7 @@ class ShopSelectionDefaults {
         if (qtPaymentTerms != null) 'qtPaymentTerms': qtPaymentTerms,
         if (qtLeadTime != null) 'qtLeadTime': qtLeadTime,
         if (qtWarranty != null) 'qtWarranty': qtWarranty,
+        if (qtRemarks != null) 'qtRemarks': qtRemarks,
         if (endTrimAllowanceMm != null)
           'endTrimAllowanceMm': endTrimAllowanceMm,
       };
@@ -1936,6 +1985,7 @@ class ShopSelectionDefaults {
       qtPaymentTerms: j['qtPaymentTerms'] as String?,
       qtLeadTime: j['qtLeadTime'] as String?,
       qtWarranty: j['qtWarranty'] as String?,
+      qtRemarks: j['qtRemarks'] as String?,
       endTrimAllowanceMm: (j['endTrimAllowanceMm'] as num?)?.toInt(),
     );
   }

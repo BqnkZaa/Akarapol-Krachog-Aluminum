@@ -18,6 +18,7 @@ import {
   PackagePlus,
 } from "lucide-react";
 import { PoReceiveStockModal } from "@/components/erp/InventoryModals";
+import ShareToLineButtons from "@/components/erp/ShareToLineButtons";
 import {
   calculateDocumentTotals,
   DiscountType,
@@ -914,6 +915,18 @@ export default function SalesDocDetailPage() {
             <Printer className="w-4 h-4" />
             พิมพ์ A4 PDF (ต้นฉบับ / สำเนา)
           </a>
+
+          <ShareToLineButtons
+            kind="doc"
+            docId={doc.id}
+            refreshKey={doc.grandTotal}
+            onBeforeShare={async () => {
+              if (hasPendingTotalsSave()) {
+                await flushPendingTotalsSave();
+              }
+            }}
+            onCopiedToast={notify}
+          />
 
           {canPoReceive && (
             <button
