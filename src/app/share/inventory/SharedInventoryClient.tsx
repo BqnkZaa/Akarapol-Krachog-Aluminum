@@ -1,8 +1,18 @@
 "use client";
 
-import { useState } from "react";
-import { Check, Copy, Package, Printer, Search, Share2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import {
+  Check,
+  Copy,
+  ExternalLink,
+  Package,
+  Printer,
+  Search,
+  Share2,
+} from "lucide-react";
+import { copyTextReliable } from "@/components/erp/ShareToLineButtons";
 import { formatThaiDate } from "@/lib/erp-calc";
+import { normalizeWebImageUrl } from "@/lib/pattern-image-map";
 
 export interface SharedInventoryItem {
   id: string;
@@ -19,6 +29,18 @@ export interface SharedInventoryItem {
   imageUrl: string;
 }
 
+function buildExternalBrowserUrl(rawHref: string): string {
+  try {
+    const u = new URL(rawHref);
+    u.searchParams.set("openExternalBrowser", "1");
+    return u.toString();
+  } catch {
+    return rawHref.includes("?")
+      ? `${rawHref}&openExternalBrowser=1`
+      : `${rawHref}?openExternalBrowser=1`;
+  }
+}
+
 export default function SharedInventoryClient({
   items,
   companyName,
@@ -32,6 +54,18 @@ export default function SharedInventoryClient({
   const [brand, setBrand] = useState("ALL");
   const [q, setQ] = useState("");
   const [copied, setCopied] = useState(false);
+  const [isLineWebView, setIsLineWebView] = useState(false);
+  const [externalUrl, setExternalUrl] = useState("");
+  const [showLinePrintTip, setShowLinePrintTip] = useState(false);
+
+  useEffect(() => {
+    if (typeof navigator !== "undefined" && /\bLine\//i.test(navigator.userAgent)) {
+      setIsLineWebView(true);
+    }
+    if (typeof window !== "undefined") {
+      setExternalUrl(buildExternalBrowserUrl(window.location.href));
+    }
+  }, []);
 
   const brands = Array.from(new Set(items.map((x) => x.brand || "OTHER"))).sort();
   const query = q.trim().toLowerCase();
@@ -49,12 +83,11 @@ export default function SharedInventoryClient({
   });
 
   async function handleCopyLink() {
-    try {
-      await navigator.clipboard.writeText(window.location.href);
+    if (typeof window === "undefined") return;
+    const ok = await copyTextReliable(window.location.href);
+    if (ok) {
       setCopied(true);
       setTimeout(() => setCopied(false), 2500);
-    } catch {
-      // Fallback
     }
   }
 
@@ -73,6 +106,13 @@ export default function SharedInventoryClient({
       shareUrl
     )}&text=${encodeURIComponent(text)}`;
     window.open(lineUrl, "_blank", "noopener,noreferrer,width=640,height=640");
+  }
+
+  function handlePrintOrSavePdf() {
+    if (isLineWebView) {
+      setShowLinePrintTip(true);
+    }
+    window.print();
   }
 
   return (
@@ -120,7 +160,7 @@ export default function SharedInventoryClient({
             </button>
             <button
               type="button"
-              onClick={() => window.print()}
+              onClick={handlePrintOrSavePdf}
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer"
             >
               <Printer className="w-4 h-4" />
@@ -128,6 +168,21 @@ export default function SharedInventoryClient({
             </button>
           </div>
         </div>
+
+        {(isLineWebView || showLinePrintTip) && externalUrl && (
+          <div className="rounded-xl bg-sky-50 border border-sky-200 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-sky-950">
+            <span>
+              หากกดบันทึก PDF ในแอป LINE โดยตรงไม่ได้ ให้กดเปิดในเบราว์เซอร์หลัก 1 ครั้ง:
+            </span>
+            <a
+              href={externalUrl}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-800 text-white font-bold"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              เปิดใน Safari / Chrome เพื่อบันทึก PDF
+            </a>
+          </div>
+        )}
 
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative flex-1 min-w-[200px]">
@@ -200,16 +255,17 @@ export default function SharedInventoryClient({
           <tbody>
             {visible.map((it, idx) => {
               const brandLabel = it.brand === "MARKET" ? "ชุดท้องตลาด" : it.brand;
+              const imgSrc = normalizeWebImageUrl(it.imageUrl);
               return (
                 <tr key={it.id} className="border-b border-slate-200 break-inside-avoid">
                   <td className="py-1.5 px-2 text-center border-x border-slate-200 font-sans tabular-nums">
                     {idx + 1}
                   </td>
                   <td className="py-1 px-1.5 text-center border-x border-slate-200">
-                    {it.imageUrl ? (
+                    {imgSrc ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
-                        src={it.imageUrl}
+                        src={imgSrc}
                         alt={it.name}
                         loading="eager"
                         decoding="sync"

@@ -1,9 +1,9 @@
 {
     "appName": "อัครพลกระจกอลูมิเนียม",
     "packageId": "com.akkaraphon.toolkit",
-    "version": "0.3.20 (Online ERP + Hardware Stock)",
+    "version": "0.3.21 (Online ERP + Hardware Stock)",
     "fileName": "akkaraphon-toolkit.apk",
-    "sizeMb": "53.19",
-    "sha256": "6b553136417e3b316894fd3008cadd7543cf537a508690b415c9033a72d3d55a",
-    "updatedAt": "11/12/2026 22:47 น."
+    "sizeMb": "53.21",
+    "sha256": "a674bab7c36557f3e8effb6c559c4e58694c696f079b41268dbf108a70d3a74f",
+    "updatedAt": "11/12/2026 23:15 น."
 }

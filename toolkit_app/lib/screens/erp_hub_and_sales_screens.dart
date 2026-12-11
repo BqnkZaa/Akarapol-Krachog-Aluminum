@@ -1873,6 +1873,7 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
   late final TextEditingController _addrCtrl;
   late final TextEditingController _phoneCtrl;
   late final TextEditingController _projectNameCtrl;
+  late final TextEditingController _paymentTermsCtrl;
   late final TextEditingController _notesCtrl;
   late final TextEditingController _discountCtrl;
 
@@ -1906,6 +1907,43 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
     return ErpCalc.round2(math.min(v, ErpCalc.maxSafeBaht));
   }
 
+  static String _composeOnlineQtDefaultNote(ShopSelectionDefaults? defs) {
+    final lead =
+        ShopSelectionDefaults.resolveEffectiveLeadTime(defs?.qtLeadTime);
+    final warranty =
+        ShopSelectionDefaults.resolveEffectiveWarranty(defs?.qtWarranty);
+    final remarks =
+        ShopSelectionDefaults.resolveEffectiveRemarks(defs?.qtRemarks);
+    final parts = <String>['ยืนราคา 30 วัน นับจากวันที่เสนอราคา'];
+    if (lead.isNotEmpty) parts.add('ระยะเวลาดำเนินงาน $lead');
+    if (warranty.isNotEmpty) parts.add(warranty);
+    if (remarks.isNotEmpty) parts.add(remarks);
+    return parts.join(' · ');
+  }
+
+  Future<void> _loadShopDefaultOnlineQtTerms({
+    required String initialPayTerms,
+    required String initialNotes,
+  }) async {
+    try {
+      final defs = await AppDatabase.instance.getShopSelectionDefaults();
+      if (!mounted || widget.existing != null || widget.poOnly || _docType != 'QT') {
+        return;
+      }
+      final resolvedPay =
+          ShopSelectionDefaults.resolveEffectivePaymentTerms(defs.qtPaymentTerms);
+      final resolvedNotes = _composeOnlineQtDefaultNote(defs);
+      setState(() {
+        if (_paymentTermsCtrl.text == initialPayTerms) {
+          _paymentTermsCtrl.text = resolvedPay;
+        }
+        if (_notesCtrl.text == initialNotes) {
+          _notesCtrl.text = resolvedNotes;
+        }
+      });
+    } catch (_) {}
+  }
+
   @override
   void initState() {
     super.initState();
@@ -1915,7 +1953,6 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
     _addrCtrl = TextEditingController(text: ex?.customerAddress ?? '');
     _phoneCtrl = TextEditingController(text: ex?.customerPhone ?? '');
     _projectNameCtrl = TextEditingController(text: ex?.projectName ?? '');
-    _notesCtrl = TextEditingController(text: ex?.notes ?? '');
 
     final rawDocType = ex?.docType ??
         (widget.poOnly ? 'PO' : (widget.defaultTypeFilter == 'ALL' ? 'QT' : widget.defaultTypeFilter));
@@ -1924,6 +1961,22 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
         : (widget.poOnly
             ? 'PO'
             : (_salesDocTypes.contains(rawDocType) ? rawDocType : 'QT'));
+
+    final isNewQt = ex == null && !widget.poOnly && _docType == 'QT';
+    final initPayTerms = ex != null
+        ? ex.paymentTerms
+        : (isNewQt ? ShopSelectionDefaults.defaultQuotationPaymentTerms : '');
+    final initNotes = ex != null
+        ? ex.notes
+        : (isNewQt ? _composeOnlineQtDefaultNote(null) : '');
+    _paymentTermsCtrl = TextEditingController(text: initPayTerms);
+    _notesCtrl = TextEditingController(text: initNotes);
+    if (isNewQt) {
+      _loadShopDefaultOnlineQtTerms(
+        initialPayTerms: initPayTerms,
+        initialNotes: initNotes,
+      );
+    }
     final rawVat = ex?.vatMode ?? 'EXCLUDE_VAT';
     _vatMode = _vatModes.contains(rawVat) ? rawVat : 'EXCLUDE_VAT';
     _lastActiveVatMode = _vatMode == 'INCLUDE_VAT' ? 'INCLUDE_VAT' : 'EXCLUDE_VAT';
@@ -1970,6 +2023,7 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
     _addrCtrl.dispose();
     _phoneCtrl.dispose();
     _projectNameCtrl.dispose();
+    _paymentTermsCtrl.dispose();
     _notesCtrl.dispose();
     _discountCtrl.dispose();
     super.dispose();
@@ -2143,6 +2197,7 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
     final cleanAddr = _addrCtrl.text.trim();
     final cleanPhone = _phoneCtrl.text.trim();
     final cleanProjectName = _projectNameCtrl.text.trim();
+    final cleanPaymentTerms = _paymentTermsCtrl.text.trim();
     final cleanNotes = _notesCtrl.text.trim();
     final rawDiscountText = _discountCtrl.text;
     final docType = _docType;
@@ -2335,7 +2390,7 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
         paidAmount: resolvedPaidAmount,
         bahtText: totals.bahtText,
         notes: cleanNotes,
-        paymentTerms: baseDoc?.paymentTerms ?? '',
+        paymentTerms: widget.poOnly ? (baseDoc?.paymentTerms ?? '') : cleanPaymentTerms,
         internalRemark: baseDoc?.internalRemark ?? '',
         showStamp: showStamp,
         items: List.generate(
@@ -3226,11 +3281,26 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
               );
             }),
             const SizedBox(height: 6),
+            if (!widget.poOnly) ...[
+              TextField(
+                key: const ValueKey('erp_doc_payment_terms_field'),
+                controller: _paymentTermsCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'เงื่อนไขการชำระเงิน',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 10),
+            ],
             TextField(
+              key: const ValueKey('erp_doc_notes_field'),
               controller: _notesCtrl,
-              decoration: const InputDecoration(
-                labelText: 'หมายเหตุ / เงื่อนไขชำระเงิน',
-                border: OutlineInputBorder(),
+              maxLines: 2,
+              decoration: InputDecoration(
+                labelText: widget.poOnly
+                    ? 'หมายเหตุ / เงื่อนไขชำระเงิน'
+                    : 'หมายเหตุ / ระยะเวลาติดตั้ง / การรับประกัน',
+                border: const OutlineInputBorder(),
               ),
             ),
             const SizedBox(height: 12),

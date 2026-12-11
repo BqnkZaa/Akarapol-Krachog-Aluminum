@@ -920,10 +920,13 @@ export default function SalesDocDetailPage() {
             kind="doc"
             docId={doc.id}
             refreshKey={doc.grandTotal}
+            hasPendingSave={hasPendingTotalsSave}
             onBeforeShare={async () => {
               if (hasPendingTotalsSave()) {
                 await flushPendingTotalsSave();
+                return true;
               }
+              return false;
             }}
             onCopiedToast={notify}
           />

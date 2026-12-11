@@ -9,6 +9,7 @@ import 'package:toolkit_app/data/catalog_definitions.dart';
 import 'package:toolkit_app/data/seed_repository.dart';
 import 'package:toolkit_app/engine/parametric_system_resolver.dart';
 import 'package:toolkit_app/models/app_models.dart';
+import 'package:toolkit_app/screens/erp_hub_and_sales_screens.dart';
 import 'package:toolkit_app/screens/projects_and_quotation_screens.dart';
 import 'package:toolkit_app/services/cloud_sync_service.dart';
 
@@ -191,6 +192,64 @@ void main() {
         expect(
           find.text(ShopSelectionDefaults.defaultQuotationRemarks),
           findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'Online ERP ErpSalesDocsScreen new QT pre-fills locked paymentTerms and notes and persists them',
+      (tester) async {
+        late Database db;
+        await tester.runAsync(() async {
+          db = await databaseFactoryFfi.openDatabase(inMemoryDatabasePath);
+          await AppDatabase.instance.initForTesting(db);
+          CloudSyncService.instance.transport = _OfflineNoopTransport();
+          await signInTestOwner();
+        });
+
+        await tester.binding.setSurfaceSize(const Size(360, 740));
+        addTearDown(() async {
+          await tester.binding.setSurfaceSize(null);
+          await tester.runAsync(() => db.close());
+        });
+
+        await tester.pumpWidget(
+          MediaQuery(
+            data: const MediaQueryData(textScaler: TextScaler.linear(1.15)),
+            child: MaterialApp(
+              theme: ThemeData(fontFamily: 'Sarabun'),
+              home: const ErpSalesDocsScreen(poOnly: false),
+            ),
+          ),
+        );
+        await _flushRealAsync(tester);
+        expect(tester.takeException(), isNull);
+
+        await tester.tap(find.text('สร้างเอกสาร'));
+        await _flushRealAsync(tester);
+        expect(tester.takeException(), isNull);
+
+        final payTermsField = tester.widget<TextField>(
+          find.byKey(const ValueKey('erp_doc_payment_terms_field')),
+        );
+        final notesField = tester.widget<TextField>(
+          find.byKey(const ValueKey('erp_doc_notes_field')),
+        );
+        expect(
+          payTermsField.controller?.text,
+          ShopSelectionDefaults.defaultQuotationPaymentTerms,
+        );
+        expect(
+          notesField.controller?.text,
+          contains(ShopSelectionDefaults.defaultQuotationLeadTime),
+        );
+        expect(
+          notesField.controller?.text,
+          contains(ShopSelectionDefaults.defaultQuotationWarranty),
+        );
+        expect(
+          notesField.controller?.text,
+          contains(ShopSelectionDefaults.defaultQuotationRemarks),
         );
       },
     );

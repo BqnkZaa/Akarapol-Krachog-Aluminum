@@ -16,7 +16,7 @@ interface ShareLinkPayload {
   shareText: string;
 }
 
-async function copyTextReliable(text: string): Promise<boolean> {
+export async function copyTextReliable(text: string): Promise<boolean> {
   if (!text) return false;
   try {
     if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
@@ -50,6 +50,7 @@ export default function ShareToLineButtons({
   compact = false,
   darkToolbar = false,
   refreshKey,
+  hasPendingSave,
   onBeforeShare,
   onCopiedToast,
 }: {
@@ -58,7 +59,8 @@ export default function ShareToLineButtons({
   compact?: boolean;
   darkToolbar?: boolean;
   refreshKey?: string | number;
-  onBeforeShare?: () => Promise<void> | void;
+  hasPendingSave?: () => boolean;
+  onBeforeShare?: () => Promise<boolean | void> | boolean | void;
   onCopiedToast?: (msg: string) => void;
 }) {
   const [payload, setPayload] = useState<ShareLinkPayload | null>(null);
@@ -103,10 +105,12 @@ export default function ShareToLineButtons({
 
   async function ensureReady(): Promise<ShareLinkPayload | null> {
     setErrorMsg("");
-    if (onBeforeShare) {
-      await onBeforeShare();
+    let didFlush = false;
+    if (onBeforeShare && (!hasPendingSave || hasPendingSave())) {
+      const res = await onBeforeShare();
+      didFlush = res === true;
     }
-    if (payload?.shareUrl) {
+    if (!didFlush && payload?.shareUrl) {
       return payload;
     }
     setLoading(true);
@@ -123,8 +127,9 @@ export default function ShareToLineButtons({
   }
 
   async function handleQuickCopyUrl() {
-    // Fast synchronous copy when payload is pre-fetched and no pending save exists
-    if (payload?.shareUrl && !onBeforeShare) {
+    // Fast synchronous user-gesture copy when payload is pre-fetched and no pending save exists
+    const pendingNow = hasPendingSave ? hasPendingSave() : Boolean(onBeforeShare);
+    if (payload?.shareUrl && !pendingNow) {
       const ok = await copyTextReliable(payload.shareUrl);
       if (ok) {
         setCopiedUrl(true);

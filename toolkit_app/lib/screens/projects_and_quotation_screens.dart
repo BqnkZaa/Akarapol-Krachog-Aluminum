@@ -3769,7 +3769,7 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
                 const SizedBox(height: 12),
 
                 // 2.5 สเปกโปรไฟล์ ความหนา และกระจกสำหรับแสดงในตารางใบเสนอราคา
-                _buildGlobalMaterialSpecCard(),
+                RepaintBoundary(child: _buildGlobalMaterialSpecCard()),
                 const SizedBox(height: 12),
 
                 // 3. กำหนดราคาขายตามโหมด (wrapped in RepaintBoundary for smooth keyboard typing in Section 5)
@@ -3846,48 +3846,50 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
                   ),
                 )
                 else if (_mode == 'LUMP_SUM')
-                  _card(
-                    title: '3. กำหนดราคาเหมารวมทั้งโครงการ',
-                    children: [
-                      _buildProfitLaborAdjusterPanel(),
-                      TextField(
-                        controller: _lumpSumCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true),
-                        decoration: const InputDecoration(
-                          labelText: 'ราคาเหมารวมทั้งโครงการ (บาท) *',
-                          border: OutlineInputBorder(),
-                          isDense: true,
-                        ),
-                        onChanged: (_) => setState(() {
-                          _lumpSumManuallyEdited = true;
-                        }),
-                      ),
-                      const SizedBox(height: 12),
-                      const Text(
-                        'ตัวอย่างรายการและสเปกที่จะแสดงในตารางใบเสนอราคา:',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w700,
-                          color: ToolkitColors.slateBody,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      ...List.generate(_lines.length, (i) {
-                        final ln = _lines[i];
-                        return Container(
-                          key: ObjectKey(ln),
-                          margin: const EdgeInsets.only(bottom: 10),
-                          padding: const EdgeInsets.all(11),
-                          decoration: BoxDecoration(
-                            color: ToolkitColors.bgScaffold,
-                            borderRadius: BorderRadius.circular(11),
-                            border: Border.all(color: ToolkitColors.cardBorder),
+                  RepaintBoundary(
+                    child: _card(
+                      title: '3. กำหนดราคาเหมารวมทั้งโครงการ',
+                      children: [
+                        _buildProfitLaborAdjusterPanel(),
+                        TextField(
+                          controller: _lumpSumCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true),
+                          decoration: const InputDecoration(
+                            labelText: 'ราคาเหมารวมทั้งโครงการ (บาท) *',
+                            border: OutlineInputBorder(),
+                            isDense: true,
                           ),
-                          child: _buildLineSpecPreviewAndEditor(ln, i),
-                        );
-                      }),
-                    ],
+                          onChanged: (_) => setState(() {
+                            _lumpSumManuallyEdited = true;
+                          }),
+                        ),
+                        const SizedBox(height: 12),
+                        const Text(
+                          'ตัวอย่างรายการและสเปกที่จะแสดงในตารางใบเสนอราคา:',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: ToolkitColors.slateBody,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        ...List.generate(_lines.length, (i) {
+                          final ln = _lines[i];
+                          return Container(
+                            key: ObjectKey(ln),
+                            margin: const EdgeInsets.only(bottom: 10),
+                            padding: const EdgeInsets.all(11),
+                            decoration: BoxDecoration(
+                              color: ToolkitColors.bgScaffold,
+                              borderRadius: BorderRadius.circular(11),
+                              border: Border.all(color: ToolkitColors.cardBorder),
+                            ),
+                            child: _buildLineSpecPreviewAndEditor(ln, i),
+                          );
+                        }),
+                      ],
+                    ),
                   ),
 
                 const SizedBox(height: 12),
