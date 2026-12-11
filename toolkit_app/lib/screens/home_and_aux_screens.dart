@@ -474,7 +474,7 @@ class HomeScreen extends StatelessWidget {
                                 ),
                                 _ShortcutChip(
                                   icon: Icons.handyman_outlined,
-                                  label: 'คลังอุปกรณ์ (ALUMET · VVP · RP)',
+                                  label: 'คลังอุปกรณ์ (ชุดท้องตลาด · ALUMET · VVP · RP)',
                                   onTap: () {
                                     Navigator.push(
                                       context,
@@ -957,7 +957,7 @@ class KnowledgeHubScreen extends StatelessWidget {
             icon: Icons.handyman_outlined,
             iconColor: const Color(0xFF0D9488),
             title: 'รู้จักฮาร์ดแวร์ & แคตตาล็อก',
-            subtitle: 'คลังอุปกรณ์ ALUMET · VVP · RP Steel Glass (258 รายการ พร้อมรูป)',
+            subtitle: 'คลังอุปกรณ์ ชุดท้องตลาด · ALUMET · VVP · RP (284 รายการ พร้อมรูป)',
             onTap: () {
               Navigator.push(
                 context,
@@ -1115,6 +1115,10 @@ class _HardwareCatalogScreenState extends State<HardwareCatalogScreen> {
     }
     const preferredOrder = [
       'บานเลื่อน',
+      'ประตูบานสวิง',
+      'บานเลื่อนรางแขวน',
+      'บานกระทุ้ง / บานเปิด',
+      'ยางอัดกระจก / ยางขอบบาน',
       'บานเปิด',
       'บานกระทุ้ง',
       'บานเฟี้ยม',
@@ -1155,6 +1159,7 @@ class _HardwareCatalogScreenState extends State<HardwareCatalogScreen> {
   @override
   Widget build(BuildContext context) {
     final all = _mergedVisibleHardware();
+    final mktCount = all.where((e) => e.brand == 'MARKET').length;
     final aluCount = all.where((e) => e.brand == 'ALUMET').length;
     final vvpCount = all.where((e) => e.brand == 'VVP').length;
     final rpCount = all.where((e) => e.brand == 'RP').length;
@@ -1173,9 +1178,12 @@ class _HardwareCatalogScreenState extends State<HardwareCatalogScreen> {
         return false;
       }
       if (q.isEmpty) return true;
+      final mktAlias =
+          h.brand == 'MARKET' ? 'ชุดท้องตลาด ชุดตลาด market' : '';
       return h.code.toLowerCase().contains(q) ||
           h.name.toLowerCase().contains(q) ||
           h.subCategory.toLowerCase().contains(q) ||
+          mktAlias.contains(q) ||
           (h.colorNote?.toLowerCase().contains(q) ?? false);
     }).toList();
 
@@ -1224,6 +1232,16 @@ class _HardwareCatalogScreenState extends State<HardwareCatalogScreen> {
                         child: Row(
                           children: [
                             _BrandCatalogTab(
+                              label: 'ชุดท้องตลาด ($mktCount)',
+                              logoAsset: 'assets/brands/cat1_market.png',
+                              selected: _selectedBrand == 'MARKET',
+                              onTap: () => setState(() {
+                                _selectedBrand = 'MARKET';
+                                _selectedSubCat = 'ทั้งหมด';
+                              }),
+                            ),
+                            const SizedBox(width: 8),
+                            _BrandCatalogTab(
                               label: 'ALUMET ($aluCount)',
                               logoAsset: 'assets/brands/brand_alumet.png',
                               selected: _selectedBrand == 'ALUMET',
@@ -1269,7 +1287,7 @@ class _HardwareCatalogScreenState extends State<HardwareCatalogScreen> {
                         key: const ValueKey('hw_catalog_search'),
                         controller: _searchCtrl,
                         decoration: InputDecoration(
-                          hintText: 'ค้นหารหัสหรือชื่ออุปกรณ์ เช่น AKL, FC 34, RP-303, ล้อ, มือจับ...',
+                          hintText: 'ค้นหารหัสหรือชื่ออุปกรณ์ เช่น ชุดท้องตลาด, ยาง #01, ล้อ, มือจับ, AKL, FC 34...',
                           prefixIcon: const Icon(Icons.search_rounded, size: 20),
                           suffixIcon: _searchCtrl.text.isNotEmpty
                               ? IconButton(
@@ -1414,13 +1432,16 @@ class _HardwareCatalogScreenState extends State<HardwareCatalogScreen> {
                                                   vertical: 2,
                                                 ),
                                                 decoration: BoxDecoration(
-                                                  color: item.brand == 'VVP'
-                                                      ? const Color(0xFFE0F2FE)
-                                                      : (item.brand == 'RP'
+                                                  color: item.brand == 'MARKET'
+                                                      ? const Color(0xFFFEF3C7)
+                                                      : (item.brand == 'VVP'
                                                           ? const Color(
-                                                              0xFFF1F5F9)
-                                                          : ToolkitColors
-                                                              .softBlueBg),
+                                                              0xFFE0F2FE)
+                                                          : (item.brand == 'RP'
+                                                              ? const Color(
+                                                                  0xFFF1F5F9)
+                                                              : ToolkitColors
+                                                                  .softBlueBg)),
                                                   borderRadius:
                                                       BorderRadius.circular(6),
                                                 ),

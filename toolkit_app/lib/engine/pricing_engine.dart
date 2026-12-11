@@ -1599,6 +1599,8 @@ class PricingEngine {
               upCode.startsWith('BL-') ||
               upCode.startsWith('SS-')) {
             inferredBrand = 'RP';
+          } else if (upCode.startsWith('MKT-')) {
+            inferredBrand = 'MARKET';
           }
         }
         map[ov.rateKey] = MaterialRateItem(

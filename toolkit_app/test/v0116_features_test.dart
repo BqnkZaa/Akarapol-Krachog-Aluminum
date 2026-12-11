@@ -116,9 +116,9 @@ void main() {
       expect(total, greaterThanOrEqualTo(500));
     });
 
-    test('Visible catalog stays strictly 258 items with cleaned ALUMET names and realistic pack pricing', () {
+    test('Visible catalog stays strictly 284 items with cleaned ALUMET names and realistic pack pricing', () {
       final visible = SeedRepository.instance.visibleHardwareRates;
-      expect(visible.length, 258);
+      expect(visible.length, 284);
       final alu = visible.where((h) => h.brand == 'ALUMET').toList();
       expect(alu.length, 133);
       for (final h in alu) {

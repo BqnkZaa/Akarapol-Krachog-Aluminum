@@ -387,7 +387,7 @@ class _ErpHubScreenState extends State<ErpHubScreen> {
               key: const ValueKey('erp_hub_inventory_tile'),
               icon: Icons.inventory_2_outlined,
               color: const Color(0xFF059669),
-              title: 'คลังสต็อกอุปกรณ์ (${_invCount > 0 ? '$_invCount รายการ' : '258+ รายการ'})',
+              title: 'คลังสต็อกอุปกรณ์ (${_invCount > 0 ? '$_invCount รายการ' : '284+ รายการ'})',
               subtitle: canOffice
                   ? 'เช็คสต็อก • รับเข้าจาก PO • เบิกตามโปรเจกต์ • Stock Card'
                   : 'ดูจำนวนคงเหลือ • เบิก/คืนอุปกรณ์ตามโปรเจกต์ (ซ่อนต้นทุน)',

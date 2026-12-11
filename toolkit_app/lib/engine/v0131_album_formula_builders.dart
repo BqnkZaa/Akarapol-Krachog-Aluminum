@@ -1907,17 +1907,23 @@ class V0131AlbumFormulaBuilders {
       hardware: [
         HardwareItemSpec(
           code: 'MKT-SW-CLS',
-          name: 'โช้คบานสวิง + แกนหมุนบน-ล่าง',
+          name: 'โช้คประตูสวิงฝังวงกบ (Diamond)',
           qtyText: '$doors ชุด',
         ),
         HardwareItemSpec(
           code: 'MKT-SW-HDL',
-          name: 'มือจับบานสวิง (คู่)',
+          name: 'มือจับสแตนเลสโค้งบานสวิง (คู่)',
           qtyText: '$doors คู่',
         ),
+        if (doors >= 2)
+          const HardwareItemSpec(
+            code: 'MKT-SW-BLT',
+            name: 'กลอนสวิงฝังสันบาน (สีบรอนซ์ SPP)',
+            qtyText: '2 ชุด',
+          ),
         const HardwareItemSpec(
           code: 'MKT-SW-LCK',
-          name: 'ชุดกุญแจบานสวิง',
+          name: 'ชุดกุญแจคอม้าบานสวิง',
           qtyText: '1 ชุด',
         ),
         if (louverSets > 0)

@@ -2109,9 +2109,25 @@ class ParametricSystemResolver {
 
     // Exterior door swaps 1 regular lock handle per set for keyed lock handle (idempotent)
     if (usageType == 'ext_door' &&
-        !hardware.any(
-            (h) => h.code == 'MKT-SL-KEY' || h.name.contains('กุญแจ'))) {
-      final idx = hardware.indexWhere((h) => h.name.contains('มือจับฝังล็อก'));
+        !hardware.any((h) =>
+            h.code == 'MKT-SL-KEY' ||
+            h.code == 'MKT-SL-KEY2' ||
+            h.name.contains('กุญแจ'))) {
+      final isCenterMeeting =
+          hardware.any((h) => h.code == 'MKT-SL-DMY' || h.name.contains('ดัมมี่'));
+      final keyedSpec = isCenterMeeting
+          ? const HardwareItemSpec(
+              code: 'MKT-SL-KEY2',
+              name: 'มือจับฝังล็อก+กุญแจ (ชนกลาง)',
+              qtyText: '1 ชุด',
+            )
+          : const HardwareItemSpec(
+              code: 'MKT-SL-KEY',
+              name: 'มือจับฝังล็อก+กุญแจ',
+              qtyText: '1 ชุด',
+            );
+      final idx = hardware.indexWhere(
+          (h) => h.code == 'MKT-SL-LCK' || h.name.contains('มือจับฝังล็อก'));
       if (idx >= 0) {
         final cur = hardware[idx];
         final m = RegExp(r'^(\d+)\s*(.*)$').firstMatch(cur.qtyText);
@@ -2122,20 +2138,9 @@ class ParametricSystemResolver {
             name: cur.name,
             qtyText: '${count - 1} ชุด',
           );
-          hardware.insert(
-            idx + 1,
-            const HardwareItemSpec(
-              code: '',
-              name: 'มือจับฝังล็อก+กุญแจ',
-              qtyText: '1 ชุด',
-            ),
-          );
+          hardware.insert(idx + 1, keyedSpec);
         } else {
-          hardware[idx] = const HardwareItemSpec(
-            code: '',
-            name: 'มือจับฝังล็อก+กุญแจ',
-            qtyText: '1 ชุด',
-          );
+          hardware[idx] = keyedSpec;
         }
       }
     }
@@ -2143,15 +2148,18 @@ class ParametricSystemResolver {
     // Bumper rubber type (round = 1 per moving panel; square = 2 per moving panel — idempotent)
     if (bumper == 'square') {
       for (int i = 0; i < hardware.length; i++) {
-        if (hardware[i].name.contains('ยางกันกระแทก') &&
-            !hardware[i].name.contains('สี่เหลี่ยม')) {
+        if ((hardware[i].code == 'MKT-SL-BMP' ||
+                hardware[i].name.contains('ยางกันกระแทก') ||
+                hardware[i].name.contains('ยางกันชนกลม')) &&
+            hardware[i].code != 'MKT-SL-BMP-SQ' &&
+            !hardware[i].name.contains('เหลี่ยม')) {
           final m = RegExp(r'^(\d+)\s*(.*)$').firstMatch(hardware[i].qtyText);
           final baseN = m != null ? int.parse(m.group(1)!) : 2;
           final unit = m != null && m.group(2)!.trim().isNotEmpty
               ? m.group(2)!.trim()
               : 'ตัว';
           hardware[i] = HardwareItemSpec(
-            code: hardware[i].code,
+            code: 'MKT-SL-BMP-SQ',
             name: 'ยางกันกระแทกแบบสี่เหลี่ยม',
             qtyText: '${baseN * 2} $unit',
           );
@@ -2196,11 +2204,12 @@ class ParametricSystemResolver {
           qtyText: normQty,
         );
       } else if (h.name.contains('มือจับกระทุ้งยูเนี่ยน') ||
-          h.code == 'MKT-UN-HDL') {
+          h.code == 'MKT-UN-HDL' ||
+          h.code == 'MKT-UN-HDL-R') {
         final normQty =
             h.qtyText.trim() == '1 ตัว' ? '1 ชุด' : h.qtyText.trim();
         hardware[i] = HardwareItemSpec(
-          code: h.code,
+          code: side == 'ขวา' ? 'MKT-UN-HDL-R' : 'MKT-UN-HDL',
           name: 'มือจับกระทุ้งยูเนี่ยน ติด$side',
           qtyText: normQty,
         );
@@ -6712,17 +6721,23 @@ class ParametricSystemResolver {
       return [
         HardwareItemSpec(
           code: 'MKT-SW-CLS',
-          name: 'โช้คบานสวิง + แกนหมุนบน-ล่าง',
+          name: 'โช้คประตูสวิงฝังวงกบ (Diamond)',
           qtyText: '$leaves ชุด',
         ),
         HardwareItemSpec(
           code: 'MKT-SW-HDL',
-          name: 'มือจับบานสวิง (คู่)',
+          name: 'มือจับสแตนเลสโค้งบานสวิง (คู่)',
           qtyText: '$leaves คู่',
         ),
+        if (leaves >= 2)
+          const HardwareItemSpec(
+            code: 'MKT-SW-BLT',
+            name: 'กลอนสวิงฝังสันบาน (สีบรอนซ์ SPP)',
+            qtyText: '2 ชุด',
+          ),
         const HardwareItemSpec(
           code: 'MKT-SW-LCK',
-          name: 'ชุดกุญแจบานสวิง',
+          name: 'ชุดกุญแจคอม้าบานสวิง',
           qtyText: '1 ชุด',
         ),
       ];
@@ -7271,12 +7286,30 @@ class ParametricSystemResolver {
 
     // MARKET
     if (pid.startsWith('c1_') || key.startsWith('c1_')) {
+      if (n.contains('ล้อรางแขวน')) return 'MKT-HG-RLR';
       if (n.contains('ล้อ')) return 'MKT-SL-RLR';
+      if (n.contains('กุญแจ') && n.contains('ชนกลาง')) return 'MKT-SL-KEY2';
+      if (n.contains('กุญแจ') && n.contains('รางแขวน')) return 'MKT-HG-LCK';
+      if (n.contains('กุญแจ') && n.contains('สวิง')) return 'MKT-SW-LCK';
       if (n.contains('กุญแจ')) return 'MKT-SL-KEY';
-      if (n.contains('ดัมมี่')) return 'MKT-SL-DMY';
-      if (n.contains('มือจับฝัง')) return 'MKT-SL-LCK';
-      if (n.contains('ยางกันกระแทก')) return 'MKT-SL-BMP';
+      if (n.contains('ไม่มีรู') || n.contains('ไม่รู')) return 'MKT-SL-DMY0';
+      if (n.contains('ดัมมี่') || n.contains('เรียบมีรู')) return 'MKT-SL-DMY';
+      if (n.contains('มือจับฝัง') || n.contains('มือจับล็อค')) return 'MKT-SL-LCK';
+      if (n.contains('ยางล็อคเสาเกี่ยว') || n.contains('ยางเสาเกี่ยว')) {
+        return 'MKT-SL-ILK';
+      }
+      if (n.contains('เหลี่ยม') &&
+          (n.contains('ยางกันกระแทก') || n.contains('ยางกันชน'))) {
+        return 'MKT-SL-BMP-SQ';
+      }
+      if (n.contains('ยางกันกระแทก') || n.contains('ยางกันชน')) {
+        return 'MKT-SL-BMP';
+      }
+      if (n.contains('กลอนสวิง')) return 'MKT-SW-BLT';
       if (n.contains('บานพับกระทุ้ง')) return 'MKT-UN-HNG';
+      if (n.contains('มือจับกระทุ้ง') && n.contains('ขวา')) {
+        return 'MKT-UN-HDL-R';
+      }
       if (n.contains('มือจับกระทุ้ง')) return 'MKT-UN-HDL';
       return 'GEN-ACC-01';
     }

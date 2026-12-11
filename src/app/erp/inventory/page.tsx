@@ -282,10 +282,12 @@ export default function ErpInventoryPage() {
         if (statusFilter === "NEGATIVE" && it.qtyOnHand >= 0) return false;
       }
       if (!q) return true;
+      const mktAlias = it.brand === "MARKET" ? "ชุดท้องตลาด ชุดตลาด" : "";
       return (
         it.skuCode.toLowerCase().includes(q) ||
         it.name.toLowerCase().includes(q) ||
         it.brand.toLowerCase().includes(q) ||
+        mktAlias.includes(q) ||
         it.subCategory.toLowerCase().includes(q) ||
         it.colorNote.toLowerCase().includes(q) ||
         it.location.toLowerCase().includes(q)
@@ -498,7 +500,7 @@ export default function ErpInventoryPage() {
         <div>
           <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2.5">
             <Boxes className="w-6 h-6 text-blue-700" />
-            คลังสต็อกอุปกรณ์ฮาร์ดแวร์ (258+ รายการ)
+            คลังสต็อกอุปกรณ์ฮาร์ดแวร์ (284+ รายการ)
           </h1>
           <p className="text-sm text-slate-500">
             {canSeeCost
@@ -791,7 +793,7 @@ export default function ErpInventoryPage() {
                       : "bg-slate-100 text-slate-600 hover:bg-slate-200"
                   }`}
                 >
-                  {b === "ALL" ? "ทุกยี่ห้อ" : b}
+                  {b === "ALL" ? "ทุกยี่ห้อ" : b === "MARKET" ? "ชุดท้องตลาด" : b}
                 </button>
               ))}
               <span className="ml-auto text-xs text-slate-400 font-sans tabular-nums">
@@ -818,7 +820,7 @@ export default function ErpInventoryPage() {
                 {loading ? (
                   <tr>
                     <td colSpan={canSeeCost ? 8 : 6} className="px-4 py-12 text-center text-slate-400">
-                      กำลังโหลดคลังอุปกรณ์ 258+ รายการ...
+                      กำลังโหลดคลังอุปกรณ์ 284+ รายการ...
                     </td>
                   </tr>
                 ) : filteredItems.length === 0 ? (
@@ -873,7 +875,7 @@ export default function ErpInventoryPage() {
                               {it.skuCode}
                             </span>
                             <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
-                              {it.brand}
+                              {it.brand === "MARKET" ? "ชุดท้องตลาด" : it.brand}
                             </span>
                             {it.isCustom && (
                               <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-purple-50 text-purple-700">
@@ -1377,7 +1379,7 @@ export default function ErpInventoryPage() {
                   <input
                     value={skuBrand}
                     onChange={(e) => setSkuBrand(e.target.value)}
-                    placeholder="ALUMET / VVP / RP / ทั่วไป"
+                    placeholder="ชุดท้องตลาด / ALUMET / VVP / RP / ทั่วไป"
                     className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
                   />
                 </div>

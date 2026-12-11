@@ -37,7 +37,7 @@ type ApkMeta = {
 const DIRECT_APK_URL =
   "https://akarapol-krachog-aluminum.vercel.app/downloads/akkaraphon-toolkit.apk";
 const MIRROR_APK_URL =
-  "https://github.com/BqnkZaa/Akarapol-Krachog-Aluminum/releases/download/v0.3.17/akkaraphon-toolkit.apk";
+  "https://github.com/BqnkZaa/Akarapol-Krachog-Aluminum/releases/download/v0.3.18/akkaraphon-toolkit.apk";
 
 async function loadApkMeta(): Promise<ApkMeta> {
   const metaPath = path.join(
@@ -53,7 +53,7 @@ async function loadApkMeta(): Promise<ApkMeta> {
     return {
       appName: "อัครพลกระจกอลูมิเนียม",
       packageId: "com.akkaraphon.toolkit",
-      version: "0.3.17 (Online ERP + Hardware Stock)",
+      version: "0.3.18 (Online ERP + Hardware Stock)",
       fileName: "akkaraphon-toolkit.apk",
       sizeMb: "52.51",
       sha256: "-",
@@ -93,7 +93,7 @@ export default async function DownloadLandingPage() {
     {
       icon: FileText,
       title: "ชื่อโปรไฟล์ ALUFRAME ตรงแผ่นพับ 142 รหัส + ป้ายมุ้งลวดในหน้าโครงการและใบเสนอราคา PDF",
-      desc: "ชื่อไทยตรงโรงงานครบทั้ง ALUMET และ ALUFRAME พร้อมรูปหน้าตัด CAD จริง ป้ายมุ้งลวดชัดเจนในหน้าโครงการ ครอบคลุม 8 แบรนด์ + ชาวเวอร์/บานเปลือย/ออโต้ VVP·RP และคลังอุปกรณ์ 258 รายการ",
+      desc: "ชื่อไทยตรงโรงงานครบทั้ง ALUMET และ ALUFRAME พร้อมรูปหน้าตัด CAD จริง ป้ายมุ้งลวดชัดเจนในหน้าโครงการ ครอบคลุม 8 แบรนด์ + ชาวเวอร์/บานเปลือย/ออโต้ VVP·RP และคลังอุปกรณ์ 284 รายการ (รวมอุปกรณ์และยางชุดท้องตลาดครบชุด)",
     },
   ];
 
@@ -277,10 +277,10 @@ export default async function DownloadLandingPage() {
                   </div>
                   <div>
                     <p className="text-xl font-semibold text-slate-900 tabular-nums">
-                      258
+                      284
                     </p>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      คลังอุปกรณ์ ALUMET · VVP · RP
+                      คลังอุปกรณ์ ชุดท้องตลาด · ALUMET · VVP · RP
                     </p>
                   </div>
                   <div>

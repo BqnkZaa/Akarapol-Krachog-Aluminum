@@ -1,7 +1,7 @@
 /**
  * src/lib/erp-inventory.ts
  * Core Hardware Inventory & Stock Control domain helpers (v0.3.0):
- * - Deterministic 258-SKU catalog seeding (matches Android APK IDs 1:1)
+ * - Deterministic 284-SKU catalog seeding (matches Android APK IDs 1:1)
  * - Project Hardware BOM extractor from ErpSyncProject.itemsJson
  * - Smart SKU / Name matching for Project BOM & PO receiving
  * - Atomic ledger-driven stock movement helper
@@ -146,7 +146,7 @@ export function todayIsoDate(): string {
 }
 
 /**
- * Idempotently ensures all 258 official hardware catalog items exist in Postgres.
+ * Idempotently ensures all 284 official hardware catalog items exist in Postgres.
  * Safe to call repeatedly; uses skipDuplicates and caches after first check per process.
  */
 export async function ensureHardwareInventorySeeded(force = false): Promise<{

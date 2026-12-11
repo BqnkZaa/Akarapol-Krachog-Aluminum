@@ -857,9 +857,12 @@ class _HardwareCatalogPickerBodyState
         return false;
       }
       if (q.isEmpty) return true;
+      final mktAlias =
+          h.brand.toUpperCase() == 'MARKET' ? 'ชุดท้องตลาด ชุดตลาด' : '';
       return h.code.toLowerCase().contains(q) ||
           h.name.toLowerCase().contains(q) ||
           h.subCategory.toLowerCase().contains(q) ||
+          mktAlias.contains(q) ||
           h.brand.toLowerCase().contains(q);
     }).toList();
 
@@ -889,7 +892,7 @@ class _HardwareCatalogPickerBodyState
                                     Text(
                                       widget.multiSelect
                                           ? 'เลือกอุปกรณ์จากคลัง (ติ๊กได้หลายรายการ)'
-                                          : 'คลังอุปกรณ์ ALUMET · VVP · RP',
+                                          : 'คลังอุปกรณ์ ชุดท้องตลาด · ALUMET · VVP · RP',
                                       style: const TextStyle(
                                         fontSize: 16,
                                         fontWeight: FontWeight.w700,
@@ -948,11 +951,12 @@ class _HardwareCatalogPickerBodyState
                       children: [
                         for (final b in [
                           const ('ทั้งหมด', 'ทั้งหมด'),
-                          if (widget.multiSelect)
-                            const ('OTHER', 'ชุดตลาด / ออโต้'),
+                          const ('MARKET', 'ชุดท้องตลาด'),
                           const ('ALUMET', 'ALUMET'),
                           const ('VVP', 'VVP'),
                           const ('RP', 'RP Steel Glass'),
+                          if (widget.multiSelect)
+                            const ('OTHER', 'ประตูออโต้ / ทั่วไป'),
                         ])
                           Padding(
                             padding: const EdgeInsets.only(right: 6),
@@ -1104,18 +1108,24 @@ class _HardwareCatalogPickerBodyState
                                               vertical: 1,
                                             ),
                                             decoration: BoxDecoration(
-                                              color: hw.brand == 'VVP'
-                                                  ? const Color(0xFFE0F2FE)
-                                                  : (hw.brand == 'RP'
-                                                      ? const Color(0xFFF1F5F9)
-                                                      : ToolkitColors.softBlueBg),
+                                              color: hw.brand == 'MARKET'
+                                                  ? const Color(0xFFFEF3C7)
+                                                  : (hw.brand == 'VVP'
+                                                      ? const Color(0xFFE0F2FE)
+                                                      : (hw.brand == 'RP'
+                                                          ? const Color(
+                                                              0xFFF1F5F9)
+                                                          : ToolkitColors
+                                                              .softBlueBg)),
                                               borderRadius:
                                                   BorderRadius.circular(6),
                                             ),
                                             child: Text(
                                               hw.subCategory.isNotEmpty
-                                                  ? '${hw.brand} · ${hw.subCategory}'
-                                                  : hw.brand,
+                                                  ? '${hw.brand == 'MARKET' ? 'ชุดท้องตลาด' : hw.brand} · ${hw.subCategory}'
+                                                  : (hw.brand == 'MARKET'
+                                                      ? 'ชุดท้องตลาด'
+                                                      : hw.brand),
                                               style: const TextStyle(
                                                 fontSize: 10,
                                                 fontWeight: FontWeight.w700,
@@ -2176,7 +2186,7 @@ class _HardwareItemEditorBodyState extends State<_HardwareItemEditorBody> {
                         },
                         icon: const Icon(Icons.search_rounded, size: 18),
                         label: const Text(
-                          'เลือกจากคลังอุปกรณ์ ALUMET · VVP · RP (258 รายการ)',
+                          'เลือกจากคลังอุปกรณ์ ชุดท้องตลาด · ALUMET · VVP · RP (284 รายการ)',
                           style: TextStyle(fontWeight: FontWeight.w700),
                         ),
                       ),
@@ -2421,7 +2431,9 @@ List<MaterialRateItem> searchCatalogHardware({
     final nameLower = h.name.toLowerCase();
     final brandLower = h.brand.toLowerCase();
     final catLower = h.subCategory.toLowerCase();
-    final hay = '$codeLower $nameLower $brandLower $catLower';
+    final mktAlias =
+        h.brand.toUpperCase() == 'MARKET' ? 'ชุดท้องตลาด ชุดตลาด' : '';
+    final hay = '$codeLower $nameLower $brandLower $catLower $mktAlias';
     final compactHay = _normalizeCompact('$codeLower $nameLower');
 
     final allTokensMatch = tokens.every(
@@ -3282,7 +3294,7 @@ class _HardwareAutocompleteFieldsState
                         SizedBox(width: 5),
                         Flexible(
                           child: Text(
-                            'เปิดคลังอุปกรณ์ ALUMET · VVP · RP เต็มหน้าจอ',
+                            'เปิดคลังอุปกรณ์ ชุดท้องตลาด · ALUMET · VVP · RP เต็มหน้าจอ',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(

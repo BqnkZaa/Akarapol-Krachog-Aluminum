@@ -102,7 +102,8 @@ void main() {
         isTrue,
       );
       expect(
-        outSmoothExt.hardware.any((h) => h.code == 'MKT-SL-BMP' && h.numericQty == 4),
+        outSmoothExt.hardware
+            .any((h) => h.code == 'MKT-SL-BMP-SQ' && h.numericQty == 4),
         isTrue,
       );
       expect(

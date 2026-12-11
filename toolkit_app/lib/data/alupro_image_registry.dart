@@ -238,19 +238,32 @@ class AluproImageRegistry {
   };
 
   static const Map<String, String> _marketHardwareOverrides = {
-    'MKT-SL-RLR': 'assets/alupro/cdc046ef.jpg',
-    'MKT-SL-LCK': 'assets/hardware/alu_akl_mtsl028.jpg',
-    'MKT-SL-KEY': 'assets/hardware/alu_akl_mtsl025.jpg',
-    'MKT-SL-DMY': 'assets/hardware/alu_akl_mtsl028.jpg',
-    'MKT-SL-BMP': 'assets/hardware/alu_aal_mtsl002.jpg',
-    'MKT-UN-HNG': 'assets/alupro/6357ebab.jpg',
-    'MKT-UN-HDL': 'assets/alupro/7ff3e10b.jpg',
-    'MKT-SW-CLS': 'assets/alupro/ffc37936.jpg',
-    'MKT-SW-LCK': 'assets/alupro/acfb50ec.jpg',
-    'MKT-SW-HDL': 'assets/hardware/vvp_vvp_h600.jpg',
-    'MKT-HG-RLR': 'assets/alupro/9ddf6d4d.jpg',
-    'MKT-HG-GID': 'assets/alupro/48de300e.jpg',
-    'MKT-HG-LCK': 'assets/hardware/alu_akl_mtsl025.jpg',
+    'MKT-SL-RLR': 'assets/hardware/mkt_sl_rlr.jpg',
+    'MKT-SL-LCK': 'assets/hardware/mkt_sl_lck.jpg',
+    'MKT-SL-KEY': 'assets/hardware/mkt_sl_key.jpg',
+    'MKT-SL-KEY2': 'assets/hardware/mkt_sl_key2.jpg',
+    'MKT-SL-DMY': 'assets/hardware/mkt_sl_dmy.jpg',
+    'MKT-SL-DMY0': 'assets/hardware/mkt_sl_dmy0.jpg',
+    'MKT-SL-BMP': 'assets/hardware/mkt_sl_bmp.jpg',
+    'MKT-SL-BMP-SQ': 'assets/hardware/mkt_sl_bmp_sq.jpg',
+    'MKT-SL-ILK': 'assets/hardware/mkt_sl_ilk.jpg',
+    'MKT-UN-HNG': 'assets/hardware/mkt_un_hng.jpg',
+    'MKT-UN-HDL': 'assets/hardware/mkt_un_hdl_l.jpg',
+    'MKT-UN-HDL-R': 'assets/hardware/mkt_un_hdl_r.jpg',
+    'MKT-SW-CLS': 'assets/hardware/mkt_sw_cls.jpg',
+    'MKT-SW-BLT': 'assets/hardware/mkt_sw_blt.jpg',
+    'MKT-SW-LCK': 'assets/hardware/mkt_hg_lck.jpg',
+    'MKT-SW-HDL': 'assets/hardware/mkt_sw_hdl.jpg',
+    'MKT-HG-RLR': 'assets/hardware/mkt_hg_rlr.jpg',
+    'MKT-HG-GID': 'assets/hardware/mkt_hg_gid.jpg',
+    'MKT-HG-LCK': 'assets/hardware/mkt_hg_lck.jpg',
+    'MKT-RUB-01': 'assets/hardware/mkt_rub_01.jpg',
+    'MKT-RUB-02': 'assets/hardware/mkt_rub_02.jpg',
+    'MKT-RUB-04': 'assets/hardware/mkt_rub_04.jpg',
+    'MKT-RUB-05': 'assets/hardware/mkt_rub_05.jpg',
+    'MKT-RUB-06': 'assets/hardware/mkt_rub_06.jpg',
+    'MKT-RUB-07': 'assets/hardware/mkt_rub_07.jpg',
+    'MKT-RUB-10': 'assets/hardware/mkt_rub_10.jpg',
     'MKT-LOUV-SET': 'assets/profiles/alu_io_0208.png',
     'AUTO-OP-1': 'assets/alupro/9ddf6d4d.jpg',
     'AUTO-OP-2': 'assets/alupro/9ddf6d4d.jpg',
@@ -590,6 +603,12 @@ class AluproImageRegistry {
     final clean = code.trim();
     if (clean.isNotEmpty) {
       final upper = clean.toUpperCase();
+      if (upper == 'MKT-SL-BMP' && name.contains('เหลี่ยม')) {
+        return 'assets/hardware/mkt_sl_bmp_sq.jpg';
+      }
+      if (upper == 'MKT-UN-HDL' && name.contains('ขวา')) {
+        return 'assets/hardware/mkt_un_hdl_r.jpg';
+      }
       final mktOv = _marketHardwareOverrides[upper];
       if (mktOv != null) return _toAsset(mktOv);
       final catImg = _catalogHardwareImages[clean] ??

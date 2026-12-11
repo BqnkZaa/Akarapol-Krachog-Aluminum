@@ -127,17 +127,19 @@ void main() {
     });
   });
 
-  group('Workstream 3, 4 & 5: Categorized ALUMET / VVP / RP Hardware Catalog (258 visible items)', () {
-    test('visibleHardwareRates contains strictly ALUMET (133), VVP (46), RP (79) with real images and categories', () {
+  group('Workstream 3, 4 & 5: Categorized MARKET / ALUMET / VVP / RP Hardware Catalog (284 visible items)', () {
+    test('visibleHardwareRates contains strictly MARKET (26), ALUMET (133), VVP (46), RP (79) with real images and categories', () {
       final visible = SeedRepository.instance.visibleHardwareRates;
-      expect(visible.length, 258);
+      expect(visible.length, 284);
 
       final brands = visible.map((e) => e.brand).toSet();
-      expect(brands, equals({'ALUMET', 'VVP', 'RP'}));
+      expect(brands, equals({'MARKET', 'ALUMET', 'VVP', 'RP'}));
 
+      final mkt = visible.where((e) => e.brand == 'MARKET').toList();
       final alumet = visible.where((e) => e.brand == 'ALUMET').toList();
       final vvp = visible.where((e) => e.brand == 'VVP').toList();
       final rp = visible.where((e) => e.brand == 'RP').toList();
+      expect(mkt.length, 26);
       expect(alumet.length, 133);
       expect(vvp.length, 46);
       expect(rp.length, 79);
@@ -173,6 +175,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      expect(find.text('ชุดท้องตลาด (26)'), findsOneWidget);
       expect(find.text('ALUMET (133)'), findsOneWidget);
       expect(find.text('VVP (46)'), findsOneWidget);
       expect(find.text('RP Steel Glass (79)'), findsOneWidget);

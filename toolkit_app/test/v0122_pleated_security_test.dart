@@ -53,8 +53,8 @@ void main() {
   });
 
   group('v0.1.22 มุ้งจีบนิรภัย (฿3,000 / ตร.ม.) ทุกรูปแบบทุกโปรไฟล์', () {
-    test('Every operable pattern across ALL categories & brands offers pleated_security (มุ้งจีบนิรภัย) and visible hardware catalog stays strictly 258', () {
-      expect(SeedRepository.instance.visibleHardwareRates.length, 258);
+    test('Every operable pattern across ALL categories & brands offers pleated_security (มุ้งจีบนิรภัย) and visible hardware catalog stays strictly 284', () {
+      expect(SeedRepository.instance.visibleHardwareRates.length, 284);
 
       final rate = SeedRepository.instance.hardwareRates.firstWhere(
         (r) => r.code == 'MS-PLEATED-SEC',

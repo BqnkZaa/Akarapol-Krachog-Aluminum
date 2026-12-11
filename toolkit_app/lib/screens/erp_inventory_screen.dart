@@ -670,9 +670,12 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
       }
 
       if (q.isNotEmpty) {
+        final mktAlias =
+            it.brand.toUpperCase() == 'MARKET' ? 'ชุดท้องตลาด ชุดตลาด' : '';
         final hit = it.skuCode.toLowerCase().contains(q) ||
             it.name.toLowerCase().contains(q) ||
             it.brand.toLowerCase().contains(q) ||
+            mktAlias.contains(q) ||
             it.subCategory.toLowerCase().contains(q) ||
             it.location.toLowerCase().contains(q) ||
             it.colorNote.toLowerCase().contains(q);
@@ -1260,7 +1263,11 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
                               borderRadius: BorderRadius.circular(5),
                             ),
                             child: Text(
-                              item.isCustom ? 'กำหนดเอง' : item.brand,
+                              item.isCustom
+                                  ? 'กำหนดเอง'
+                                  : (item.brand.toUpperCase() == 'MARKET'
+                                      ? 'ชุดท้องตลาด'
+                                      : item.brand),
                               style: const TextStyle(
                                 fontSize: 10.5,
                                 fontWeight: FontWeight.w600,
@@ -1468,7 +1475,14 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
   }
 
   Widget _buildStockListTab() {
-    final brands = <String>['ทั้งหมด', 'ALUMET', 'VVP', 'RP', 'กำหนดเอง'];
+    final brands = <String>[
+      'ทั้งหมด',
+      'MARKET',
+      'ALUMET',
+      'VVP',
+      'RP',
+      'กำหนดเอง',
+    ];
     for (final it in _items) {
       if (!it.isCustom &&
           it.brand.isNotEmpty &&
@@ -1533,10 +1547,13 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
                 child: Row(
                   children: brands.map((b) {
                     final sel = _brandFilter == b;
+                    final chipLabel =
+                        b.toUpperCase() == 'MARKET' ? 'ชุดท้องตลาด' : b;
                     return Padding(
                       padding: const EdgeInsets.only(right: 6),
                       child: ChoiceChip(
-                        label: Text(b, style: const TextStyle(fontSize: 11.5)),
+                        label: Text(chipLabel,
+                            style: const TextStyle(fontSize: 11.5)),
                         selected: sel,
                         visualDensity: VisualDensity.compact,
                         materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,

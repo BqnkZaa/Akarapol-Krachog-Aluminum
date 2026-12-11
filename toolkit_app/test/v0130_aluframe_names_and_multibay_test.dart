@@ -113,8 +113,8 @@ void main() {
         }
       }
 
-      // Visible hardware count contract remains strictly 258 (ALUMET 133 / VVP 46 / RP 79)
-      expect(SeedRepository.instance.visibleHardwareRates.length, 258);
+      // Visible hardware count contract remains strictly 284 (MARKET 26 / ALUMET 133 / VVP 46 / RP 79)
+      expect(SeedRepository.instance.visibleHardwareRates.length, 284);
     });
   });
 

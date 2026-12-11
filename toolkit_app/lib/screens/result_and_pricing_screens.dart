@@ -5024,6 +5024,10 @@ class _CustomPriceScreenState extends State<CustomPriceScreen>
     }
     const order = [
       'บานเลื่อน',
+      'ประตูบานสวิง',
+      'บานเลื่อนรางแขวน',
+      'บานกระทุ้ง / บานเปิด',
+      'ยางอัดกระจก / ยางขอบบาน',
       'บานเปิด',
       'บานกระทุ้ง',
       'บานเฟี้ยม',
@@ -5081,6 +5085,7 @@ class _CustomPriceScreenState extends State<CustomPriceScreen>
               m.code.toLowerCase().contains(q) ||
               m.name.toLowerCase().contains(q) ||
               m.brand.toLowerCase().contains(q) ||
+              (m.brand == 'MARKET' && 'ชุดท้องตลาด ชุดตลาด'.contains(q)) ||
               m.subCategory.toLowerCase().contains(q),
         )
         .toList();
@@ -5438,7 +5443,7 @@ class _CustomPriceScreenState extends State<CustomPriceScreen>
                   controller: _matSearchCtrl,
                   decoration: InputDecoration(
                     hintText:
-                        'ค้นหากระจก หรือ อุปกรณ์ ALUMET · VVP · RP (เช่น ล้อ, มือจับ, FC 34)...',
+                        'ค้นหากระจก หรือ อุปกรณ์ ชุดท้องตลาด · ALUMET · VVP · RP (เช่น ล้อ, ยาง #01, มือจับ, FC 34)...',
                     prefixIcon: const Icon(Icons.search_rounded),
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(12),
@@ -5455,7 +5460,7 @@ class _CustomPriceScreenState extends State<CustomPriceScreen>
                       for (final entry in const [
                         ('ทั้งหมด', 'ทั้งหมด'),
                         ('GLASS', 'กระจก (บาท/ตร.ม.)'),
-                        ('HARDWARE', 'อุปกรณ์ (ALUMET · VVP · RP)'),
+                        ('HARDWARE', 'อุปกรณ์ (ชุดท้องตลาด · ALUMET · VVP · RP)'),
                       ])
                         Padding(
                           padding: const EdgeInsets.only(right: 8),
@@ -5478,6 +5483,7 @@ class _CustomPriceScreenState extends State<CustomPriceScreen>
                       children: [
                         for (final b in const [
                           ('ทั้งหมด', 'ทุกแบรนด์อุปกรณ์'),
+                          ('MARKET', 'ชุดท้องตลาด'),
                           ('ALUMET', 'ALUMET'),
                           ('VVP', 'VVP'),
                           ('RP', 'RP Steel Glass'),

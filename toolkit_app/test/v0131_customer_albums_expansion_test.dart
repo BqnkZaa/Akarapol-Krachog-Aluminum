@@ -215,8 +215,8 @@ void main() {
     }
   });
 
-  test('Visible hardware catalog count stays at exactly 258 (Auto Door rates hidden)', () {
-    expect(SeedRepository.instance.visibleHardwareRates.length, 258);
+  test('Visible hardware catalog count stays at exactly 284 (Auto Door rates hidden)', () {
+    expect(SeedRepository.instance.visibleHardwareRates.length, 284);
     final autoOp1 = SeedRepository.instance.hardwareRates
         .where((h) => h.code == 'AUTO-OP-1')
         .toList();

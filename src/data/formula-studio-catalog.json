@@ -5085,6 +5085,214 @@
   ],
   "hardware": [
     {
+      "brand": "ชุดตลาด (MARKET)",
+      "subCategory": "บานเลื่อน",
+      "code": "MKT-SL-RLR",
+      "name": "ล้อบานเลื่อนชุดตลาด (ล้อเดี่ยว)",
+      "unit": "ตัว",
+      "price": 35
+    },
+    {
+      "brand": "ชุดตลาด (MARKET)",
+      "subCategory": "บานเลื่อน",
+      "code": "MKT-SL-LCK",
+      "name": "มือจับล็อคบานเลื่อน (HUSZA จัดชุด 2 ตัว)",
+      "unit": "ชุด",
+      "price": 120
+    },
+    {
+      "brand": "ชุดตลาด (MARKET)",
+      "subCategory": "บานเลื่อน",
+      "code": "MKT-SL-KEY",
+      "name": "มือจับฝังล็อค+กุญแจ (บานเลื่อนริม)",
+      "unit": "ชุด",
+      "price": 220
+    },
+    {
+      "brand": "ชุดตลาด (MARKET)",
+      "subCategory": "บานเลื่อน",
+      "code": "MKT-SL-KEY2",
+      "name": "มือจับฝังล็อค+กุญแจ (บานเลื่อนชนกลาง)",
+      "unit": "ชุด",
+      "price": 250
+    },
+    {
+      "brand": "ชุดตลาด (MARKET)",
+      "subCategory": "บานเลื่อน",
+      "code": "MKT-SL-DMY",
+      "name": "มือจับฝังเรียบมีรู (ดัมมี่มีรู)",
+      "unit": "ชุด",
+      "price": 65
+    },
+    {
+      "brand": "ชุดตลาด (MARKET)",
+      "subCategory": "บานเลื่อน",
+      "code": "MKT-SL-DMY0",
+      "name": "มือจับฝังเรียบไม่มีรู (ดัมมี่ไม่มีรู HUSZA)",
+      "unit": "ชุด",
+      "price": 55
+    },
+    {
+      "brand": "ชุดตลาด (MARKET)",
+      "subCategory": "บานเลื่อน",
+      "code": "MKT-SL-BMP",
+      "name": "ยางกันชนกลมยาว (บานเลื่อน)",
+      "unit": "ตัว",
+      "price": 10
+    },
+    {
+      "brand": "ชุดตลาด (MARKET)",
+      "subCategory": "บานเลื่อน",
+      "code": "MKT-SL-BMP-SQ",
+      "name": "ยางกันชนเหลี่ยม (บานเลื่อน)",
+      "unit": "ตัว",
+      "price": 10
+    },
+    {
+      "brand": "ชุดตลาด (MARKET)",
+      "subCategory": "บานเลื่อน",
+      "code": "MKT-SL-ILK",
+      "name": "ยางล็อคเสาเกี่ยวบานเลื่อน",
+      "unit": "ตัว",
+      "price": 8
+    },
+    {
+      "brand": "ชุดตลาด (MARKET)",
+      "subCategory": "ประตูบานสวิง",
+      "code": "MKT-SW-CLS",
+      "name": "โช้คประตูสวิงฝังวงกบ (Diamond)",
+      "unit": "ชุด",
+      "price": 1450
+    },
+    {
+      "brand": "ชุดตลาด (MARKET)",
+      "subCategory": "ประตูบานสวิง",
+      "code": "MKT-SW-HDL",
+      "name": "มือจับสแตนเลสโค้งบานสวิง (คู่)",
+      "unit": "คู่",
+      "price": 420
+    },
+    {
+      "brand": "ชุดตลาด (MARKET)",
+      "subCategory": "ประตูบานสวิง",
+      "code": "MKT-SW-BLT",
+      "name": "กลอนสวิงฝังสันบาน (สีบรอนซ์ SPP)",
+      "unit": "ชุด",
+      "price": 95
+    },
+    {
+      "brand": "ชุดตลาด (MARKET)",
+      "subCategory": "ประตูบานสวิง",
+      "code": "MKT-SW-LCK",
+      "name": "ชุดกุญแจคอม้าบานสวิง",
+      "unit": "ชุด",
+      "price": 380
+    },
+    {
+      "brand": "ชุดตลาด (MARKET)",
+      "subCategory": "บานเลื่อนรางแขวน",
+      "code": "MKT-HG-RLR",
+      "name": "ล้อรางแขวน (8 ล้อ)",
+      "unit": "ชุด",
+      "price": 450
+    },
+    {
+      "brand": "ชุดตลาด (MARKET)",
+      "subCategory": "บานเลื่อนรางแขวน",
+      "code": "MKT-HG-GID",
+      "name": "ไกด์รางแขวน (ยางประคองล่าง)",
+      "unit": "ตัว",
+      "price": 45
+    },
+    {
+      "brand": "ชุดตลาด (MARKET)",
+      "subCategory": "บานเลื่อนรางแขวน",
+      "code": "MKT-HG-LCK",
+      "name": "กุญแจรางแขวน (กุญแจคอม้าตะขอ)",
+      "unit": "ชุด",
+      "price": 240
+    },
+    {
+      "brand": "ชุดตลาด (MARKET)",
+      "subCategory": "บานกระทุ้ง / บานเปิด",
+      "code": "MKT-UN-HNG",
+      "name": "บานพับกระทุ้งสแตนเลส (คู่)",
+      "unit": "คู่",
+      "price": 145
+    },
+    {
+      "brand": "ชุดตลาด (MARKET)",
+      "subCategory": "บานกระทุ้ง / บานเปิด",
+      "code": "MKT-UN-HDL",
+      "name": "มือจับกระทุ้งซ้าย (รุ่นคาดดำ L)",
+      "unit": "ชุด",
+      "price": 85
+    },
+    {
+      "brand": "ชุดตลาด (MARKET)",
+      "subCategory": "บานกระทุ้ง / บานเปิด",
+      "code": "MKT-UN-HDL-R",
+      "name": "มือจับกระทุ้งขวา (รุ่นคาดดำ R)",
+      "unit": "ชุด",
+      "price": 85
+    },
+    {
+      "brand": "ชุดตลาด (MARKET)",
+      "subCategory": "ยางอัดกระจก / ยางขอบบาน",
+      "code": "MKT-RUB-01",
+      "name": "ยางเบอร์ #01 (ยางหุ้มกระจกบานเลื่อน 6 มม.)",
+      "unit": "ม้วน",
+      "price": 320
+    },
+    {
+      "brand": "ชุดตลาด (MARKET)",
+      "subCategory": "ยางอัดกระจก / ยางขอบบาน",
+      "code": "MKT-RUB-02",
+      "name": "ยางเบอร์ #02 (ยางหุ้มกระจกบานเลื่อน 5 มม.)",
+      "unit": "ม้วน",
+      "price": 320
+    },
+    {
+      "brand": "ชุดตลาด (MARKET)",
+      "subCategory": "ยางอัดกระจก / ยางขอบบาน",
+      "code": "MKT-RUB-04",
+      "name": "ยางเบอร์ #04 (ยางวาง / ยางเดินรองกระจก)",
+      "unit": "ม้วน",
+      "price": 350
+    },
+    {
+      "brand": "ชุดตลาด (MARKET)",
+      "subCategory": "ยางอัดกระจก / ยางขอบบาน",
+      "code": "MKT-RUB-05",
+      "name": "ยางเบอร์ #05 (ยางอัดขอบกระจกใหญ่)",
+      "unit": "ม้วน",
+      "price": 320
+    },
+    {
+      "brand": "ชุดตลาด (MARKET)",
+      "subCategory": "ยางอัดกระจก / ยางขอบบาน",
+      "code": "MKT-RUB-06",
+      "name": "ยางเบอร์ #06 (ยางอัดขอบกระจกเล็ก)",
+      "unit": "ม้วน",
+      "price": 320
+    },
+    {
+      "brand": "ชุดตลาด (MARKET)",
+      "subCategory": "ยางอัดกระจก / ยางขอบบาน",
+      "code": "MKT-RUB-07",
+      "name": "ยางเบอร์ #07 (ยางไส้ไก่ / ยางรีดมุ้งบานเลื่อน)",
+      "unit": "ม้วน",
+      "price": 250
+    },
+    {
+      "brand": "ชุดตลาด (MARKET)",
+      "subCategory": "ยางอัดกระจก / ยางขอบบาน",
+      "code": "MKT-RUB-10",
+      "name": "ยางเบอร์ #10 (ยางกันยุงมุ้งบานเลื่อน)",
+      "unit": "ม้วน",
+      "price": 350
+    },
+    {
       "brand": "ALUMET",
       "subCategory": "บานเปิด",
       "code": "AAL-EUCA034",
@@ -7146,110 +7354,6 @@
       "code": "VVP-SEAL",
       "name": "คิ้วกันน้ำ / ยางแม่เหล็กห้องน้ำ VVP (ยาว 2.2 ม.)",
       "unit": "เส้น",
-      "price": 240
-    },
-    {
-      "brand": "ชุดตลาด (MARKET)",
-      "subCategory": "บานเลื่อน",
-      "code": "MKT-SL-RLR",
-      "name": "ล้อบานเลื่อนชุดตลาด",
-      "unit": "ตัว",
-      "price": 35
-    },
-    {
-      "brand": "ชุดตลาด (MARKET)",
-      "subCategory": "บานเลื่อน",
-      "code": "MKT-SL-LCK",
-      "name": "มือจับฝังล็อกชุดตลาด",
-      "unit": "ชุด",
-      "price": 120
-    },
-    {
-      "brand": "ชุดตลาด (MARKET)",
-      "subCategory": "บานเลื่อน",
-      "code": "MKT-SL-KEY",
-      "name": "มือจับฝังล็อก+กุญแจชุดตลาด",
-      "unit": "ชุด",
-      "price": 220
-    },
-    {
-      "brand": "ชุดตลาด (MARKET)",
-      "subCategory": "บานเลื่อน",
-      "code": "MKT-SL-DMY",
-      "name": "มือจับฝังดัมมี่ชุดตลาด",
-      "unit": "ชุด",
-      "price": 65
-    },
-    {
-      "brand": "ชุดตลาด (MARKET)",
-      "subCategory": "บานเลื่อน",
-      "code": "MKT-SL-BMP",
-      "name": "ยางกันกระแทกบานเลื่อน",
-      "unit": "ตัว",
-      "price": 10
-    },
-    {
-      "brand": "ชุดตลาด (MARKET)",
-      "subCategory": "บานเปิด / กระทุ้ง",
-      "code": "MKT-UN-HNG",
-      "name": "บานพับกระทุ้งยูเนี่ยน",
-      "unit": "คู่",
-      "price": 145
-    },
-    {
-      "brand": "ชุดตลาด (MARKET)",
-      "subCategory": "บานเปิด / กระทุ้ง",
-      "code": "MKT-UN-HDL",
-      "name": "มือจับกระทุ้งยูเนี่ยน",
-      "unit": "ชุด",
-      "price": 85
-    },
-    {
-      "brand": "ชุดตลาด (MARKET)",
-      "subCategory": "ประตูบานสวิง",
-      "code": "MKT-SW-CLS",
-      "name": "โช้คบานสวิง + แกนหมุนบน-ล่าง",
-      "unit": "ชุด",
-      "price": 1450
-    },
-    {
-      "brand": "ชุดตลาด (MARKET)",
-      "subCategory": "ประตูบานสวิง",
-      "code": "MKT-SW-LCK",
-      "name": "ชุดกุญแจบานสวิง",
-      "unit": "ชุด",
-      "price": 380
-    },
-    {
-      "brand": "ชุดตลาด (MARKET)",
-      "subCategory": "ประตูบานสวิง",
-      "code": "MKT-SW-HDL",
-      "name": "มือจับบานสวิง (คู่)",
-      "unit": "คู่",
-      "price": 420
-    },
-    {
-      "brand": "ชุดตลาด (MARKET)",
-      "subCategory": "บานเลื่อนรางแขวน",
-      "code": "MKT-HG-RLR",
-      "name": "ชุดล้อรางแขวนบน",
-      "unit": "ชุด",
-      "price": 450
-    },
-    {
-      "brand": "ชุดตลาด (MARKET)",
-      "subCategory": "บานเลื่อนรางแขวน",
-      "code": "MKT-HG-GID",
-      "name": "ไกด์ประคองล่างบานแขวน",
-      "unit": "ตัว",
-      "price": 45
-    },
-    {
-      "brand": "ชุดตลาด (MARKET)",
-      "subCategory": "บานเลื่อนรางแขวน",
-      "code": "MKT-HG-LCK",
-      "name": "ชุดกุญแจมือจับฝังบานแขวน",
-      "unit": "ชุด",
       "price": 240
     },
     {

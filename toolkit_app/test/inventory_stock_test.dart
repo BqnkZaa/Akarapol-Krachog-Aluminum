@@ -87,24 +87,25 @@ void main() {
   });
 
   group('v0.3.0 — Deterministic Seeding, Stock Logic & Ledger', () {
-    test('Test 1: 258-item deterministic seeding & idempotency (hw_akl_smbf001 exact parity)', () async {
+    test('Test 1: 284-item deterministic seeding & idempotency (hw_akl_smbf001 + hw_mkt_sl_rlr exact parity)', () async {
       final db = await databaseFactoryFfi.openDatabase(inMemoryDatabasePath);
       await AppDatabase.instance.initForTesting(db);
 
       expect(buildHardwareCatalogItemId('AKL-SMBF001'), 'hw_akl_smbf001');
       expect(buildHardwareCatalogItemId('  AKL-SMBF001  '), 'hw_akl_smbf001');
       expect(buildHardwareCatalogItemId('VVP/HD-414.C2'), 'hw_vvp_hd_414_c2');
+      expect(buildHardwareCatalogItemId('MKT-SL-RLR'), 'hw_mkt_sl_rlr');
       expect(buildHardwareCatalogItemId(''), 'hw_item');
 
       final visible = SeedRepository.instance.visibleHardwareRates;
-      expect(visible.length, 258);
+      expect(visible.length, 284);
 
       final insertedFirst =
           await AppDatabase.instance.ensureHardwareInventorySeeded(visible);
-      expect(insertedFirst, 258);
+      expect(insertedFirst, 284);
 
       final allItems = await AppDatabase.instance.listErpInventoryItems();
-      expect(allItems.length, 258);
+      expect(allItems.length, 284);
       // Seeded rows MUST start synced so they don't flood sync push!
       expect(await AppDatabase.instance.countPendingSyncItems(), 0);
 
@@ -838,7 +839,7 @@ void main() {
         });
         expect(matchedAfter.qtyOnHand, 7.0);
         expect(pendingInvItems, 0);
-        expect(totalItems, 258);
+        expect(totalItems, 284);
 
         // CANCELLED PO hides receive stock CTA
         await tester.pumpWidget(
@@ -866,7 +867,7 @@ void main() {
             SeedRepository.instance.visibleHardwareRates,
           );
           allItems = await AppDatabase.instance.listErpInventoryItems();
-          expect(allItems.length, 258);
+          expect(allItems.length, 284);
 
           // 1. Generate 258+ row PDF for both OWNER (with cost) & STAFF (without cost)
           final ownerPdf = await buildInventoryStockSheetPdf(
@@ -954,7 +955,7 @@ void main() {
           totalAfter = (await AppDatabase.instance.listErpInventoryItems()).length;
         });
         expect(aklAfter.qtyOnHand, 10.0);
-        expect(totalAfter, 258);
+        expect(totalAfter, 284);
       },
     );
   });

@@ -4410,7 +4410,7 @@ export default function FormulaStudioClient({
                   เลือกอุปกรณ์จากคลัง ({catalog.hardware.length} รายการ · พร้อมรูปภาพ)
                 </h3>
                 <p className="text-xs text-slate-500">
-                  ติ๊กเลือกหลายอุปกรณ์พร้อมกันแล้วกดเพิ่มทีเดียว หรือกด + เพิ่มทีละชิ้น (ALUMET · VVP · RP)
+                  ติ๊กเลือกหลายอุปกรณ์พร้อมกันแล้วกดเพิ่มทีเดียว หรือกด + เพิ่มทีละชิ้น (ชุดท้องตลาด · ALUMET · VVP · RP)
                 </p>
               </div>
               <button
