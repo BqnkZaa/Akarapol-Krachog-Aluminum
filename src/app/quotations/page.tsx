@@ -120,7 +120,11 @@ export default async function QuotationsPage({ searchParams }: PageProps) {
                                 <img
                                   src={item.imageUrl}
                                   alt={item.projectName}
-                                  className="max-w-full max-h-full object-contain"
+                                  data-zoomable="true"
+                                  data-zoom-title={item.projectName}
+                                  data-zoom-subtitle={item.templateName}
+                                  title="คลิกเพื่อขยายดูรูปใหญ่"
+                                  className="max-w-full max-h-full object-contain cursor-zoom-in"
                                 />
                               ) : (
                                 <div className="w-full h-full bg-slate-50 flex items-center justify-center text-slate-400 rounded">
@@ -176,7 +180,11 @@ export default async function QuotationsPage({ searchParams }: PageProps) {
                         <img
                           src={item.imageUrl}
                           alt={item.projectName}
-                          className="max-w-full max-h-full object-contain"
+                          data-zoomable="true"
+                          data-zoom-title={item.projectName}
+                          data-zoom-subtitle={item.templateName}
+                          title="คลิกเพื่อขยายดูรูปใหญ่"
+                          className="max-w-full max-h-full object-contain cursor-zoom-in"
                         />
                       ) : (
                         <div className="w-full h-full bg-slate-50 flex items-center justify-center text-slate-400 rounded">

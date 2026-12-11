@@ -255,6 +255,7 @@ function Wht50TawiSheet({
             <img
               src={company.stampUrl}
               alt="ตราประทับบริษัท"
+              data-no-zoom="true"
               className="w-20 h-20 object-contain mx-auto opacity-90"
             />
           )}

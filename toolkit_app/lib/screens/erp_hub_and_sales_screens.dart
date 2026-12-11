@@ -12,6 +12,7 @@ import '../models/app_models.dart';
 import '../models/erp_models.dart';
 import '../pdf/erp_document_pdf.dart';
 import '../services/cloud_sync_service.dart';
+import 'alupro_thumbnail_widgets.dart';
 import 'cloud_auth_and_sync_screen.dart';
 import 'erp_inventory_screen.dart';
 import 'erp_payroll_and_wht_screens.dart';
@@ -3115,29 +3116,20 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
                   children: [
                     Row(
                       children: [
-                        if (l.imageUrl.isNotEmpty &&
-                            l.imageUrl.startsWith('/assets/'))
+                        if (l.imageUrl.isNotEmpty)
                           Padding(
                             padding: const EdgeInsets.only(right: 8),
-                            child: Container(
+                            child: AluproThumbnail(
+                              assetPath: l.imageUrl,
                               width: 42,
                               height: 42,
+                              borderRadius: 6,
                               padding: const EdgeInsets.all(2),
-                              decoration: BoxDecoration(
-                                color: Colors.white,
-                                borderRadius: BorderRadius.circular(6),
-                                border:
-                                    Border.all(color: ToolkitColors.cardBorder),
-                              ),
-                              child: Image.asset(
-                                l.imageUrl.substring(1),
-                                fit: BoxFit.contain,
-                                errorBuilder: (_, _, _) => const Icon(
-                                  Icons.image_not_supported_outlined,
-                                  size: 18,
-                                  color: ToolkitColors.slateMuted,
-                                ),
-                              ),
+                              showZoomBadge: true,
+                              zoomTitle: l.descCtrl.text.trim().isNotEmpty
+                                  ? l.descCtrl.text.trim()
+                                  : 'รูปแบบรายการที่ ${i + 1}',
+                              zoomSubtitle: l.subText.trim(),
                             ),
                           ),
                         Expanded(

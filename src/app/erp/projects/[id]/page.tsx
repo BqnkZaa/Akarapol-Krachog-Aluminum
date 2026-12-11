@@ -620,7 +620,11 @@ export default function ProjectPricingDetailPage() {
                             <img
                               src={imgSrc}
                               alt={specTitle || pattern}
-                              className="max-w-full max-h-full object-contain"
+                              data-zoomable="true"
+                              data-zoom-title={`${refCode} · ${specTitle || pattern}`}
+                              data-zoom-subtitle={specSubtitle || `${brand} · ${system}`}
+                              title="คลิกเพื่อขยายดูรูปใหญ่"
+                              className="max-w-full max-h-full object-contain cursor-zoom-in"
                             />
                           </div>
                         )}

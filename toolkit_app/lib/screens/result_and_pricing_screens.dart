@@ -2193,6 +2193,11 @@ class _PricingWorkspaceWidgetState extends State<PricingWorkspaceWidget>
   bool _loading = true;
   late CloudSyncState _lastSyncState;
 
+  Object? _cachedEvalKey;
+  PricingCatalogAvailability? _cachedAvail;
+  PricingSummary? _cachedSummary;
+  List<ProjectItemPricingBreakdown>? _cachedItemBreakdowns;
+
   bool get _isProjectMode =>
       widget.projectItems != null && widget.projectItems!.isNotEmpty;
 
@@ -2492,23 +2497,27 @@ class _PricingWorkspaceWidgetState extends State<PricingWorkspaceWidget>
     if (_isStaffLoggedIn()) return;
     final pid = widget.projectId;
     if (pid == null || !_markupLoaded) return;
-    await AppDatabase.instance.saveProjectPricingConfig(
-      pid,
-      ProjectPricingConfig(
-        modeName: _mode.name,
-        wastePercent: _wastePct,
-        useItemOwnMaterialSpecs: _useItemOwnMaterialSpecs,
-        selectedThickness: _selectedThickness,
-        selectedColor: _selectedColor,
-        includeGlass: _includeGlass,
-        selectedGlassKey: _selectedGlassKey,
-        includeHardware: _includeHardware,
-        profitPercent: _profitPct,
-        profitBaseMode: _profitBaseMode,
-        laborMode: _laborMode,
-        laborRate: _laborRate,
-      ),
-    );
+    try {
+      await AppDatabase.instance.saveProjectPricingConfig(
+        pid,
+        ProjectPricingConfig(
+          modeName: _mode.name,
+          wastePercent: _wastePct,
+          useItemOwnMaterialSpecs: _useItemOwnMaterialSpecs,
+          selectedThickness: _selectedThickness,
+          selectedColor: _selectedColor,
+          includeGlass: _includeGlass,
+          selectedGlassKey: _selectedGlassKey,
+          includeHardware: _includeHardware,
+          profitPercent: _profitPct,
+          profitBaseMode: _profitBaseMode,
+          laborMode: _laborMode,
+          laborRate: _laborRate,
+        ),
+      );
+    } catch (_) {
+      // Guard against teardown / closed DB during rapid transitions.
+    }
   }
 
   Future<void> _saveMarkupAsShopDefault() async {
@@ -2554,6 +2563,68 @@ class _PricingWorkspaceWidgetState extends State<PricingWorkspaceWidget>
     );
   }
 
+  Object _buildEvalCacheKey() => (
+        widget.projectId,
+        widget.barGroups,
+        widget.glasses,
+        widget.hardware,
+        widget.openingAreaSqM,
+        widget.fallbackOpeningAreaSqM,
+        widget.projectItems,
+        _mode,
+        _wastePct,
+        _useItemOwnMaterialSpecs,
+        _selectedThickness,
+        _selectedColor,
+        _includeGlass,
+        _selectedGlassKey,
+        _includeHardware,
+        _profitPct,
+        _profitBaseMode,
+        _laborMode,
+        _laborRate,
+        _overrides,
+        _overrides.length,
+        _materialOverrides,
+        _materialOverrides.length,
+        PricingEngine.activeDiscountsSignature,
+      );
+
+  ({
+    PricingCatalogAvailability avail,
+    PricingSummary summary,
+    List<ProjectItemPricingBreakdown> itemBreakdowns,
+  }) _evaluateCurrentPricing() {
+    final key = _buildEvalCacheKey();
+    if (_cachedEvalKey == key &&
+        _cachedAvail != null &&
+        _cachedSummary != null &&
+        _cachedItemBreakdowns != null) {
+      return (
+        avail: _cachedAvail!,
+        summary: _cachedSummary!,
+        itemBreakdowns: _cachedItemBreakdowns!,
+      );
+    }
+    final avail = PricingEngine.computeAvailability(
+      barGroups: widget.barGroups,
+      ormCatalog: SeedRepository.instance.allCatalogPrices,
+      customOverrides: _overrides,
+      preferredColor: _selectedColor.isNotEmpty ? _selectedColor : null,
+    );
+    final summary = _computeSummary();
+    final itemBreakdowns = _computeItemBreakdowns(summary);
+    _cachedEvalKey = key;
+    _cachedAvail = avail;
+    _cachedSummary = summary;
+    _cachedItemBreakdowns = itemBreakdowns;
+    return (
+      avail: avail,
+      summary: summary,
+      itemBreakdowns: itemBreakdowns,
+    );
+  }
+
   void _notifyParent({bool persistProject = true}) {
     if (persistProject) {
       _persistProjectConfigIfNeeded();
@@ -2561,12 +2632,10 @@ class _PricingWorkspaceWidgetState extends State<PricingWorkspaceWidget>
     widget.onUseItemOwnSpecsChanged?.call(_useItemOwnMaterialSpecs);
     if (widget.onSummaryChanged != null ||
         widget.onProjectItemBreakdownsChanged != null) {
-      final summary = _computeSummary();
-      widget.onSummaryChanged?.call(summary);
+      final evaluated = _evaluateCurrentPricing();
+      widget.onSummaryChanged?.call(evaluated.summary);
       if (widget.onProjectItemBreakdownsChanged != null) {
-        widget.onProjectItemBreakdownsChanged!(
-          _computeItemBreakdowns(summary),
-        );
+        widget.onProjectItemBreakdownsChanged!(evaluated.itemBreakdowns);
       }
     }
   }
@@ -3077,14 +3146,10 @@ class _PricingWorkspaceWidgetState extends State<PricingWorkspaceWidget>
       return const Center(child: CircularProgressIndicator());
     }
 
-    final avail = PricingEngine.computeAvailability(
-      barGroups: widget.barGroups,
-      ormCatalog: SeedRepository.instance.allCatalogPrices,
-      customOverrides: _overrides,
-      preferredColor: _selectedColor.isNotEmpty ? _selectedColor : null,
-    );
-    final summary = _computeSummary();
-    final itemBreakdowns = _computeItemBreakdowns(summary);
+    final evaluated = _evaluateCurrentPricing();
+    final avail = evaluated.avail;
+    final summary = evaluated.summary;
+    final itemBreakdowns = evaluated.itemBreakdowns;
     final glassRates = _mergedGlassRates();
     final activeGlassItem =
         glassRates.where((r) => r.rateKey == _selectedGlassKey).firstOrNull ??
@@ -3251,11 +3316,16 @@ class _PricingWorkspaceWidgetState extends State<PricingWorkspaceWidget>
                         divisions: 50,
                         label: '${_wastePct.round()}%',
                         onChanged: (v) {
+                          final next = v.roundToDouble();
+                          if (next == _wastePct) return;
                           setState(() {
-                            _wastePct = v.roundToDouble();
+                            _wastePct = next;
                             _wasteCtrl.text = _wastePct.round().toString();
                           });
-                          _notifyParent();
+                          _notifyParent(persistProject: false);
+                        },
+                        onChangeEnd: (_) {
+                          _persistProjectConfigIfNeeded();
                         },
                       ),
                     ),
@@ -3720,11 +3790,16 @@ class _PricingWorkspaceWidgetState extends State<PricingWorkspaceWidget>
                         divisions: 100,
                         label: '${_profitPct.round()}%',
                         onChanged: (v) {
+                          final next = v.roundToDouble();
+                          if (next == _profitPct) return;
                           setState(() {
-                            _profitPct = v.roundToDouble();
+                            _profitPct = next;
                             _profitCtrl.text = _profitPct.round().toString();
                           });
-                          _notifyParent();
+                          _notifyParent(persistProject: false);
+                        },
+                        onChangeEnd: (_) {
+                          _persistProjectConfigIfNeeded();
                         },
                       ),
                     ),

@@ -150,7 +150,10 @@ export default async function TemplatesPage() {
                                   <img
                                     src={t.imageUrl}
                                     alt={t.name}
-                                    className="max-w-full max-h-full object-contain"
+                                    data-zoomable="true"
+                                    data-zoom-title={t.name}
+                                    title="คลิกเพื่อขยายดูรูปใหญ่"
+                                    className="max-w-full max-h-full object-contain cursor-zoom-in"
                                   />
                                 ) : (
                                   <div className="w-full h-full bg-slate-50 flex items-center justify-center text-slate-300 rounded">

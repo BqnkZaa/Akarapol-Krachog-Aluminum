@@ -616,7 +616,14 @@ export default function QuotationBuilder({ initialTemplates, initialGlasses }: Q
               {/* Visual Drawing / Image Placeholder */}
               <div className="w-full md:w-48 h-48 bg-gray-50 border-2 border-dashed border-gray-200 rounded-xl flex flex-col items-center justify-center shrink-0 overflow-hidden relative print:border-solid print:bg-white print:border-gray-300 print:w-32 print:h-32">
                 {selectedTemplate?.imageUrl ? (
-                  <img src={selectedTemplate.imageUrl} alt={result.templateName} className="object-cover w-full h-full" />
+                  <img
+                    src={selectedTemplate.imageUrl}
+                    alt={result.templateName}
+                    data-zoomable="true"
+                    data-zoom-title={result.templateName}
+                    title="คลิกเพื่อขยายดูรูปใหญ่"
+                    className="object-cover w-full h-full cursor-zoom-in"
+                  />
                 ) : (
                   <>
                     <ImageIcon className="w-8 h-8 text-gray-300 mb-2" />
@@ -1391,6 +1398,7 @@ export default function QuotationBuilder({ initialTemplates, initialGlasses }: Q
                             <img
                               src={t.imageUrl}
                               alt={t.name}
+                              data-no-zoom="true"
                               className="max-w-full max-h-full object-contain transition-transform group-hover:scale-105 duration-300"
                             />
                           ) : (

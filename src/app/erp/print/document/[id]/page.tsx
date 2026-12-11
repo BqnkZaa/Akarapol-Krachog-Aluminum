@@ -99,6 +99,7 @@ function DocumentA4Sheet({
             <img
               src={company.logoUrl || "/downloads/app-logo-3d.png"}
               alt="Logo"
+              data-no-zoom="true"
               className="w-16 h-16 object-contain rounded-lg border border-slate-200 p-1 shrink-0"
             />
             <div>
@@ -205,12 +206,19 @@ function DocumentA4Sheet({
                   {hasItemImages && (
                     <td className="py-1.5 px-1.5 text-center border border-slate-200 align-top">
                       {imgSrc ? (
-                        <div className="w-[56px] h-[56px] mx-auto rounded-md border border-slate-200 bg-white p-1 flex items-center justify-center overflow-hidden">
+                        <div
+                          data-zoomable-wrap="true"
+                          title="คลิกเพื่อขยายดูรูปใหญ่"
+                          className="w-[56px] h-[56px] mx-auto rounded-md border border-slate-200 hover:border-blue-400 bg-white p-1 flex items-center justify-center overflow-hidden cursor-zoom-in transition-colors"
+                        >
                           {/* eslint-disable-next-line @next/next/no-img-element */}
                           <img
                             src={imgSrc}
                             alt={it.description}
-                            className="max-w-full max-h-full object-contain"
+                            data-zoomable="true"
+                            data-zoom-title={it.description}
+                            data-zoom-subtitle={it.subText ? it.subText.split("\n")[0] : ""}
+                            className="max-w-full max-h-full object-contain cursor-zoom-in"
                           />
                         </div>
                       ) : (
@@ -355,6 +363,7 @@ function DocumentA4Sheet({
               <img
                 src={company.signatureUrl}
                 alt="ลายเซ็นอิเล็กทรอนิกส์"
+                data-no-zoom="true"
                 className="max-h-14 max-w-[125px] object-contain pointer-events-none"
               />
             )}
@@ -363,6 +372,7 @@ function DocumentA4Sheet({
               <img
                 src={company.stampUrl}
                 alt="ตราประทับบริษัท"
+                data-no-zoom="true"
                 className={`w-16 h-16 object-contain opacity-90 pointer-events-none ${
                   company.signatureUrl ? "-ml-3" : ""
                 }`}

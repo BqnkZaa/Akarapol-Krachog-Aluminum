@@ -131,8 +131,11 @@ function StudioThumbImg({
       alt={alt}
       loading="lazy"
       decoding="async"
+      data-zoomable="true"
+      data-zoom-title={alt}
+      title="คลิกเพื่อขยายดูรูปใหญ่"
       onError={() => setFailedSrc(src)}
-      className={className ?? "w-full h-full object-contain"}
+      className={`${className ?? "w-full h-full object-contain"} cursor-zoom-in`}
     />
   );
 }

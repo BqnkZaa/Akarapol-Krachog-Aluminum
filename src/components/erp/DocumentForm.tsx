@@ -711,7 +711,10 @@ export default function DocumentForm({ editDocId }: { editDocId?: string }) {
                             <img
                               src={normalizeWebImageUrl(it.imageUrl)}
                               alt={it.description || "รูปผังบาน"}
-                              className="max-w-full max-h-full object-contain"
+                              data-zoomable="true"
+                              data-zoom-title={it.description || "รูปผังบาน"}
+                              title="คลิกเพื่อขยายดูรูปใหญ่"
+                              className="max-w-full max-h-full object-contain cursor-zoom-in"
                             />
                           </div>
                           <button

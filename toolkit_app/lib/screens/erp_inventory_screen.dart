@@ -14,6 +14,7 @@ import '../models/app_models.dart';
 import '../models/erp_models.dart';
 import '../pdf/pdf_fonts.dart';
 import '../services/cloud_sync_service.dart';
+import 'alupro_thumbnail_widgets.dart';
 import 'erp_hub_and_sales_screens.dart';
 import 'theme_tokens.dart';
 
@@ -216,6 +217,135 @@ Future<String> _nextLocalPoNumber() async {
   return '$prefix${(maxSeq + 1).toString().padLeft(4, '0')}';
 }
 
+final Map<String, Uint8List?> _stockPdfAssetBytesCache = <String, Uint8List?>{};
+
+String _formatInventoryBrandLabel(ErpInventoryItemModel item) {
+  if (item.isCustom) return 'กำหนดเอง';
+  return item.brand.toUpperCase() == 'MARKET' ? 'ชุดท้องตลาด' : item.brand;
+}
+
+Widget _buildInventoryItemThumbnail(
+  BuildContext context,
+  ErpInventoryItemModel item, {
+  double size = 44,
+  bool enableZoom = true,
+}) {
+  final assetPath = item.localAssetImagePath.trim();
+  final hasImg = assetPath.isNotEmpty;
+  final radius = size <= 36 ? 8.0 : 10.0;
+  final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 2.0;
+  final cacheW = (size * dpr).round().clamp(96, 360);
+
+  Widget thumb = ClipRRect(
+    borderRadius: BorderRadius.circular(radius),
+    child: Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: hasImg ? Colors.white : const Color(0xFFF1F5F9),
+        borderRadius: BorderRadius.circular(radius),
+        border: Border.all(color: ToolkitColors.cardBorder),
+      ),
+      child: hasImg
+          ? Stack(
+              fit: StackFit.expand,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.all(2),
+                  child: buildAssetOrFileImage(
+                    assetPath,
+                    fit: BoxFit.contain,
+                    cacheWidth: cacheW,
+                    errorBuilder: (_, _, _) => Icon(
+                      Icons.hardware_rounded,
+                      size: size * 0.48,
+                      color: ToolkitColors.slateMuted,
+                    ),
+                  ),
+                ),
+                if (enableZoom && size >= 36)
+                  Positioned(
+                    right: 1.5,
+                    bottom: 1.5,
+                    child: Container(
+                      padding: const EdgeInsets.all(2),
+                      decoration: BoxDecoration(
+                        color: ToolkitColors.deepNavy.withValues(alpha: 0.72),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: const Icon(
+                        Icons.zoom_in_rounded,
+                        size: 10.5,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+              ],
+            )
+          : Icon(
+              Icons.hardware_rounded,
+              size: size * 0.48,
+              color: ToolkitColors.slateMuted,
+            ),
+    ),
+  );
+
+  if (!hasImg || !enableZoom) return thumb;
+
+  final brandLabel = _formatInventoryBrandLabel(item);
+  final subtitleParts = <String>[
+    brandLabel,
+    if (item.subCategory.isNotEmpty) item.subCategory,
+    if (item.colorNote.isNotEmpty && item.colorNote != 'ไม่มีสี')
+      item.colorNote,
+    if (item.location.isNotEmpty) 'ชั้น: ${item.location}',
+  ];
+
+  return GestureDetector(
+    behavior: HitTestBehavior.opaque,
+    onTap: () => showAluproImageZoomDialog(
+      context,
+      assetPath: assetPath,
+      title: '${item.skuCode} · ${item.name}',
+      subtitle: subtitleParts.join(' · '),
+    ),
+    child: thumb,
+  );
+}
+
+Future<pw.MemoryImage?> _resolveStockPdfThumbnail(String rawPath) async {
+  var clean = rawPath.trim();
+  if (clean.isEmpty) return null;
+  if (clean.startsWith('/assets/')) {
+    clean = clean.substring(1);
+  }
+  if (clean.startsWith('assets/')) {
+    if (_stockPdfAssetBytesCache.containsKey(clean)) {
+      final cached = _stockPdfAssetBytesCache[clean];
+      return cached != null ? pw.MemoryImage(cached) : null;
+    }
+    try {
+      Uint8List? rawBytes;
+      final localFile = File(clean);
+      if (localFile.existsSync()) {
+        rawBytes = localFile.readAsBytesSync();
+      } else {
+        final bd = await rootBundle.load(clean);
+        rawBytes = Uint8List.fromList(
+          bd.buffer.asUint8List(bd.offsetInBytes, bd.lengthInBytes),
+        );
+      }
+      final validated = PdfFonts.tryDecodeMemoryImage(rawBytes);
+      _stockPdfAssetBytesCache[clean] = validated != null ? rawBytes : null;
+      return validated;
+    } catch (_) {
+      _stockPdfAssetBytesCache[clean] = null;
+      return null;
+    }
+  }
+  return PdfFonts.loadSafeImage(clean);
+}
+
 Future<Uint8List> buildInventoryStockSheetPdf({
   required List<ErpInventoryItemModel> items,
   required ShopInfo shop,
@@ -232,11 +362,76 @@ Future<Uint8List> buildInventoryStockSheetPdf({
     (s, i) => ErpCalc.round2(s + i.stockValue),
   );
 
+  // Preload unique hardware product photos once for this PDF build
+  final imageByPath = <String, pw.MemoryImage?>{};
+  for (final it in items) {
+    final p = it.localAssetImagePath.trim();
+    if (p.isEmpty || imageByPath.containsKey(p)) continue;
+    imageByPath[p] = await _resolveStockPdfThumbnail(p);
+  }
+
+  pw.Widget thCell(String label, {pw.TextAlign align = pw.TextAlign.left}) {
+    return pw.Padding(
+      padding: const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+      child: pw.Text(
+        cleanText(label),
+        textAlign: align,
+        style: pw.TextStyle(
+          fontSize: 8.2,
+          fontWeight: pw.FontWeight.bold,
+          color: PdfColors.white,
+        ),
+      ),
+    );
+  }
+
+  pw.Widget tdCell(
+    String text, {
+    pw.TextAlign align = pw.TextAlign.left,
+    bool bold = false,
+    int maxLines = 2,
+  }) {
+    return pw.Padding(
+      padding: const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 3.5),
+      child: pw.Text(
+        text,
+        textAlign: align,
+        maxLines: maxLines,
+        overflow: pw.TextOverflow.clip,
+        style: pw.TextStyle(
+          fontSize: 7.8,
+          fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal,
+        ),
+      ),
+    );
+  }
+
+  final colWidths = canSeeCost
+      ? const <int, pw.TableColumnWidth>{
+          0: pw.FixedColumnWidth(32),
+          1: pw.FlexColumnWidth(1.45),
+          2: pw.FlexColumnWidth(2.85),
+          3: pw.FlexColumnWidth(1.15),
+          4: pw.FlexColumnWidth(1.15),
+          5: pw.FlexColumnWidth(0.75),
+          6: pw.FlexColumnWidth(1.2),
+          7: pw.FlexColumnWidth(1.1),
+        }
+      : const <int, pw.TableColumnWidth>{
+          0: pw.FixedColumnWidth(34),
+          1: pw.FlexColumnWidth(1.55),
+          2: pw.FlexColumnWidth(3.3),
+          3: pw.FlexColumnWidth(1.3),
+          4: pw.FlexColumnWidth(1.25),
+          5: pw.FlexColumnWidth(0.85),
+          6: pw.FlexColumnWidth(1.35),
+        };
+
   pdf.addPage(
     pw.MultiPage(
       pageFormat: PdfPageFormat.a4,
       maxPages: 200,
-      margin: const pw.EdgeInsets.all(24),
+      margin: const pw.EdgeInsets.all(22),
       build: (ctx) => [
         pw.Row(
           mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
@@ -282,55 +477,86 @@ Future<Uint8List> buildInventoryStockSheetPdf({
           ],
         ),
         pw.SizedBox(height: 10),
-        pw.TableHelper.fromTextArray(
-          columnWidths: canSeeCost
-              ? const {
-                  0: pw.FlexColumnWidth(1.5),
-                  1: pw.FlexColumnWidth(3.0),
-                  2: pw.FlexColumnWidth(1.2),
-                  3: pw.FlexColumnWidth(1.2),
-                  4: pw.FlexColumnWidth(0.8),
-                  5: pw.FlexColumnWidth(1.3),
-                  6: pw.FlexColumnWidth(1.3),
-                }
-              : const {
-                  0: pw.FlexColumnWidth(1.6),
-                  1: pw.FlexColumnWidth(3.5),
-                  2: pw.FlexColumnWidth(1.4),
-                  3: pw.FlexColumnWidth(1.3),
-                  4: pw.FlexColumnWidth(0.9),
-                  5: pw.FlexColumnWidth(1.6),
-                },
-          headerStyle: pw.TextStyle(
-            fontSize: 8.5,
-            fontWeight: pw.FontWeight.bold,
-            color: PdfColors.white,
-          ),
-          headerDecoration: const pw.BoxDecoration(color: PdfColor.fromInt(0xFF1D4ED8)),
-          cellStyle: const pw.TextStyle(fontSize: 8),
-          cellPadding: const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 3.5),
-          headers: [
-            'รหัส SKU',
-            'ชื่ออุปกรณ์',
-            'ยี่ห้อ',
-            'คงเหลือ',
-            'Min',
-            if (canSeeCost) 'ต้นทุน/หน่วย',
-            'ชั้นเก็บ',
-          ],
-          data: items
-              .map(
-                (it) => [
-                  cleanText(it.skuCode),
-                  cleanText(it.name),
-                  cleanText(it.brand),
-                  cleanText('${_fmtStockQty(it.qtyOnHand)} ${it.unit}'),
-                  it.minStock > 0 ? _fmtStockQty(it.minStock) : '-',
-                  if (canSeeCost) _fmtInvMoney(it.unitCost),
-                  it.location.isEmpty ? '-' : cleanText(it.location),
+        pw.Table(
+          border: pw.TableBorder.all(color: PdfColors.grey300, width: 0.5),
+          defaultVerticalAlignment: pw.TableCellVerticalAlignment.middle,
+          columnWidths: colWidths,
+          children: [
+            pw.TableRow(
+              repeat: true,
+              decoration:
+                  const pw.BoxDecoration(color: PdfColor.fromInt(0xFF1D4ED8)),
+              children: [
+                thCell('รูป', align: pw.TextAlign.center),
+                thCell('รหัส SKU'),
+                thCell('ชื่ออุปกรณ์'),
+                thCell('ยี่ห้อ'),
+                thCell('คงเหลือ', align: pw.TextAlign.right),
+                thCell('Min', align: pw.TextAlign.right),
+                if (canSeeCost)
+                  thCell('ต้นทุน/หน่วย', align: pw.TextAlign.right),
+                thCell('ชั้นเก็บ'),
+              ],
+            ),
+            ...items.asMap().entries.map((entry) {
+              final idx = entry.key;
+              final it = entry.value;
+              final p = it.localAssetImagePath.trim();
+              final memImg = p.isNotEmpty ? imageByPath[p] : null;
+              final brandLabel = _formatInventoryBrandLabel(it);
+              return pw.TableRow(
+                decoration: idx.isOdd
+                    ? const pw.BoxDecoration(color: PdfColors.grey100)
+                    : null,
+                children: [
+                  pw.Container(
+                    padding: const pw.EdgeInsets.all(2.5),
+                    alignment: pw.Alignment.center,
+                    child: memImg != null
+                        ? pw.Container(
+                            width: 24,
+                            height: 24,
+                            padding: const pw.EdgeInsets.all(1),
+                            decoration: pw.BoxDecoration(
+                              color: PdfColors.white,
+                              borderRadius: pw.BorderRadius.circular(2.5),
+                              border: pw.Border.all(
+                                color: PdfColors.grey300,
+                                width: 0.4,
+                              ),
+                            ),
+                            child: pw.Image(memImg, fit: pw.BoxFit.contain),
+                          )
+                        : pw.Text(
+                            '-',
+                            style: const pw.TextStyle(
+                              fontSize: 7.5,
+                              color: PdfColors.grey500,
+                            ),
+                          ),
+                  ),
+                  tdCell(cleanText(it.skuCode), bold: true),
+                  tdCell(cleanText(it.name), maxLines: 3),
+                  tdCell(cleanText(brandLabel)),
+                  tdCell(
+                    cleanText('${_fmtStockQty(it.qtyOnHand)} ${it.unit}'),
+                    align: pw.TextAlign.right,
+                    bold: true,
+                  ),
+                  tdCell(
+                    it.minStock > 0 ? _fmtStockQty(it.minStock) : '-',
+                    align: pw.TextAlign.right,
+                  ),
+                  if (canSeeCost)
+                    tdCell(
+                      _fmtInvMoney(it.unitCost),
+                      align: pw.TextAlign.right,
+                    ),
+                  tdCell(it.location.isEmpty ? '-' : cleanText(it.location)),
                 ],
-              )
-              .toList(),
+              );
+            }),
+          ],
         ),
       ],
     ),
@@ -1011,34 +1237,17 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
     }
   }
 
-  Widget _buildThumbnail(ErpInventoryItemModel item, {double size = 44}) {
-    final assetPath = item.localAssetImagePath;
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(10),
-      child: Container(
-        width: size,
-        height: size,
-        color: const Color(0xFFF1F5F9),
-        child: assetPath.isNotEmpty
-            ? Image.asset(
-                assetPath,
-                width: size,
-                height: size,
-                fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => const Icon(
-                  Icons.hardware_rounded,
-                  size: 22,
-                  color: ToolkitColors.slateMuted,
-                ),
-              )
-            : const Icon(
-                Icons.hardware_rounded,
-                size: 22,
-                color: ToolkitColors.slateMuted,
-              ),
-      ),
-    );
-  }
+  Widget _buildThumbnail(
+    ErpInventoryItemModel item, {
+    double size = 44,
+    bool enableZoom = true,
+  }) =>
+      _buildInventoryItemThumbnail(
+        context,
+        item,
+        size: size,
+        enableZoom: enableZoom,
+      );
 
   Widget _buildKpiBar() {
     final lowCount = _lowStockItems.length;
@@ -1847,15 +2056,28 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
                             ],
                           ),
                           const SizedBox(height: 4),
-                          Text(
-                            it != null ? '${it.skuCode} · ${it.name}' : t.itemId,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                              color: ToolkitColors.slateDark,
-                            ),
+                          Row(
+                            children: [
+                              if (it != null &&
+                                  it.localAssetImagePath.isNotEmpty) ...[
+                                _buildThumbnail(it, size: 36),
+                                const SizedBox(width: 8),
+                              ],
+                              Expanded(
+                                child: Text(
+                                  it != null
+                                      ? '${it.skuCode} · ${it.name}'
+                                      : t.itemId,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                    color: ToolkitColors.slateDark,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                           const SizedBox(height: 3),
                           Wrap(
@@ -2259,17 +2481,40 @@ class _QuickStockMoveDialogState extends State<_QuickStockMoveDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              widget.item.name,
-              style: const TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                color: ToolkitColors.slateDark,
-              ),
-            ),
-            Text(
-              'คงเหลือปัจจุบัน: ${_fmtStockQty(widget.item.qtyOnHand)} ${widget.item.unit}',
-              style: const TextStyle(fontSize: 12, color: ToolkitColors.slateMuted),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (widget.item.localAssetImagePath.isNotEmpty) ...[
+                  _buildInventoryItemThumbnail(
+                    context,
+                    widget.item,
+                    size: 42,
+                  ),
+                  const SizedBox(width: 10),
+                ],
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        widget.item.name,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: ToolkitColors.slateDark,
+                        ),
+                      ),
+                      Text(
+                        'คงเหลือปัจจุบัน: ${_fmtStockQty(widget.item.qtyOnHand)} ${widget.item.unit}',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: ToolkitColors.slateMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
             const SizedBox(height: 10),
             Wrap(
@@ -2698,31 +2943,43 @@ class _InventoryItemDetailSheetState extends State<_InventoryItemDetailSheet> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    if (_item.localAssetImagePath.isNotEmpty) ...[
+                      _buildInventoryItemThumbnail(context, _item, size: 48),
+                      const SizedBox(width: 10),
+                    ],
                     Expanded(
-                      child: Text(
-                        '${_item.skuCode} · ${_item.brand}',
-                        style: const TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w800,
-                          color: ToolkitColors.royalBlue,
-                        ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '${_item.skuCode} · ${_formatInventoryBrandLabel(_item)}',
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
+                              color: ToolkitColors.royalBlue,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            _item.name,
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                              color: ToolkitColors.slateDark,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                     IconButton(
                       icon: const Icon(Icons.close_rounded),
-                      onPressed: _saving ? null : () => Navigator.pop(context, _dirty),
+                      onPressed:
+                          _saving ? null : () => Navigator.pop(context, _dirty),
                     ),
                   ],
                 ),
-              Text(
-                _item.name,
-                style: const TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
-                  color: ToolkitColors.slateDark,
-                ),
-              ),
               const SizedBox(height: 8),
               Container(
                 padding: const EdgeInsets.all(12),
@@ -3690,6 +3947,15 @@ class _ProjectStockIssueSheetState extends State<_ProjectStockIssueSheet> {
                               : (v) =>
                                   setState(() => l.selected = v ?? false),
                     ),
+                    if (l.matchedItem != null &&
+                        l.matchedItem!.localAssetImagePath.isNotEmpty) ...[
+                      _buildInventoryItemThumbnail(
+                        context,
+                        l.matchedItem!,
+                        size: 32,
+                      ),
+                      const SizedBox(width: 6),
+                    ],
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -4224,6 +4490,15 @@ class _PoStockReceiveSheetState extends State<_PoStockReceiveSheet> {
                         ? null
                         : (v) => setState(() => l.selected = v ?? false),
                   ),
+                  if (l.matchedItem != null &&
+                      l.matchedItem!.localAssetImagePath.isNotEmpty) ...[
+                    _buildInventoryItemThumbnail(
+                      context,
+                      l.matchedItem!,
+                      size: 34,
+                    ),
+                    const SizedBox(width: 8),
+                  ],
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -4568,9 +4843,11 @@ class _InventorySearchPickerSheetState
     final q = _qCtrl.text.trim().toLowerCase();
     final filtered = widget.items.where((it) {
       if (q.isEmpty) return true;
+      final brandLabel = _formatInventoryBrandLabel(it).toLowerCase();
       return it.skuCode.toLowerCase().contains(q) ||
           it.name.toLowerCase().contains(q) ||
-          it.brand.toLowerCase().contains(q);
+          it.brand.toLowerCase().contains(q) ||
+          brandLabel.contains(q);
     }).toList();
 
     final media = MediaQuery.of(context);
@@ -4638,6 +4915,11 @@ class _InventorySearchPickerSheetState
                       borderRadius: BorderRadius.circular(10),
                       side: const BorderSide(color: ToolkitColors.cardBorder),
                     ),
+                    leading: _buildInventoryItemThumbnail(
+                      context,
+                      it,
+                      size: 36,
+                    ),
                     title: Text(
                       '${it.skuCode} · ${it.name}',
                       maxLines: 1,
@@ -4648,7 +4930,7 @@ class _InventorySearchPickerSheetState
                       ),
                     ),
                     subtitle: Text(
-                      '${it.brand} · คงเหลือ ${_fmtStockQty(it.qtyOnHand)} ${it.unit}',
+                      '${_formatInventoryBrandLabel(it)} · คงเหลือ ${_fmtStockQty(it.qtyOnHand)} ${it.unit}',
                       style: const TextStyle(fontSize: 11.5),
                     ),
                     onTap: () => Navigator.pop(context, it),

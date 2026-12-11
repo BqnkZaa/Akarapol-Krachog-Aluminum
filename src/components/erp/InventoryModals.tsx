@@ -1021,7 +1021,11 @@ export function ProjectIssueStockModal({
                                 <img
                                   src={matchedItem.imageUrl}
                                   alt={line.name}
-                                  className="w-9 h-9 rounded-lg border border-slate-200 object-contain bg-white p-0.5 shrink-0"
+                                  data-zoomable="true"
+                                  data-zoom-title={`${matchedItem.skuCode} · ${matchedItem.name}`}
+                                  data-zoom-subtitle={`${matchedItem.brand === "MARKET" ? "ชุดท้องตลาด" : matchedItem.brand} · ${matchedItem.subCategory}`}
+                                  title="คลิกเพื่อขยายดูรูปใหญ่"
+                                  className="w-9 h-9 rounded-lg border border-slate-200 hover:border-blue-500 object-contain bg-white p-0.5 shrink-0 cursor-zoom-in"
                                 />
                               ) : (
                                 <div className="w-9 h-9 rounded-lg border border-slate-200 bg-slate-50 flex items-center justify-center shrink-0">
@@ -1369,7 +1373,11 @@ export function HardwareCatalogPickerModal({
                     <img
                       src={it.imageUrl}
                       alt={it.name}
-                      className="w-10 h-10 rounded-lg border border-slate-200 bg-white object-contain p-0.5 shrink-0"
+                      data-zoomable="true"
+                      data-zoom-title={`${it.skuCode} · ${it.name}`}
+                      data-zoom-subtitle={`${it.brand === "MARKET" ? "ชุดท้องตลาด" : it.brand} · ${it.subCategory}`}
+                      title="คลิกเพื่อขยายดูรูปใหญ่"
+                      className="w-10 h-10 rounded-lg border border-slate-200 hover:border-blue-500 bg-white object-contain p-0.5 shrink-0 cursor-zoom-in"
                     />
                   ) : (
                     <div className="w-10 h-10 rounded-lg border border-slate-200 bg-slate-50 flex items-center justify-center shrink-0">

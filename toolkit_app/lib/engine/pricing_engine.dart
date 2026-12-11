@@ -1,6 +1,37 @@
+import 'dart:collection';
 import '../data/app_database.dart';
 import '../models/app_models.dart';
 import 'bin_packer.dart';
+
+class _ProfileCatalogIndex {
+  final Map<String, OrmPriceSku> merged;
+  final Map<String, List<OrmPriceSku>> inStockByBrandAndCode;
+
+  const _ProfileCatalogIndex({
+    required this.merged,
+    required this.inStockByBrandAndCode,
+  });
+}
+
+class _HardwareRateIndex {
+  final int sourceLen;
+  final MaterialRateItem? firstItem;
+  final MaterialRateItem? lastItem;
+  final Map<String, MaterialRateItem> byExactRateKey;
+  final Map<String, MaterialRateItem> byUpperRateKey;
+  final Map<String, MaterialRateItem> byUpperCode;
+  final Map<String, MaterialRateItem> byLowerName;
+
+  const _HardwareRateIndex({
+    required this.sourceLen,
+    required this.firstItem,
+    required this.lastItem,
+    required this.byExactRateKey,
+    required this.byUpperRateKey,
+    required this.byUpperCode,
+    required this.byLowerName,
+  });
+}
 
 enum PricingMode {
   actualLength, // ตามระยะใช้จริง (default wastePct = 20%)
@@ -415,6 +446,119 @@ class PricingEngine {
   /// Loaded from `ShopSelectionDefaults.brandProfileDiscounts` on startup & sync.
   static Map<String, double> activeBrandProfileDiscounts =
       const <String, double>{};
+
+  static int get activeDiscountsSignature {
+    if (activeBrandProfileDiscounts.isEmpty) return 0;
+    int h = activeBrandProfileDiscounts.length;
+    for (final e in activeBrandProfileDiscounts.entries) {
+      h = 0x1fffffff & (h * 31 + Object.hash(e.key, e.value));
+    }
+    return h;
+  }
+
+  static List<OrmPriceSku>? _cachedProfileCatalogRef;
+  static int _cachedProfileCatalogLen = -1;
+  static OrmPriceSku? _cachedProfileFirstSku;
+  static OrmPriceSku? _cachedProfileLastSku;
+  static int _cachedProfileOverridesSig = -1;
+  static _ProfileCatalogIndex? _cachedProfileIndex;
+
+  static final Map<
+      String,
+      ({
+        List<MaterialRateItem> seedRef,
+        int seedLen,
+        MaterialRateItem? firstItem,
+        MaterialRateItem? lastItem,
+        int overridesSig,
+        List<MaterialRateItem> mergedList,
+      })> _materialRatesCache = {};
+
+  static int _computeProfileOverridesSig(
+    Map<String, CustomPriceOverride> overrides,
+  ) {
+    if (overrides.isEmpty) return 0;
+    int h = overrides.length;
+    for (final e in overrides.entries) {
+      final v = e.value;
+      h = 0x1fffffff &
+          (h * 31 +
+              Object.hash(
+                e.key,
+                v.brand,
+                v.code,
+                v.thickness,
+                v.color,
+                v.stockM,
+                v.pricePerBar,
+                v.inStock,
+              ));
+    }
+    return h;
+  }
+
+  static int _computeMaterialOverridesSig(
+    Map<String, CustomMaterialRateOverride> overrides,
+    String category,
+  ) {
+    if (overrides.isEmpty) return 0;
+    int h = 17;
+    for (final e in overrides.entries) {
+      final v = e.value;
+      if (v.category != category) continue;
+      h = 0x1fffffff &
+          (h * 31 +
+              Object.hash(
+                e.key,
+                v.rateKey,
+                v.category,
+                v.code,
+                v.name,
+                v.unit,
+                v.price,
+              ));
+    }
+    return h;
+  }
+
+  static _ProfileCatalogIndex _getProfileCatalogIndex(
+    List<OrmPriceSku> catalog,
+    Map<String, CustomPriceOverride> overrides,
+  ) {
+    final first = catalog.isNotEmpty ? catalog.first : null;
+    final last = catalog.isNotEmpty ? catalog.last : null;
+    final ovSig = _computeProfileOverridesSig(overrides);
+    final hit = _cachedProfileIndex;
+    if (hit != null &&
+        identical(catalog, _cachedProfileCatalogRef) &&
+        catalog.length == _cachedProfileCatalogLen &&
+        identical(first, _cachedProfileFirstSku) &&
+        identical(last, _cachedProfileLastSku) &&
+        ovSig == _cachedProfileOverridesSig) {
+      return hit;
+    }
+
+    final merged = _buildMergedProfileCatalog(catalog, overrides);
+    final byBrandAndCode = <String, List<OrmPriceSku>>{};
+    for (final s in merged.values) {
+      if (!s.inStock) continue;
+      final key =
+          '${s.brand.trim().toUpperCase()}|${s.code.trim().toUpperCase()}';
+      (byBrandAndCode[key] ??= <OrmPriceSku>[]).add(s);
+    }
+
+    final built = _ProfileCatalogIndex(
+      merged: UnmodifiableMapView<String, OrmPriceSku>(merged),
+      inStockByBrandAndCode: byBrandAndCode,
+    );
+    _cachedProfileCatalogRef = catalog;
+    _cachedProfileCatalogLen = catalog.length;
+    _cachedProfileFirstSku = first;
+    _cachedProfileLastSku = last;
+    _cachedProfileOverridesSig = ovSig;
+    _cachedProfileIndex = built;
+    return built;
+  }
 
   static double round2(double v) {
     if (!v.isFinite) return 0.0;
@@ -864,7 +1008,7 @@ class PricingEngine {
     ProfitBaseMode profitBaseMode = ProfitBaseMode.materialOnly,
     Map<String, double>? brandProfileDiscounts,
   }) {
-    final mergedGlass = mergeMaterialRates(
+    final mergedGlass = _getCachedMergedMaterialRates(
       glassCatalog,
       materialOverrides,
       category: 'GLASS',
@@ -1005,7 +1149,7 @@ class PricingEngine {
   }) {
     if (items.isEmpty) return const [];
 
-    final mergedGlass = mergeMaterialRates(
+    final mergedGlass = _getCachedMergedMaterialRates(
       glassCatalog,
       materialOverrides,
       category: 'GLASS',
@@ -1346,7 +1490,7 @@ class PricingEngine {
     required Map<String, CustomPriceOverride> overrides,
   }) {
     if (selectedThickness.isEmpty || selectedColor.isEmpty) return null;
-    final merged = mergeProfileCatalog(catalog, overrides);
+    final idx = _getProfileCatalogIndex(catalog, overrides);
     final candidateCodes = expandCandidateCodes(code);
     if (candidateCodes.isEmpty) return null;
 
@@ -1355,13 +1499,9 @@ class PricingEngine {
 
     for (final candCode in candidateCodes) {
       final candCodeUpper = candCode.trim().toUpperCase();
-      final brandCodeSkus = merged.values
-          .where((s) =>
-              s.brand.trim().toUpperCase() == targetBrand &&
-              s.code.trim().toUpperCase() == candCodeUpper &&
-              s.inStock)
-          .toList();
-      if (brandCodeSkus.isEmpty) continue;
+      final brandCodeSkus =
+          idx.inStockByBrandAndCode['$targetBrand|$candCodeUpper'];
+      if (brandCodeSkus == null || brandCodeSkus.isEmpty) continue;
 
       // Exact color match first; fallback to same color family for multi-brand projects;
       // and single-manufactured-finish fallback for anodized/mill-only roller tracks (e.g. ORM 804-03)
@@ -1433,6 +1573,12 @@ class PricingEngine {
   static Map<String, OrmPriceSku> mergeProfileCatalog(
     List<OrmPriceSku> catalog,
     Map<String, CustomPriceOverride> overrides,
+  ) =>
+      _getProfileCatalogIndex(catalog, overrides).merged;
+
+  static Map<String, OrmPriceSku> _buildMergedProfileCatalog(
+    List<OrmPriceSku> catalog,
+    Map<String, CustomPriceOverride> overrides,
   ) {
     final merged = <String, OrmPriceSku>{};
     final ovByNormKey = <String, CustomPriceOverride>{};
@@ -1476,6 +1622,50 @@ class PricingEngine {
   }
 
   static List<MaterialRateItem> mergeMaterialRates(
+    List<MaterialRateItem> seedRates,
+    Map<String, CustomMaterialRateOverride> overrides, {
+    required String category,
+  }) =>
+      List<MaterialRateItem>.of(
+        _getCachedMergedMaterialRates(
+          seedRates,
+          overrides,
+          category: category,
+        ),
+      );
+
+  static List<MaterialRateItem> _getCachedMergedMaterialRates(
+    List<MaterialRateItem> seedRates,
+    Map<String, CustomMaterialRateOverride> overrides, {
+    required String category,
+  }) {
+    final first = seedRates.isNotEmpty ? seedRates.first : null;
+    final last = seedRates.isNotEmpty ? seedRates.last : null;
+    final ovSig = _computeMaterialOverridesSig(overrides, category);
+    final hit = _materialRatesCache[category];
+    if (hit != null &&
+        identical(seedRates, hit.seedRef) &&
+        seedRates.length == hit.seedLen &&
+        identical(first, hit.firstItem) &&
+        identical(last, hit.lastItem) &&
+        ovSig == hit.overridesSig) {
+      return hit.mergedList;
+    }
+    final built = List<MaterialRateItem>.unmodifiable(
+      _buildMergedMaterialRates(seedRates, overrides, category: category),
+    );
+    _materialRatesCache[category] = (
+      seedRef: seedRates,
+      seedLen: seedRates.length,
+      firstItem: first,
+      lastItem: last,
+      overridesSig: ovSig,
+      mergedList: built,
+    );
+    return built;
+  }
+
+  static List<MaterialRateItem> _buildMergedMaterialRates(
     List<MaterialRateItem> seedRates,
     Map<String, CustomMaterialRateOverride> overrides, {
     required String category,
@@ -1625,7 +1815,7 @@ class PricingEngine {
     required List<MaterialRateItem> glassCatalog,
     required Map<String, CustomMaterialRateOverride> materialOverrides,
   }) {
-    final mergedGlass = mergeMaterialRates(
+    final mergedGlass = _getCachedMergedMaterialRates(
       glassCatalog,
       materialOverrides,
       category: 'GLASS',
@@ -1638,35 +1828,82 @@ class PricingEngine {
     return matched?.effectivePrice ?? mergedGlass.first.effectivePrice;
   }
 
+  static final Expando<_HardwareRateIndex> _hwRateIndexExpando =
+      Expando<_HardwareRateIndex>('hwRateIndex');
+
+  static _HardwareRateIndex _getHardwareRateIndex(
+    List<MaterialRateItem> mergedHwRates,
+  ) {
+    final first = mergedHwRates.isNotEmpty ? mergedHwRates.first : null;
+    final last = mergedHwRates.isNotEmpty ? mergedHwRates.last : null;
+    final cached = _hwRateIndexExpando[mergedHwRates];
+    if (cached != null &&
+        cached.sourceLen == mergedHwRates.length &&
+        identical(cached.firstItem, first) &&
+        identical(cached.lastItem, last)) {
+      return cached;
+    }
+
+    final byExactRateKey = <String, MaterialRateItem>{};
+    final byUpperRateKey = <String, MaterialRateItem>{};
+    final byUpperCode = <String, MaterialRateItem>{};
+    final byLowerName = <String, MaterialRateItem>{};
+
+    for (final r in mergedHwRates) {
+      byExactRateKey.putIfAbsent(r.rateKey, () => r);
+      final rkUpper = r.rateKey.trim().toUpperCase();
+      if (rkUpper.isNotEmpty) {
+        byUpperRateKey.putIfAbsent(rkUpper, () => r);
+      }
+      final codeUpper = r.code.trim().toUpperCase();
+      if (codeUpper.isNotEmpty) {
+        byUpperCode.putIfAbsent(codeUpper, () => r);
+      }
+      final nameLower = r.name.trim().toLowerCase();
+      if (nameLower.isNotEmpty) {
+        byLowerName.putIfAbsent(nameLower, () => r);
+      }
+    }
+
+    final built = _HardwareRateIndex(
+      sourceLen: mergedHwRates.length,
+      firstItem: first,
+      lastItem: last,
+      byExactRateKey: byExactRateKey,
+      byUpperRateKey: byUpperRateKey,
+      byUpperCode: byUpperCode,
+      byLowerName: byLowerName,
+    );
+    _hwRateIndexExpando[mergedHwRates] = built;
+    return built;
+  }
+
   static MaterialRateItem? matchHardwareRate({
     required AggregatedHardwareItem hw,
     required List<MaterialRateItem> mergedHwRates,
   }) {
+    if (mergedHwRates.isEmpty) return null;
+    final idx = _getHardwareRateIndex(mergedHwRates);
     final cleanCode = hw.code.trim();
     final cleanName = hw.name.trim();
     final exactKey = cleanCode.isNotEmpty
         ? 'HW|$cleanCode|$cleanName'
         : 'HW||$cleanName';
 
-    for (final r in mergedHwRates) {
-      if (r.rateKey == exactKey) return r;
-    }
+    final exactHit = idx.byExactRateKey[exactKey];
+    if (exactHit != null) return exactHit;
+
     if (cleanCode.isNotEmpty) {
       final cleanCodeUpper = cleanCode.toUpperCase();
-      final legacyHwKey = 'HARDWARE|$cleanCodeUpper';
-      final shortHwKey = 'HW|$cleanCodeUpper';
-      for (final r in mergedHwRates) {
-        final rkUpper = r.rateKey.trim().toUpperCase();
-        if (rkUpper == legacyHwKey || rkUpper == shortHwKey) return r;
-      }
-      for (final r in mergedHwRates) {
-        if (r.code.trim().toUpperCase() == cleanCodeUpper) return r;
-      }
+      final legacyHit = idx.byUpperRateKey['HARDWARE|$cleanCodeUpper'] ??
+          idx.byUpperRateKey['HW|$cleanCodeUpper'];
+      if (legacyHit != null) return legacyHit;
+
+      final codeHit = idx.byUpperCode[cleanCodeUpper];
+      if (codeHit != null) return codeHit;
     }
-    for (final r in mergedHwRates) {
-      if (r.name.trim().toLowerCase() == cleanName.toLowerCase()) return r;
-    }
-    return null;
+
+    return idx.byLowerName[cleanName.toLowerCase()];
   }
 
   /// Computes available thickness and color choices WITHOUT locking out dropdowns
@@ -1685,18 +1922,19 @@ class PricingEngine {
       );
     }
 
-    final merged = mergeProfileCatalog(ormCatalog, customOverrides);
+    final idx = _getProfileCatalogIndex(ormCatalog, customOverrides);
     final colorSet = <String>{};
     final colorCoverage = <String, int>{};
 
     for (final grp in barGroups) {
+      final grpBrandUpper = grp.brand.trim().toUpperCase();
       final candCodes =
           expandCandidateCodes(grp.code).map((c) => c.trim().toUpperCase()).toSet();
       final grpColors = <String>{};
-      for (final s in merged.values) {
-        if (s.brand.trim().toUpperCase() == grp.brand.trim().toUpperCase() &&
-            candCodes.contains(s.code.trim().toUpperCase()) &&
-            s.inStock) {
+      for (final candUpper in candCodes) {
+        final skus = idx.inStockByBrandAndCode['$grpBrandUpper|$candUpper'];
+        if (skus == null) continue;
+        for (final s in skus) {
           grpColors.add(s.color);
           colorSet.add(s.color);
         }
@@ -1736,15 +1974,17 @@ class PricingEngine {
 
     final candidateThicknesses = <String>{};
     for (final grp in barGroups) {
+      final grpBrandUpper = grp.brand.trim().toUpperCase();
       final candCodes =
           expandCandidateCodes(grp.code).map((c) => c.trim().toUpperCase()).toSet();
-      for (final s in merged.values) {
-        if (s.brand.trim().toUpperCase() == grp.brand.trim().toUpperCase() &&
-            candCodes.contains(s.code.trim().toUpperCase()) &&
-            (s.color == activeColor ||
-                (activeFam != 'other' && colorFamily(s.color) == activeFam)) &&
-            s.inStock) {
-          candidateThicknesses.add(s.thickness);
+      for (final candUpper in candCodes) {
+        final skus = idx.inStockByBrandAndCode['$grpBrandUpper|$candUpper'];
+        if (skus == null) continue;
+        for (final s in skus) {
+          if (s.color == activeColor ||
+              (activeFam != 'other' && colorFamily(s.color) == activeFam)) {
+            candidateThicknesses.add(s.thickness);
+          }
         }
       }
     }
@@ -2033,7 +2273,7 @@ class PricingEngine {
     }
 
     // Evaluate Hardware Cost Lines
-    final mergedHw = mergeMaterialRates(
+    final mergedHw = _getCachedMergedMaterialRates(
       hardwareCatalog,
       materialOverrides,
       category: 'HARDWARE',

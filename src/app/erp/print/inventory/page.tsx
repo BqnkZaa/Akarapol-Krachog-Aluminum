@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Printer, ArrowLeft } from "lucide-react";
+import { Package, Printer, ArrowLeft } from "lucide-react";
 import { formatMoney, formatThaiDate } from "@/lib/erp-calc";
 import { todayBangkokIso } from "@/lib/bangkok-date";
 import { InventoryItemDto } from "@/components/erp/InventoryModals";
@@ -120,7 +120,7 @@ export default function PrintInventoryCountSheetPage() {
             <option value="ALL">ทุกยี่ห้อ</option>
             {brands.map((b) => (
               <option key={b} value={b}>
-                {b}
+                {b === "MARKET" ? "ชุดท้องตลาด" : b}
               </option>
             ))}
           </select>
@@ -157,6 +157,7 @@ export default function PrintInventoryCountSheetPage() {
             <thead>
               <tr className="bg-slate-100 border-y border-slate-400 font-bold">
                 <th className="py-1.5 px-2 text-center border-x border-slate-300 w-9">#</th>
+                <th className="py-1.5 px-1.5 text-center border-x border-slate-300 w-14">รูป</th>
                 <th className="py-1.5 px-2 text-left border-x border-slate-300 w-28">รหัส SKU</th>
                 <th className="py-1.5 px-2 text-left border-x border-slate-300">ชื่อรายการ / ยี่ห้อ / สี</th>
                 <th className="py-1.5 px-2 text-left border-x border-slate-300 w-20">ชั้นเก็บ</th>
@@ -169,35 +170,58 @@ export default function PrintInventoryCountSheetPage() {
               </tr>
             </thead>
             <tbody>
-              {visible.map((it, idx) => (
-                <tr key={it.id} className="border-b border-slate-200 break-inside-avoid">
-                  <td className="py-1.5 px-2 text-center border-x border-slate-200 font-sans tabular-nums">
-                    {idx + 1}
-                  </td>
-                  <td className="py-1.5 px-2 font-mono font-semibold border-x border-slate-200">
-                    {it.skuCode}
-                  </td>
-                  <td className="py-1.5 px-2 border-x border-slate-200">
-                    <span className="font-semibold">{it.name}</span>
-                    <span className="text-slate-500 ml-1">
-                      ({it.brand}{it.colorNote ? ` · ${it.colorNote}` : ""})
-                    </span>
-                  </td>
-                  <td className="py-1.5 px-2 border-x border-slate-200 text-slate-600">
-                    {it.location || "-"}
-                  </td>
-                  <td className="py-1.5 px-2 text-right border-x border-slate-200 font-sans tabular-nums font-bold">
-                    {it.qtyOnHand} {it.unit}
-                  </td>
-                  {canSeeCost && (
-                    <td className="py-1.5 px-2 text-right border-x border-slate-200 font-sans tabular-nums">
-                      {formatMoney(it.unitCost)}
+              {visible.map((it, idx) => {
+                const brandLabel = it.brand === "MARKET" ? "ชุดท้องตลาด" : it.brand;
+                return (
+                  <tr key={it.id} className="border-b border-slate-200 break-inside-avoid">
+                    <td className="py-1.5 px-2 text-center border-x border-slate-200 font-sans tabular-nums">
+                      {idx + 1}
                     </td>
-                  )}
-                  <td className="py-1.5 px-2 border-x border-slate-200"></td>
-                  <td className="py-1.5 px-2 border-x border-slate-200"></td>
-                </tr>
-              ))}
+                    <td className="py-1 px-1.5 text-center border-x border-slate-200">
+                      {it.imageUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={it.imageUrl}
+                          alt={it.name}
+                          loading="eager"
+                          decoding="sync"
+                          data-zoomable="true"
+                          data-zoom-title={`${it.skuCode} · ${it.name}`}
+                          data-zoom-subtitle={`${brandLabel} · ${it.subCategory}${it.colorNote ? ` · ${it.colorNote}` : ""}`}
+                          title="คลิกเพื่อขยายดูรูปใหญ่"
+                          className="w-10 h-10 mx-auto rounded border border-slate-200 bg-white object-contain p-0.5"
+                        />
+                      ) : (
+                        <div className="w-10 h-10 mx-auto rounded border border-slate-200 bg-slate-50 flex items-center justify-center">
+                          <Package className="w-4 h-4 text-slate-300" />
+                        </div>
+                      )}
+                    </td>
+                    <td className="py-1.5 px-2 font-mono font-semibold border-x border-slate-200">
+                      {it.skuCode}
+                    </td>
+                    <td className="py-1.5 px-2 border-x border-slate-200">
+                      <span className="font-semibold">{it.name}</span>
+                      <span className="text-slate-500 ml-1">
+                        ({brandLabel}{it.colorNote ? ` · ${it.colorNote}` : ""})
+                      </span>
+                    </td>
+                    <td className="py-1.5 px-2 border-x border-slate-200 text-slate-600">
+                      {it.location || "-"}
+                    </td>
+                    <td className="py-1.5 px-2 text-right border-x border-slate-200 font-sans tabular-nums font-bold">
+                      {it.qtyOnHand} {it.unit}
+                    </td>
+                    {canSeeCost && (
+                      <td className="py-1.5 px-2 text-right border-x border-slate-200 font-sans tabular-nums">
+                        {formatMoney(it.unitCost)}
+                      </td>
+                    )}
+                    <td className="py-1.5 px-2 border-x border-slate-200"></td>
+                    <td className="py-1.5 px-2 border-x border-slate-200"></td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         )}

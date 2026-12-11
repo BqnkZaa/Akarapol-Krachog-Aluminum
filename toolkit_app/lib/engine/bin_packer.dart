@@ -37,6 +37,39 @@ class BinPacker {
   static int get endTrimAllowanceMm => activeEndTrimAllowanceMm;
   static const int sawKerfMm = 4;
 
+  static List<OrmPriceSku>? _cachedCatalogRef;
+  static int _cachedCatalogLen = -1;
+  static OrmPriceSku? _cachedFirstSku;
+  static OrmPriceSku? _cachedLastSku;
+  static Map<String, Set<String>> _cachedThicksByBrandCode = const {};
+
+  static Map<String, Set<String>> _getCatalogThicksByBrandCode(
+    List<OrmPriceSku> catalog,
+  ) {
+    final first = catalog.isNotEmpty ? catalog.first : null;
+    final last = catalog.isNotEmpty ? catalog.last : null;
+    if (identical(catalog, _cachedCatalogRef) &&
+        catalog.length == _cachedCatalogLen &&
+        identical(first, _cachedFirstSku) &&
+        identical(last, _cachedLastSku)) {
+      return _cachedThicksByBrandCode;
+    }
+    final built = <String, Set<String>>{};
+    for (final s in catalog) {
+      if (!s.inStock) continue;
+      final t = s.thickness.trim();
+      if (t.isEmpty) continue;
+      final k = '${s.brand.trim().toUpperCase()}|${s.code.trim()}';
+      (built[k] ??= <String>{}).add(t);
+    }
+    _cachedCatalogRef = catalog;
+    _cachedCatalogLen = catalog.length;
+    _cachedFirstSku = first;
+    _cachedLastSku = last;
+    _cachedThicksByBrandCode = built;
+    return built;
+  }
+
   static String _effectiveBrand(EvaluatedCutItem cut, String fallbackBrand) {
     final ov = cut.brandOverride?.trim();
     return (ov != null && ov.isNotEmpty) ? ov : fallbackBrand;
@@ -186,16 +219,10 @@ class BinPacker {
   }) {
     final buckets = <String, _GroupBucket>{};
 
-    final Map<String, Set<String>> catalogThicksByBrandCode = {};
-    if (separateByItemMaterialSpec && catalog != null && catalog.isNotEmpty) {
-      for (final s in catalog) {
-        if (!s.inStock) continue;
-        final t = s.thickness.trim();
-        if (t.isEmpty) continue;
-        final k = '${s.brand.trim().toUpperCase()}|${s.code.trim()}';
-        catalogThicksByBrandCode.putIfAbsent(k, () => <String>{}).add(t);
-      }
-    }
+    final Map<String, Set<String>> catalogThicksByBrandCode =
+        (separateByItemMaterialSpec && catalog != null && catalog.isNotEmpty)
+            ? _getCatalogThicksByBrandCode(catalog)
+            : const <String, Set<String>>{};
 
     String? resolveBucketThickness(
       String effBrand,

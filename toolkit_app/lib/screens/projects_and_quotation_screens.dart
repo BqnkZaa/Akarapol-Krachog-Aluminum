@@ -4185,8 +4185,10 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
                   divisions: 100,
                   label: '${_profitPct.round()}%',
                   onChanged: (v) {
+                    final next = v.roundToDouble();
+                    if (next == _profitPct) return;
                     setState(() {
-                      _profitPct = v.roundToDouble();
+                      _profitPct = next;
                       _profitCtrl.text = _profitPct.round().toString();
                       _applyMarkupToSellingPrices();
                     });
@@ -4559,6 +4561,7 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
                     child: buildAssetOrFileImage(
                       ln.imageAssetPath!,
                       fit: BoxFit.contain,
+                      cacheWidth: 162,
                       errorBuilder: (_, _, _) => const Icon(
                         Icons.window_outlined,
                         size: 24,

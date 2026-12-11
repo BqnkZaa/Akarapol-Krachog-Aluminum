@@ -1406,7 +1406,11 @@ export default function SalesDocDetailPage() {
                             <img
                               src={imgSrc}
                               alt={it.description}
-                              className="max-w-full max-h-full object-contain"
+                              data-zoomable="true"
+                              data-zoom-title={it.description}
+                              data-zoom-subtitle={it.subText || ""}
+                              title="คลิกเพื่อขยายดูรูปใหญ่"
+                              className="max-w-full max-h-full object-contain cursor-zoom-in"
                             />
                           </div>
                         ) : (

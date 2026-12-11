@@ -857,12 +857,21 @@ export default function ErpInventoryPage() {
                         )}
                         <td className="px-3 py-2.5 text-center">
                           {it.imageUrl ? (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img
-                              src={it.imageUrl}
-                              alt={it.name}
-                              className="w-11 h-11 mx-auto rounded-lg border border-slate-200 bg-white object-contain p-0.5"
-                            />
+                            <div
+                              data-zoomable-wrap="true"
+                              title="คลิกเพื่อขยายดูรูปใหญ่"
+                              className="group relative w-11 h-11 mx-auto cursor-zoom-in"
+                            >
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img
+                                src={it.imageUrl}
+                                alt={it.name}
+                                data-zoomable="true"
+                                data-zoom-title={`${it.skuCode} · ${it.name}`}
+                                data-zoom-subtitle={`${it.brand === "MARKET" ? "ชุดท้องตลาด" : it.brand} · ${it.subCategory}${it.colorNote ? ` · สี: ${it.colorNote}` : ""}`}
+                                className="w-11 h-11 rounded-lg border border-slate-200 group-hover:border-blue-500 bg-white object-contain p-0.5 shadow-2xs"
+                              />
+                            </div>
                           ) : (
                             <div className="w-11 h-11 mx-auto rounded-lg border border-slate-200 bg-slate-50 flex items-center justify-center">
                               <Package className="w-5 h-5 text-slate-400" />
@@ -1538,7 +1547,11 @@ export default function ErpInventoryPage() {
                   <img
                     src={cardDrawer.item.imageUrl}
                     alt={cardDrawer.item.name}
-                    className="w-11 h-11 rounded-lg border border-slate-200 bg-white object-contain p-0.5 shrink-0"
+                    data-zoomable="true"
+                    data-zoom-title={`${cardDrawer.item.skuCode} · ${cardDrawer.item.name}`}
+                    data-zoom-subtitle={`${cardDrawer.item.brand === "MARKET" ? "ชุดท้องตลาด" : cardDrawer.item.brand} · ${cardDrawer.item.subCategory}`}
+                    title="คลิกเพื่อขยายดูรูปใหญ่"
+                    className="w-11 h-11 rounded-lg border border-slate-200 hover:border-blue-500 bg-white object-contain p-0.5 shrink-0 cursor-zoom-in"
                   />
                 ) : (
                   <div className="w-11 h-11 rounded-lg border border-slate-200 bg-slate-50 flex items-center justify-center shrink-0">
@@ -1547,7 +1560,7 @@ export default function ErpInventoryPage() {
                 )}
                 <div className="min-w-0">
                   <p className="font-mono text-xs font-bold text-blue-700">
-                    {cardDrawer.item.skuCode} · {cardDrawer.item.brand}
+                    {cardDrawer.item.skuCode} · {cardDrawer.item.brand === "MARKET" ? "ชุดท้องตลาด" : cardDrawer.item.brand}
                   </p>
                   <h3 className="text-sm font-bold text-slate-900 truncate">
                     {cardDrawer.item.name}

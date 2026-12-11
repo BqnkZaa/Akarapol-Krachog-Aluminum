@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../data/alupro_image_registry.dart';
 import '../engine/quotation_spec_formatter.dart';
@@ -9,14 +10,18 @@ Widget buildAssetOrFileImage(
   String path, {
   BoxFit fit = BoxFit.contain,
   FilterQuality filterQuality = FilterQuality.medium,
+  int? cacheWidth,
   Widget Function(BuildContext, Object, StackTrace?)? errorBuilder,
 }) {
   final clean = path.trim();
+  final int? safeCacheW =
+      (cacheWidth != null && cacheWidth > 0) ? cacheWidth : null;
   if (clean.startsWith('assets/')) {
     return Image.asset(
       clean,
       fit: fit,
       filterQuality: filterQuality,
+      cacheWidth: safeCacheW,
       errorBuilder: errorBuilder,
     );
   }
@@ -25,6 +30,7 @@ Widget buildAssetOrFileImage(
       clean.substring(1),
       fit: fit,
       filterQuality: filterQuality,
+      cacheWidth: safeCacheW,
       errorBuilder: errorBuilder,
     );
   }
@@ -36,6 +42,7 @@ Widget buildAssetOrFileImage(
         bytes,
         fit: fit,
         filterQuality: filterQuality,
+        cacheWidth: safeCacheW,
         errorBuilder: errorBuilder,
       );
     } catch (e, st) {
@@ -50,6 +57,7 @@ Widget buildAssetOrFileImage(
       clean,
       fit: fit,
       filterQuality: filterQuality,
+      cacheWidth: safeCacheW,
       errorBuilder: errorBuilder,
     );
   }
@@ -57,6 +65,7 @@ Widget buildAssetOrFileImage(
     File(clean),
     fit: fit,
     filterQuality: filterQuality,
+    cacheWidth: safeCacheW,
     errorBuilder: errorBuilder,
   );
 }
@@ -69,137 +78,275 @@ void showAluproImageZoomDialog(
 }) {
   showDialog<void>(
     context: context,
-    builder: (ctx) => Dialog(
+    builder: (ctx) => _AluproImageZoomDialog(
+      assetPath: assetPath,
+      title: title,
+      subtitle: subtitle,
+    ),
+  );
+}
+
+class _AluproImageZoomDialog extends StatefulWidget {
+  final String assetPath;
+  final String title;
+  final String? subtitle;
+
+  const _AluproImageZoomDialog({
+    required this.assetPath,
+    required this.title,
+    this.subtitle,
+  });
+
+  @override
+  State<_AluproImageZoomDialog> createState() => _AluproImageZoomDialogState();
+}
+
+class _AluproImageZoomDialogState extends State<_AluproImageZoomDialog> {
+  final TransformationController _txCtrl = TransformationController();
+  double _scale = 1.0;
+
+  @override
+  void initState() {
+    super.initState();
+    _txCtrl.addListener(_onTransformChanged);
+  }
+
+  void _onTransformChanged() {
+    final next = _txCtrl.value.getMaxScaleOnAxis().clamp(1.0, 5.0);
+    if ((next - _scale).abs() > 0.01 && mounted) {
+      setState(() => _scale = next);
+    }
+  }
+
+  void _applyZoom(double targetScale) {
+    final clamped = targetScale.clamp(1.0, 5.0);
+    if (clamped <= 1.01) {
+      _txCtrl.value = Matrix4.identity();
+    } else {
+      _txCtrl.value = Matrix4.diagonal3Values(clamped, clamped, 1.0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _txCtrl.removeListener(_onTransformChanged);
+    _txCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final screenSize = MediaQuery.sizeOf(context);
+    final maxCanvasH = math.max(220.0, math.min(540.0, screenSize.height * 0.62));
+
+    return Dialog(
+      key: const ValueKey('alupro_image_zoom_dialog'),
       backgroundColor: Colors.white,
       surfaceTintColor: Colors.transparent,
-      insetPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
       child: ConstrainedBox(
         constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(ctx).height * 0.88,
+          maxWidth: 620,
+          maxHeight: screenSize.height * 0.88,
         ),
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 14, 12, 16),
+          padding: const EdgeInsets.fromLTRB(16, 12, 12, 14),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                          color: ToolkitColors.slateDark,
-                        ),
-                      ),
-                      if (subtitle != null && subtitle.isNotEmpty) ...[
-                        const SizedBox(height: 2),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
                         Text(
-                          subtitle,
+                          widget.title,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
-                            fontSize: 12,
-                            color: ToolkitColors.slateMuted,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            color: ToolkitColors.slateDark,
                           ),
                         ),
-                      ],
-                    ],
-                  ),
-                ),
-                IconButton(
-                  visualDensity: VisualDensity.compact,
-                  tooltip: 'ปิด',
-                  onPressed: () => Navigator.pop(ctx),
-                  icon: const Icon(
-                    Icons.close_rounded,
-                    color: ToolkitColors.slateMuted,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Flexible(
-              child: Container(
-                constraints: const BoxConstraints(maxHeight: 340),
-                decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: ToolkitColors.cardBorder),
-              ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(11),
-                child: InteractiveViewer(
-                  minScale: 1.0,
-                  maxScale: 4.5,
-                  child: Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: Center(
-                      child: buildAssetOrFileImage(
-                        assetPath,
-                        fit: BoxFit.contain,
-                        filterQuality: FilterQuality.medium,
-                        errorBuilder: (_, _, _) => const Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.image_not_supported_outlined,
-                              size: 40,
+                        if (widget.subtitle != null &&
+                            widget.subtitle!.isNotEmpty) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            widget.subtitle!,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 12,
                               color: ToolkitColors.slateMuted,
                             ),
-                            SizedBox(height: 8),
-                            Text(
-                              'ไม่พบไฟล์รูปภาพ',
-                              style: TextStyle(
-                                fontSize: 13,
-                                color: ToolkitColors.slateMuted,
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    key: const ValueKey('zoom_dialog_btn_close'),
+                    visualDensity: VisualDensity.compact,
+                    tooltip: 'ปิด',
+                    onPressed: () => Navigator.pop(context),
+                    icon: const Icon(
+                      Icons.close_rounded,
+                      color: ToolkitColors.slateMuted,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Flexible(
+                child: Container(
+                  constraints: BoxConstraints(
+                    minHeight: 180,
+                    maxHeight: maxCanvasH,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: ToolkitColors.cardBorder),
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(11),
+                    child: GestureDetector(
+                      onDoubleTap: () =>
+                          _applyZoom(_scale > 1.15 ? 1.0 : 2.5),
+                      child: InteractiveViewer(
+                        transformationController: _txCtrl,
+                        minScale: 1.0,
+                        maxScale: 5.0,
+                        child: Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Center(
+                            child: buildAssetOrFileImage(
+                              widget.assetPath,
+                              fit: BoxFit.contain,
+                              filterQuality: FilterQuality.high,
+                              errorBuilder: (_, _, _) => const Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.image_not_supported_outlined,
+                                    size: 40,
+                                    color: ToolkitColors.slateMuted,
+                                  ),
+                                  SizedBox(height: 8),
+                                  Text(
+                                    'ไม่พบไฟล์รูปภาพ',
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      color: ToolkitColors.slateMuted,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
-                          ],
+                          ),
                         ),
                       ),
                     ),
                   ),
                 ),
               ),
-              ),
-            ),
-            const SizedBox(height: 10),
-            const Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(
-                  Icons.pinch_outlined,
-                  size: 15,
-                  color: ToolkitColors.slateMuted,
-                ),
-                SizedBox(width: 5),
-                Flexible(
-                  child: Text(
-                    'ถ่างสองนิ้วเพื่อซูมขยายดูรายละเอียดรูปและหน้าตัด',
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      color: ToolkitColors.slateMuted,
-                    ),
+              const SizedBox(height: 10),
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.pinch_outlined,
+                        size: 15,
+                        color: ToolkitColors.slateMuted,
+                      ),
+                      SizedBox(width: 5),
+                      Flexible(
+                        child: Text(
+                          'ถ่างสองนิ้ว หรือแตะ 2 ครั้งเพื่อขยายรูป',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: ToolkitColors.slateMuted,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-              ],
-            ),
-          ],
-        ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        key: const ValueKey('zoom_dialog_btn_out'),
+                        visualDensity: VisualDensity.compact,
+                        constraints: const BoxConstraints(
+                          minWidth: 32,
+                          minHeight: 32,
+                        ),
+                        padding: EdgeInsets.zero,
+                        tooltip: 'ซูมออก',
+                        onPressed:
+                            _scale <= 1.01 ? null : () => _applyZoom(_scale - 0.5),
+                        icon: const Icon(Icons.remove_circle_outline_rounded,
+                            size: 20),
+                      ),
+                      InkWell(
+                        key: const ValueKey('zoom_dialog_btn_reset'),
+                        borderRadius: BorderRadius.circular(8),
+                        onTap: () => _applyZoom(1.0),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: ToolkitColors.bgScaffold,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: ToolkitColors.cardBorder),
+                          ),
+                          child: Text(
+                            '${(_scale * 100).round()}%',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800,
+                              color: ToolkitColors.slateDark,
+                            ),
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        key: const ValueKey('zoom_dialog_btn_in'),
+                        visualDensity: VisualDensity.compact,
+                        constraints: const BoxConstraints(
+                          minWidth: 32,
+                          minHeight: 32,
+                        ),
+                        padding: EdgeInsets.zero,
+                        tooltip: 'ซูมเข้า',
+                        onPressed:
+                            _scale >= 4.99 ? null : () => _applyZoom(_scale + 0.5),
+                        icon:
+                            const Icon(Icons.add_circle_outline_rounded, size: 20),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class AluproThumbnail extends StatelessWidget {
@@ -235,6 +382,11 @@ class AluproThumbnail extends StatelessWidget {
       return const SizedBox.shrink();
     }
 
+    final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 2.0;
+    final int? thumbCacheWidth = (width.isFinite && width > 0 && width <= 200)
+        ? (width * dpr).round().clamp(96, 480)
+        : null;
+
     Widget box = Container(
       width: width,
       height: height,
@@ -253,6 +405,7 @@ class AluproThumbnail extends StatelessWidget {
               path,
               fit: BoxFit.contain,
               filterQuality: FilterQuality.medium,
+              cacheWidth: thumbCacheWidth,
               errorBuilder: (_, _, _) => const Icon(
                 Icons.image_not_supported_outlined,
                 size: 18,
