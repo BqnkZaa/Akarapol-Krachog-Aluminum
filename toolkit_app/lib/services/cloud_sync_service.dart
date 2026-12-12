@@ -1294,6 +1294,12 @@ class CloudSyncService {
           final innerKey = idx >= 0 ? key.substring(idx + 2) : key;
           if (kind == 'PROFILE') {
             await db.deleteCustomPrice(innerKey, markDirty: false);
+          } else if (kind == 'HW_PHOTO') {
+            await db.applyCloudHardwarePhotoOverride(
+              photoKey: innerKey,
+              imageUrl: null,
+              updatedAt: rowUpd,
+            );
           } else {
             await db.deleteCustomMaterialRate(innerKey, markDirty: false);
           }
@@ -1309,6 +1315,15 @@ class CloudSyncService {
               CustomPriceOverride.fromJson(payloadObj),
               updatedAt: rowUpd,
               markDirty: false,
+            );
+          } else if (kind == 'HW_PHOTO') {
+            final idx = key.indexOf('::');
+            final innerKey = idx >= 0 ? key.substring(idx + 2) : key;
+            final pKey = (payloadObj['photoKey'] as String?)?.trim();
+            await db.applyCloudHardwarePhotoOverride(
+              photoKey: (pKey != null && pKey.isNotEmpty) ? pKey : innerKey,
+              imageUrl: payloadObj['imageUrl'] as String?,
+              updatedAt: rowUpd,
             );
           } else {
             await db.upsertCustomMaterialRate(
@@ -1429,8 +1444,32 @@ class CloudSyncService {
           pushedUpdatedAt: pushedEntityUpd('inventoryItems', model.id),
         );
       }
+      final upperSku = model.skuCode.trim().toUpperCase();
+      if (upperSku.isNotEmpty && model.deletedAt == null) {
+        final photoKey = 'CODE::$upperSku';
+        final syncKey = 'HW_PHOTO::$photoKey';
+        final isLocalPhotoDirty =
+            canAccessOffice && await db.isPriceOverrideDirty(syncKey);
+        if (!isLocalPhotoDirty) {
+          final cleanInvImg = model.imageUrl.trim();
+          if (cleanInvImg.startsWith('data:image/')) {
+            await db.applyCloudHardwarePhotoOverride(
+              photoKey: photoKey,
+              imageUrl: cleanInvImg,
+              updatedAt: model.updatedAt,
+            );
+          } else if (await db.hasUserHardwarePhotoKey(photoKey)) {
+            await db.applyCloudHardwarePhotoOverride(
+              photoKey: photoKey,
+              imageUrl: null,
+              updatedAt: model.updatedAt,
+            );
+          }
+        }
+      }
       pulled++;
     }
+    await db.hydrateUserHardwareImages();
     for (final raw in (delta['stockTransactions'] as List<dynamic>? ?? const [])) {
       if (_sessionGeneration != syncGen) return pulled;
       await db.upsertErpStockTransaction(

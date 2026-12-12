@@ -22,6 +22,7 @@ import {
   RotateCcw,
   Boxes,
   MapPin,
+  ImagePlus,
 } from "lucide-react";
 import { formatMoney, formatThaiDate, getLastDayOfMonth, round2 } from "@/lib/erp-calc";
 import { currentBangkokYearMonth, todayBangkokIso } from "@/lib/bangkok-date";
@@ -84,6 +85,45 @@ const REF_TYPE_LABEL: Record<string, string> = {
   PROJECT: "โปรเจกต์หน้างาน",
   COUNT: "ตรวจนับสต็อก",
 };
+
+async function compressHardwareImageFile(file: File): Promise<string> {
+  if (!file.type.startsWith("image/")) {
+    throw new Error("กรุณาเลือกไฟล์รูปภาพ (JPG, PNG หรือ WebP)");
+  }
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new window.Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error("ไม่สามารถอ่านไฟล์รูปภาพนี้ได้"));
+      el.src = objectUrl;
+    });
+    const maxSide = 360;
+    const srcW = Math.max(1, img.naturalWidth || img.width || 1);
+    const srcH = Math.max(1, img.naturalHeight || img.height || 1);
+    const scale = Math.min(1, maxSide / Math.max(srcW, srcH));
+    const dstW = Math.max(1, Math.round(srcW * scale));
+    const dstH = Math.max(1, Math.round(srcH * scale));
+
+    const canvas = document.createElement("canvas");
+    canvas.width = dstW;
+    canvas.height = dstH;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      throw new Error("เบราว์เซอร์ไม่รองรับการย่อรูปภาพ");
+    }
+    ctx.fillStyle = "#FFFFFF";
+    ctx.fillRect(0, 0, dstW, dstH);
+    ctx.drawImage(img, 0, 0, dstW, dstH);
+    const dataUrl = canvas.toDataURL("image/jpeg", 0.82);
+    if (!dataUrl.startsWith("data:image/jpeg;base64,") || dataUrl.length > 450_000) {
+      throw new Error("ไฟล์รูปมีขนาดใหญ่เกินไป กรุณาเลือกรูปอื่น");
+    }
+    return dataUrl;
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
 
 export default function ErpInventoryPage() {
   const router = useRouter();
@@ -153,7 +193,10 @@ export default function ErpInventoryPage() {
   const [skuLocation, setSkuLocation] = useState("");
   const [skuInitialQty, setSkuInitialQty] = useState(0);
   const [skuNote, setSkuNote] = useState("");
+  const [skuImageUrl, setSkuImageUrl] = useState("");
+  const [skuImageBusy, setSkuImageBusy] = useState(false);
   const [skuBusy, setSkuBusy] = useState(false);
+  const skuFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [cardDrawer, setCardDrawer] = useState<{
     item: InventoryItemDto;
@@ -371,6 +414,7 @@ export default function ErpInventoryPage() {
     setSkuLocation("");
     setSkuInitialQty(0);
     setSkuNote("");
+    setSkuImageUrl("");
   }
 
   function openEditSku(item: InventoryItemDto) {
@@ -387,11 +431,28 @@ export default function ErpInventoryPage() {
     setSkuLocation(item.location);
     setSkuInitialQty(item.qtyOnHand);
     setSkuNote(item.note);
+    setSkuImageUrl(item.imageUrl || "");
+  }
+
+  async function handleSkuPhotoPick(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setSkuImageBusy(true);
+    setError("");
+    try {
+      const dataUri = await compressHardwareImageFile(file);
+      setSkuImageUrl(dataUri);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "อัปโหลดรูปภาพไม่สำเร็จ");
+    } finally {
+      setSkuImageBusy(false);
+    }
   }
 
   async function handleSkuSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!skuModal || skuBusy) return;
+    if (!skuModal || skuBusy || skuImageBusy) return;
     setSkuBusy(true);
     setError("");
     try {
@@ -412,6 +473,7 @@ export default function ErpInventoryPage() {
           minStock: skuMinStock,
           location: skuLocation.trim(),
           note: skuNote.trim(),
+          imageUrl: skuImageUrl,
           ...(!isEdit && skuInitialQty !== 0 ? { initialQty: skuInitialQty } : {}),
         }),
       });
@@ -992,7 +1054,7 @@ export default function ErpInventoryPage() {
                               <button
                                 type="button"
                                 onClick={() => openEditSku(it)}
-                                title="แก้ไขข้อมูล / จุดสั่งซื้อ Min Stock"
+                                title="แก้ไขข้อมูล / เปลี่ยนรูปอุปกรณ์ / จุดสั่งซื้อ Min Stock"
                                 className="p-1.5 rounded-lg bg-slate-100 hover:bg-blue-100 text-slate-600 hover:text-blue-700"
                               >
                                 <Edit3 className="w-3.5 h-3.5" />
@@ -1371,6 +1433,73 @@ export default function ErpInventoryPage() {
                   {error}
                 </div>
               )}
+
+              {/* Photo Upload & Reset Box */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3 flex items-center gap-3.5">
+                <div className="w-16 h-16 rounded-xl border border-slate-200 bg-white flex items-center justify-center shrink-0 overflow-hidden p-1 shadow-2xs">
+                  {skuImageUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={skuImageUrl}
+                      alt={skuName || skuCode || "รูปอุปกรณ์"}
+                      data-zoomable="true"
+                      data-zoom-title={`${skuCode || "SKU"} · ${skuName || "รูปอุปกรณ์"}`}
+                      className="w-full h-full object-contain cursor-zoom-in"
+                    />
+                  ) : (
+                    <Package className="w-6 h-6 text-slate-300" />
+                  )}
+                </div>
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-xs font-bold text-slate-700">รูปภาพอุปกรณ์</span>
+                    {skuImageUrl.startsWith("data:image/") && (
+                      <span className="px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 text-[10px] font-bold">
+                        รูปที่เปลี่ยนเอง (ซิงค์เข้าแอปอัตโนมัติ)
+                      </span>
+                    )}
+                  </div>
+                  <input
+                    ref={skuFileInputRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    onChange={handleSkuPhotoPick}
+                    className="hidden"
+                  />
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={skuImageBusy}
+                      onClick={() => skuFileInputRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold shadow-2xs disabled:opacity-60"
+                    >
+                      <ImagePlus className="w-3.5 h-3.5" />
+                      {skuImageBusy ? "กำลังย่อรูป..." : "เลือกรูปใหม่จากเครื่อง"}
+                    </button>
+                    {skuModal.mode === "EDIT" &&
+                      skuModal.item?.defaultImageUrl &&
+                      skuImageUrl !== skuModal.item.defaultImageUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setSkuImageUrl(skuModal.item?.defaultImageUrl || "")}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 text-xs font-semibold"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          คืนค่ารูปมาตรฐาน
+                        </button>
+                      )}
+                    {skuImageUrl && !skuModal.item?.defaultImageUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setSkuImageUrl("")}
+                        className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-red-50 text-red-600 text-xs font-semibold"
+                      >
+                        นำรูปออก
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">
@@ -1627,6 +1756,21 @@ export default function ErpInventoryPage() {
                   <RotateCcw className="w-3 h-3" />
                   คืน
                 </button>
+                {canSeeCost && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const it = cardDrawer.item;
+                      setCardDrawer(null);
+                      openEditSku(it);
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-blue-50 text-slate-700 hover:text-blue-700 text-xs font-bold"
+                    title="แก้ไขข้อมูล / เปลี่ยนรูปอุปกรณ์"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                    แก้ไข/รูป
+                  </button>
+                )}
                 {canSeeCost && (
                   <a
                     href={`/api/erp/inventory/export?type=ledger&itemId=${encodeURIComponent(

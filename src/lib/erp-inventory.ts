@@ -31,6 +31,29 @@ export interface HardwareCatalogSeedEntry {
 export const HARDWARE_CATALOG_SEED: HardwareCatalogSeedEntry[] =
   hardwareCatalogSeedRaw as HardwareCatalogSeedEntry[];
 
+const DEFAULT_CATALOG_IMAGE_BY_ID = new Map<string, string>();
+const DEFAULT_CATALOG_IMAGE_BY_SKU = new Map<string, string>();
+for (const entry of HARDWARE_CATALOG_SEED) {
+  if (entry.id && entry.imageUrl) {
+    DEFAULT_CATALOG_IMAGE_BY_ID.set(entry.id, entry.imageUrl);
+  }
+  if (entry.skuCode && entry.imageUrl) {
+    DEFAULT_CATALOG_IMAGE_BY_SKU.set(entry.skuCode.trim().toUpperCase(), entry.imageUrl);
+  }
+}
+
+export function resolveDefaultCatalogImageUrl(id?: string | null, skuCode?: string | null): string {
+  if (id) {
+    const byId = DEFAULT_CATALOG_IMAGE_BY_ID.get(id.trim());
+    if (byId) return byId;
+  }
+  if (skuCode) {
+    const bySku = DEFAULT_CATALOG_IMAGE_BY_SKU.get(skuCode.trim().toUpperCase());
+    if (bySku) return bySku;
+  }
+  return "";
+}
+
 export type StockTxnType = "IN" | "OUT" | "ADJUST" | "RETURN";
 export type StockRefType = "MANUAL" | "PO" | "PROJECT" | "COUNT";
 

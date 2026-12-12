@@ -16,6 +16,7 @@ Future<void> main() async {
     ),
   );
   await SeedRepository.instance.ensureLoaded();
+  await AppDatabase.instance.hydrateUserHardwareImages();
   final shopDefs = await AppDatabase.instance.getShopSelectionDefaults();
   PricingEngine.activeBrandProfileDiscounts = shopDefs.brandProfileDiscounts;
   await CloudSyncService.instance.refreshStateFromLocal();

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
@@ -7,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
+import '../data/alupro_image_registry.dart';
 import '../data/app_database.dart';
 import '../data/seed_repository.dart';
 import '../engine/erp_calc.dart';
@@ -316,6 +318,15 @@ Widget _buildInventoryItemThumbnail(
 Future<pw.MemoryImage?> _resolveStockPdfThumbnail(String rawPath) async {
   var clean = rawPath.trim();
   if (clean.isEmpty) return null;
+  if (clean.startsWith('data:image/') && clean.contains(';base64,')) {
+    try {
+      final b64 = clean.substring(clean.indexOf(';base64,') + 8);
+      final bytes = base64Decode(b64);
+      return PdfFonts.tryDecodeMemoryImage(bytes);
+    } catch (_) {
+      return null;
+    }
+  }
   if (clean.startsWith('/assets/')) {
     clean = clean.substring(1);
   }
@@ -2675,11 +2686,20 @@ class _InventoryItemDetailSheetState extends State<_InventoryItemDetailSheet> {
   late final TextEditingController _locCtrl;
   late final TextEditingController _costCtrl;
   late final TextEditingController _noteCtrl;
+  String? _draftCustomPhotoUri;
+  bool _photoTouched = false;
 
   @override
   void initState() {
     super.initState();
     _item = widget.item;
+    final rawImg = _item.imageUrl.trim();
+    _draftCustomPhotoUri = rawImg.startsWith('data:image/')
+        ? rawImg
+        : AluproImageRegistry.instance.resolveUserHardwareOverride(
+            code: _item.skuCode,
+            name: _item.name,
+          );
     _nameCtrl = TextEditingController(text: _item.name);
     _minCtrl = TextEditingController(
       text: _item.minStock > 0 ? _fmtStockQty(_item.minStock) : '',
@@ -2742,6 +2762,15 @@ class _InventoryItemDetailSheetState extends State<_InventoryItemDetailSheet> {
           }
           if (_noteCtrl.text == prevNoteText) {
             _noteCtrl.text = fresh.note;
+          }
+          if (!_photoTouched) {
+            final freshImg = fresh.imageUrl.trim();
+            _draftCustomPhotoUri = freshImg.startsWith('data:image/')
+                ? freshImg
+                : AluproImageRegistry.instance.resolveUserHardwareOverride(
+                    code: fresh.skuCode,
+                    name: fresh.name,
+                  );
           }
         }
         _txns = txns;
@@ -2821,21 +2850,49 @@ class _InventoryItemDetailSheetState extends State<_InventoryItemDetailSheet> {
           ? ErpCalc.round2(math.max(0.0, parsedCost))
           : fresh.unitCost;
 
+      final nowIso = DateTime.now().toUtc().toIso8601String();
+      String nextImageUrl = fresh.imageUrl;
+      if (_photoTouched) {
+        if (_draftCustomPhotoUri != null && _draftCustomPhotoUri!.isNotEmpty) {
+          nextImageUrl = _draftCustomPhotoUri!;
+        } else {
+          final defAsset = AluproImageRegistry.instance
+                  .resolveDefaultHardwareAsset(
+                    code: fresh.skuCode,
+                    name: cleanName,
+                  ) ??
+              '';
+          nextImageUrl = defAsset.startsWith('assets/') ? '/$defAsset' : defAsset;
+        }
+      }
+
       final updated = fresh.copyWith(
         name: cleanName,
         minStock: nextMin,
         location: cleanLoc,
         unitCost: canOfficeNow ? nextCost : fresh.unitCost,
+        imageUrl: nextImageUrl,
         note: cleanNote,
-        updatedAt: DateTime.now().toUtc().toIso8601String(),
+        updatedAt: nowIso,
         syncStatus: 'pending',
       );
       await db.upsertErpInventoryItem(updated);
+      if (_photoTouched) {
+        await db.saveCustomHardwarePhoto(
+          code: fresh.skuCode,
+          name: cleanName,
+          imageDataUri: _draftCustomPhotoUri,
+          updatedAt: nowIso,
+          markDirty: true,
+          updateInventoryRow: false,
+        );
+      }
       CloudSyncService.instance.syncNow();
       _dirty = true;
       if (!mounted) return;
       setState(() {
         _item = updated;
+        _photoTouched = false;
         _minCtrl.text =
             updated.minStock > 0 ? _fmtStockQty(updated.minStock) : '';
         _costCtrl.text =
@@ -3081,8 +3138,34 @@ class _InventoryItemDetailSheetState extends State<_InventoryItemDetailSheet> {
               if (widget.canOffice) ...[
                 const SizedBox(height: 12),
                 const Text(
-                  'แก้ไขข้อมูลอุปกรณ์ & จุดสั่งซื้อขั้นต่ำ',
+                  'แก้ไขข้อมูลอุปกรณ์ รูปภาพ & จุดสั่งซื้อขั้นต่ำ',
                   style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 8),
+                HardwarePhotoEditorSection(
+                  currentImagePath: _draftCustomPhotoUri ??
+                      (_item.localAssetImagePath.isNotEmpty
+                          ? _item.localAssetImagePath
+                          : AluproImageRegistry.instance
+                              .resolveDefaultHardwareAsset(
+                              code: _item.skuCode,
+                              name: _item.name,
+                            )),
+                  defaultImagePath: AluproImageRegistry.instance
+                      .resolveDefaultHardwareAsset(
+                    code: _item.skuCode,
+                    name: _item.name,
+                  ),
+                  hasCustomPhoto: _draftCustomPhotoUri != null &&
+                      _draftCustomPhotoUri!.isNotEmpty,
+                  zoomTitle: '${_item.skuCode} · ${_item.name}',
+                  enabled: !_saving,
+                  onPhotoChanged: (nextUri) {
+                    setState(() {
+                      _draftCustomPhotoUri = nextUri;
+                      _photoTouched = true;
+                    });
+                  },
                 ),
                 const SizedBox(height: 8),
                 TextField(
@@ -3293,6 +3376,7 @@ class _CreateCustomSkuSheetState extends State<_CreateCustomSkuSheet> {
   final _minCtrl = TextEditingController();
   final _locCtrl = TextEditingController();
   final _initQtyCtrl = TextEditingController();
+  String? _draftCustomPhotoUri;
   String? _error;
   bool _saving = false;
 
@@ -3397,6 +3481,7 @@ class _CreateCustomSkuSheetState extends State<_CreateCustomSkuSheet> {
         qtyOnHand: 0.0,
         minStock: minStock,
         location: _locCtrl.text.trim(),
+        imageUrl: _draftCustomPhotoUri ?? '',
         isCustom: true,
         isActive: true,
         updatedAt: nowIso,
@@ -3404,6 +3489,16 @@ class _CreateCustomSkuSheetState extends State<_CreateCustomSkuSheet> {
       );
 
       await db.upsertErpInventoryItem(item);
+      if (_draftCustomPhotoUri != null && _draftCustomPhotoUri!.isNotEmpty) {
+        await db.saveCustomHardwarePhoto(
+          code: skuCode,
+          name: cleanName,
+          imageDataUri: _draftCustomPhotoUri,
+          updatedAt: nowIso,
+          markDirty: true,
+          updateInventoryRow: false,
+        );
+      }
       if (initQty != 0) {
         await db.recordLocalStockMovement(
           itemId: id,
@@ -3461,6 +3556,20 @@ class _CreateCustomSkuSheetState extends State<_CreateCustomSkuSheet> {
                     ),
                   ],
                 ),
+              const SizedBox(height: 8),
+              HardwarePhotoEditorSection(
+                currentImagePath: _draftCustomPhotoUri,
+                defaultImagePath: null,
+                hasCustomPhoto: _draftCustomPhotoUri != null &&
+                    _draftCustomPhotoUri!.isNotEmpty,
+                zoomTitle: _nameCtrl.text.trim().isNotEmpty
+                    ? _nameCtrl.text.trim()
+                    : 'รูปอุปกรณ์กำหนดเอง',
+                enabled: !_saving,
+                onPhotoChanged: (nextUri) {
+                  setState(() => _draftCustomPhotoUri = nextUri);
+                },
+              ),
               const SizedBox(height: 8),
               TextField(
                 controller: _skuCtrl,

@@ -7,6 +7,7 @@ import '../engine/bin_packer.dart';
 import '../engine/pricing_engine.dart';
 import '../models/app_models.dart';
 import '../models/erp_models.dart';
+import 'alupro_image_registry.dart';
 
 class CustomPriceOverride {
   final String skuKey;
@@ -155,6 +156,88 @@ class CustomMaterialRateOverride {
       );
 }
 
+class ProjectQuotationCustomerDraft {
+  final String docTitle;
+  final String customerName;
+  final String customerAddress;
+  final String customerContact;
+  final String projectName;
+  final String projectLocation;
+  final String updatedAt;
+
+  const ProjectQuotationCustomerDraft({
+    this.docTitle = '',
+    this.customerName = '',
+    this.customerAddress = '',
+    this.customerContact = '',
+    this.projectName = '',
+    this.projectLocation = '',
+    this.updatedAt = '',
+  });
+
+  bool get hasAnyCustomerDetail =>
+      customerName.trim().isNotEmpty ||
+      customerAddress.trim().isNotEmpty ||
+      customerContact.trim().isNotEmpty ||
+      projectLocation.trim().isNotEmpty;
+
+  Map<String, dynamic> toJson() => {
+        'docTitle': docTitle,
+        'customerName': customerName,
+        'customerAddress': customerAddress,
+        'customerContact': customerContact,
+        'projectName': projectName,
+        'projectLocation': projectLocation,
+        'updatedAt': updatedAt.isNotEmpty
+            ? updatedAt
+            : DateTime.now().toUtc().toIso8601String(),
+      };
+
+  factory ProjectQuotationCustomerDraft.fromJson(Map<String, dynamic> j) =>
+      ProjectQuotationCustomerDraft(
+        docTitle: j['docTitle'] as String? ?? '',
+        customerName: j['customerName'] as String? ?? '',
+        customerAddress: j['customerAddress'] as String? ?? '',
+        customerContact: j['customerContact'] as String? ?? '',
+        projectName: j['projectName'] as String? ?? '',
+        projectLocation: j['projectLocation'] as String? ?? '',
+        updatedAt: j['updatedAt'] as String? ?? '',
+      );
+}
+
+class SavedCustomerHistoryEntry {
+  final String customerName;
+  final String customerAddress;
+  final String customerContact;
+  final String projectLocation;
+  final String sourceLabel;
+
+  const SavedCustomerHistoryEntry({
+    required this.customerName,
+    this.customerAddress = '',
+    this.customerContact = '',
+    this.projectLocation = '',
+    this.sourceLabel = '',
+  });
+
+  Map<String, dynamic> toJson() => {
+        'customerName': customerName,
+        'customerAddress': customerAddress,
+        'customerContact': customerContact,
+        'projectLocation': projectLocation,
+        'sourceLabel': sourceLabel,
+      };
+
+  factory SavedCustomerHistoryEntry.fromJson(Map<String, dynamic> j) =>
+      SavedCustomerHistoryEntry(
+        customerName: j['customerName'] as String? ?? '',
+        customerAddress: j['customerAddress'] as String? ?? '',
+        customerContact: j['customerContact'] as String? ?? '',
+        projectLocation: j['projectLocation'] as String? ?? '',
+        sourceLabel: j['sourceLabel'] as String? ?? '',
+      );
+}
+
 class AppDatabase {
   AppDatabase._();
   static final AppDatabase instance = AppDatabase._();
@@ -171,6 +254,8 @@ class AppDatabase {
   Set<String>? _cachedDirtyFormulaIds;
   Set<String>? _cachedDirtyCustomSystemIds;
   bool? _cachedCompanyDiscountsDirty;
+  Map<String, String>? _cachedUserHardwareImages;
+  Map<String, String>? _cachedUserHardwareImageMeta;
 
   Future<Database> get database async {
     if (_db != null) return _db!;
@@ -201,6 +286,8 @@ class AppDatabase {
     _cachedDirtyFormulaIds = null;
     _cachedDirtyCustomSystemIds = null;
     _cachedCompanyDiscountsDirty = null;
+    _cachedUserHardwareImages = null;
+    _cachedUserHardwareImageMeta = null;
   }
 
   Future<void> initForTesting(Database testDb) async {
@@ -219,6 +306,9 @@ class AppDatabase {
     _cachedDirtyFormulaIds = {};
     _cachedDirtyCustomSystemIds = {};
     _cachedCompanyDiscountsDirty = false;
+    _cachedUserHardwareImages = {};
+    _cachedUserHardwareImageMeta = {};
+    AluproImageRegistry.instance.syncUserHardwareImages(const {});
     await _ensureAllTables(testDb);
   }
 
@@ -1072,6 +1162,9 @@ class AppDatabase {
         limit: 1,
       );
       return rows.isEmpty ? null : rows.first['updated_at'] as String?;
+    } else if (kind == 'HW_PHOTO') {
+      final meta = await _getUserHardwareImageMetaMap();
+      return meta[inner];
     } else {
       final rows = await db.query(
         'custom_material_rates',
@@ -1393,6 +1486,30 @@ class AppDatabase {
       });
     }
 
+    final hwPhotoMap = await _getUserHardwareImagesMap();
+    final hwPhotoMeta = await _getUserHardwareImageMetaMap();
+    for (final e in hwPhotoMap.entries) {
+      final photoKey = e.key.trim();
+      final imgVal = e.value.trim();
+      if (photoKey.isEmpty || imgVal.isEmpty) continue;
+      final syncKey = 'HW_PHOTO::$photoKey';
+      if (!fullPush && !dirtyKeys.contains(syncKey)) continue;
+      seenDirty.add(syncKey);
+      final rawUpd = hwPhotoMeta[photoKey];
+      final iso =
+          (DateTime.tryParse(rawUpd ?? '')?.toUtc() ?? DateTime.now().toUtc())
+              .toIso8601String();
+      out.add({
+        'key': syncKey,
+        'kind': 'HW_PHOTO',
+        'payloadJson': jsonEncode({
+          'photoKey': photoKey,
+          'imageUrl': imgVal,
+        }),
+        'updatedAt': iso,
+      });
+    }
+
     // Propagate locally deleted overrides as soft-delete tombstones
     final nowIso = DateTime.now().toUtc().toIso8601String();
     for (final dk in dirtyKeys) {
@@ -1439,6 +1556,216 @@ class AppDatabase {
     }
     await batch.commit(noResult: true);
     _cachedMaterialRates?.remove(rateKey);
+  }
+
+  // --- User-Replaced Hardware Photos (stored in app_flags + synced via erp_inventory_items & erp_price_overrides) ---
+  Future<Map<String, String>> _getUserHardwareImagesMap() async {
+    if (_cachedUserHardwareImages != null) {
+      return Map<String, String>.from(_cachedUserHardwareImages!);
+    }
+    final raw = await _getFlag('user_hardware_images_v1');
+    final map = <String, String>{};
+    if (raw != null && raw.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          for (final e in decoded.entries) {
+            final k = e.key.toString().trim();
+            final v = e.value?.toString().trim() ?? '';
+            if (k.isNotEmpty && v.isNotEmpty) {
+              map[k] = v;
+            }
+          }
+        }
+      } catch (_) {}
+    }
+    _cachedUserHardwareImages = map;
+    return Map<String, String>.from(map);
+  }
+
+  Future<Map<String, String>> _getUserHardwareImageMetaMap() async {
+    if (_cachedUserHardwareImageMeta != null) {
+      return Map<String, String>.from(_cachedUserHardwareImageMeta!);
+    }
+    final raw = await _getFlag('user_hardware_images_meta_v1');
+    final map = <String, String>{};
+    if (raw != null && raw.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          for (final e in decoded.entries) {
+            final k = e.key.toString().trim();
+            final v = e.value?.toString().trim() ?? '';
+            if (k.isNotEmpty && v.isNotEmpty) {
+              map[k] = v;
+            }
+          }
+        }
+      } catch (_) {}
+    }
+    _cachedUserHardwareImageMeta = map;
+    return Map<String, String>.from(map);
+  }
+
+  Future<bool> hasUserHardwarePhotoKey(String photoKey) async {
+    final map = await _getUserHardwareImagesMap();
+    return map.containsKey(photoKey.trim());
+  }
+
+  Future<void> hydrateUserHardwareImages() async {
+    final merged = await _getUserHardwareImagesMap();
+    try {
+      final db = await database;
+      final invRows = await db.query(
+        'erp_inventory_items',
+        where: 'deleted_at IS NULL',
+      );
+      for (final r in invRows) {
+        final item = ErpInventoryItemModel.fromDbMap(r);
+        final sku = item.skuCode.trim();
+        final img = item.imageUrl.trim();
+        if (sku.isEmpty || img.isEmpty) continue;
+        final key = 'CODE::${sku.toUpperCase()}';
+        if (img.startsWith('data:image/') && !merged.containsKey(key)) {
+          merged[key] = img;
+        }
+      }
+    } catch (_) {}
+    AluproImageRegistry.instance.syncUserHardwareImages(merged);
+  }
+
+  Future<void> saveCustomHardwarePhoto({
+    required String code,
+    String name = '',
+    required String? imageDataUri,
+    String? updatedAt,
+    bool markDirty = true,
+    bool updateInventoryRow = true,
+  }) async {
+    final photoKey =
+        AluproImageRegistry.buildHardwarePhotoKey(code: code, name: name);
+    if (photoKey.isEmpty) return;
+
+    final cleanUri = imageDataUri?.trim() ?? '';
+    final nowIso = updatedAt ?? DateTime.now().toUtc().toIso8601String();
+    final map = await _getUserHardwareImagesMap();
+    final meta = await _getUserHardwareImageMetaMap();
+
+    if (cleanUri.isEmpty) {
+      map.remove(photoKey);
+      meta.remove(photoKey);
+    } else {
+      map[photoKey] = cleanUri;
+      meta[photoKey] = nowIso;
+    }
+
+    _cachedUserHardwareImages = Map<String, String>.from(map);
+    _cachedUserHardwareImageMeta = Map<String, String>.from(meta);
+
+    await _setFlag(
+      'user_hardware_images_v1',
+      map.isEmpty ? null : jsonEncode(map),
+    );
+    await _setFlag(
+      'user_hardware_images_meta_v1',
+      meta.isEmpty ? null : jsonEncode(meta),
+    );
+
+    if (markDirty) {
+      final dirty = await _getDirtyPriceKeys();
+      dirty.add('HW_PHOTO::$photoKey');
+      _cachedDirtyPriceKeys = Set<String>.from(dirty);
+      await _setFlag('dirty_price_override_keys_v1', jsonEncode(dirty.toList()));
+    }
+
+    if (updateInventoryRow && code.trim().isNotEmpty) {
+      final db = await database;
+      final upperSku = code.trim().toUpperCase();
+      final invRows = await db.query(
+        'erp_inventory_items',
+        where: 'UPPER(sku_code) = ? AND deleted_at IS NULL',
+        whereArgs: [upperSku],
+      );
+      if (invRows.isNotEmpty) {
+        final existing = ErpInventoryItemModel.fromDbMap(invRows.first);
+        String nextInvImg = cleanUri;
+        if (nextInvImg.isEmpty) {
+          final defAsset = AluproImageRegistry.instance
+                  .resolveDefaultHardwareAsset(code: code, name: name) ??
+              '';
+          nextInvImg = defAsset.startsWith('assets/') ? '/$defAsset' : defAsset;
+        }
+        await upsertErpInventoryItem(
+          existing.copyWith(
+            imageUrl: nextInvImg,
+            updatedAt: nowIso,
+            syncStatus: markDirty ? 'pending' : existing.syncStatus,
+          ),
+        );
+      }
+    }
+
+    await hydrateUserHardwareImages();
+  }
+
+  Future<void> applyCloudHardwarePhotoOverride({
+    required String photoKey,
+    required String? imageUrl,
+    required String updatedAt,
+  }) async {
+    final cleanKey = photoKey.trim();
+    if (cleanKey.isEmpty) return;
+    final cleanImg = imageUrl?.trim() ?? '';
+    final map = await _getUserHardwareImagesMap();
+    final meta = await _getUserHardwareImageMetaMap();
+    if (cleanImg.isEmpty) {
+      map.remove(cleanKey);
+      meta.remove(cleanKey);
+    } else {
+      map[cleanKey] = cleanImg;
+      meta[cleanKey] = updatedAt;
+    }
+    _cachedUserHardwareImages = Map<String, String>.from(map);
+    _cachedUserHardwareImageMeta = Map<String, String>.from(meta);
+    await _setFlag(
+      'user_hardware_images_v1',
+      map.isEmpty ? null : jsonEncode(map),
+    );
+    await _setFlag(
+      'user_hardware_images_meta_v1',
+      meta.isEmpty ? null : jsonEncode(meta),
+    );
+    if (cleanKey.startsWith('CODE::')) {
+      final upperSku = cleanKey.substring(6).trim().toUpperCase();
+      if (upperSku.isNotEmpty) {
+        final db = await database;
+        final invRows = await db.query(
+          'erp_inventory_items',
+          where: 'UPPER(sku_code) = ? AND deleted_at IS NULL',
+          whereArgs: [upperSku],
+        );
+        if (invRows.isNotEmpty) {
+          final existing = ErpInventoryItemModel.fromDbMap(invRows.first);
+          if (existing.syncStatus != 'pending') {
+            String nextInvImg = cleanImg;
+            if (nextInvImg.isEmpty) {
+              final defAsset = AluproImageRegistry.instance
+                      .resolveDefaultHardwareAsset(
+                        code: upperSku,
+                        name: existing.name,
+                      ) ??
+                  '';
+              nextInvImg =
+                  defAsset.startsWith('assets/') ? '/$defAsset' : defAsset;
+            }
+            await upsertErpInventoryItem(
+              existing.copyWith(imageUrl: nextInvImg),
+            );
+          }
+        }
+      }
+    }
+    await hydrateUserHardwareImages();
   }
 
   // --- Pricing JSON Backup Export / Import ---
@@ -2075,6 +2402,316 @@ class AppDatabase {
       orderBy: 'created_at DESC',
     );
     return rows.map(SavedQuotation.fromMap).toList();
+  }
+
+  // --- Persistent Quotation Customer Draft & Customer History ---
+  Future<ProjectQuotationCustomerDraft?> getProjectQuotationCustomerDraft(
+    int projectId,
+  ) async {
+    final raw = await _getFlag('project_qt_customer_draft_$projectId');
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic>) {
+        return ProjectQuotationCustomerDraft.fromJson(decoded);
+      }
+      if (decoded is Map) {
+        return ProjectQuotationCustomerDraft.fromJson(
+          Map<String, dynamic>.from(decoded),
+        );
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<void> saveProjectQuotationCustomerDraft(
+    int projectId,
+    ProjectQuotationCustomerDraft draft, {
+    bool syncProjectCustomerColumns = true,
+    bool recordGlobalHistory = false,
+  }) async {
+    await _setFlag(
+      'project_qt_customer_draft_$projectId',
+      jsonEncode(draft.toJson()),
+    );
+
+    final db = await database;
+    final cleanName = draft.customerName.trim();
+    final cleanPhone = draft.customerContact.trim();
+    final cleanAddr = draft.customerAddress.trim();
+    final cleanLoc = draft.projectLocation.trim();
+
+    String existingProjTitle = '';
+    if (syncProjectCustomerColumns) {
+      final pRows = await db.query(
+        'projects',
+        columns: ['name', 'customer_name', 'customer_phone', 'customer_address'],
+        where: 'id = ? AND deleted_at IS NULL',
+        whereArgs: [projectId],
+        limit: 1,
+      );
+      if (pRows.isNotEmpty) {
+        final row = pRows.first;
+        existingProjTitle = (row['name'] as String? ?? '').trim();
+        final prevName = (row['customer_name'] as String? ?? '').trim();
+        final prevPhone = (row['customer_phone'] as String? ?? '').trim();
+        final prevAddr = (row['customer_address'] as String? ?? '').trim();
+        final isJustAutoProjectTitle = cleanName == existingProjTitle &&
+            cleanPhone.isEmpty &&
+            cleanAddr.isEmpty;
+        if (!isJustAutoProjectTitle) {
+          final nextCustName = cleanName != existingProjTitle ? cleanName : prevName;
+          if (nextCustName != prevName ||
+              cleanPhone != prevPhone ||
+              cleanAddr != prevAddr) {
+            final nextUpdatedAt =
+                await _nextMonotonicProjectUpdatedAt(db, projectId);
+            await db.update(
+              'projects',
+              {
+                'customer_name': nextCustName,
+                'customer_phone': cleanPhone,
+                'customer_address': cleanAddr,
+                'sync_status': 'pending',
+                'updated_at': nextUpdatedAt,
+              },
+              where: 'id = ?',
+              whereArgs: [projectId],
+            );
+          }
+        }
+      }
+    }
+
+    final shouldRecordHistory = cleanName.isNotEmpty &&
+        (recordGlobalHistory ||
+            cleanPhone.isNotEmpty ||
+            cleanAddr.isNotEmpty ||
+            cleanLoc.isNotEmpty ||
+            (existingProjTitle.isNotEmpty && cleanName != existingProjTitle));
+    if (shouldRecordHistory &&
+        !(existingProjTitle.isNotEmpty &&
+            cleanName == existingProjTitle &&
+            cleanPhone.isEmpty &&
+            cleanAddr.isEmpty)) {
+      await _upsertSavedCustomerHistoryEntry(
+        SavedCustomerHistoryEntry(
+          customerName: cleanName,
+          customerAddress: cleanAddr,
+          customerContact: cleanPhone,
+          projectLocation: cleanLoc,
+          sourceLabel: 'บันทึกล่าสุด',
+        ),
+      );
+    }
+  }
+
+  Future<void> _upsertSavedCustomerHistoryEntry(
+    SavedCustomerHistoryEntry entry,
+  ) async {
+    final cleanName = entry.customerName.trim();
+    if (cleanName.isEmpty) return;
+    final raw = await _getFlag('saved_qt_customer_history_v1');
+    final list = <SavedCustomerHistoryEntry>[];
+    if (raw != null && raw.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is List) {
+          for (final item in decoded) {
+            if (item is Map) {
+              final parsed = SavedCustomerHistoryEntry.fromJson(
+                Map<String, dynamic>.from(item),
+              );
+              if (parsed.customerName.trim().isNotEmpty) {
+                list.add(parsed);
+              }
+            }
+          }
+        }
+      } catch (_) {}
+    }
+
+    final normTarget = cleanName.toLowerCase();
+    SavedCustomerHistoryEntry? previous;
+    list.removeWhere((e) {
+      final same = e.customerName.trim().toLowerCase() == normTarget;
+      if (same && previous == null) previous = e;
+      return same;
+    });
+
+    final merged = SavedCustomerHistoryEntry(
+      customerName: cleanName,
+      customerAddress: entry.customerAddress.trim().isNotEmpty
+          ? entry.customerAddress.trim()
+          : (previous?.customerAddress ?? ''),
+      customerContact: entry.customerContact.trim().isNotEmpty
+          ? entry.customerContact.trim()
+          : (previous?.customerContact ?? ''),
+      projectLocation: entry.projectLocation.trim().isNotEmpty
+          ? entry.projectLocation.trim()
+          : (previous?.projectLocation ?? ''),
+      sourceLabel: entry.sourceLabel.isNotEmpty
+          ? entry.sourceLabel
+          : (previous?.sourceLabel ?? 'ประวัติลูกค้า'),
+    );
+    list.insert(0, merged);
+    if (list.length > 50) {
+      list.removeRange(50, list.length);
+    }
+    await _setFlag(
+      'saved_qt_customer_history_v1',
+      jsonEncode(list.map((e) => e.toJson()).toList()),
+    );
+  }
+
+  Future<List<SavedCustomerHistoryEntry>> listSavedCustomerHistory() async {
+    final db = await database;
+    final byKey = <String, SavedCustomerHistoryEntry>{};
+
+    void mergeCandidate(SavedCustomerHistoryEntry cand) {
+      final name = cand.customerName.trim();
+      if (name.isEmpty) return;
+      final key = name.toLowerCase();
+      final existing = byKey[key];
+      if (existing == null) {
+        byKey[key] = SavedCustomerHistoryEntry(
+          customerName: name,
+          customerAddress: cand.customerAddress.trim(),
+          customerContact: cand.customerContact.trim(),
+          projectLocation: cand.projectLocation.trim(),
+          sourceLabel: cand.sourceLabel,
+        );
+      } else {
+        byKey[key] = SavedCustomerHistoryEntry(
+          customerName: existing.customerName,
+          customerAddress: existing.customerAddress.isNotEmpty
+              ? existing.customerAddress
+              : cand.customerAddress.trim(),
+          customerContact: existing.customerContact.isNotEmpty
+              ? existing.customerContact
+              : cand.customerContact.trim(),
+          projectLocation: existing.projectLocation.isNotEmpty
+              ? existing.projectLocation
+              : cand.projectLocation.trim(),
+          sourceLabel: existing.sourceLabel.isNotEmpty
+              ? existing.sourceLabel
+              : cand.sourceLabel,
+        );
+      }
+    }
+
+    // 1. Recent saved customer history flag
+    final rawHist = await _getFlag('saved_qt_customer_history_v1');
+    if (rawHist != null && rawHist.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawHist);
+        if (decoded is List) {
+          for (final item in decoded) {
+            if (item is Map) {
+              mergeCandidate(
+                SavedCustomerHistoryEntry.fromJson(
+                  Map<String, dynamic>.from(item),
+                ),
+              );
+            }
+          }
+        }
+      } catch (_) {}
+    }
+
+    // 2. Saved Quotations
+    try {
+      final qtRows = await db.query(
+        'quotations',
+        columns: [
+          'qt_number',
+          'customer_name',
+          'customer_address',
+          'customer_contact',
+          'project_name',
+          'project_location',
+        ],
+        orderBy: 'created_at DESC',
+        limit: 80,
+      );
+      for (final r in qtRows) {
+        final cName = (r['customer_name'] as String? ?? '').trim();
+        final cAddr = (r['customer_address'] as String? ?? '').trim();
+        final cPhone = (r['customer_contact'] as String? ?? '').trim();
+        final pName = (r['project_name'] as String? ?? '').trim();
+        final pLoc = (r['project_location'] as String? ?? '').trim();
+        final qtNo = (r['qt_number'] as String? ?? '').trim();
+        if (cName.isEmpty) continue;
+        if (cName == pName && cAddr.isEmpty && cPhone.isEmpty) continue;
+        mergeCandidate(
+          SavedCustomerHistoryEntry(
+            customerName: cName,
+            customerAddress: cAddr,
+            customerContact: cPhone,
+            projectLocation: pLoc,
+            sourceLabel: qtNo.isNotEmpty ? 'ใบเสนอราคา $qtNo' : 'ใบเสนอราคาเดิม',
+          ),
+        );
+      }
+    } catch (_) {}
+
+    // 3. ERP Customer Contacts
+    try {
+      final cRows = await db.query(
+        'erp_contacts',
+        columns: ['name', 'address', 'phone', 'contact_name'],
+        where: "deleted_at IS NULL AND contact_type IN ('CUSTOMER', 'BOTH')",
+        orderBy: 'updated_at DESC',
+        limit: 80,
+      );
+      for (final r in cRows) {
+        final cName = (r['name'] as String? ?? '').trim();
+        final cAddr = (r['address'] as String? ?? '').trim();
+        final phone = (r['phone'] as String? ?? '').trim();
+        final contactPerson = (r['contact_name'] as String? ?? '').trim();
+        final contactStr = [
+          if (phone.isNotEmpty) phone,
+          if (contactPerson.isNotEmpty && contactPerson != cName) contactPerson,
+        ].join(' · ');
+        mergeCandidate(
+          SavedCustomerHistoryEntry(
+            customerName: cName,
+            customerAddress: cAddr,
+            customerContact: contactStr,
+            sourceLabel: 'ทะเบียนลูกค้า',
+          ),
+        );
+      }
+    } catch (_) {}
+
+    // 4. Projects with explicit customer fields
+    try {
+      final pRows = await db.query(
+        'projects',
+        columns: ['name', 'customer_name', 'customer_phone', 'customer_address'],
+        where: 'deleted_at IS NULL',
+        orderBy: 'updated_at DESC',
+        limit: 60,
+      );
+      for (final r in pRows) {
+        final pTitle = (r['name'] as String? ?? '').trim();
+        final cName = (r['customer_name'] as String? ?? '').trim();
+        final cPhone = (r['customer_phone'] as String? ?? '').trim();
+        final cAddr = (r['customer_address'] as String? ?? '').trim();
+        if (cName.isEmpty) continue;
+        if (cName == pTitle && cPhone.isEmpty && cAddr.isEmpty) continue;
+        mergeCandidate(
+          SavedCustomerHistoryEntry(
+            customerName: cName,
+            customerAddress: cAddr,
+            customerContact: cPhone,
+            sourceLabel: pTitle.isNotEmpty ? 'โปรเจกต์ $pTitle' : 'โปรเจกต์เดิม',
+          ),
+        );
+      }
+    } catch (_) {}
+
+    return byKey.values.toList();
   }
 
   // =========================================================================

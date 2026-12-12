@@ -8,6 +8,7 @@ import {
   ensureHardwareInventorySeeded,
   generateCustomSkuCodeTx,
   isLowStockItem,
+  resolveDefaultCatalogImageUrl,
   suggestedReorderQty,
   todayIsoDate,
 } from "@/lib/erp-inventory";
@@ -155,6 +156,7 @@ export async function GET(request: Request) {
       return {
         ...item,
         unitCost,
+        defaultImageUrl: resolveDefaultCatalogImageUrl(item.id, item.skuCode),
         isLowStock: isLowStockItem(item),
         suggestedReorderQty: suggestedReorderQty(item),
         stockValue,

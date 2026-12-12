@@ -1,7 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:image/image.dart' as img;
+import 'package:image_picker/image_picker.dart';
 import '../data/alupro_image_registry.dart';
 import '../engine/quotation_spec_formatter.dart';
 import 'theme_tokens.dart';
@@ -711,4 +714,297 @@ Future<void> showAlumetColorChartDialog(
       ),
     ),
   );
+}
+
+/// Optional test hook so widget tests can simulate camera/gallery selection
+/// without platform channels.
+Future<String?> Function(ImageSource source)?
+    debugHardwarePhotoPickerOverride;
+
+/// Encodes raw raster bytes into a bounded 360x360 white-backed JPEG data URI
+/// (`data:image/jpeg;base64,...`) suitable for SQLite + 2-way Cloud Sync.
+String encodeHardwarePhotoBytesToDataUri(Uint8List rawBytes) {
+  final decoded = img.decodeImage(rawBytes);
+  if (decoded == null) {
+    throw const FormatException('ไม่สามารถอ่านไฟล์รูปภาพนี้ได้');
+  }
+  const int maxSide = 360;
+  img.Image working = decoded;
+  if (working.width > maxSide || working.height > maxSide) {
+    if (working.width >= working.height) {
+      working = img.copyResize(
+        working,
+        width: maxSide,
+        interpolation: img.Interpolation.average,
+      );
+    } else {
+      working = img.copyResize(
+        working,
+        height: maxSide,
+        interpolation: img.Interpolation.average,
+      );
+    }
+  }
+  final whiteCanvas = img.Image(width: working.width, height: working.height);
+  img.fill(whiteCanvas, color: img.ColorRgb8(255, 255, 255));
+  img.compositeImage(whiteCanvas, working);
+  final jpgBytes = img.encodeJpg(whiteCanvas, quality: 82);
+  final dataUri = 'data:image/jpeg;base64,${base64Encode(jpgBytes)}';
+  if (dataUri.length > 440000) {
+    final smallerJpg = img.encodeJpg(whiteCanvas, quality: 65);
+    return 'data:image/jpeg;base64,${base64Encode(smallerJpg)}';
+  }
+  return dataUri;
+}
+
+Future<String?> pickAndEncodeHardwarePhoto(ImageSource source) async {
+  if (debugHardwarePhotoPickerOverride != null) {
+    return debugHardwarePhotoPickerOverride!(source);
+  }
+  final picker = ImagePicker();
+  final picked = await picker.pickImage(
+    source: source,
+    maxWidth: 720,
+    maxHeight: 720,
+    imageQuality: 85,
+  );
+  if (picked == null) return null;
+  final rawBytes = await picked.readAsBytes();
+  return encodeHardwarePhotoBytesToDataUri(rawBytes);
+}
+
+class HardwarePhotoEditorSection extends StatefulWidget {
+  final String? currentImagePath;
+  final String? defaultImagePath;
+  final bool hasCustomPhoto;
+  final String zoomTitle;
+  final bool enabled;
+  final ValueChanged<String?> onPhotoChanged;
+
+  const HardwarePhotoEditorSection({
+    super.key,
+    required this.currentImagePath,
+    required this.defaultImagePath,
+    required this.hasCustomPhoto,
+    required this.zoomTitle,
+    this.enabled = true,
+    required this.onPhotoChanged,
+  });
+
+  @override
+  State<HardwarePhotoEditorSection> createState() =>
+      _HardwarePhotoEditorSectionState();
+}
+
+class _HardwarePhotoEditorSectionState
+    extends State<HardwarePhotoEditorSection> {
+  bool _picking = false;
+  String? _pickError;
+
+  Future<void> _handlePick(ImageSource source) async {
+    if (_picking || !widget.enabled) return;
+    setState(() {
+      _picking = true;
+      _pickError = null;
+    });
+    try {
+      final uri = await pickAndEncodeHardwarePhoto(source);
+      if (!mounted) return;
+      if (uri != null && uri.isNotEmpty) {
+        widget.onPhotoChanged(uri);
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _pickError = 'เลือกรูปไม่สำเร็จ: $e');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _picking = false);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final previewPath = (widget.currentImagePath?.trim().isNotEmpty ?? false)
+        ? widget.currentImagePath!.trim()
+        : (widget.defaultImagePath?.trim() ?? '');
+    final hasPreview = previewPath.isNotEmpty;
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: ToolkitColors.cardBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              GestureDetector(
+                onTap: hasPreview
+                    ? () => showAluproImageZoomDialog(
+                          context,
+                          assetPath: previewPath,
+                          title: widget.zoomTitle,
+                        )
+                    : null,
+                child: Container(
+                  width: 60,
+                  height: 60,
+                  padding: const EdgeInsets.all(3),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: ToolkitColors.cardBorder),
+                  ),
+                  child: hasPreview
+                      ? buildAssetOrFileImage(
+                          previewPath,
+                          fit: BoxFit.contain,
+                          cacheWidth: 180,
+                          errorBuilder: (_, _, _) => const Icon(
+                            Icons.handyman_outlined,
+                            color: ToolkitColors.slateMuted,
+                          ),
+                        )
+                      : const Icon(
+                          Icons.add_a_photo_outlined,
+                          color: ToolkitColors.slateMuted,
+                          size: 24,
+                        ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        const Text(
+                          'รูปอุปกรณ์',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: ToolkitColors.slateDark,
+                          ),
+                        ),
+                        if (widget.hasCustomPhoto)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: ToolkitColors.softBlueBg,
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: const Text(
+                              'รูปที่เปลี่ยนเอง',
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                                color: ToolkitColors.royalBlue,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        OutlinedButton.icon(
+                          key: const ValueKey('hw_photo_camera_btn'),
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 5,
+                            ),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          onPressed: (!widget.enabled || _picking)
+                              ? null
+                              : () => _handlePick(ImageSource.camera),
+                          icon: const Icon(Icons.photo_camera_outlined, size: 15),
+                          label: const Text(
+                            'ถ่ายรูป',
+                            style: TextStyle(fontSize: 11.5),
+                          ),
+                        ),
+                        FilledButton.tonalIcon(
+                          key: const ValueKey('hw_photo_gallery_btn'),
+                          style: FilledButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 5,
+                            ),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          onPressed: (!widget.enabled || _picking)
+                              ? null
+                              : () => _handlePick(ImageSource.gallery),
+                          icon: const Icon(Icons.photo_library_outlined, size: 15),
+                          label: Text(
+                            _picking ? 'กำลังย่อรูป...' : 'เลือกรูป',
+                            style: const TextStyle(fontSize: 11.5),
+                          ),
+                        ),
+                        if (widget.hasCustomPhoto)
+                          TextButton.icon(
+                            key: const ValueKey('hw_photo_reset_btn'),
+                            style: TextButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 5,
+                              ),
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              visualDensity: VisualDensity.compact,
+                              foregroundColor: const Color(0xFFB45309),
+                            ),
+                            onPressed: (!widget.enabled || _picking)
+                                ? null
+                                : () => widget.onPhotoChanged(null),
+                            icon: const Icon(Icons.restart_alt_rounded, size: 15),
+                            label: const Text(
+                              'คืนรูปเดิม',
+                              style: TextStyle(fontSize: 11.5),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (_pickError != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              _pickError!,
+              style: const TextStyle(
+                fontSize: 11.5,
+                color: Color(0xFFDC2626),
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
 }

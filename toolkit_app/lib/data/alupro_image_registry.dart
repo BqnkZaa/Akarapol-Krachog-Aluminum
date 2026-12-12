@@ -25,10 +25,71 @@ class AluproImageRegistry {
   final Map<String, String> _userBrandImages = {};
   final Map<String, String> _userPatternImages = {};
   final Map<String, String> _userProfileImages = {}; // 'BRAND|CODE' -> path
+  // User-replaced hardware item photos ('CODE::<UPPER>' or 'NAME::<norm>' -> path / data:image/...;base64,...)
+  final Map<String, String> _userHardwareImages = {};
   // Official v0.1.14 extracted hardware catalog photos (ALUMET, VVP, RP Steel Glass)
   final Map<String, String> _catalogHardwareImages = {};
 
   bool get isLoaded => _patterns.isNotEmpty || _profiles.isNotEmpty;
+
+  static String normalizeHardwareNameKey(String raw) =>
+      raw.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+
+  static String buildHardwarePhotoKey({required String code, String name = ''}) {
+    final cleanCode = code.trim();
+    if (cleanCode.isNotEmpty) {
+      return 'CODE::${cleanCode.toUpperCase()}';
+    }
+    final cleanName = normalizeHardwareNameKey(name);
+    return cleanName.isNotEmpty ? 'NAME::$cleanName' : '';
+  }
+
+  void syncUserHardwareImages(Map<String, String> overrides) {
+    _userHardwareImages.clear();
+    for (final e in overrides.entries) {
+      final k = e.key.trim();
+      final v = e.value.trim();
+      if (k.isNotEmpty && v.isNotEmpty) {
+        _userHardwareImages[k] = v;
+      }
+    }
+  }
+
+  void setUserHardwareImage({
+    required String code,
+    String name = '',
+    required String? imagePath,
+  }) {
+    final key = buildHardwarePhotoKey(code: code, name: name);
+    if (key.isEmpty) return;
+    final cleanImg = imagePath?.trim() ?? '';
+    if (cleanImg.isEmpty) {
+      _userHardwareImages.remove(key);
+    } else {
+      _userHardwareImages[key] = cleanImg;
+    }
+  }
+
+  String? resolveUserHardwareOverride({
+    required String code,
+    String name = '',
+  }) {
+    final cleanCode = code.trim();
+    if (cleanCode.isNotEmpty) {
+      final byCode = _userHardwareImages['CODE::${cleanCode.toUpperCase()}'];
+      if (byCode != null && byCode.isNotEmpty) {
+        return _toAsset(byCode);
+      }
+    }
+    final cleanName = normalizeHardwareNameKey(name);
+    if (cleanName.isNotEmpty) {
+      final byName = _userHardwareImages['NAME::$cleanName'];
+      if (byName != null && byName.isNotEmpty) {
+        return _toAsset(byName);
+      }
+    }
+    return null;
+  }
 
   void syncHardwareCatalogImages(List<MaterialRateItem> rates) {
     _catalogHardwareImages.clear();
@@ -265,10 +326,12 @@ class AluproImageRegistry {
     'MKT-RUB-07': 'assets/hardware/mkt_rub_07.jpg',
     'MKT-RUB-10': 'assets/hardware/mkt_rub_10.jpg',
     'MKT-LOUV-SET': 'assets/profiles/alu_io_0208.png',
-    'AUTO-OP-1': 'assets/alupro/9ddf6d4d.jpg',
-    'AUTO-OP-2': 'assets/alupro/9ddf6d4d.jpg',
-    'AUTO-SNS': 'assets/alupro/1d9819d2.jpg',
-    'AUTO-GUIDE': 'assets/alupro/48de300e.jpg',
+    'AUTO-OP-1': 'assets/hardware/auto_op.jpg',
+    'AUTO-OP-2': 'assets/hardware/auto_op.jpg',
+    'AUTO-SNS': 'assets/hardware/auto_sns.jpg',
+    'AUTO-CLMP': 'assets/hardware/auto_clmp.jpg',
+    'AUTO-GUIDE': 'assets/hardware/mkt_hg_gid.jpg',
+    'GEN-SIL-01': 'assets/hardware/gen_sil_01.jpg',
   };
 
   static final RegExp _thaiCharRegex = RegExp(r'[ก-๙]');
@@ -368,6 +431,8 @@ class AluproImageRegistry {
 
   String? _toAsset(String? file) {
     if (file == null || file.isEmpty) return null;
+    if (file.startsWith('data:image/')) return file;
+    if (file.startsWith('/assets/')) return file.substring(1);
     if (file.startsWith('assets/')) return file;
     if (file.contains('/') || file.contains('\\')) return file;
     return '$_assetPrefix$file';
@@ -600,6 +665,15 @@ class AluproImageRegistry {
   }
 
   String? resolveHardwareAsset({required String code, String name = ''}) {
+    final userOv = resolveUserHardwareOverride(code: code, name: name);
+    if (userOv != null && userOv.isNotEmpty) return userOv;
+    return resolveDefaultHardwareAsset(code: code, name: name);
+  }
+
+  String? resolveDefaultHardwareAsset({
+    required String code,
+    String name = '',
+  }) {
     final clean = code.trim();
     if (clean.isNotEmpty) {
       final upper = clean.toUpperCase();
@@ -635,17 +709,23 @@ class AluproImageRegistry {
     if (hay.contains('ชุดกุญแจบานสวิง')) {
       return 'assets/alupro/acfb50ec.jpg';
     }
+    if (hay.contains('ตัวหนีบแขวนกระจก')) {
+      return 'assets/hardware/auto_clmp.jpg';
+    }
     if (hay.contains('ไกด์ประคองล่าง') || hay.contains('ตัวประคองพื้น')) {
-      return 'assets/alupro/48de300e.jpg';
+      return 'assets/hardware/mkt_hg_gid.jpg';
     }
     if (hay.contains('ใบเกล็ด') || hay.contains('ลูกฟักอลูมิเนียม')) {
       return 'assets/profiles/alu_io_0208.png';
     }
     if (hay.contains('มอเตอร์ประตูออโต้')) {
-      return 'assets/alupro/9ddf6d4d.jpg';
+      return 'assets/hardware/auto_op.jpg';
     }
     if (hay.contains('เซนเซอร์เปิดประตู')) {
-      return 'assets/alupro/1d9819d2.jpg';
+      return 'assets/hardware/auto_sns.jpg';
+    }
+    if (hay.contains('ซิลิโคน')) {
+      return 'assets/hardware/gen_sil_01.jpg';
     }
     for (final rule in _hardwareKeywords) {
       if (hay.contains(rule.keywordLower)) {

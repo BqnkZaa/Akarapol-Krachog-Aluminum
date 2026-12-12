@@ -67,7 +67,7 @@ class HomeScreen extends StatelessWidget {
                               ),
                             ),
                             SizedBox(width: 8),
-                            _VipChip(),
+                            Flexible(child: _VipChip()),
                           ],
                         ),
                         SizedBox(height: 1),
@@ -511,6 +511,16 @@ class HomeScreen extends StatelessWidget {
                                     );
                                   },
                                 ),
+                                _ShortcutChip(
+                                  key: const ValueKey(
+                                      'home_quick_switch_tech_chip'),
+                                  icon: Icons.visibility_off_outlined,
+                                  label: 'สลับเป็นโหมดช่าง (ซ่อนราคา)',
+                                  onTap: () => _showRoleModeSwitchDialog(
+                                    context,
+                                    isStaff: false,
+                                  ),
+                                ),
                               ],
                             ),
                           ],
@@ -653,6 +663,106 @@ class HomeScreen extends StatelessWidget {
   }
 }
 
+void _showRoleModeSwitchDialog(
+  BuildContext context, {
+  required bool isStaff,
+}) {
+  showDialog<void>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Row(
+        children: [
+          Icon(
+            isStaff
+                ? Icons.engineering_outlined
+                : Icons.verified_user_outlined,
+            color: isStaff
+                ? const Color(0xFF047857)
+                : ToolkitColors.vipGoldText,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              isStaff
+                  ? 'โหมดช่างหน้างาน (ซ่อนราคา)'
+                  : 'โหมดเจ้าของร้าน / ออฟฟิศ',
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+            ),
+          ),
+        ],
+      ),
+      content: Text(
+        isStaff
+            ? 'ขณะนี้แอปซ่อนต้นทุน ราคาขาย และใบเสนอราคาทั้งหมด 100% ช่างสามารถเลือกแบบ กรอกขนาด คำนวณระยะตัด ถอดรายการ และจัดเส้นได้ทันทีโดยไม่ต้องล็อกอิน\n\nหากเป็นเจ้าของร้านหรือฝ่ายออฟฟิศ กดปุ่มด้านล่างเพื่อเข้าสู่ระบบเปิดหน้าทำราคาและใบเสนอราคาครับ'
+            : 'เครื่องนี้ล็อกอินบัญชีเจ้าของร้าน/ออฟฟิศไว้อยู่ จึงมองเห็นต้นทุน ราคาขาย และใบเสนอราคาครบทั้งหมด\n\n• มือถือช่างที่ติดตั้งแอปใหม่ จะเปิดเป็น "โหมดช่าง (ซ่อนราคา)" อัตโนมัติโดยไม่ต้องล็อกอิน\n• หากต้องการสลับเครื่องนี้เป็นโหมดช่างเพื่อซ่อนราคาทันที กดปุ่มด้านล่างได้เลยครับ',
+        style: const TextStyle(
+          fontSize: 13.5,
+          height: 1.45,
+          color: ToolkitColors.slateBody,
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx),
+          child: const Text('ปิด'),
+        ),
+        if (!isStaff)
+          TextButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => const CloudAuthAndSyncScreen(),
+                ),
+              );
+            },
+            child: const Text('จัดการบัญชีคลาวด์'),
+          ),
+        FilledButton.icon(
+          key: ValueKey(
+            isStaff
+                ? 'mode_dialog_login_office_btn'
+                : 'mode_dialog_switch_tech_btn',
+          ),
+          style: FilledButton.styleFrom(
+            backgroundColor:
+                isStaff ? ToolkitColors.royalBlue : const Color(0xFF047857),
+          ),
+          onPressed: () async {
+            Navigator.pop(ctx);
+            if (isStaff) {
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => const CloudAuthAndSyncScreen(),
+                ),
+              );
+            } else {
+              await CloudSyncService.instance.logout();
+              if (context.mounted) {
+                showToolkitSnackBar(
+                  context,
+                  'สลับเป็นโหมดช่างหน้างาน (ซ่อนราคาทั้งหมด) เรียบร้อยแล้ว',
+                );
+              }
+            }
+          },
+          icon: Icon(
+            isStaff ? Icons.login_rounded : Icons.visibility_off_outlined,
+            size: 18,
+          ),
+          label: Text(
+            isStaff
+                ? 'เข้าสู่ระบบเจ้าของ / ออฟฟิศ'
+                : 'สลับเป็นโหมดช่าง (ซ่อนราคาทันที)',
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
 class _VipChip extends StatelessWidget {
   const _VipChip();
 
@@ -662,27 +772,49 @@ class _VipChip extends StatelessWidget {
       valueListenable: CloudSyncService.instance.state,
       builder: (context, syncSt, _) {
         final isStaff = _isStaffLoggedIn(syncSt);
-        return Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-          decoration: BoxDecoration(
-            color: isStaff
-                ? const Color(0xFFECFDF5)
-                : ToolkitColors.vipGoldBg,
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(
+        return InkWell(
+          key: const ValueKey('home_mode_switch_chip'),
+          borderRadius: BorderRadius.circular(999),
+          onTap: () => _showRoleModeSwitchDialog(context, isStaff: isStaff),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
+            decoration: BoxDecoration(
               color: isStaff
-                  ? const Color(0xFF6EE7B7)
-                  : ToolkitColors.vipGoldBorder,
+                  ? const Color(0xFFECFDF5)
+                  : ToolkitColors.vipGoldBg,
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(
+                color: isStaff
+                    ? const Color(0xFF6EE7B7)
+                    : ToolkitColors.vipGoldBorder,
+              ),
             ),
-          ),
-          child: Text(
-            isStaff ? 'โหมดช่าง' : 'VIP',
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w800,
-              color: isStaff
-                  ? const Color(0xFF047857)
-                  : ToolkitColors.vipGoldText,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: Text(
+                    isStaff ? 'โหมดช่าง' : 'เจ้าของ/ออฟฟิศ',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      color: isStaff
+                          ? const Color(0xFF047857)
+                          : ToolkitColors.vipGoldText,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 3),
+                Icon(
+                  Icons.swap_horiz_rounded,
+                  size: 12.5,
+                  color: isStaff
+                      ? const Color(0xFF047857)
+                      : ToolkitColors.vipGoldText,
+                ),
+              ],
             ),
           ),
         );
@@ -831,6 +963,7 @@ class _ShortcutChip extends StatelessWidget {
   final VoidCallback onTap;
 
   const _ShortcutChip({
+    super.key,
     required this.icon,
     required this.label,
     required this.onTap,
@@ -1362,7 +1495,12 @@ class _HardwareCatalogScreenState extends State<HardwareCatalogScreen> {
                 separatorBuilder: (_, _) => const SizedBox(height: 8),
                 itemBuilder: (_, i) {
                           final item = filtered[i];
-                          final imgPath = item.imageAssetPath ??
+                          final imgPath = AluproImageRegistry.instance
+                                  .resolveUserHardwareOverride(
+                                code: item.code,
+                                name: item.name,
+                              ) ??
+                              item.imageAssetPath ??
                               AluproImageRegistry.instance.resolveHardwareAsset(
                                 code: item.code,
                                 name: item.name,
@@ -1546,9 +1684,16 @@ class _HardwarePriceEditDialogState extends State<_HardwarePriceEditDialog> {
   bool _saving = false;
   String? _errorText;
 
+  String? _customImageUri;
+  bool _photoTouched = false;
+
   @override
   void initState() {
     super.initState();
+    _customImageUri = AluproImageRegistry.instance.resolveUserHardwareOverride(
+      code: widget.item.code,
+      name: widget.item.name,
+    );
     _ctrl = TextEditingController(
       text: widget.item.effectivePrice.toStringAsFixed(2),
     );
@@ -1584,6 +1729,11 @@ class _HardwarePriceEditDialogState extends State<_HardwarePriceEditDialog> {
 
   Widget _buildDialog(BuildContext context) {
     final item = widget.item;
+    final defaultImg = item.imageAssetPath ??
+        AluproImageRegistry.instance.resolveDefaultHardwareAsset(
+          code: item.code,
+          name: item.name,
+        );
     return PopScope(
       canPop: !_saving,
       child: AlertDialog(
@@ -1594,6 +1744,23 @@ class _HardwarePriceEditDialogState extends State<_HardwarePriceEditDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              HardwarePhotoEditorSection(
+                currentImagePath: _customImageUri ?? defaultImg,
+                defaultImagePath: defaultImg,
+                hasCustomPhoto:
+                    _customImageUri != null && _customImageUri!.isNotEmpty,
+                zoomTitle: item.code.isNotEmpty
+                    ? '${item.code} · ${item.name}'
+                    : item.name,
+                enabled: !_saving,
+                onPhotoChanged: (nextUri) {
+                  setState(() {
+                    _customImageUri = nextUri;
+                    _photoTouched = true;
+                  });
+                },
+              ),
+              const SizedBox(height: 10),
               Text(
                 '${item.name}\nหมวด: ${item.subCategory.isNotEmpty ? item.subCategory : 'อุปกรณ์ทั่วไป'} · หน่วย: ${item.unit}',
                 style: const TextStyle(
@@ -1603,7 +1770,6 @@ class _HardwarePriceEditDialogState extends State<_HardwarePriceEditDialog> {
               TextField(
                 controller: _ctrl,
                 enabled: !_saving,
-                autofocus: true,
                 keyboardType:
                     const TextInputType.numberWithOptions(decimal: true),
                 onChanged: (_) {
@@ -1697,16 +1863,32 @@ class _HardwarePriceEditDialogState extends State<_HardwarePriceEditDialog> {
                     });
                     bool popped = false;
                     try {
-                      await AppDatabase.instance.upsertCustomMaterialRate(
-                        CustomMaterialRateOverride(
-                          rateKey: item.rateKey,
-                          category: 'HARDWARE',
+                      if (_photoTouched) {
+                        await AppDatabase.instance.saveCustomHardwarePhoto(
                           code: item.code,
                           name: item.name,
-                          unit: item.unit,
-                          price: val,
-                        ),
-                      );
+                          imageDataUri: _customImageUri,
+                        );
+                      }
+                      final priceChanged =
+                          (val - item.effectivePrice).abs() > 1e-6;
+                      if (!_photoTouched ||
+                          priceChanged ||
+                          item.customPrice != null) {
+                        await AppDatabase.instance.upsertCustomMaterialRate(
+                          CustomMaterialRateOverride(
+                            rateKey: item.rateKey,
+                            category: 'HARDWARE',
+                            code: item.code,
+                            name: item.name,
+                            unit: item.unit,
+                            price: val,
+                          ),
+                        );
+                      }
+                      if (CloudSyncService.instance.state.value.loggedIn) {
+                        CloudSyncService.instance.syncNow();
+                      }
                       if (context.mounted &&
                           ModalRoute.of(context)?.isCurrent == true) {
                         popped = true;
@@ -1714,7 +1896,7 @@ class _HardwarePriceEditDialogState extends State<_HardwarePriceEditDialog> {
                       }
                     } catch (e) {
                       if (context.mounted) {
-                        final msg = 'บันทึกราคาไม่สำเร็จ: $e';
+                        final msg = 'บันทึกข้อมูลไม่สำเร็จ: $e';
                         setState(() => _errorText = msg);
                         if (ScaffoldMessenger.maybeOf(context) != null) {
                           showToolkitSnackBar(context, msg);
@@ -1726,7 +1908,7 @@ class _HardwarePriceEditDialogState extends State<_HardwarePriceEditDialog> {
                       }
                     }
                   },
-            child: Text(_saving ? 'กำลังบันทึก...' : 'บันทึกราคา'),
+            child: Text(_saving ? 'กำลังบันทึก...' : 'บันทึก'),
           ),
         ],
       ),

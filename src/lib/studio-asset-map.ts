@@ -12,7 +12,7 @@ const SAFE_RASTER_DATA_URL_RE =
 export function sanitizeStudioCustomImageUrl(raw?: string | null): string {
   if (typeof raw !== "string") return "";
   const trimmed = raw.trim();
-  if (!trimmed || trimmed.length > 150000) return "";
+  if (!trimmed || trimmed.length > 450000) return "";
   if (SAFE_RASTER_DATA_URL_RE.test(trimmed)) return trimmed;
   return normalizeWebImageUrl(trimmed);
 }
@@ -558,16 +558,24 @@ const ALUPRO_HARDWARE_KEYWORDS: ReadonlyArray<readonly [string, string]> = [
     "/assets/alupro/48de300e.jpg"
   ],
   [
+    "ตัวหนีบแขวนกระจก",
+    "/assets/hardware/auto_clmp.jpg"
+  ],
+  [
+    "ตัวประคองพื้นบานเลื่อนออโต้",
+    "/assets/hardware/mkt_hg_gid.jpg"
+  ],
+  [
     "ตัวประคองพื้น",
-    "/assets/alupro/48de300e.jpg"
+    "/assets/hardware/mkt_hg_gid.jpg"
   ],
   [
     "มอเตอร์ประตูออโต้",
-    "/assets/alupro/9ddf6d4d.jpg"
+    "/assets/hardware/auto_op.jpg"
   ],
   [
     "เซนเซอร์เปิดประตู",
-    "/assets/alupro/1d9819d2.jpg"
+    "/assets/hardware/auto_sns.jpg"
   ],
   [
     "ใบเกล็ด",
@@ -947,7 +955,7 @@ const ALUPRO_HARDWARE_KEYWORDS: ReadonlyArray<readonly [string, string]> = [
   ],
   [
     "ซิลิโคน",
-    "/assets/alupro/523d300c.jpg"
+    "/assets/hardware/gen_sil_01.jpg"
   ],
   [
     "sealant",
@@ -1718,10 +1726,12 @@ const MARKET_HARDWARE_CODE_IMAGES: Record<string, string> = {
   "MKT-RUB-07": "/assets/hardware/mkt_rub_07.jpg",
   "MKT-RUB-10": "/assets/hardware/mkt_rub_10.jpg",
   "MKT-LOUV-SET": "/assets/profiles/alu_io_0208.png",
-  "AUTO-OP-1": "/assets/alupro/9ddf6d4d.jpg",
-  "AUTO-OP-2": "/assets/alupro/9ddf6d4d.jpg",
-  "AUTO-SNS": "/assets/alupro/1d9819d2.jpg",
-  "AUTO-GUIDE": "/assets/alupro/48de300e.jpg",
+  "AUTO-OP-1": "/assets/hardware/auto_op.jpg",
+  "AUTO-OP-2": "/assets/hardware/auto_op.jpg",
+  "AUTO-SNS": "/assets/hardware/auto_sns.jpg",
+  "AUTO-CLMP": "/assets/hardware/auto_clmp.jpg",
+  "AUTO-GUIDE": "/assets/hardware/mkt_hg_gid.jpg",
+  "GEN-SIL-01": "/assets/hardware/gen_sil_01.jpg",
 };
 
 export function resolveWebHardwareImage(

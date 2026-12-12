@@ -30,6 +30,7 @@ export interface InventoryItemDto {
   minStock: number;
   location: string;
   imageUrl: string;
+  defaultImageUrl?: string;
   isCustom: boolean;
   isActive: boolean;
   note: string;

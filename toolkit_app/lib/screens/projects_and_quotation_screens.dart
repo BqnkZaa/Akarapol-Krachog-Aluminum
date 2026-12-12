@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
@@ -2366,6 +2367,13 @@ class _ProjectPricingScreenState extends State<ProjectPricingScreen> {
           ),
         ),
       );
+      if (_workingProject.id != null && mounted) {
+        final freshAfter =
+            await AppDatabase.instance.getProject(_workingProject.id!);
+        if (freshAfter != null && mounted) {
+          setState(() => _workingProject = freshAfter);
+        }
+      }
     } finally {
       if (mounted) setState(() => _openingQuotation = false);
     }
@@ -2739,6 +2747,9 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
   late final TextEditingController _custContactCtrl;
   late final TextEditingController _projNameCtrl;
   late final TextEditingController _projLocCtrl;
+  final Set<String> _userEditedDocFields = {};
+  bool _hydratingCustomerDraft = false;
+  Timer? _customerDraftDebounce;
   late final TextEditingController _lumpSumCtrl;
   late final TextEditingController _discountCtrl;
   bool _discountIsPercent = false;
@@ -2884,13 +2895,21 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
           : DateFormat('dd/MM/yyyy')
               .format(now.add(const Duration(days: 30))),
     );
-    _custNameCtrl =
-        TextEditingController(text: edit?.customerName ?? _workingProject.name);
-    _custAddrCtrl = TextEditingController(text: edit?.customerAddress ?? '');
-    _custContactCtrl = TextEditingController(text: edit?.customerContact ?? '');
+    final initProjCustName = _workingProject.customerName.trim();
+    _custNameCtrl = TextEditingController(
+      text: edit?.customerName ??
+          (initProjCustName.isNotEmpty ? initProjCustName : _workingProject.name),
+    );
+    _custAddrCtrl = TextEditingController(
+      text: edit?.customerAddress ?? _workingProject.customerAddress,
+    );
+    _custContactCtrl = TextEditingController(
+      text: edit?.customerContact ?? _workingProject.customerPhone,
+    );
     _projNameCtrl =
         TextEditingController(text: edit?.projectName ?? _workingProject.name);
     _projLocCtrl = TextEditingController(text: edit?.projectLocation ?? '');
+    _attachCustomerDraftListeners();
     _discountCtrl = TextEditingController(
       text: edit != null ? _fmtNumInput(edit.discount) : '0',
     );
@@ -3101,6 +3120,207 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
 
     _populateLinesFromProject(_workingProject, isInit: true);
     _loadShopQuotationDefaults();
+    _loadSavedProjectCustomerInfo();
+  }
+
+  void _attachCustomerDraftListeners() {
+    void bind(TextEditingController ctrl, String fieldKey) {
+      ctrl.addListener(() {
+        if (_hydratingCustomerDraft) return;
+        _userEditedDocFields.add(fieldKey);
+        _scheduleCustomerDraftSave();
+      });
+    }
+
+    bind(_docTitleCtrl, 'docTitle');
+    bind(_custNameCtrl, 'customerName');
+    bind(_custAddrCtrl, 'customerAddress');
+    bind(_custContactCtrl, 'customerContact');
+    bind(_projNameCtrl, 'projectName');
+    bind(_projLocCtrl, 'projectLocation');
+  }
+
+  void _scheduleCustomerDraftSave() {
+    if (_workingProject.id == null || _isStaffLoggedIn()) return;
+    _customerDraftDebounce?.cancel();
+    _customerDraftDebounce = Timer(const Duration(milliseconds: 250), () {
+      _persistCustomerDraftNow();
+    });
+  }
+
+  ProjectQuotationCustomerDraft _buildCurrentCustomerDraft() =>
+      ProjectQuotationCustomerDraft(
+        docTitle: _docTitleCtrl.text.trim(),
+        customerName: _custNameCtrl.text.trim(),
+        customerAddress: _custAddrCtrl.text.trim(),
+        customerContact: _custContactCtrl.text.trim(),
+        projectName: _projNameCtrl.text.trim(),
+        projectLocation: _projLocCtrl.text.trim(),
+        updatedAt: DateTime.now().toUtc().toIso8601String(),
+      );
+
+  Future<void> _persistCustomerDraftNow({bool recordHistory = false}) async {
+    final pid = _workingProject.id;
+    if (pid == null || _isStaffLoggedIn()) return;
+    _customerDraftDebounce?.cancel();
+    _customerDraftDebounce = null;
+    try {
+      await AppDatabase.instance.saveProjectQuotationCustomerDraft(
+        pid,
+        _buildCurrentCustomerDraft(),
+        syncProjectCustomerColumns: true,
+        recordGlobalHistory: recordHistory,
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _loadSavedProjectCustomerInfo() async {
+    if (widget.editingQuotation != null) return;
+    final pid = _workingProject.id;
+    if (pid == null) return;
+    try {
+      final draft =
+          await AppDatabase.instance.getProjectQuotationCustomerDraft(pid);
+      final savedQts =
+          await AppDatabase.instance.listQuotationsForProject(pid);
+      final latestQt = savedQts.isNotEmpty ? savedQts.first : null;
+      final freshProj = await AppDatabase.instance.getProject(pid);
+      if (!mounted) return;
+
+      String pickFirstNonEmpty(List<String?> candidates) {
+        for (final c in candidates) {
+          final v = c?.trim() ?? '';
+          if (v.isNotEmpty) return v;
+        }
+        return '';
+      }
+
+      final baseProjTitle = (freshProj?.name ?? _workingProject.name).trim();
+      String pickCustomerName() {
+        for (final raw in [
+          draft?.customerName,
+          latestQt?.customerName,
+          freshProj?.customerName,
+        ]) {
+          final v = raw?.trim() ?? '';
+          if (v.isNotEmpty && v != baseProjTitle) return v;
+        }
+        return pickFirstNonEmpty([
+          draft?.customerName,
+          latestQt?.customerName,
+          freshProj?.customerName,
+          baseProjTitle,
+        ]);
+      }
+
+      final nextDocTitle = pickFirstNonEmpty([
+        draft?.docTitle,
+        latestQt?.docTitle,
+      ]);
+      final nextCustName = pickCustomerName();
+      final nextCustAddr = pickFirstNonEmpty([
+        draft?.customerAddress,
+        latestQt?.customerAddress,
+        freshProj?.customerAddress,
+      ]);
+      final nextCustContact = pickFirstNonEmpty([
+        draft?.customerContact,
+        latestQt?.customerContact,
+        freshProj?.customerPhone,
+      ]);
+      final nextProjName = pickFirstNonEmpty([
+        draft?.projectName,
+        latestQt?.projectName,
+        baseProjTitle,
+      ]);
+      final nextProjLoc = pickFirstNonEmpty([
+        draft?.projectLocation,
+        latestQt?.projectLocation,
+      ]);
+
+      _hydratingCustomerDraft = true;
+      try {
+        setState(() {
+          if (freshProj != null) {
+            _workingProject = freshProj;
+          }
+          if (!_userEditedDocFields.contains('docTitle') &&
+              nextDocTitle.isNotEmpty) {
+            _docTitleCtrl.text = nextDocTitle;
+          }
+          if (!_userEditedDocFields.contains('customerName') &&
+              nextCustName.isNotEmpty) {
+            _custNameCtrl.text = nextCustName;
+          }
+          if (!_userEditedDocFields.contains('customerAddress') &&
+              nextCustAddr.isNotEmpty) {
+            _custAddrCtrl.text = nextCustAddr;
+          }
+          if (!_userEditedDocFields.contains('customerContact') &&
+              nextCustContact.isNotEmpty) {
+            _custContactCtrl.text = nextCustContact;
+          }
+          if (!_userEditedDocFields.contains('projectName') &&
+              nextProjName.isNotEmpty) {
+            _projNameCtrl.text = nextProjName;
+          }
+          if (!_userEditedDocFields.contains('projectLocation') &&
+              nextProjLoc.isNotEmpty) {
+            _projLocCtrl.text = nextProjLoc;
+          }
+        });
+      } finally {
+        _hydratingCustomerDraft = false;
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _openCustomerHistoryPicker() async {
+    if (_isStaffLoggedIn()) return;
+    final history = await AppDatabase.instance.listSavedCustomerHistory();
+    if (!mounted) return;
+    if (history.isEmpty) {
+      showToolkitSnackBar(
+        context,
+        'ยังไม่มีประวัติลูกค้าเดิม — เมื่อกรอกและบันทึกใบเสนอราคา ระบบจะจำไว้ให้เลือกอัตโนมัติครับ',
+      );
+      return;
+    }
+    final picked = await showModalBottomSheet<SavedCustomerHistoryEntry>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => _CustomerHistoryPickerSheet(entries: history),
+    );
+    if (picked == null || !mounted) return;
+
+    _hydratingCustomerDraft = true;
+    try {
+      setState(() {
+        _custNameCtrl.text = picked.customerName;
+        _custAddrCtrl.text = picked.customerAddress;
+        _custContactCtrl.text = picked.customerContact;
+        if (picked.projectLocation.trim().isNotEmpty &&
+            _projLocCtrl.text.trim().isEmpty) {
+          _projLocCtrl.text = picked.projectLocation.trim();
+        }
+        _userEditedDocFields.addAll([
+          'customerName',
+          'customerAddress',
+          'customerContact',
+          if (picked.projectLocation.trim().isNotEmpty) 'projectLocation',
+        ]);
+      });
+    } finally {
+      _hydratingCustomerDraft = false;
+    }
+    await _persistCustomerDraftNow(recordHistory: true);
+    if (mounted) {
+      showToolkitSnackBar(
+        context,
+        'ดึงข้อมูลลูกค้า "${picked.customerName}" เรียบร้อยแล้ว',
+      );
+    }
   }
 
   Future<void> _loadShopQuotationDefaults() async {
@@ -3334,6 +3554,8 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
   Future<void> _openEditProjectPatterns() async {
     final pid = _workingProject.id;
     if (pid == null) return;
+    await _persistCustomerDraftNow(recordHistory: true);
+    if (!mounted) return;
     await Navigator.push(
       context,
       MaterialPageRoute(builder: (_) => ProjectDetailScreen(projectId: pid)),
@@ -3436,6 +3658,24 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
 
   @override
   void dispose() {
+    final shouldFlushDraft =
+        _customerDraftDebounce != null || _userEditedDocFields.isNotEmpty;
+    _customerDraftDebounce?.cancel();
+    _customerDraftDebounce = null;
+    if (shouldFlushDraft &&
+        _workingProject.id != null &&
+        !_isStaffLoggedIn()) {
+      final pid = _workingProject.id!;
+      final snapshot = _buildCurrentCustomerDraft();
+      AppDatabase.instance
+          .saveProjectQuotationCustomerDraft(
+            pid,
+            snapshot,
+            syncProjectCustomerColumns: true,
+            recordGlobalHistory: snapshot.hasAnyCustomerDetail,
+          )
+          .catchError((_) {});
+    }
     CloudSyncService.instance.state.removeListener(_onSyncStateChanged);
     _docTitleCtrl.dispose();
     _qtNumCtrl.dispose();
@@ -3583,6 +3823,9 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
         revisionTag: 'ตัวอย่างก่อนบันทึก',
         createdAt: DateTime.now(),
       );
+
+      await _persistCustomerDraftNow(recordHistory: true);
+      if (!mounted) return;
 
       final updated = await Navigator.push<bool>(
         context,
@@ -3749,6 +3992,48 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
                 _card(
                   title: '2. ข้อมูลเอกสารและลูกค้า',
                   children: [
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Row(
+                        children: [
+                          const Expanded(
+                            child: Text(
+                              'ระบบบันทึกข้อมูลลูกค้าไว้ในงานนี้ให้อัตโนมัติ (ย้อนกลับไปแก้ขนาดก็ไม่หาย)',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: ToolkitColors.slateMuted,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          FilledButton.tonalIcon(
+                            key: const ValueKey(
+                                'qt_pick_customer_history_btn'),
+                            style: FilledButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 6,
+                              ),
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              visualDensity: VisualDensity.compact,
+                            ),
+                            onPressed: _openCustomerHistoryPicker,
+                            icon: const Icon(
+                              Icons.person_search_outlined,
+                              size: 16,
+                            ),
+                            label: const Text(
+                              'ดึงประวัติลูกค้าเดิม',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                     _tf(_docTitleCtrl, 'หัวเอกสาร'),
                     _tf(_qtNumCtrl, 'เลขที่ใบเสนอราคา *'),
                     Row(
@@ -4986,6 +5271,21 @@ class _QuotationPreviewScreenState extends State<QuotationPreviewScreen> {
         );
       }
 
+      await AppDatabase.instance.saveProjectQuotationCustomerDraft(
+        persisted.projectId,
+        ProjectQuotationCustomerDraft(
+          docTitle: persisted.docTitle,
+          customerName: persisted.customerName,
+          customerAddress: persisted.customerAddress,
+          customerContact: persisted.customerContact,
+          projectName: persisted.projectName,
+          projectLocation: persisted.projectLocation,
+          updatedAt: DateTime.now().toUtc().toIso8601String(),
+        ),
+        syncProjectCustomerColumns: true,
+        recordGlobalHistory: true,
+      );
+
       final bytes = await QuotationPdfGenerator.generate(
         quotation: persisted,
         shopInfo: widget.shopInfo,
@@ -5928,6 +6228,179 @@ class _EditItemMetaDialogState extends State<_EditItemMetaDialog> {
             child: const Text('บันทึก'),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _CustomerHistoryPickerSheet extends StatefulWidget {
+  final List<SavedCustomerHistoryEntry> entries;
+
+  const _CustomerHistoryPickerSheet({required this.entries});
+
+  @override
+  State<_CustomerHistoryPickerSheet> createState() =>
+      _CustomerHistoryPickerSheetState();
+}
+
+class _CustomerHistoryPickerSheetState
+    extends State<_CustomerHistoryPickerSheet> {
+  final _searchCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final q = _searchCtrl.text.trim().toLowerCase();
+    final filtered = q.isEmpty
+        ? widget.entries
+        : widget.entries.where((e) {
+            final hay =
+                '${e.customerName} ${e.customerContact} ${e.customerAddress} ${e.projectLocation}'
+                    .toLowerCase();
+            return hay.contains(q);
+          }).toList();
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+
+    return Padding(
+      padding: EdgeInsets.fromLTRB(16, 12, 16, 16 + bottomInset),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.of(context).size.height * 0.78,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(
+                  Icons.person_search_outlined,
+                  color: ToolkitColors.royalBlue,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'เลือกจากประวัติลูกค้าเดิม (${widget.entries.length} รายชื่อ)',
+                    style: const TextStyle(
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w800,
+                      color: ToolkitColors.slateDark,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  onPressed: () => Navigator.pop(context),
+                  icon: const Icon(Icons.close_rounded),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _searchCtrl,
+              onChanged: (_) => setState(() {}),
+              decoration: const InputDecoration(
+                hintText: 'ค้นหาชื่อลูกค้า, เบอร์โทร, ที่อยู่...',
+                prefixIcon: Icon(Icons.search_rounded, size: 20),
+                border: OutlineInputBorder(),
+                isDense: true,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Flexible(
+              child: filtered.isEmpty
+                  ? const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 24),
+                      child: Center(
+                        child: Text(
+                          'ไม่พบรายชื่อลูกค้าที่ค้นหา',
+                          style: TextStyle(color: ToolkitColors.slateMuted),
+                        ),
+                      ),
+                    )
+                  : ListView.separated(
+                      shrinkWrap: true,
+                      itemCount: filtered.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: 6),
+                      itemBuilder: (_, idx) {
+                        final e = filtered[idx];
+                        final details = <String>[
+                          if (e.customerContact.isNotEmpty)
+                            'โทร: ${e.customerContact}',
+                          if (e.customerAddress.isNotEmpty) e.customerAddress,
+                          if (e.projectLocation.isNotEmpty)
+                            'ติดตั้ง: ${e.projectLocation}',
+                        ];
+                        return InkWell(
+                          borderRadius: BorderRadius.circular(12),
+                          onTap: () => Navigator.pop(context, e),
+                          child: Container(
+                            padding: const EdgeInsets.all(11),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: ToolkitColors.cardBorder,
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        e.customerName,
+                                        style: const TextStyle(
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w800,
+                                          color: ToolkitColors.slateDark,
+                                        ),
+                                      ),
+                                      if (details.isNotEmpty) ...[
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          details.join(' · '),
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 12,
+                                            color: ToolkitColors.slateBody,
+                                          ),
+                                        ),
+                                      ],
+                                      if (e.sourceLabel.isNotEmpty) ...[
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          e.sourceLabel,
+                                          style: const TextStyle(
+                                            fontSize: 10.5,
+                                            color: ToolkitColors.royalBlue,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                                const Icon(
+                                  Icons.chevron_right_rounded,
+                                  color: ToolkitColors.royalBlue,
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
       ),
     );
   }

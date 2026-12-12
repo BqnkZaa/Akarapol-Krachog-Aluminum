@@ -1,6 +1,12 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  experimental: process.env.VERCEL
+    ? undefined
+    : {
+        cpus: 2,
+        memoryBasedWorkersCount: true,
+      },
   async headers() {
     return [
       {

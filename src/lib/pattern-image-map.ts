@@ -553,12 +553,15 @@ function resolveCat5PatternAsset(patternId: string): string {
 }
 
 const SAFE_RELATIVE_ASSET_RE = /^\/(?:assets|downloads)\/[A-Za-z0-9._/-]+$/;
+const SAFE_RASTER_DATA_URI_RE =
+  /^data:image\/(?:jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/i;
+const MAX_RASTER_DATA_URI_LENGTH = 450_000;
 
 /**
  * Normalizes and validates an image URL for safe rendering in Web ERP & A4 Print PDF.
  * - Converts `assets/...` -> `/assets/...`
- * - Preserves safe `/assets/...`, `/downloads/...`, and `http(s)://...` URLs
- * - Rejects `javascript:`, `vbscript:`, `data:`, `file:`, Android device file paths,
+ * - Preserves safe `/assets/...`, `/downloads/...`, `http(s)://...`, and bounded raster `data:image/{jpeg,png,webp};base64,...` URLs
+ * - Rejects `javascript:`, `vbscript:`, non-raster `data:` (including SVG/HTML), `file:`, Android device file paths,
  *   protocol-relative `//...`, control characters, and `..` path traversal.
  */
 export function normalizeWebImageUrl(raw?: string | null): string {
@@ -566,13 +569,23 @@ export function normalizeWebImageUrl(raw?: string | null): string {
   const cleaned = raw.trim().replace(/\\/g, "/");
   if (!cleaned) return "";
   if (/[\u0000-\u001f\u007f]/.test(cleaned)) return "";
-  if (cleaned.includes("..")) return "";
 
   const lower = cleaned.toLowerCase();
+  if (lower.startsWith("data:")) {
+    if (
+      cleaned.length <= MAX_RASTER_DATA_URI_LENGTH &&
+      SAFE_RASTER_DATA_URI_RE.test(cleaned)
+    ) {
+      return cleaned;
+    }
+    return "";
+  }
+
+  if (cleaned.includes("..")) return "";
+
   if (
     lower.startsWith("javascript:") ||
     lower.startsWith("vbscript:") ||
-    lower.startsWith("data:") ||
     lower.startsWith("file:")
   ) {
     return "";

@@ -5,6 +5,7 @@ import { parseFiniteNumber, round2 } from "@/lib/erp-calc";
 import {
   ensureHardwareInventorySeeded,
   isLowStockItem,
+  resolveDefaultCatalogImageUrl,
   suggestedReorderQty,
 } from "@/lib/erp-inventory";
 import { normalizeWebImageUrl } from "@/lib/pattern-image-map";
@@ -50,6 +51,7 @@ export async function GET(
     const sanitizedItem = {
       ...item,
       unitCost: canSeeCost ? item.unitCost : 0,
+      defaultImageUrl: resolveDefaultCatalogImageUrl(item.id, item.skuCode),
       isLowStock: isLowStockItem(item),
       suggestedReorderQty: suggestedReorderQty(item),
       stockValue: canSeeCost ? round2(Math.max(0, item.qtyOnHand) * item.unitCost) : 0,
@@ -151,7 +153,9 @@ export async function PATCH(
     if (body.isActive !== undefined) {
       updateData.isActive = Boolean(body.isActive);
     }
-    if (body.imageUrl !== undefined) {
+    if (body.restoreDefaultImage === true) {
+      updateData.imageUrl = resolveDefaultCatalogImageUrl(existing.id, existing.skuCode);
+    } else if (body.imageUrl !== undefined) {
       updateData.imageUrl = normalizeWebImageUrl(
         typeof body.imageUrl === "string" ? body.imageUrl : ""
       );
@@ -174,6 +178,7 @@ export async function PATCH(
     return NextResponse.json({
       item: {
         ...updated,
+        defaultImageUrl: resolveDefaultCatalogImageUrl(updated.id, updated.skuCode),
         isLowStock: isLowStockItem(updated),
         suggestedReorderQty: suggestedReorderQty(updated),
         stockValue: round2(Math.max(0, updated.qtyOnHand) * updated.unitCost),

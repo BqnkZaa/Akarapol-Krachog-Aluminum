@@ -4626,12 +4626,24 @@ class _PricingWorkspaceWidgetState extends State<PricingWorkspaceWidget>
                 Row(
                   children: [
                     const Expanded(
-                      child: Text(
-                        '3. ต้นทุนอุปกรณ์ประกอบ',
-                        style: TextStyle(
-                          fontSize: 14.5,
-                          fontWeight: FontWeight.w700,
-                        ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '3. ต้นทุนอุปกรณ์ประกอบ',
+                            style: TextStyle(
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          Text(
+                            'แตะที่รายการเพื่อแก้ราคา / เปลี่ยนรูปอุปกรณ์',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: ToolkitColors.slateMuted,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                     Text(
@@ -4677,6 +4689,24 @@ class _PricingWorkspaceWidgetState extends State<PricingWorkspaceWidget>
                                 width: 42,
                                 height: 32,
                                 showZoomBadge: false,
+                              ),
+                              const SizedBox(width: 8),
+                            ] else ...[
+                              Container(
+                                width: 42,
+                                height: 32,
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFF8FAFC),
+                                  borderRadius: BorderRadius.circular(7),
+                                  border: Border.all(
+                                    color: ToolkitColors.cardBorder,
+                                  ),
+                                ),
+                                child: const Icon(
+                                  Icons.add_a_photo_outlined,
+                                  size: 15,
+                                  color: ToolkitColors.slateMuted,
+                                ),
                               ),
                               const SizedBox(width: 8),
                             ],
@@ -7506,11 +7536,18 @@ class _InlineHardwareRateDialog extends StatefulWidget {
 
 class _InlineHardwareRateDialogState extends State<_InlineHardwareRateDialog> {
   late final TextEditingController _ctrl;
+  String? _customImageUri;
+  bool _photoTouched = false;
   bool _saving = false;
 
   @override
   void initState() {
     super.initState();
+    final h = widget.line.item;
+    _customImageUri = AluproImageRegistry.instance.resolveUserHardwareOverride(
+      code: h.code,
+      name: h.name,
+    );
     _ctrl = TextEditingController(
       text: widget.line.unitPrice != null
           ? widget.line.unitPrice!.toStringAsFixed(2)
@@ -7537,6 +7574,12 @@ class _InlineHardwareRateDialogState extends State<_InlineHardwareRateDialog> {
         (h.code.trim().isNotEmpty
             ? 'HW|${h.code.trim()}|${h.name.trim()}'
             : 'HW||${h.name.trim()}');
+    final defaultImg =
+        AluproImageRegistry.instance.resolveDefaultHardwareAsset(
+              code: h.code,
+              name: h.name,
+            ) ??
+            rate?.imageAssetPath;
     return PopScope(
       canPop: !_saving,
       child: AlertDialog(
@@ -7546,6 +7589,21 @@ class _InlineHardwareRateDialogState extends State<_InlineHardwareRateDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              HardwarePhotoEditorSection(
+                currentImagePath: _customImageUri ?? defaultImg,
+                defaultImagePath: defaultImg,
+                hasCustomPhoto:
+                    _customImageUri != null && _customImageUri!.isNotEmpty,
+                zoomTitle: h.code.isNotEmpty ? '${h.code} · ${h.name}' : h.name,
+                enabled: !_saving,
+                onPhotoChanged: (nextUri) {
+                  setState(() {
+                    _customImageUri = nextUri;
+                    _photoTouched = true;
+                  });
+                },
+              ),
+              const SizedBox(height: 10),
               Text(
                 'จำนวนที่ใช้ในงานนี้: ${h.displayQty}',
                 style: const TextStyle(
@@ -7556,7 +7614,6 @@ class _InlineHardwareRateDialogState extends State<_InlineHardwareRateDialog> {
               const SizedBox(height: 10),
               TextField(
                 controller: _ctrl,
-                autofocus: true,
                 keyboardType:
                     const TextInputType.numberWithOptions(decimal: true),
                 decoration: InputDecoration(
@@ -7585,6 +7642,9 @@ class _InlineHardwareRateDialogState extends State<_InlineHardwareRateDialog> {
                       try {
                         await AppDatabase.instance
                             .deleteCustomMaterialRate(rKey);
+                        if (CloudSyncService.instance.state.value.loggedIn) {
+                          CloudSyncService.instance.syncNow();
+                        }
                         if (context.mounted) Navigator.pop(context, true);
                       } catch (e) {
                         if (context.mounted) {
@@ -7597,7 +7657,7 @@ class _InlineHardwareRateDialogState extends State<_InlineHardwareRateDialog> {
                         if (mounted) setState(() => _saving = false);
                       }
                     },
-              child: const Text('คืนค่าเริ่มต้น'),
+              child: const Text('คืนค่าราคาเริ่มต้น'),
             ),
           TextButton(
             onPressed: _saving ? null : () => Navigator.pop(context, false),
@@ -7614,32 +7674,58 @@ class _InlineHardwareRateDialogState extends State<_InlineHardwareRateDialog> {
                       );
                       return;
                     }
-                    final v = double.tryParse(_ctrl.text.trim());
-                    if (v == null || !v.isFinite || v < 0 || v > 1e12) {
+                    final rawPriceText = _ctrl.text.replaceAll(',', '').trim();
+                    double? v;
+                    if (rawPriceText.isNotEmpty) {
+                      v = double.tryParse(rawPriceText);
+                      if (v == null || !v.isFinite || v < 0 || v > 1e12) {
+                        showToolkitSnackBar(
+                          context,
+                          'กรุณากรอกราคาต่อหน่วยให้ถูกต้อง (>= 0)',
+                        );
+                        return;
+                      }
+                    } else if (!_photoTouched) {
                       showToolkitSnackBar(
                         context,
-                        'กรุณากรอกราคาต่อหน่วยให้ถูกต้อง (>= 0)',
+                        'กรุณากรอกราคาต่อหน่วย หรือเลือกรูปอุปกรณ์ใหม่',
                       );
                       return;
                     }
                     setState(() => _saving = true);
                     try {
-                      await AppDatabase.instance.upsertCustomMaterialRate(
-                        CustomMaterialRateOverride(
-                          rateKey: rKey,
-                          category: 'HARDWARE',
+                      if (_photoTouched) {
+                        await AppDatabase.instance.saveCustomHardwarePhoto(
                           code: h.code.trim(),
                           name: h.name.trim(),
-                          unit: unit,
-                          price: v,
-                        ),
-                      );
+                          imageDataUri: _customImageUri,
+                        );
+                      }
+                      final initialPriceStr = widget.line.unitPrice != null
+                          ? widget.line.unitPrice!.toStringAsFixed(2)
+                          : '';
+                      final priceChanged = rawPriceText != initialPriceStr;
+                      if (v != null && (!_photoTouched || priceChanged || rate?.customPrice != null)) {
+                        await AppDatabase.instance.upsertCustomMaterialRate(
+                          CustomMaterialRateOverride(
+                            rateKey: rKey,
+                            category: 'HARDWARE',
+                            code: h.code.trim(),
+                            name: h.name.trim(),
+                            unit: unit,
+                            price: v,
+                          ),
+                        );
+                      }
+                      if (CloudSyncService.instance.state.value.loggedIn) {
+                        CloudSyncService.instance.syncNow();
+                      }
                       if (context.mounted) Navigator.pop(context, true);
                     } catch (e) {
                       if (context.mounted) {
                         showToolkitSnackBar(
                           context,
-                          'ไม่สามารถบันทึกราคาอุปกรณ์ได้: $e',
+                          'ไม่สามารถบันทึกข้อมูลอุปกรณ์ได้: $e',
                         );
                       }
                     } finally {
@@ -8101,11 +8187,19 @@ class _EditMaterialRateDialog extends StatefulWidget {
 
 class _EditMaterialRateDialogState extends State<_EditMaterialRateDialog> {
   late final TextEditingController _priceCtrl;
+  String? _customImageUri;
+  bool _photoTouched = false;
   bool _saving = false;
 
   @override
   void initState() {
     super.initState();
+    if (widget.item.category == 'HARDWARE') {
+      _customImageUri = AluproImageRegistry.instance.resolveUserHardwareOverride(
+        code: widget.item.code,
+        name: widget.item.name,
+      );
+    }
     _priceCtrl = TextEditingController(
       text: widget.item.effectivePrice.toStringAsFixed(2),
     );
@@ -8123,6 +8217,14 @@ class _EditMaterialRateDialogState extends State<_EditMaterialRateDialog> {
 
   Widget _buildDialog(BuildContext context) {
     final item = widget.item;
+    final isHw = item.category == 'HARDWARE';
+    final defaultImg = isHw
+        ? (item.imageAssetPath ??
+            AluproImageRegistry.instance.resolveDefaultHardwareAsset(
+              code: item.code,
+              name: item.name,
+            ))
+        : null;
     return PopScope(
       canPop: !_saving,
       child: AlertDialog(
@@ -8133,6 +8235,25 @@ class _EditMaterialRateDialogState extends State<_EditMaterialRateDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              if (isHw) ...[
+                HardwarePhotoEditorSection(
+                  currentImagePath: _customImageUri ?? defaultImg,
+                  defaultImagePath: defaultImg,
+                  hasCustomPhoto:
+                      _customImageUri != null && _customImageUri!.isNotEmpty,
+                  zoomTitle: item.code.isNotEmpty
+                      ? '${item.code} · ${item.name}'
+                      : item.name,
+                  enabled: !_saving,
+                  onPhotoChanged: (nextUri) {
+                    setState(() {
+                      _customImageUri = nextUri;
+                      _photoTouched = true;
+                    });
+                  },
+                ),
+                const SizedBox(height: 10),
+              ],
               Text(
                 'หมวด: ${item.category == 'GLASS' ? 'กระจก' : 'อุปกรณ์ประกอบ'} · หน่วย: ${item.unit}',
                 style: const TextStyle(
@@ -8143,7 +8264,7 @@ class _EditMaterialRateDialogState extends State<_EditMaterialRateDialog> {
               const SizedBox(height: 12),
               TextField(
                 controller: _priceCtrl,
-                autofocus: true,
+                autofocus: !isHw,
                 keyboardType:
                     const TextInputType.numberWithOptions(decimal: true),
                 decoration: InputDecoration(
@@ -8172,6 +8293,9 @@ class _EditMaterialRateDialogState extends State<_EditMaterialRateDialog> {
                       try {
                         await AppDatabase.instance
                             .deleteCustomMaterialRate(item.rateKey);
+                        if (CloudSyncService.instance.state.value.loggedIn) {
+                          CloudSyncService.instance.syncNow();
+                        }
                         if (context.mounted) Navigator.pop(context, true);
                       } catch (e) {
                         if (context.mounted) {
@@ -8184,7 +8308,7 @@ class _EditMaterialRateDialogState extends State<_EditMaterialRateDialog> {
                         if (mounted) setState(() => _saving = false);
                       }
                     },
-              child: const Text('คืนค่าเริ่มต้น'),
+              child: const Text('คืนค่าราคาเริ่มต้น'),
             ),
           TextButton(
             onPressed: _saving ? null : () => Navigator.pop(context, false),
@@ -8201,7 +8325,9 @@ class _EditMaterialRateDialogState extends State<_EditMaterialRateDialog> {
                       );
                       return;
                     }
-                    final v = double.tryParse(_priceCtrl.text.trim());
+                    final v = double.tryParse(
+                      _priceCtrl.text.replaceAll(',', '').trim(),
+                    );
                     if (v == null || !v.isFinite || v < 0 || v > 1e12) {
                       showToolkitSnackBar(
                         context,
@@ -8211,22 +8337,36 @@ class _EditMaterialRateDialogState extends State<_EditMaterialRateDialog> {
                     }
                     setState(() => _saving = true);
                     try {
-                      await AppDatabase.instance.upsertCustomMaterialRate(
-                        CustomMaterialRateOverride(
-                          rateKey: item.rateKey,
-                          category: item.category,
+                      if (isHw && _photoTouched) {
+                        await AppDatabase.instance.saveCustomHardwarePhoto(
                           code: item.code,
                           name: item.name,
-                          unit: item.unit,
-                          price: v,
-                        ),
-                      );
+                          imageDataUri: _customImageUri,
+                        );
+                      }
+                      final priceChanged =
+                          (v - item.effectivePrice).abs() > 1e-6;
+                      if (!isHw || !_photoTouched || priceChanged || item.customPrice != null) {
+                        await AppDatabase.instance.upsertCustomMaterialRate(
+                          CustomMaterialRateOverride(
+                            rateKey: item.rateKey,
+                            category: item.category,
+                            code: item.code,
+                            name: item.name,
+                            unit: item.unit,
+                            price: v,
+                          ),
+                        );
+                      }
+                      if (CloudSyncService.instance.state.value.loggedIn) {
+                        CloudSyncService.instance.syncNow();
+                      }
                       if (context.mounted) Navigator.pop(context, true);
                     } catch (e) {
                       if (context.mounted) {
                         showToolkitSnackBar(
                           context,
-                          'ไม่สามารถบันทึกราคาได้: $e',
+                          'ไม่สามารถบันทึกข้อมูลได้: $e',
                         );
                       }
                     } finally {
