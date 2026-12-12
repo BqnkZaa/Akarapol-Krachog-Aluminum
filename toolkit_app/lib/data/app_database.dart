@@ -3477,6 +3477,18 @@ class AppDatabase {
     return generated;
   }
 
+  /// Resolves (or lazily generates & persists) a collision-free cloud document ID (`qts_...`)
+  /// for a local `SavedQuotation` so re-sharing or updating the same quotation always updates
+  /// the exact same public A4 share URL (`/share/doc/[id]?t=...`).
+  Future<String> getOrCreateQuotationCloudShareId(int quotationId) async {
+    final key = 'qt_share_doc_id_$quotationId';
+    final existing = (await _getFlag(key))?.trim() ?? '';
+    if (existing.isNotEmpty) return existing;
+    final generated = _generateCloudId('qts');
+    await _setFlag(key, generated);
+    return generated;
+  }
+
   // =========================================================================
   // PHASE 3 (v0.3.0) — HARDWARE INVENTORY & STOCK CONTROL
   // =========================================================================

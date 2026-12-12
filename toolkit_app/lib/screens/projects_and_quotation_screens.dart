@@ -5081,6 +5081,7 @@ class _QuotationPreviewScreenState extends State<QuotationPreviewScreen> {
   bool _didSaveOrUpdate = false;
   bool _openingEdit = false;
   bool _pdfActionBusy = false;
+  bool _copyingLink = false;
   Uint8List? _pdfBytes;
   late CloudSyncState _lastSyncState;
 
@@ -5170,11 +5171,15 @@ class _QuotationPreviewScreenState extends State<QuotationPreviewScreen> {
     }
   }
 
-  Future<void> _saveQuotationNow({bool asNewRevision = false}) async {
-    if (_isSaved || _saving) return;
+  Future<SavedQuotation?> _persistQuotationInternal({
+    bool asNewRevision = false,
+    bool awaitPdfRebuild = true,
+  }) async {
+    if (_isSaved) return _qt;
+    if (_saving) return null;
     if (_isStaffLoggedIn()) {
       showToolkitSnackBar(context, 'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น');
-      return;
+      return null;
     }
     setState(() => _saving = true);
     try {
@@ -5205,7 +5210,7 @@ class _QuotationPreviewScreenState extends State<QuotationPreviewScreen> {
             'เลขที่ใบเสนอราคา $finalQtNumber ถูกใช้งานแล้ว กรุณาใช้เลขที่ใหม่',
           );
         }
-        return;
+        return null;
       }
 
       final toSave = SavedQuotation(
@@ -5286,29 +5291,90 @@ class _QuotationPreviewScreenState extends State<QuotationPreviewScreen> {
         recordGlobalHistory: true,
       );
 
-      final bytes = await QuotationPdfGenerator.generate(
-        quotation: persisted,
-        shopInfo: widget.shopInfo,
-      );
-      if (!mounted) return;
-      setState(() {
-        _qt = persisted;
-        _isSaved = true;
-        _didSaveOrUpdate = true;
-        _pdfBytes = bytes;
-      });
-      showToolkitSnackBar(
-        context,
-        updateExisting
-            ? 'อัปเดตใบเสนอราคา ${_qt.qtNumber} แล้ว'
-            : 'บันทึกใบเสนอราคา ${_qt.qtNumber} แล้ว',
-      );
+      if (awaitPdfRebuild) {
+        final bytes = await QuotationPdfGenerator.generate(
+          quotation: persisted,
+          shopInfo: widget.shopInfo,
+        );
+        if (!mounted) return persisted;
+        setState(() {
+          _qt = persisted;
+          _isSaved = true;
+          _didSaveOrUpdate = true;
+          _pdfBytes = bytes;
+        });
+      } else {
+        if (!mounted) return persisted;
+        setState(() {
+          _qt = persisted;
+          _isSaved = true;
+          _didSaveOrUpdate = true;
+        });
+        unawaited(_buildPdf());
+      }
+
+      if (mounted) {
+        showToolkitSnackBar(
+          context,
+          updateExisting
+              ? 'อัปเดตใบเสนอราคา ${_qt.qtNumber} แล้ว'
+              : 'บันทึกใบเสนอราคา ${_qt.qtNumber} แล้ว',
+        );
+      }
+      return persisted;
     } catch (e) {
       if (mounted) {
         showToolkitSnackBar(context, 'ไม่สามารถบันทึกใบเสนอราคาได้: $e');
       }
+      return null;
     } finally {
       if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _saveQuotationNow({bool asNewRevision = false}) async {
+    await _persistQuotationInternal(
+      asNewRevision: asNewRevision,
+      awaitPdfRebuild: true,
+    );
+  }
+
+  Future<void> _copyShareLinkNow() async {
+    if (_copyingLink || _saving) return;
+    if (_isStaffLoggedIn()) {
+      showToolkitSnackBar(context, 'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น');
+      return;
+    }
+
+    SavedQuotation targetQt = _qt;
+    if (!_isSaved) {
+      final saved = await _persistQuotationInternal(
+        asNewRevision: false,
+        awaitPdfRebuild: false,
+      );
+      if (saved == null || !mounted) return;
+      targetQt = saved;
+    }
+
+    setState(() => _copyingLink = true);
+    try {
+      final res =
+          await CloudSyncService.instance.publishSavedQuotationShareLink(
+        targetQt,
+      );
+      if (!mounted) return;
+      if (!res.ok || res.shareUrl.isEmpty) {
+        showToolkitSnackBar(context, res.message);
+        return;
+      }
+      await copyAndShowShareLinkSheet(
+        context,
+        docTitle: 'ใบเสนอราคา ${targetQt.qtNumber} — ${targetQt.customerName}',
+        shareUrl: res.shareUrl,
+        shareText: res.shareText,
+      );
+    } finally {
+      if (mounted) setState(() => _copyingLink = false);
     }
   }
 
@@ -5407,6 +5473,15 @@ class _QuotationPreviewScreenState extends State<QuotationPreviewScreen> {
                 icon: const Icon(Icons.edit_note_rounded),
               ),
             IconButton(
+              key: const ValueKey('qt_preview_appbar_copy_link_btn'),
+              tooltip: 'คัดลอกลิงก์ (วางใน LINE / LINE@)',
+              onPressed: (_saving || _copyingLink) ? null : _copyShareLinkNow,
+              icon: const Icon(
+                Icons.link_rounded,
+                color: ToolkitColors.lineGreen,
+              ),
+            ),
+            IconButton(
               tooltip: 'แชร์ PDF',
               onPressed: (_isSaved && _pdfBytes != null && !_pdfActionBusy)
                   ? () => _sharePdf(fileName)
@@ -5475,6 +5550,19 @@ class _QuotationPreviewScreenState extends State<QuotationPreviewScreen> {
                                 : 'บันทึกใบเสนอราคา',
                           ),
                         ),
+                        FilledButton.icon(
+                          key: const ValueKey(
+                              'qt_preview_save_and_copy_link_btn'),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: ToolkitColors.lineGreen,
+                            foregroundColor: Colors.white,
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          onPressed:
+                              (_saving || _copyingLink) ? null : _copyShareLinkNow,
+                          icon: const Icon(Icons.link_rounded, size: 16),
+                          label: const Text('บันทึก & คัดลอกลิงก์ (LINE@)'),
+                        ),
                         if (isUpdatingExisting)
                           OutlinedButton(
                             key: const ValueKey('qt_preview_save_rev_btn'),
@@ -5508,8 +5596,8 @@ class _QuotationPreviewScreenState extends State<QuotationPreviewScreen> {
                     ),
             ),
 
-            // State 2 Unlocked Bottom Navy Bar
-            if (_isSaved && _pdfBytes != null)
+            // State 2 Unlocked Bottom Bar (Instant Copy Link for LINE / LINE@ + Share PDF + Print)
+            if (_isSaved)
               Container(
                 padding: const EdgeInsets.fromLTRB(12, 10, 12, 14),
                 decoration: const BoxDecoration(
@@ -5519,48 +5607,88 @@ class _QuotationPreviewScreenState extends State<QuotationPreviewScreen> {
                 ),
                 child: SafeArea(
                   top: false,
-                  child: Row(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: ToolkitColors.deepNavy,
-                          side: const BorderSide(
-                              color: ToolkitColors.cardBorder),
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 12, vertical: 13),
-                        ),
-                        onPressed:
-                            _openingEdit ? null : _openEditSavedQuotation,
-                        icon: const Icon(Icons.edit_note_rounded, size: 18),
-                        label: const Text('แก้ไข'),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
+                      SizedBox(
+                        width: double.infinity,
                         child: FilledButton.icon(
+                          key: const ValueKey('qt_preview_copy_link_btn'),
                           style: FilledButton.styleFrom(
-                            backgroundColor: ToolkitColors.deepNavy,
-                            padding: const EdgeInsets.symmetric(vertical: 13),
+                            backgroundColor: ToolkitColors.lineGreen,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(vertical: 12),
                           ),
-                          onPressed: _pdfActionBusy
-                              ? null
-                              : () => _sharePdf(fileName),
-                          icon: const Icon(Icons.share_outlined, size: 18),
-                          label: const Text('แชร์ PDF'),
+                          onPressed: _copyingLink ? null : _copyShareLinkNow,
+                          icon: _copyingLink
+                              ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Colors.white,
+                                  ),
+                                )
+                              : const Icon(Icons.link_rounded, size: 19),
+                          label: Text(
+                            _copyingLink
+                                ? 'กำลังสร้างลิงก์แชร์...'
+                                : 'คัดลอกลิงก์ส่งลูกค้า (วางใน LINE / LINE@)',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13.5,
+                            ),
+                          ),
                         ),
                       ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: FilledButton.icon(
-                          style: FilledButton.styleFrom(
-                            backgroundColor: ToolkitColors.royalBlue,
-                            padding: const EdgeInsets.symmetric(vertical: 13),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: ToolkitColors.deepNavy,
+                              side: const BorderSide(
+                                  color: ToolkitColors.cardBorder),
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 12, vertical: 11),
+                            ),
+                            onPressed:
+                                _openingEdit ? null : _openEditSavedQuotation,
+                            icon:
+                                const Icon(Icons.edit_note_rounded, size: 18),
+                            label: const Text('แก้ไข'),
                           ),
-                          onPressed: _pdfActionBusy
-                              ? null
-                              : () => _printPdf(fileName),
-                          icon: const Icon(Icons.print_outlined, size: 18),
-                          label: const Text('บันทึก / พิมพ์'),
-                        ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: FilledButton.icon(
+                              style: FilledButton.styleFrom(
+                                backgroundColor: ToolkitColors.deepNavy,
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 11),
+                              ),
+                              onPressed: (_pdfActionBusy || _pdfBytes == null)
+                                  ? null
+                                  : () => _sharePdf(fileName),
+                              icon: const Icon(Icons.share_outlined, size: 18),
+                              label: const Text('แชร์ PDF'),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: FilledButton.icon(
+                              style: FilledButton.styleFrom(
+                                backgroundColor: ToolkitColors.royalBlue,
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 11),
+                              ),
+                              onPressed: (_pdfActionBusy || _pdfBytes == null)
+                                  ? null
+                                  : () => _printPdf(fileName),
+                              icon: const Icon(Icons.print_outlined, size: 18),
+                              label: const Text('บันทึก / พิมพ์'),
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -5590,6 +5718,7 @@ class _QuotationHistoryScreenState extends State<QuotationHistoryScreen> {
   ShopInfo _shop = const ShopInfo();
   bool _loading = true;
   bool _openingEdit = false;
+  bool _copyingLink = false;
   late CloudSyncState _lastSyncState;
 
   @override
@@ -5678,6 +5807,32 @@ class _QuotationHistoryScreenState extends State<QuotationHistoryScreen> {
     }
   }
 
+  Future<void> _copyHistoryQuotationLink(SavedQuotation q) async {
+    if (_copyingLink) return;
+    if (_isStaffLoggedIn()) {
+      showToolkitSnackBar(context, 'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น');
+      return;
+    }
+    setState(() => _copyingLink = true);
+    try {
+      final res =
+          await CloudSyncService.instance.publishSavedQuotationShareLink(q);
+      if (!mounted) return;
+      if (!res.ok || res.shareUrl.isEmpty) {
+        showToolkitSnackBar(context, res.message);
+        return;
+      }
+      await copyAndShowShareLinkSheet(
+        context,
+        docTitle: 'ใบเสนอราคา ${q.qtNumber} — ${q.customerName}',
+        shareUrl: res.shareUrl,
+        shareText: res.shareText,
+      );
+    } finally {
+      if (mounted) setState(() => _copyingLink = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_isStaffLoggedIn()) {
@@ -5715,42 +5870,43 @@ class _QuotationHistoryScreenState extends State<QuotationHistoryScreen> {
                       borderRadius: BorderRadius.circular(14),
                       border: Border.all(color: ToolkitColors.cardBorder),
                     ),
-                    child: Row(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                q.qtNumber,
-                                style: const TextStyle(
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w700,
-                                  color: ToolkitColors.royalBlue,
-                                ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                '${q.modeThaiLabel} · ลูกค้า: ${q.customerName}',
-                                style: const TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              Text(
-                                '${q.revisionTag} · วันที่ออก ${q.issueDate}',
-                                style: const TextStyle(
-                                  fontSize: 11.5,
-                                  color: ToolkitColors.slateMuted,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.end,
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    q.qtNumber,
+                                    style: const TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w700,
+                                      color: ToolkitColors.royalBlue,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    '${q.modeThaiLabel} · ลูกค้า: ${q.customerName}',
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  Text(
+                                    '${q.revisionTag} · วันที่ออก ${q.issueDate}',
+                                    style: const TextStyle(
+                                      fontSize: 11.5,
+                                      color: ToolkitColors.slateMuted,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 8),
                             Text(
                               '฿${_moneyFmt.format(q.netTotal)}',
                               style: const TextStyle(
@@ -5759,12 +5915,44 @@ class _QuotationHistoryScreenState extends State<QuotationHistoryScreen> {
                                 color: ToolkitColors.slateDark,
                               ),
                             ),
-                            const SizedBox(height: 6),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          alignment: WrapAlignment.end,
+                          children: [
+                            OutlinedButton.icon(
+                              key: ValueKey('qt_hist_copy_link_$i'),
+                              style: OutlinedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 10, vertical: 5),
+                                minimumSize: Size.zero,
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                foregroundColor: ToolkitColors.lineGreenDark,
+                                backgroundColor: const Color(0xFFF0FDF4),
+                                side: const BorderSide(
+                                  color: Color(0xFF6EE7B7),
+                                ),
+                              ),
+                              onPressed: _copyingLink
+                                  ? null
+                                  : () => _copyHistoryQuotationLink(q),
+                              icon: const Icon(Icons.link_rounded, size: 15),
+                              label: const Text(
+                                'คัดลอกลิงก์ (LINE@)',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
                             OutlinedButton.icon(
                               key: ValueKey('qt_hist_edit_$i'),
                               style: OutlinedButton.styleFrom(
                                 padding: const EdgeInsets.symmetric(
-                                    horizontal: 9, vertical: 3),
+                                    horizontal: 10, vertical: 5),
                                 minimumSize: Size.zero,
                                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                                 foregroundColor: ToolkitColors.royalBlue,
@@ -5773,8 +5961,9 @@ class _QuotationHistoryScreenState extends State<QuotationHistoryScreen> {
                                       .withValues(alpha: 0.4),
                                 ),
                               ),
-                              onPressed:
-                                  _openingEdit ? null : () => _editQuotation(q),
+                              onPressed: _openingEdit
+                                  ? null
+                                  : () => _editQuotation(q),
                               icon: const Icon(Icons.edit_note_rounded,
                                   size: 15),
                               label: const Text(

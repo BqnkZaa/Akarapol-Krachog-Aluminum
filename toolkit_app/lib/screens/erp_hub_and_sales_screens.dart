@@ -702,6 +702,7 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
   String? _loadError;
   bool _busy = false;
   bool _exportingPdf = false;
+  bool _copyingLink = false;
   late CloudSyncState _lastSyncState;
 
   bool get _canOffice =>
@@ -1412,6 +1413,27 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
     }
   }
 
+  Future<void> _copyDocShareLink(ErpDocumentModel doc) async {
+    if (!_canOffice || _copyingLink || doc.status == 'CANCELLED') return;
+    setState(() => _copyingLink = true);
+    try {
+      final res = await CloudSyncService.instance.publishErpDocShareLink(doc);
+      if (!mounted) return;
+      if (!res.ok || res.shareUrl.isEmpty) {
+        showToolkitSnackBar(context, res.message);
+        return;
+      }
+      await copyAndShowShareLinkSheet(
+        context,
+        docTitle: '${doc.docNumber} — ${doc.customerName}',
+        shareUrl: res.shareUrl,
+        shareText: res.shareText,
+      );
+    } finally {
+      if (mounted) setState(() => _copyingLink = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final screenTitle = widget.poOnly ? 'ใบสั่งซื้อ (PO)' : 'เอกสารขาย (QT/BL/TIV/RC)';
@@ -1619,6 +1641,23 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
                                     onPressed: _busy ? null : () => _recordPaymentDialog(d),
                                     icon: const Icon(Icons.payments_outlined, size: 15),
                                     label: const Text('รับเงิน', style: TextStyle(fontSize: 11.5)),
+                                  ),
+                                if (!isCancelled)
+                                  OutlinedButton.icon(
+                                    key: ValueKey('erp_doc_copy_link_${d.id}'),
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: ToolkitColors.lineGreenDark,
+                                      side: const BorderSide(color: Color(0xFF6EE7B7)),
+                                      backgroundColor: const Color(0xFFF0FDF4),
+                                    ),
+                                    onPressed: (_busy || _copyingLink)
+                                        ? null
+                                        : () => _copyDocShareLink(d),
+                                    icon: const Icon(Icons.link_rounded, size: 15),
+                                    label: const Text(
+                                      'คัดลอกลิงก์ (LINE@)',
+                                      style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                                    ),
                                   ),
                                 OutlinedButton.icon(
                                   onPressed: (_busy || _exportingPdf)

@@ -141,6 +141,24 @@ class CloudSyncResult {
   });
 }
 
+class CloudShareLinkResult {
+  final bool ok;
+  final String docId;
+  final String docNumber;
+  final String shareUrl;
+  final String shareText;
+  final String message;
+
+  const CloudShareLinkResult({
+    required this.ok,
+    this.docId = '',
+    this.docNumber = '',
+    this.shareUrl = '',
+    this.shareText = '',
+    required this.message,
+  });
+}
+
 class _PushChunk {
   final List<Map<String, dynamic>> pendingProjects;
   final List<Map<String, dynamic>> projMutations;
@@ -2349,5 +2367,163 @@ class CloudSyncService {
         message: 'ไม่มีสัญญาณอินเทอร์เน็ต — ข้อมูลเก็บในเครื่องเรียบร้อย จะซิงค์เมื่อออนไลน์',
       );
     }
+  }
+
+  /// Publishes (or updates) an APK calculator/project `SavedQuotation` to Cloud ERP
+  /// (`POST /api/erp/share-link`) and returns an instant public A4 share URL (`/share/doc/[id]?t=...`)
+  /// ready to copy & paste into LINE or LINE@ (LINE Official Account).
+  Future<CloudShareLinkResult> publishSavedQuotationShareLink(
+    SavedQuotation qt,
+  ) async {
+    try {
+      final db = AppDatabase.instance;
+      final access = await db.getCloudAccessState();
+      final session = access.session;
+      if (access.expired || session == null || !session.canAccessOffice) {
+        return const CloudShareLinkResult(
+          ok: false,
+          message:
+              'กรุณาเข้าสู่ระบบบัญชีเจ้าของร้านหรือออฟฟิศที่เมนู "ซิงค์คลาวด์" ก่อนสร้างลิงก์แชร์',
+        );
+      }
+
+      final shareDocId = qt.id != null
+          ? await db.getOrCreateQuotationCloudShareId(qt.id!)
+          : db.generateLocalId('qts');
+      final projectCloudId = await db.getProjectCloudId(qt.projectId);
+      final baseUrl = session.serverUrl.trim().replaceAll(RegExp(r'/+$'), '');
+      final uri = Uri.parse('$baseUrl/api/erp/share-link');
+
+      final resp = await transport.postJson(
+        uri,
+        <String, dynamic>{
+          'kind': 'saved_quotation',
+          'shareDocId': shareDocId,
+          if (projectCloudId != null && projectCloudId.isNotEmpty)
+            'projectCloudId': projectCloudId,
+          'qtNumber': qt.qtNumber,
+          'docTitle': qt.docTitle,
+          'mode': qt.mode,
+          'issueDate': qt.issueDate,
+          'validUntil': qt.validUntil,
+          'customerName': qt.customerName,
+          'customerAddress': qt.customerAddress,
+          'customerContact': qt.customerContact,
+          'projectName': qt.projectName,
+          'projectLocation': qt.projectLocation,
+          'lines': qt.lines.map((e) => e.toJson()).toList(),
+          'lumpSumPrice': qt.lumpSumPrice,
+          'discount': qt.discount,
+          'vatEnabled': qt.vatEnabled,
+          'subtotal': qt.subtotal,
+          'vatAmount': qt.vatAmount,
+          'netTotal': qt.netTotal,
+          'paymentTerms': qt.paymentTerms,
+          'leadTime': qt.leadTime,
+          'warranty': qt.warranty,
+          'remarks': qt.remarks,
+          'revisionTag': qt.revisionTag,
+        },
+        headers: <String, String>{
+          'Authorization': 'Bearer ${session.token}',
+        },
+      );
+
+      return _parseShareLinkHttpResponse(resp);
+    } catch (e) {
+      return const CloudShareLinkResult(
+        ok: false,
+        message:
+            'ไม่สามารถเชื่อมต่ออินเทอร์เน็ตเพื่อสร้างลิงก์แชร์ได้ กรุณาตรวจสอบสัญญาณเน็ตแล้วลองใหม่',
+      );
+    }
+  }
+
+  /// Publishes (if still pending local sync) and returns the public A4 share URL
+  /// for an `ErpDocumentModel` (`QT`, `BL`, `TIV`, `RC`, `CN`, `DN`, `PO`).
+  Future<CloudShareLinkResult> publishErpDocShareLink(
+    ErpDocumentModel doc,
+  ) async {
+    try {
+      final db = AppDatabase.instance;
+      final access = await db.getCloudAccessState();
+      final session = access.session;
+      if (access.expired || session == null || !session.canAccessOffice) {
+        return const CloudShareLinkResult(
+          ok: false,
+          message:
+              'กรุณาเข้าสู่ระบบบัญชีเจ้าของร้านหรือออฟฟิศที่เมนู "ซิงค์คลาวด์" ก่อนสร้างลิงก์แชร์',
+        );
+      }
+
+      final latest = await db.getErpDocument(doc.id) ?? doc;
+      final baseUrl = session.serverUrl.trim().replaceAll(RegExp(r'/+$'), '');
+      final uri = Uri.parse('$baseUrl/api/erp/share-link');
+
+      final resp = await transport.postJson(
+        uri,
+        <String, dynamic>{
+          'kind': 'erp_doc',
+          'docId': latest.id,
+          'doc': latest.toCloudJson(),
+        },
+        headers: <String, String>{
+          'Authorization': 'Bearer ${session.token}',
+        },
+      );
+
+      final parsed = _parseShareLinkHttpResponse(resp);
+      if (parsed.ok && latest.syncStatus == 'pending') {
+        syncNow();
+      }
+      return parsed;
+    } catch (e) {
+      return const CloudShareLinkResult(
+        ok: false,
+        message:
+            'ไม่สามารถเชื่อมต่ออินเทอร์เน็ตเพื่อสร้างลิงก์แชร์ได้ กรุณาตรวจสอบสัญญาณเน็ตแล้วลองใหม่',
+      );
+    }
+  }
+
+  CloudShareLinkResult _parseShareLinkHttpResponse(CloudHttpResponse resp) {
+    Map<String, dynamic> decoded = const <String, dynamic>{};
+    try {
+      final raw = jsonDecode(resp.body);
+      if (raw is Map<String, dynamic>) decoded = raw;
+    } catch (_) {}
+
+    if (resp.statusCode == 200) {
+      final shareUrl = (decoded['shareUrl'] as String?)?.trim() ?? '';
+      final shareText = (decoded['shareText'] as String?)?.trim() ?? shareUrl;
+      final docId = (decoded['docId'] as String?)?.trim() ?? '';
+      final docNumber = (decoded['docNumber'] as String?)?.trim() ?? '';
+      if (shareUrl.isNotEmpty) {
+        return CloudShareLinkResult(
+          ok: true,
+          docId: docId,
+          docNumber: docNumber,
+          shareUrl: shareUrl,
+          shareText: shareText.isNotEmpty ? shareText : shareUrl,
+          message: 'คัดลอกลิงก์เรียบร้อยแล้ว! นำไปวางใน LINE หรือ LINE@ ได้เลย',
+        );
+      }
+    }
+
+    if (resp.statusCode == 401) {
+      return const CloudShareLinkResult(
+        ok: false,
+        message:
+            'เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่ที่เมนู "ซิงค์คลาวด์" ก่อนสร้างลิงก์แชร์',
+      );
+    }
+
+    final serverErr = (decoded['error'] as String?)?.trim() ?? '';
+    return CloudShareLinkResult(
+      ok: false,
+      message: serverErr.isNotEmpty
+          ? serverErr
+          : 'สร้างลิงก์แชร์ไม่สำเร็จ (รหัส ${resp.statusCode})',
+    );
   }
 }

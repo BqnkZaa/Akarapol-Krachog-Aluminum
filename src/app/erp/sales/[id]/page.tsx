@@ -18,7 +18,9 @@ import {
   PackagePlus,
 } from "lucide-react";
 import { PoReceiveStockModal } from "@/components/erp/InventoryModals";
-import ShareToLineButtons from "@/components/erp/ShareToLineButtons";
+import ShareToLineButtons, {
+  InlineShareLinkBar,
+} from "@/components/erp/ShareToLineButtons";
 import {
   calculateDocumentTotals,
   DiscountType,
@@ -1095,6 +1097,23 @@ export default function SalesDocDetailPage() {
           )}
         </div>
       </div>
+
+      {doc.status !== "CANCELLED" && (
+        <InlineShareLinkBar
+          docId={doc.id}
+          docLabel={tMeta.th}
+          refreshKey={doc.grandTotal}
+          hasPendingSave={hasPendingTotalsSave}
+          onBeforeShare={async () => {
+            if (hasPendingTotalsSave()) {
+              await flushPendingTotalsSave();
+              return true;
+            }
+            return false;
+          }}
+          onCopiedToast={notify}
+        />
+      )}
 
       {toast && (
         <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-3 text-sm font-semibold text-emerald-800">
