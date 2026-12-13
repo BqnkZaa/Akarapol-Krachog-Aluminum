@@ -4,6 +4,7 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import '../engine/thai_baht_text.dart';
 import '../models/app_models.dart';
+import '../services/thai_tax_lookup_service.dart';
 import 'pdf_fonts.dart';
 
 class QuotationPdfGenerator {
@@ -206,14 +207,31 @@ class QuotationPdfGenerator {
           );
           w.add(pw.SizedBox(height: 12));
 
-          // 2. Customer & Project Cards (2 Columns)
+          // 2. Customer & Project Cards (FlowAccount-Proportioned Header: 7:5 Split)
+          final formattedCust = ThaiCustomerHeaderFormatter.format(
+            customerName: quotation.customerName,
+            customerEntityType: quotation.customerEntityType,
+            customerBranch: quotation.customerBranch,
+            customerTaxId: quotation.customerTaxId,
+            customerAddress: quotation.customerAddress,
+            customerPostalCode: quotation.customerPostalCode,
+            customerContactPerson: quotation.customerContactPerson,
+            customerPhoneOrContact: quotation.customerContact,
+            customerEmail: quotation.customerEmail,
+          );
+          const accentBlue = PdfColor.fromInt(0xFF1D4ED8);
+          final hasProjectInfo = quotation.projectName.trim().isNotEmpty ||
+              quotation.projectLocation.trim().isNotEmpty ||
+              shopInfo.proposerName.trim().isNotEmpty;
+
           w.add(
             pw.Row(
               crossAxisAlignment: pw.CrossAxisAlignment.start,
               children: [
                 pw.Expanded(
+                  flex: hasProjectInfo ? 6 : 10,
                   child: pw.Container(
-                    padding: const pw.EdgeInsets.all(9),
+                    padding: const pw.EdgeInsets.fromLTRB(11, 9, 11, 9),
                     decoration: pw.BoxDecoration(
                       border: pw.Border.all(color: borderGray, width: 0.7),
                       borderRadius: pw.BorderRadius.circular(5),
@@ -222,78 +240,137 @@ class QuotationPdfGenerator {
                       crossAxisAlignment: pw.CrossAxisAlignment.start,
                       children: [
                         pw.Text(
-                          'ข้อมูลลูกค้า',
+                          'ลูกค้า',
                           style: pw.TextStyle(
                             fontSize: 9.5,
+                            fontWeight: pw.FontWeight.bold,
+                            color: accentBlue,
+                          ),
+                        ),
+                        pw.SizedBox(height: 2),
+                        pw.Text(
+                          cleanText(formattedCust.displayNameWithBranch),
+                          maxLines: 3,
+                          overflow: pw.TextOverflow.clip,
+                          style: pw.TextStyle(
+                            fontSize: 10.5,
                             fontWeight: pw.FontWeight.bold,
                             color: navy,
                           ),
                         ),
-                        pw.SizedBox(height: 3),
-                        pw.Text(
-                          cleanText('ชื่อลูกค้า: ${quotation.customerName.isEmpty ? "-" : quotation.customerName}'),
-                          maxLines: 3,
-                          overflow: pw.TextOverflow.clip,
-                          style: const pw.TextStyle(fontSize: 9),
-                        ),
-                        pw.Text(
-                          cleanText('ที่อยู่: ${quotation.customerAddress.isEmpty ? "-" : quotation.customerAddress}'),
-                          maxLines: 5,
-                          overflow: pw.TextOverflow.clip,
-                          style: const pw.TextStyle(fontSize: 9),
-                        ),
-                        pw.Text(
-                          cleanText('ข้อมูลติดต่อ: ${quotation.customerContact.isEmpty ? "-" : quotation.customerContact}'),
-                          maxLines: 3,
-                          overflow: pw.TextOverflow.clip,
-                          style: const pw.TextStyle(fontSize: 9),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                pw.SizedBox(width: 10),
-                pw.Expanded(
-                  child: pw.Container(
-                    padding: const pw.EdgeInsets.all(9),
-                    decoration: pw.BoxDecoration(
-                      border: pw.Border.all(color: borderGray, width: 0.7),
-                      borderRadius: pw.BorderRadius.circular(5),
-                    ),
-                    child: pw.Column(
-                      crossAxisAlignment: pw.CrossAxisAlignment.start,
-                      children: [
-                        pw.Text(
-                          'ข้อมูลโครงการ',
-                          style: pw.TextStyle(
-                            fontSize: 9.5,
-                            fontWeight: pw.FontWeight.bold,
-                            color: navy,
+                        if (formattedCust.cleanAddress.isNotEmpty)
+                          pw.Padding(
+                            padding: const pw.EdgeInsets.only(top: 2),
+                            child: pw.Text(
+                              cleanText(formattedCust.cleanAddress),
+                              maxLines: 5,
+                              overflow: pw.TextOverflow.clip,
+                              style: const pw.TextStyle(
+                                fontSize: 9.2,
+                                color: navy,
+                              ),
+                            ),
                           ),
-                        ),
-                        pw.SizedBox(height: 3),
-                        pw.Text(
-                          cleanText('โครงการ: ${quotation.projectName.isEmpty ? "-" : quotation.projectName}'),
-                          maxLines: 3,
-                          overflow: pw.TextOverflow.clip,
-                          style: const pw.TextStyle(fontSize: 9),
-                        ),
-                        pw.Text(
-                          cleanText('สถานที่ติดตั้ง: ${quotation.projectLocation.isEmpty ? "-" : quotation.projectLocation}'),
-                          maxLines: 5,
-                          overflow: pw.TextOverflow.clip,
-                          style: const pw.TextStyle(fontSize: 9),
-                        ),
-                        pw.Text(
-                          cleanText('ผู้เสนอราคา: ${shopInfo.proposerName.isEmpty ? "-" : shopInfo.proposerName}'),
-                          maxLines: 3,
-                          overflow: pw.TextOverflow.clip,
-                          style: const pw.TextStyle(fontSize: 9),
-                        ),
+                        if (formattedCust.cleanTaxId.isNotEmpty)
+                          pw.Padding(
+                            padding: const pw.EdgeInsets.only(top: 2),
+                            child: pw.Text(
+                              cleanText(
+                                'เลขประจำตัวผู้เสียภาษี ${formattedCust.cleanTaxId}',
+                              ),
+                              maxLines: 2,
+                              overflow: pw.TextOverflow.clip,
+                              style: const pw.TextStyle(
+                                fontSize: 9.2,
+                                color: navy,
+                              ),
+                            ),
+                          ),
+                        if (formattedCust.cleanContactLine.isNotEmpty)
+                          pw.Padding(
+                            padding: const pw.EdgeInsets.only(top: 2),
+                            child: pw.Text(
+                              cleanText(formattedCust.cleanContactLine),
+                              maxLines: 2,
+                              overflow: pw.TextOverflow.clip,
+                              style: const pw.TextStyle(
+                                fontSize: 9,
+                                color: muted,
+                              ),
+                            ),
+                          ),
                       ],
                     ),
                   ),
                 ),
+                if (hasProjectInfo) ...[
+                  pw.SizedBox(width: 10),
+                  pw.Expanded(
+                    flex: 4,
+                    child: pw.Container(
+                      padding: const pw.EdgeInsets.fromLTRB(11, 9, 11, 9),
+                      decoration: pw.BoxDecoration(
+                        border: pw.Border.all(color: borderGray, width: 0.7),
+                        borderRadius: pw.BorderRadius.circular(5),
+                      ),
+                      child: pw.Column(
+                        crossAxisAlignment: pw.CrossAxisAlignment.start,
+                        children: [
+                          pw.Text(
+                            'ข้อมูลโครงการ',
+                            style: pw.TextStyle(
+                              fontSize: 9.5,
+                              fontWeight: pw.FontWeight.bold,
+                              color: accentBlue,
+                            ),
+                          ),
+                          pw.SizedBox(height: 2),
+                          if (quotation.projectName.trim().isNotEmpty)
+                            pw.Text(
+                              cleanText(quotation.projectName.trim()),
+                              maxLines: 3,
+                              overflow: pw.TextOverflow.clip,
+                              style: pw.TextStyle(
+                                fontSize: 10,
+                                fontWeight: pw.FontWeight.bold,
+                                color: navy,
+                              ),
+                            ),
+                          if (quotation.projectLocation.trim().isNotEmpty)
+                            pw.Padding(
+                              padding: const pw.EdgeInsets.only(top: 2),
+                              child: pw.Text(
+                                cleanText(
+                                  'สถานที่ติดตั้ง: ${quotation.projectLocation.trim()}',
+                                ),
+                                maxLines: 4,
+                                overflow: pw.TextOverflow.clip,
+                                style: const pw.TextStyle(
+                                  fontSize: 9,
+                                  color: navy,
+                                ),
+                              ),
+                            ),
+                          if (shopInfo.proposerName.trim().isNotEmpty)
+                            pw.Padding(
+                              padding: const pw.EdgeInsets.only(top: 2),
+                              child: pw.Text(
+                                cleanText(
+                                  'ผู้เสนอราคา: ${shopInfo.proposerName.trim()}',
+                                ),
+                                maxLines: 2,
+                                overflow: pw.TextOverflow.clip,
+                                style: const pw.TextStyle(
+                                  fontSize: 9,
+                                  color: muted,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
               ],
             ),
           );

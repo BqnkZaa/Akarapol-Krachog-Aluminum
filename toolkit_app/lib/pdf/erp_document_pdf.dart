@@ -6,6 +6,7 @@ import '../engine/erp_calc.dart';
 import '../engine/thai_baht_text.dart';
 import '../models/app_models.dart';
 import '../models/erp_models.dart';
+import '../services/thai_tax_lookup_service.dart';
 import 'pdf_fonts.dart';
 
 class ErpDocumentPdfGenerator {
@@ -130,8 +131,16 @@ class ErpDocumentPdfGenerator {
         ? ErpCalc.round2((doc.subtotal - doc.discountAmount).clamp(0.0, double.infinity))
         : doc.priceBeforeVat;
 
+    final formattedCust = ThaiCustomerHeaderFormatter.format(
+      customerName: doc.customerName,
+      customerBranch: doc.customerBranch,
+      customerTaxId: doc.customerTaxId,
+      customerAddress: doc.customerAddress,
+      customerPhoneOrContact: doc.customerPhone,
+    );
+
     final addrLines = PdfFonts.splitLinesForMultiPage(
-      doc.customerAddress.trim(),
+      formattedCust.cleanAddress,
       supportedRunes: fonts.supportedRunes,
       maxCharsPerChunk: 160,
     );
@@ -141,11 +150,7 @@ class ErpDocumentPdfGenerator {
         ? addrLines.sublist(maxInlineAddrLines)
         : const <String>[];
 
-    final customerBranch = cleanText(doc.customerBranch.trim());
-    final customerTaxId = cleanText(doc.customerTaxId.trim());
-    final taxAndBranch =
-        'เลขผู้เสียภาษี: ${customerTaxId.isEmpty ? '-' : customerTaxId}'
-        '${customerBranch.isNotEmpty ? ' ($customerBranch)' : ''}';
+    final customerTaxId = cleanText(formattedCust.cleanTaxId);
 
     final paymentTermLines = PdfFonts.splitLinesForMultiPage(
       doc.paymentTerms.trim(),
@@ -290,34 +295,55 @@ class ErpDocumentPdfGenerator {
                   crossAxisAlignment: pw.CrossAxisAlignment.start,
                   children: [
                     pw.Text(
-                      doc.docType == 'PO' ? 'ผู้ขาย / Vendor' : 'ลูกค้า / Customer',
-                      style: pw.TextStyle(fontSize: 8.5, fontWeight: pw.FontWeight.bold, color: PdfColors.grey600),
+                      doc.docType == 'PO' ? 'ผู้ขาย' : 'ลูกค้า',
+                      style: pw.TextStyle(
+                        fontSize: 9,
+                        fontWeight: pw.FontWeight.bold,
+                        color: meta.accent,
+                      ),
                     ),
+                    pw.SizedBox(height: 2),
                     pw.Text(
-                      cleanText(doc.customerName),
+                      cleanText(formattedCust.displayNameWithBranch),
                       maxLines: 3,
                       overflow: pw.TextOverflow.clip,
-                      style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold),
+                      style: pw.TextStyle(
+                        fontSize: 10.8,
+                        fontWeight: pw.FontWeight.bold,
+                      ),
                     ),
                     if (inlineAddr.isNotEmpty)
-                      pw.Text(
-                        inlineAddr,
-                        maxLines: maxInlineAddrLines,
-                        overflow: pw.TextOverflow.clip,
-                        style: const pw.TextStyle(fontSize: 9.5),
+                      pw.Padding(
+                        padding: const pw.EdgeInsets.only(top: 1.5),
+                        child: pw.Text(
+                          inlineAddr,
+                          maxLines: maxInlineAddrLines,
+                          overflow: pw.TextOverflow.clip,
+                          style: const pw.TextStyle(fontSize: 9.5),
+                        ),
                       ),
-                    pw.Text(
-                      taxAndBranch,
-                      maxLines: 2,
-                      overflow: pw.TextOverflow.clip,
-                      style: const pw.TextStyle(fontSize: 9.5),
-                    ),
-                    if (doc.customerPhone.trim().isNotEmpty)
-                      pw.Text(
-                        'โทร: ${cleanText(doc.customerPhone.trim())}',
-                        maxLines: 2,
-                        overflow: pw.TextOverflow.clip,
-                        style: const pw.TextStyle(fontSize: 9.5),
+                    if (customerTaxId.isNotEmpty)
+                      pw.Padding(
+                        padding: const pw.EdgeInsets.only(top: 1.5),
+                        child: pw.Text(
+                          'เลขประจำตัวผู้เสียภาษี $customerTaxId',
+                          maxLines: 2,
+                          overflow: pw.TextOverflow.clip,
+                          style: const pw.TextStyle(fontSize: 9.5),
+                        ),
+                      ),
+                    if (formattedCust.cleanContactLine.isNotEmpty)
+                      pw.Padding(
+                        padding: const pw.EdgeInsets.only(top: 1.5),
+                        child: pw.Text(
+                          cleanText(formattedCust.cleanContactLine),
+                          maxLines: 2,
+                          overflow: pw.TextOverflow.clip,
+                          style: const pw.TextStyle(
+                            fontSize: 9,
+                            color: PdfColors.grey700,
+                          ),
+                        ),
                       ),
                   ],
                 ),

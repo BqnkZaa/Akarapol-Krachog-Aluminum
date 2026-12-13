@@ -12,6 +12,7 @@ import '../models/app_models.dart';
 import '../models/erp_models.dart';
 import '../pdf/erp_document_pdf.dart';
 import '../services/cloud_sync_service.dart';
+import '../services/thai_tax_lookup_service.dart';
 import 'alupro_thumbnail_widgets.dart';
 import 'cloud_auth_and_sync_screen.dart';
 import 'erp_inventory_screen.dart';
@@ -1933,6 +1934,45 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
   late List<_EditableDocLine> _lines;
   String? _errorText;
   bool _saving = false;
+  bool _lookingUpTaxId = false;
+
+  Future<void> _lookupDocCustomerByTaxId() async {
+    if (_lookingUpTaxId || _saving) return;
+    final clean = ThaiTaxLookupService.sanitizeTaxId(_taxCtrl.text);
+    if (!ThaiTaxLookupService.isValid13DigitTaxId(clean)) {
+      showToolkitSnackBar(
+        context,
+        'กรุณากรอกเลขประจำตัวผู้เสียภาษีให้ครบ 13 หลักก่อนกดค้นหา',
+      );
+      return;
+    }
+    setState(() => _lookingUpTaxId = true);
+    try {
+      final res = await ThaiTaxLookupService.instance.lookupByTaxId(clean);
+      if (!mounted) return;
+      if (!res.ok || res.profile == null) {
+        showToolkitSnackBar(context, res.message);
+        return;
+      }
+      final p = res.profile!;
+      setState(() {
+        _contactId = null;
+        _pickedContactName = null;
+        _taxCtrl.text = p.taxId;
+        _customerCtrl.text = p.companyName;
+        _customerBranch =
+            p.branchName.isNotEmpty ? p.branchName : 'สำนักงานใหญ่';
+        _addrCtrl.text = p.fullAddress;
+        if (p.phone.isNotEmpty && _phoneCtrl.text.trim().isEmpty) {
+          _phoneCtrl.text = p.phone;
+        }
+        _autoSaveContact = true;
+      });
+      showToolkitSnackBar(context, res.message);
+    } finally {
+      if (mounted) setState(() => _lookingUpTaxId = false);
+    }
+  }
 
   double _parseLineQty(String raw) {
     final v = _parseNum(raw);
@@ -3125,10 +3165,15 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
             ),
             const SizedBox(height: 10),
             Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
                   child: TextField(
+                    key: const ValueKey('erp_doc_tax_id_field'),
                     controller: _taxCtrl,
+                    keyboardType: TextInputType.number,
+                    textInputAction: TextInputAction.search,
+                    onSubmitted: (_) => _lookupDocCustomerByTaxId(),
                     decoration: const InputDecoration(
                       labelText: 'เลขผู้เสียภาษี (13 หลัก)',
                       border: OutlineInputBorder(),
@@ -3136,16 +3181,39 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
                   ),
                 ),
                 const SizedBox(width: 8),
-                Expanded(
-                  child: TextField(
-                    controller: _phoneCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'เบอร์โทร',
-                      border: OutlineInputBorder(),
+                FilledButton.icon(
+                  key: const ValueKey('erp_doc_tax_lookup_btn'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: ToolkitColors.royalBlue,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 15,
                     ),
                   ),
+                  onPressed: (_saving || _lookingUpTaxId)
+                      ? null
+                      : _lookupDocCustomerByTaxId,
+                  icon: _lookingUpTaxId
+                      ? const SizedBox(
+                          width: 15,
+                          height: 15,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Icon(Icons.search_rounded, size: 18),
+                  label: Text(_lookingUpTaxId ? 'ค้นหา...' : 'ค้นหาบริษัท'),
                 ),
               ],
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _phoneCtrl,
+              decoration: const InputDecoration(
+                labelText: 'เบอร์โทร / ผู้ติดต่อ',
+                border: OutlineInputBorder(),
+              ),
             ),
             const SizedBox(height: 10),
             TextField(
@@ -3613,18 +3681,71 @@ class _ErpAddContactDialogState extends State<_ErpAddContactDialog> {
   static const _contactTypes = ['CUSTOMER', 'VENDOR', 'BOTH'];
   final _nameCtrl = TextEditingController();
   final _taxCtrl = TextEditingController();
+  final _branchCtrl = TextEditingController(text: 'สำนักงานใหญ่');
+  final _contactPersonCtrl = TextEditingController();
   final _phoneCtrl = TextEditingController();
+  final _emailCtrl = TextEditingController();
   final _addrCtrl = TextEditingController();
+  final _postalCtrl = TextEditingController();
   String _type = 'CUSTOMER';
   String? _errorText;
   bool _saving = false;
+  bool _lookingUpTaxId = false;
+
+  Future<void> _lookupContactByTaxId() async {
+    if (_lookingUpTaxId || _saving) return;
+    final clean = ThaiTaxLookupService.sanitizeTaxId(_taxCtrl.text);
+    if (!ThaiTaxLookupService.isValid13DigitTaxId(clean)) {
+      setState(() {
+        _errorText = 'กรุณากรอกเลขประจำตัวผู้เสียภาษีให้ครบ 13 หลักก่อนกดค้นหา';
+      });
+      return;
+    }
+    setState(() {
+      _errorText = null;
+      _lookingUpTaxId = true;
+    });
+    try {
+      final res = await ThaiTaxLookupService.instance.lookupByTaxId(clean);
+      if (!mounted) return;
+      if (!res.ok || res.profile == null) {
+        setState(() => _errorText = res.message);
+        return;
+      }
+      final p = res.profile!;
+      setState(() {
+        _taxCtrl.text = p.taxId;
+        _nameCtrl.text = p.companyName;
+        _branchCtrl.text =
+            p.branchName.isNotEmpty ? p.branchName : 'สำนักงานใหญ่';
+        _addrCtrl.text = p.streetAddress;
+        _postalCtrl.text = p.postalCode;
+        if (p.contactPerson.isNotEmpty &&
+            _contactPersonCtrl.text.trim().isEmpty) {
+          _contactPersonCtrl.text = p.contactPerson;
+        }
+        if (p.phone.isNotEmpty && _phoneCtrl.text.trim().isEmpty) {
+          _phoneCtrl.text = p.phone;
+        }
+        if (p.email.isNotEmpty && _emailCtrl.text.trim().isEmpty) {
+          _emailCtrl.text = p.email;
+        }
+      });
+    } finally {
+      if (mounted) setState(() => _lookingUpTaxId = false);
+    }
+  }
 
   @override
   void dispose() {
     _nameCtrl.dispose();
     _taxCtrl.dispose();
+    _branchCtrl.dispose();
+    _contactPersonCtrl.dispose();
     _phoneCtrl.dispose();
+    _emailCtrl.dispose();
     _addrCtrl.dispose();
+    _postalCtrl.dispose();
     super.dispose();
   }
 
@@ -3650,10 +3771,82 @@ class _ErpAddContactDialogState extends State<_ErpAddContactDialog> {
                 ],
                 onChanged: (v) => setState(() => _type = v ?? 'CUSTOMER'),
               ),
-              TextField(controller: _nameCtrl, decoration: const InputDecoration(labelText: 'ชื่อ-นามสกุล / บริษัท *')),
-              TextField(controller: _taxCtrl, decoration: const InputDecoration(labelText: 'เลขผู้เสียภาษี')),
-              TextField(controller: _phoneCtrl, decoration: const InputDecoration(labelText: 'เบอร์โทร')),
-              TextField(controller: _addrCtrl, decoration: const InputDecoration(labelText: 'ที่อยู่')),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Expanded(
+                    child: TextField(
+                      key: const ValueKey('erp_add_contact_tax_field'),
+                      controller: _taxCtrl,
+                      keyboardType: TextInputType.number,
+                      onSubmitted: (_) => _lookupContactByTaxId(),
+                      decoration: const InputDecoration(
+                        labelText: 'เลขผู้เสียภาษี (13 หลัก)',
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton.tonalIcon(
+                    key: const ValueKey('erp_add_contact_tax_lookup_btn'),
+                    onPressed: (_saving || _lookingUpTaxId)
+                        ? null
+                        : _lookupContactByTaxId,
+                    icon: _lookingUpTaxId
+                        ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.search_rounded, size: 16),
+                    label: Text(_lookingUpTaxId ? 'ค้นหา...' : 'ค้นหา'),
+                  ),
+                ],
+              ),
+              TextField(
+                controller: _nameCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'ชื่อบริษัท / ชื่อ-นามสกุล *',
+                ),
+              ),
+              TextField(
+                controller: _addrCtrl,
+                maxLines: 2,
+                decoration: const InputDecoration(labelText: 'ที่อยู่'),
+              ),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _postalCtrl,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: 'รหัสไปรษณีย์',
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: TextField(
+                      controller: _branchCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'ชื่อ/รหัสสาขา',
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              TextField(
+                controller: _contactPersonCtrl,
+                decoration: const InputDecoration(labelText: 'ชื่อผู้ติดต่อ'),
+              ),
+              TextField(
+                controller: _phoneCtrl,
+                decoration: const InputDecoration(labelText: 'เบอร์มือถือ / โทรศัพท์'),
+              ),
+              TextField(
+                controller: _emailCtrl,
+                decoration: const InputDecoration(labelText: 'อีเมล'),
+              ),
               if (_errorText != null) ...[
                 const SizedBox(height: 8),
                 Text(
@@ -3694,13 +3887,25 @@ class _ErpAddContactDialogState extends State<_ErpAddContactDialog> {
                         }
                         return;
                       }
+                      final cleanStreet = _addrCtrl.text.trim();
+                      final cleanZip = _postalCtrl.text.trim();
+                      final fullAddr = (cleanZip.isNotEmpty &&
+                              cleanStreet.isNotEmpty &&
+                              !cleanStreet.endsWith(cleanZip))
+                          ? '$cleanStreet $cleanZip'
+                          : (cleanStreet.isNotEmpty ? cleanStreet : cleanZip);
                       await AppDatabase.instance.upsertErpContact(ErpContactModel(
                         id: AppDatabase.instance.generateLocalId('cnt'),
                         contactType: _type,
                         name: _nameCtrl.text.trim(),
+                        branchName: _branchCtrl.text.trim().isNotEmpty
+                            ? _branchCtrl.text.trim()
+                            : 'สำนักงานใหญ่',
                         taxId: _taxCtrl.text.trim(),
+                        contactName: _contactPersonCtrl.text.trim(),
                         phone: _phoneCtrl.text.trim(),
-                        address: _addrCtrl.text.trim(),
+                        email: _emailCtrl.text.trim(),
+                        address: fullAddr,
                         updatedAt: DateTime.now().toUtc().toIso8601String(),
                         syncStatus: 'pending',
                       ));

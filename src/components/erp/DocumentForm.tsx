@@ -3,8 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft, Plus, Trash2, Save, UserPlus, X, Boxes } from "lucide-react";
+import { ArrowLeft, Plus, Trash2, Save, UserPlus, X, Boxes, Search, Loader2 } from "lucide-react";
 import { calculateDocumentTotals, formatMoney, VatMode } from "@/lib/erp-calc";
+import { lookupCompanyByTaxIdClient } from "@/lib/thai-tax-lookup";
 import { todayBangkokIso } from "@/lib/bangkok-date";
 import { normalizeWebImageUrl } from "@/lib/pattern-image-map";
 import { DOC_TYPE_META } from "@/components/erp/erp-labels";
@@ -92,7 +93,35 @@ export default function DocumentForm({ editDocId }: { editDocId?: string }) {
   const [loadingInit, setLoadingInit] = useState(isEdit || Boolean(duplicateFrom));
   const [loadError, setLoadError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [lookingUpTax, setLookingUpTax] = useState(false);
+  const [taxLookupHint, setTaxLookupHint] = useState("");
   const [error, setError] = useState("");
+
+  async function handleLookupTaxId() {
+    if (lookingUpTax) return;
+    setTaxLookupHint("");
+    setError("");
+    setLookingUpTax(true);
+    try {
+      const res = await lookupCompanyByTaxIdClient(customerTaxId);
+      if (!res.ok || !res.profile) {
+        setError(res.error || "ไม่พบข้อมูลบริษัทจากเลขผู้เสียภาษีนี้");
+        return;
+      }
+      const p = res.profile;
+      setContactId("");
+      setCustomerTaxId(p.taxId);
+      setCustomerName(p.companyName);
+      setCustomerBranch(p.branchName || "สำนักงานใหญ่");
+      setCustomerAddress(p.fullAddress);
+      if (p.phone && !customerPhone.trim()) {
+        setCustomerPhone(p.phone);
+      }
+      setTaxLookupHint(`ดึงข้อมูล "${p.companyName}" เรียบร้อยแล้ว`);
+    } finally {
+      setLookingUpTax(false);
+    }
+  }
   const prefilledProjectRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -621,12 +650,45 @@ export default function DocumentForm({ editDocId }: { editDocId?: string }) {
         </div>
 
         <div>
-          <label className="block text-xs font-semibold text-slate-600 mb-1">เลขประจำตัวผู้เสียภาษี</label>
-          <input
-            value={customerTaxId}
-            onChange={(e) => setCustomerTaxId(e.target.value)}
-            className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono"
-          />
+          <label className="block text-xs font-semibold text-slate-600 mb-1">
+            เลขประจำตัวผู้เสียภาษี (13 หลัก)
+          </label>
+          <div className="flex items-center gap-1.5">
+            <input
+              value={customerTaxId}
+              onChange={(e) => {
+                setCustomerTaxId(e.target.value);
+                if (taxLookupHint) setTaxLookupHint("");
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  void handleLookupTaxId();
+                }
+              }}
+              placeholder="กรอก 13 หลักแล้วกดค้นหา"
+              className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono"
+            />
+            <button
+              type="button"
+              disabled={lookingUpTax}
+              onClick={() => void handleLookupTaxId()}
+              title="ค้นหาชื่อบริษัท ที่อยู่ รหัสไปรษณีย์ และสาขาจากเลขผู้เสียภาษี 13 หลัก"
+              className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-xs font-bold shrink-0 cursor-pointer"
+            >
+              {lookingUpTax ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Search className="w-3.5 h-3.5" />
+              )}
+              ค้นหาบริษัท
+            </button>
+          </div>
+          {taxLookupHint && (
+            <p className="text-[11px] font-semibold text-emerald-700 mt-1">
+              {taxLookupHint}
+            </p>
+          )}
         </div>
         <div>
           <label className="block text-xs font-semibold text-slate-600 mb-1">สาขา / เบอร์โทร</label>

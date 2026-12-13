@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Plus, Search, Trash2, Edit3, Building2 } from "lucide-react";
+import { Plus, Search, Trash2, Edit3, Building2, Loader2 } from "lucide-react";
+import { lookupCompanyByTaxIdClient } from "@/lib/thai-tax-lookup";
 
 interface ContactRow {
   id: string;
@@ -38,8 +39,42 @@ export default function ErpContactsPage() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
+  const [lookingUpTax, setLookingUpTax] = useState(false);
+  const [taxLookupHint, setTaxLookupHint] = useState("");
+  const [postalCode, setPostalCode] = useState("");
+  const [entityKind, setEntityKind] = useState<"CORPORATE" | "INDIVIDUAL">("CORPORATE");
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [error, setError] = useState("");
+
+  async function handleLookupContactTaxId() {
+    if (lookingUpTax) return;
+    setError("");
+    setTaxLookupHint("");
+    setLookingUpTax(true);
+    try {
+      const res = await lookupCompanyByTaxIdClient(form.taxId);
+      if (!res.ok || !res.profile) {
+        setError(res.error || "ไม่พบข้อมูลนิติบุคคลจากเลขผู้เสียภาษีนี้");
+        return;
+      }
+      const p = res.profile;
+      setEntityKind("CORPORATE");
+      setPostalCode(p.postalCode);
+      setForm((prev) => ({
+        ...prev,
+        taxId: p.taxId,
+        name: p.companyName,
+        branchName: p.branchName || "สำนักงานใหญ่",
+        address: p.streetAddress,
+        contactName: prev.contactName || p.contactName || "",
+        phone: prev.phone || p.phone || "",
+        email: prev.email || p.email || "",
+      }));
+      setTaxLookupHint(`ดึงข้อมูล "${p.companyName}" เรียบร้อยแล้ว`);
+    } finally {
+      setLookingUpTax(false);
+    }
+  }
   const abortRef = useRef<AbortController | null>(null);
   const reqSeqRef = useRef(0);
   const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -111,15 +146,28 @@ export default function ErpContactsPage() {
     try {
       const url = editingId ? `/api/erp/contacts/${editingId}` : "/api/erp/contacts";
       const method = editingId ? "PATCH" : "POST";
+      const cleanAddr = form.address.trim();
+      const cleanZip = postalCode.trim();
+      const fullAddress =
+        cleanZip && cleanAddr && !cleanAddr.endsWith(cleanZip)
+          ? `${cleanAddr} ${cleanZip}`
+          : cleanAddr || cleanZip;
+      const payload = {
+        ...form,
+        branchName: entityKind === "INDIVIDUAL" ? "" : form.branchName.trim() || "สำนักงานใหญ่",
+        address: fullAddress,
+      };
       const res = await fetch(url, {
         method,
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(form),
+        body: JSON.stringify(payload),
       });
       if (res.ok) {
         setShowForm(false);
         setEditingId(null);
         setForm(EMPTY_FORM);
+        setPostalCode("");
+        setTaxLookupHint("");
         await load();
       } else {
         const d = await res.json().catch(() => ({}));
@@ -133,14 +181,21 @@ export default function ErpContactsPage() {
   }
 
   function startEdit(c: ContactRow) {
+    const addrTrim = (c.address || "").trim();
+    const zipMatch = /(\d{5})\s*$/.exec(addrTrim);
+    const extractedZip = zipMatch ? zipMatch[1] : "";
+    const streetOnly = zipMatch ? addrTrim.slice(0, zipMatch.index).trim() : addrTrim;
     setEditingId(c.id);
+    setPostalCode(extractedZip);
+    setEntityKind(c.taxId || c.branchName ? "CORPORATE" : "INDIVIDUAL");
+    setTaxLookupHint("");
     setForm({
       contactType: c.contactType,
       code: c.code,
       name: c.name,
       branchName: c.branchName,
       taxId: c.taxId,
-      address: c.address,
+      address: streetOnly,
       contactName: c.contactName,
       phone: c.phone,
       email: c.email,
@@ -183,6 +238,9 @@ export default function ErpContactsPage() {
           onClick={() => {
             setEditingId(null);
             setForm(EMPTY_FORM);
+            setPostalCode("");
+            setEntityKind("CORPORATE");
+            setTaxLookupHint("");
             setShowForm(true);
           }}
           className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold"
@@ -205,7 +263,7 @@ export default function ErpContactsPage() {
           </h2>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">ประเภท</label>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">บทบาทผู้ติดต่อ</label>
               <select
                 value={form.contactType}
                 onChange={(e) => setForm({ ...form, contactType: e.target.value as ContactRow["contactType"] })}
@@ -216,8 +274,81 @@ export default function ErpContactsPage() {
                 <option value="BOTH">ทั้งลูกค้าและคู่ค้า</option>
               </select>
             </div>
-            <div className="md:col-span-2">
-              <label className="block text-xs font-semibold text-slate-600 mb-1">ชื่อบริษัท / ชื่อ-นามสกุล *</label>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">ประเภทผู้ติดต่อ</label>
+              <div className="inline-flex w-full rounded-xl border border-slate-300 p-1 bg-slate-50 text-xs font-bold">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEntityKind("CORPORATE");
+                    if (!form.branchName) setForm({ ...form, branchName: "สำนักงานใหญ่" });
+                  }}
+                  className={`flex-1 py-1.5 rounded-lg cursor-pointer ${
+                    entityKind === "CORPORATE"
+                      ? "bg-blue-700 text-white"
+                      : "text-slate-600 hover:bg-slate-200/60"
+                  }`}
+                >
+                  นิติบุคคล
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEntityKind("INDIVIDUAL")}
+                  className={`flex-1 py-1.5 rounded-lg cursor-pointer ${
+                    entityKind === "INDIVIDUAL"
+                      ? "bg-blue-700 text-white"
+                      : "text-slate-600 hover:bg-slate-200/60"
+                  }`}
+                >
+                  บุคคลธรรมดา
+                </button>
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                ค้นหาด้วยเลขผู้เสียภาษี (13 หลัก)
+              </label>
+              <div className="flex items-center gap-1.5">
+                <input
+                  value={form.taxId}
+                  onChange={(e) => {
+                    setForm({ ...form, taxId: e.target.value });
+                    if (taxLookupHint) setTaxLookupHint("");
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void handleLookupContactTaxId();
+                    }
+                  }}
+                  placeholder="กรอก 13 หลัก"
+                  className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono"
+                />
+                <button
+                  type="button"
+                  disabled={lookingUpTax}
+                  onClick={() => void handleLookupContactTaxId()}
+                  className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-xs font-bold shrink-0 cursor-pointer"
+                >
+                  {lookingUpTax ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Search className="w-3.5 h-3.5" />
+                  )}
+                  ค้นหาบริษัท
+                </button>
+              </div>
+              {taxLookupHint && (
+                <p className="text-[11px] font-semibold text-emerald-700 mt-1">
+                  {taxLookupHint}
+                </p>
+              )}
+            </div>
+
+            <div className={entityKind === "CORPORATE" ? "md:col-span-2" : "md:col-span-3"}>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                {entityKind === "CORPORATE" ? "ชื่อบริษัท / นิติบุคคล *" : "ชื่อ-นามสกุลลูกค้า *"}
+              </label>
               <input
                 required
                 value={form.name}
@@ -225,36 +356,58 @@ export default function ErpContactsPage() {
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
               />
             </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">เลขประจำตัวผู้เสียภาษี (13 หลัก)</label>
-              <input
-                value={form.taxId}
-                onChange={(e) => setForm({ ...form, taxId: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">สาขา</label>
-              <input
-                value={form.branchName}
-                onChange={(e) => setForm({ ...form, branchName: e.target.value })}
+            {entityKind === "CORPORATE" && (
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">ชื่อ/รหัสสาขา</label>
+                <input
+                  value={form.branchName}
+                  onChange={(e) => setForm({ ...form, branchName: e.target.value })}
+                  placeholder="สำนักงานใหญ่"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                />
+              </div>
+            )}
+
+            <div className="md:col-span-2">
+              <label className="block text-xs font-semibold text-slate-600 mb-1">ที่อยู่</label>
+              <textarea
+                rows={2}
+                value={form.address}
+                onChange={(e) => setForm({ ...form, address: e.target.value })}
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">เบอร์โทร</label>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">รหัสไปรษณีย์</label>
+              <input
+                value={postalCode}
+                onChange={(e) => setPostalCode(e.target.value)}
+                placeholder="เช่น 10310"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">ชื่อผู้ติดต่อ</label>
+              <input
+                value={form.contactName}
+                onChange={(e) => setForm({ ...form, contactName: e.target.value })}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">เบอร์มือถือ / โทรศัพท์</label>
               <input
                 value={form.phone}
                 onChange={(e) => setForm({ ...form, phone: e.target.value })}
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
               />
             </div>
-            <div className="md:col-span-3">
-              <label className="block text-xs font-semibold text-slate-600 mb-1">ที่อยู่สำหรับออกเอกสารภาษี</label>
-              <textarea
-                rows={2}
-                value={form.address}
-                onChange={(e) => setForm({ ...form, address: e.target.value })}
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">อีเมล</label>
+              <input
+                value={form.email}
+                onChange={(e) => setForm({ ...form, email: e.target.value })}
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
               />
             </div>

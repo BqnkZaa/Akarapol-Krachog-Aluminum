@@ -2,6 +2,7 @@
 
 import { formatMoney, formatThaiDate, round2 } from "@/lib/erp-calc";
 import { normalizeWebImageUrl } from "@/lib/pattern-image-map";
+import { formatCleanCustomerHeader } from "@/lib/thai-tax-lookup";
 import { DOC_TYPE_META } from "@/components/erp/erp-labels";
 
 export interface PrintCompany {
@@ -86,6 +87,13 @@ export default function DocumentA4Sheet({
     doc.afterDiscount !== undefined
       ? doc.afterDiscount
       : round2(Math.max(0, doc.subtotal - doc.discountAmount));
+  const formattedCustomer = formatCleanCustomerHeader({
+    customerName: doc.customerName,
+    customerBranch: doc.customerBranch,
+    customerTaxId: doc.customerTaxId,
+    customerAddress: doc.customerAddress,
+    customerPhone: doc.customerPhone,
+  });
 
   return (
     <div className="a4-sheet relative bg-white text-slate-900 w-[210mm] min-h-[297mm] print:w-auto print:min-h-[275mm] mx-auto p-[12mm] print:p-0 shadow-lg print:shadow-none print:m-0 flex flex-col justify-between text-[12px] leading-snug">
@@ -131,19 +139,36 @@ export default function DocumentA4Sheet({
           </div>
         </div>
 
-        {/* Customer & Metadata Grid */}
+        {/* Customer & Metadata Grid (FlowAccount-Style Proportions) */}
         <div className="grid grid-cols-12 gap-4">
-          <div className="col-span-7 rounded-lg border border-slate-200 p-3 space-y-1">
-            <p className="text-[10px] font-bold uppercase text-slate-400">
-              {doc.docType === "PO" ? "ผู้ขาย / Vendor" : "ลูกค้า / Customer"}
+          <div className="col-span-7 rounded-lg border border-slate-200 p-3.5 space-y-1">
+            <p
+              className="text-[11px] font-bold"
+              style={{ color: meta.accentHex }}
+            >
+              {doc.docType === "PO" ? "ผู้ขาย" : "ลูกค้า"}
             </p>
-            <p className="font-bold text-[13px] text-slate-900">{doc.customerName}</p>
-            <p className="text-[11px] text-slate-700">{doc.customerAddress || "-"}</p>
-            <p className="text-[11px] text-slate-700">
-              เลขประจำตัวผู้เสียภาษี: {doc.customerTaxId || "-"}{" "}
-              {doc.customerBranch ? `(${doc.customerBranch})` : ""}
+            <p className="font-bold text-[13.5px] text-slate-900 leading-snug">
+              {formattedCustomer.displayNameWithBranch}
             </p>
-            {doc.customerPhone && <p className="text-[11px] text-slate-700">โทร: {doc.customerPhone}</p>}
+            {formattedCustomer.cleanAddress && (
+              <p className="text-[11.5px] text-slate-700 leading-relaxed whitespace-pre-line">
+                {formattedCustomer.cleanAddress}
+              </p>
+            )}
+            {formattedCustomer.cleanTaxId && (
+              <p className="text-[11.5px] text-slate-800">
+                เลขประจำตัวผู้เสียภาษี {formattedCustomer.cleanTaxId}
+              </p>
+            )}
+            {formattedCustomer.cleanPhone && (
+              <p className="text-[11px] text-slate-600">
+                {formattedCustomer.cleanPhone.startsWith("ผู้ติดต่อ") ||
+                formattedCustomer.cleanPhone.startsWith("โทร")
+                  ? formattedCustomer.cleanPhone
+                  : `โทร. ${formattedCustomer.cleanPhone}`}
+              </p>
+            )}
           </div>
 
           <div className="col-span-5 rounded-lg border border-slate-200 p-3 space-y-1 text-[11px]">

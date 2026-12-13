@@ -18,6 +18,7 @@ import '../models/app_models.dart';
 import '../pdf/project_pdf.dart';
 import '../pdf/quotation_pdf.dart';
 import '../services/cloud_sync_service.dart';
+import '../services/thai_tax_lookup_service.dart';
 import 'alupro_thumbnail_widgets.dart';
 import 'catalog_and_input_screens.dart';
 import 'erp_inventory_screen.dart';
@@ -2743,8 +2744,15 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
   late final TextEditingController _issueDateCtrl;
   late final TextEditingController _validUntilCtrl;
   late final TextEditingController _custNameCtrl;
+  String _custEntityType = 'CORPORATE';
+  late final TextEditingController _custTaxIdCtrl;
+  late final TextEditingController _custBranchCtrl;
   late final TextEditingController _custAddrCtrl;
+  late final TextEditingController _custPostalCtrl;
+  late final TextEditingController _custPersonCtrl;
   late final TextEditingController _custContactCtrl;
+  late final TextEditingController _custEmailCtrl;
+  bool _lookingUpTaxId = false;
   late final TextEditingController _projNameCtrl;
   late final TextEditingController _projLocCtrl;
   final Set<String> _userEditedDocFields = {};
@@ -2896,16 +2904,30 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
               .format(now.add(const Duration(days: 30))),
     );
     final initProjCustName = _workingProject.customerName.trim();
+    _custEntityType = (edit != null && edit.customerEntityType.trim().isNotEmpty)
+        ? edit.customerEntityType.trim()
+        : 'CORPORATE';
     _custNameCtrl = TextEditingController(
       text: edit?.customerName ??
           (initProjCustName.isNotEmpty ? initProjCustName : _workingProject.name),
     );
+    _custTaxIdCtrl = TextEditingController(text: edit?.customerTaxId ?? '');
+    _custBranchCtrl = TextEditingController(
+      text: (edit != null && edit.customerBranch.trim().isNotEmpty)
+          ? edit.customerBranch.trim()
+          : 'สำนักงานใหญ่',
+    );
     _custAddrCtrl = TextEditingController(
       text: edit?.customerAddress ?? _workingProject.customerAddress,
     );
+    _custPostalCtrl =
+        TextEditingController(text: edit?.customerPostalCode ?? '');
+    _custPersonCtrl =
+        TextEditingController(text: edit?.customerContactPerson ?? '');
     _custContactCtrl = TextEditingController(
       text: edit?.customerContact ?? _workingProject.customerPhone,
     );
+    _custEmailCtrl = TextEditingController(text: edit?.customerEmail ?? '');
     _projNameCtrl =
         TextEditingController(text: edit?.projectName ?? _workingProject.name);
     _projLocCtrl = TextEditingController(text: edit?.projectLocation ?? '');
@@ -3134,8 +3156,13 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
 
     bind(_docTitleCtrl, 'docTitle');
     bind(_custNameCtrl, 'customerName');
+    bind(_custTaxIdCtrl, 'customerTaxId');
+    bind(_custBranchCtrl, 'customerBranch');
     bind(_custAddrCtrl, 'customerAddress');
+    bind(_custPostalCtrl, 'customerPostalCode');
+    bind(_custPersonCtrl, 'customerContactPerson');
     bind(_custContactCtrl, 'customerContact');
+    bind(_custEmailCtrl, 'customerEmail');
     bind(_projNameCtrl, 'projectName');
     bind(_projLocCtrl, 'projectLocation');
   }
@@ -3152,8 +3179,16 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
       ProjectQuotationCustomerDraft(
         docTitle: _docTitleCtrl.text.trim(),
         customerName: _custNameCtrl.text.trim(),
+        customerEntityType: _custEntityType,
+        customerTaxId: _custTaxIdCtrl.text.trim(),
+        customerBranch: _custEntityType == 'INDIVIDUAL'
+            ? ''
+            : _custBranchCtrl.text.trim(),
         customerAddress: _custAddrCtrl.text.trim(),
+        customerPostalCode: _custPostalCtrl.text.trim(),
+        customerContactPerson: _custPersonCtrl.text.trim(),
         customerContact: _custContactCtrl.text.trim(),
+        customerEmail: _custEmailCtrl.text.trim(),
         projectName: _projNameCtrl.text.trim(),
         projectLocation: _projLocCtrl.text.trim(),
         updatedAt: DateTime.now().toUtc().toIso8601String(),
@@ -3217,16 +3252,40 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
         draft?.docTitle,
         latestQt?.docTitle,
       ]);
+      final nextEntityType = pickFirstNonEmpty([
+        draft?.customerEntityType,
+        latestQt?.customerEntityType,
+      ]);
       final nextCustName = pickCustomerName();
+      final nextCustTax = pickFirstNonEmpty([
+        draft?.customerTaxId,
+        latestQt?.customerTaxId,
+      ]);
+      final nextCustBranch = pickFirstNonEmpty([
+        draft?.customerBranch,
+        latestQt?.customerBranch,
+      ]);
       final nextCustAddr = pickFirstNonEmpty([
         draft?.customerAddress,
         latestQt?.customerAddress,
         freshProj?.customerAddress,
       ]);
+      final nextCustPostal = pickFirstNonEmpty([
+        draft?.customerPostalCode,
+        latestQt?.customerPostalCode,
+      ]);
+      final nextCustPerson = pickFirstNonEmpty([
+        draft?.customerContactPerson,
+        latestQt?.customerContactPerson,
+      ]);
       final nextCustContact = pickFirstNonEmpty([
         draft?.customerContact,
         latestQt?.customerContact,
         freshProj?.customerPhone,
+      ]);
+      final nextCustEmail = pickFirstNonEmpty([
+        draft?.customerEmail,
+        latestQt?.customerEmail,
       ]);
       final nextProjName = pickFirstNonEmpty([
         draft?.projectName,
@@ -3248,17 +3307,41 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
               nextDocTitle.isNotEmpty) {
             _docTitleCtrl.text = nextDocTitle;
           }
+          if (!_userEditedDocFields.contains('customerEntityType') &&
+              nextEntityType.isNotEmpty) {
+            _custEntityType = nextEntityType;
+          }
           if (!_userEditedDocFields.contains('customerName') &&
               nextCustName.isNotEmpty) {
             _custNameCtrl.text = nextCustName;
+          }
+          if (!_userEditedDocFields.contains('customerTaxId') &&
+              nextCustTax.isNotEmpty) {
+            _custTaxIdCtrl.text = nextCustTax;
+          }
+          if (!_userEditedDocFields.contains('customerBranch') &&
+              nextCustBranch.isNotEmpty) {
+            _custBranchCtrl.text = nextCustBranch;
           }
           if (!_userEditedDocFields.contains('customerAddress') &&
               nextCustAddr.isNotEmpty) {
             _custAddrCtrl.text = nextCustAddr;
           }
+          if (!_userEditedDocFields.contains('customerPostalCode') &&
+              nextCustPostal.isNotEmpty) {
+            _custPostalCtrl.text = nextCustPostal;
+          }
+          if (!_userEditedDocFields.contains('customerContactPerson') &&
+              nextCustPerson.isNotEmpty) {
+            _custPersonCtrl.text = nextCustPerson;
+          }
           if (!_userEditedDocFields.contains('customerContact') &&
               nextCustContact.isNotEmpty) {
             _custContactCtrl.text = nextCustContact;
+          }
+          if (!_userEditedDocFields.contains('customerEmail') &&
+              nextCustEmail.isNotEmpty) {
+            _custEmailCtrl.text = nextCustEmail;
           }
           if (!_userEditedDocFields.contains('projectName') &&
               nextProjName.isNotEmpty) {
@@ -3297,17 +3380,38 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
     _hydratingCustomerDraft = true;
     try {
       setState(() {
+        if (picked.customerEntityType.isNotEmpty) {
+          _custEntityType = picked.customerEntityType;
+        } else if (picked.customerTaxId.isNotEmpty ||
+            ThaiCustomerHeaderFormatter.isLikelyCorporateName(
+              picked.customerName,
+            )) {
+          _custEntityType = 'CORPORATE';
+        }
         _custNameCtrl.text = picked.customerName;
+        _custTaxIdCtrl.text = picked.customerTaxId;
+        if (picked.customerBranch.isNotEmpty) {
+          _custBranchCtrl.text = picked.customerBranch;
+        }
         _custAddrCtrl.text = picked.customerAddress;
+        _custPostalCtrl.text = picked.customerPostalCode;
+        _custPersonCtrl.text = picked.customerContactPerson;
         _custContactCtrl.text = picked.customerContact;
+        _custEmailCtrl.text = picked.customerEmail;
         if (picked.projectLocation.trim().isNotEmpty &&
             _projLocCtrl.text.trim().isEmpty) {
           _projLocCtrl.text = picked.projectLocation.trim();
         }
         _userEditedDocFields.addAll([
+          'customerEntityType',
           'customerName',
+          'customerTaxId',
+          'customerBranch',
           'customerAddress',
+          'customerPostalCode',
+          'customerContactPerson',
           'customerContact',
+          'customerEmail',
           if (picked.projectLocation.trim().isNotEmpty) 'projectLocation',
         ]);
       });
@@ -3320,6 +3424,69 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
         context,
         'ดึงข้อมูลลูกค้า "${picked.customerName}" เรียบร้อยแล้ว',
       );
+    }
+  }
+
+  Future<void> _lookupCustomerByTaxId() async {
+    if (_lookingUpTaxId || _isStaffLoggedIn()) return;
+    final raw = _custTaxIdCtrl.text.trim();
+    final clean = ThaiTaxLookupService.sanitizeTaxId(raw);
+    if (!ThaiTaxLookupService.isValid13DigitTaxId(clean)) {
+      showToolkitSnackBar(
+        context,
+        'กรุณากรอกเลขประจำตัวผู้เสียภาษีให้ครบ 13 หลักก่อนกดค้นหา',
+      );
+      return;
+    }
+
+    setState(() => _lookingUpTaxId = true);
+    try {
+      final res = await ThaiTaxLookupService.instance.lookupByTaxId(clean);
+      if (!mounted) return;
+      if (!res.ok || res.profile == null) {
+        showToolkitSnackBar(context, res.message);
+        return;
+      }
+      final p = res.profile!;
+      _hydratingCustomerDraft = true;
+      try {
+        setState(() {
+          _custEntityType = 'CORPORATE';
+          _custTaxIdCtrl.text = p.taxId;
+          _custNameCtrl.text = p.companyName;
+          _custBranchCtrl.text =
+              p.branchName.isNotEmpty ? p.branchName : 'สำนักงานใหญ่';
+          _custAddrCtrl.text = p.streetAddress;
+          _custPostalCtrl.text = p.postalCode;
+          if (p.contactPerson.isNotEmpty &&
+              _custPersonCtrl.text.trim().isEmpty) {
+            _custPersonCtrl.text = p.contactPerson;
+          }
+          if (p.phone.isNotEmpty && _custContactCtrl.text.trim().isEmpty) {
+            _custContactCtrl.text = p.phone;
+          }
+          if (p.email.isNotEmpty && _custEmailCtrl.text.trim().isEmpty) {
+            _custEmailCtrl.text = p.email;
+          }
+          _userEditedDocFields.addAll([
+            'customerEntityType',
+            'customerName',
+            'customerTaxId',
+            'customerBranch',
+            'customerAddress',
+            'customerPostalCode',
+          ]);
+        });
+      } finally {
+        _hydratingCustomerDraft = false;
+      }
+
+      await _persistCustomerDraftNow(recordHistory: true);
+      if (mounted) {
+        showToolkitSnackBar(context, res.message);
+      }
+    } finally {
+      if (mounted) setState(() => _lookingUpTaxId = false);
     }
   }
 
@@ -3682,8 +3849,13 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
     _issueDateCtrl.dispose();
     _validUntilCtrl.dispose();
     _custNameCtrl.dispose();
+    _custTaxIdCtrl.dispose();
+    _custBranchCtrl.dispose();
     _custAddrCtrl.dispose();
+    _custPostalCtrl.dispose();
+    _custPersonCtrl.dispose();
     _custContactCtrl.dispose();
+    _custEmailCtrl.dispose();
     _projNameCtrl.dispose();
     _projLocCtrl.dispose();
     _lumpSumCtrl.dispose();
@@ -3792,8 +3964,16 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
         issueDate: _issueDateCtrl.text.trim(),
         validUntil: _validUntilCtrl.text.trim(),
         customerName: _custNameCtrl.text.trim(),
+        customerEntityType: _custEntityType,
+        customerTaxId: _custTaxIdCtrl.text.trim(),
+        customerBranch: _custEntityType == 'INDIVIDUAL'
+            ? ''
+            : _custBranchCtrl.text.trim(),
         customerAddress: _custAddrCtrl.text.trim(),
+        customerPostalCode: _custPostalCtrl.text.trim(),
+        customerContactPerson: _custPersonCtrl.text.trim(),
         customerContact: _custContactCtrl.text.trim(),
+        customerEmail: _custEmailCtrl.text.trim(),
         projectName: _projNameCtrl.text.trim(),
         projectLocation: _projLocCtrl.text.trim(),
         lines: _lines
@@ -3994,40 +4174,42 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
                   children: [
                     Padding(
                       padding: const EdgeInsets.only(bottom: 10),
-                      child: Row(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Expanded(
-                            child: Text(
-                              'ระบบบันทึกข้อมูลลูกค้าไว้ในงานนี้ให้อัตโนมัติ (ย้อนกลับไปแก้ขนาดก็ไม่หาย)',
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                color: ToolkitColors.slateMuted,
-                              ),
+                          const Text(
+                            'ระบบบันทึกข้อมูลลูกค้าไว้ในงานนี้ให้อัตโนมัติ (ย้อนกลับไปแก้ขนาดก็ไม่หาย)',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: ToolkitColors.slateMuted,
                             ),
                           ),
-                          const SizedBox(width: 8),
-                          FilledButton.tonalIcon(
-                            key: const ValueKey(
-                                'qt_pick_customer_history_btn'),
-                            style: FilledButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 6,
+                          const SizedBox(height: 6),
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: FilledButton.tonalIcon(
+                              key: const ValueKey(
+                                  'qt_pick_customer_history_btn'),
+                              style: FilledButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 6,
+                                ),
+                                minimumSize: Size.zero,
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                visualDensity: VisualDensity.compact,
                               ),
-                              minimumSize: Size.zero,
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                              visualDensity: VisualDensity.compact,
-                            ),
-                            onPressed: _openCustomerHistoryPicker,
-                            icon: const Icon(
-                              Icons.person_search_outlined,
-                              size: 16,
-                            ),
-                            label: const Text(
-                              'ดึงประวัติลูกค้าเดิม',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
+                              onPressed: _openCustomerHistoryPicker,
+                              icon: const Icon(
+                                Icons.person_search_outlined,
+                                size: 16,
+                              ),
+                              label: const Text(
+                                'ดึงประวัติลูกค้าเดิม',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                ),
                               ),
                             ),
                           ),
@@ -4044,9 +4226,203 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
                             child: _tf(_validUntilCtrl, 'ยืนราคาถึง (+30 วัน)')),
                       ],
                     ),
+                    const Divider(height: 16),
+                    // Structured Company / Contact Sub-Section (FlowAccount-Style + 13-Digit Tax ID Search)
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        const Text(
+                          'ประเภทผู้ติดต่อ:',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: ToolkitColors.slateDark,
+                          ),
+                        ),
+                        ChoiceChip(
+                          key: const ValueKey('qt_entity_corporate_chip'),
+                          visualDensity: VisualDensity.compact,
+                          selectedColor: ToolkitColors.softBlueBg,
+                          label: const Text(
+                            'นิติบุคคล',
+                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                          ),
+                          selected: _custEntityType != 'INDIVIDUAL',
+                          onSelected: (_) {
+                            setState(() {
+                              _custEntityType = 'CORPORATE';
+                              if (_custBranchCtrl.text.trim().isEmpty) {
+                                _custBranchCtrl.text = 'สำนักงานใหญ่';
+                              }
+                              _userEditedDocFields.add('customerEntityType');
+                            });
+                            _scheduleCustomerDraftSave();
+                          },
+                        ),
+                        ChoiceChip(
+                          key: const ValueKey('qt_entity_individual_chip'),
+                          visualDensity: VisualDensity.compact,
+                          selectedColor: ToolkitColors.softBlueBg,
+                          label: const Text(
+                            'บุคคลธรรมดา',
+                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                          ),
+                          selected: _custEntityType == 'INDIVIDUAL',
+                          onSelected: (_) {
+                            setState(() {
+                              _custEntityType = 'INDIVIDUAL';
+                              _userEditedDocFields.add('customerEntityType');
+                            });
+                            _scheduleCustomerDraftSave();
+                          },
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    // 13-Digit Tax ID Auto-Search Row
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      margin: const EdgeInsets.only(bottom: 10),
+                      decoration: BoxDecoration(
+                        color: ToolkitColors.softBlueBg,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: ToolkitColors.royalBlue.withValues(alpha: 0.25),
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                child: TextField(
+                                  key: const ValueKey('qt_tax_id_field'),
+                                  controller: _custTaxIdCtrl,
+                                  keyboardType: TextInputType.number,
+                                  textInputAction: TextInputAction.search,
+                                  onSubmitted: (_) => _lookupCustomerByTaxId(),
+                                  decoration: const InputDecoration(
+                                    labelText: 'เลขประจำตัวผู้เสียภาษี (13 หลัก)',
+                                    hintText: 'กรอกเลข 13 หลักแล้วกดค้นหา',
+                                    filled: true,
+                                    fillColor: Colors.white,
+                                    border: OutlineInputBorder(),
+                                    isDense: true,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              FilledButton.icon(
+                                key: const ValueKey('qt_tax_lookup_btn'),
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: ToolkitColors.royalBlue,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 12,
+                                  ),
+                                ),
+                                onPressed: _lookingUpTaxId
+                                    ? null
+                                    : _lookupCustomerByTaxId,
+                                icon: _lookingUpTaxId
+                                    ? const SizedBox(
+                                        width: 15,
+                                        height: 15,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                          color: Colors.white,
+                                        ),
+                                      )
+                                    : const Icon(Icons.search_rounded, size: 18),
+                                label: Text(
+                                  _lookingUpTaxId ? 'กำลังค้นหา...' : 'ค้นหาบริษัท',
+                                  style: const TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          const Text(
+                            'กรอกเฉพาะเลขผู้เสียภาษี 13 หลักเพื่อดึงชื่อบริษัท ที่อยู่ รหัสไปรษณีย์ และสาขาอัตโนมัติ',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: ToolkitColors.deepNavy,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                     _tf(_custNameCtrl, 'ชื่อลูกค้า / ผู้ว่าจ้าง'),
-                    _tf(_custAddrCtrl, 'ที่อยู่ลูกค้า'),
-                    _tf(_custContactCtrl, 'เบอร์โทรศัพท์ / ติดต่อลูกค้า'),
+                    _tf(_custAddrCtrl, 'ที่อยู่ลูกค้า', maxLines: 2),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.only(bottom: 10),
+                            child: TextField(
+                              key: const ValueKey('qt_postal_code_field'),
+                              controller: _custPostalCtrl,
+                              keyboardType: TextInputType.number,
+                              decoration: const InputDecoration(
+                                labelText: 'รหัสไปรษณีย์',
+                                border: OutlineInputBorder(),
+                                isDense: true,
+                              ),
+                            ),
+                          ),
+                        ),
+                        if (_custEntityType != 'INDIVIDUAL') ...[
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Padding(
+                              padding: const EdgeInsets.only(bottom: 10),
+                              child: TextField(
+                                key: const ValueKey('qt_branch_field'),
+                                controller: _custBranchCtrl,
+                                decoration: const InputDecoration(
+                                  labelText: 'ชื่อ/รหัสสาขา',
+                                  hintText: 'สำนักงานใหญ่',
+                                  border: OutlineInputBorder(),
+                                  isDense: true,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    const Padding(
+                      padding: EdgeInsets.only(bottom: 6),
+                      child: Text(
+                        'ข้อมูลผู้ติดต่อ (ไม่บังคับ — หากเว้นว่างจะไม่แสดงเครื่องหมาย - บนใบเสนอราคา)',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: ToolkitColors.slateBody,
+                        ),
+                      ),
+                    ),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _tf(_custPersonCtrl, 'ชื่อผู้ติดต่อ'),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: _tf(_custContactCtrl, 'เบอร์โทรศัพท์ / ติดต่อลูกค้า'),
+                        ),
+                      ],
+                    ),
+                    _tf(_custEmailCtrl, 'อีเมลผู้ติดต่อ'),
+                    const Divider(height: 16),
                     _tf(_projNameCtrl, 'ชื่อโครงการ'),
                     _tf(_projLocCtrl, 'สถานที่ติดตั้ง'),
                   ],
@@ -5222,8 +5598,14 @@ class _QuotationPreviewScreenState extends State<QuotationPreviewScreen> {
         issueDate: _qt.issueDate,
         validUntil: _qt.validUntil,
         customerName: _qt.customerName,
+        customerEntityType: _qt.customerEntityType,
+        customerTaxId: _qt.customerTaxId,
+        customerBranch: _qt.customerBranch,
         customerAddress: _qt.customerAddress,
+        customerPostalCode: _qt.customerPostalCode,
+        customerContactPerson: _qt.customerContactPerson,
         customerContact: _qt.customerContact,
+        customerEmail: _qt.customerEmail,
         projectName: _qt.projectName,
         projectLocation: _qt.projectLocation,
         lines: _qt.lines,
@@ -5256,8 +5638,14 @@ class _QuotationPreviewScreenState extends State<QuotationPreviewScreen> {
           issueDate: toSave.issueDate,
           validUntil: toSave.validUntil,
           customerName: toSave.customerName,
+          customerEntityType: toSave.customerEntityType,
+          customerTaxId: toSave.customerTaxId,
+          customerBranch: toSave.customerBranch,
           customerAddress: toSave.customerAddress,
+          customerPostalCode: toSave.customerPostalCode,
+          customerContactPerson: toSave.customerContactPerson,
           customerContact: toSave.customerContact,
+          customerEmail: toSave.customerEmail,
           projectName: toSave.projectName,
           projectLocation: toSave.projectLocation,
           lines: toSave.lines,
@@ -5281,8 +5669,14 @@ class _QuotationPreviewScreenState extends State<QuotationPreviewScreen> {
         ProjectQuotationCustomerDraft(
           docTitle: persisted.docTitle,
           customerName: persisted.customerName,
+          customerEntityType: persisted.customerEntityType,
+          customerTaxId: persisted.customerTaxId,
+          customerBranch: persisted.customerBranch,
           customerAddress: persisted.customerAddress,
+          customerPostalCode: persisted.customerPostalCode,
+          customerContactPerson: persisted.customerContactPerson,
           customerContact: persisted.customerContact,
+          customerEmail: persisted.customerEmail,
           projectName: persisted.projectName,
           projectLocation: persisted.projectLocation,
           updatedAt: DateTime.now().toUtc().toIso8601String(),
@@ -6518,9 +6912,16 @@ class _CustomerHistoryPickerSheetState
                       itemBuilder: (_, idx) {
                         final e = filtered[idx];
                         final details = <String>[
+                          if (e.customerTaxId.isNotEmpty)
+                            'เลขภาษี: ${e.customerTaxId}',
                           if (e.customerContact.isNotEmpty)
                             'โทร: ${e.customerContact}',
-                          if (e.customerAddress.isNotEmpty) e.customerAddress,
+                          if (e.customerAddress.isNotEmpty)
+                            e.customerPostalCode.isNotEmpty &&
+                                    !e.customerAddress
+                                        .endsWith(e.customerPostalCode)
+                                ? '${e.customerAddress} ${e.customerPostalCode}'
+                                : e.customerAddress,
                           if (e.projectLocation.isNotEmpty)
                             'ติดตั้ง: ${e.projectLocation}',
                         ];

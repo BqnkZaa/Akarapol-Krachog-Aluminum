@@ -454,10 +454,34 @@ export async function POST(request: Request) {
 
     const customerName =
       String(body.customerName ?? "").trim() || "ลูกค้าทั่วไป";
-    const customerAddress = String(body.customerAddress ?? "").trim();
-    const customerPhone = String(
+    const customerEntityType = String(body.customerEntityType ?? "")
+      .trim()
+      .toUpperCase();
+    const customerTaxId = String(body.customerTaxId ?? "").trim();
+    const rawCustomerBranch = String(body.customerBranch ?? "").trim();
+    const customerBranch =
+      customerEntityType === "INDIVIDUAL" && !rawCustomerBranch
+        ? ""
+        : rawCustomerBranch ||
+          (customerTaxId ? "สำนักงานใหญ่" : "");
+    const rawAddr = String(body.customerAddress ?? "").trim();
+    const postalCode = String(body.customerPostalCode ?? "").trim();
+    const customerAddress =
+      postalCode && rawAddr && !rawAddr.endsWith(postalCode)
+        ? `${rawAddr} ${postalCode}`
+        : rawAddr || postalCode;
+    const contactPerson = String(body.customerContactPerson ?? "").trim();
+    const contactPhone = String(
       body.customerContact ?? body.customerPhone ?? ""
     ).trim();
+    const contactEmail = String(body.customerEmail ?? "").trim();
+    const customerPhone = [
+      contactPerson ? `ผู้ติดต่อ: ${contactPerson}` : "",
+      contactPhone,
+      contactEmail ? `อีเมล: ${contactEmail}` : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
     const projectNameRaw = String(body.projectName ?? "").trim();
     const projectLocation = String(body.projectLocation ?? "").trim();
     const projectName =
@@ -677,8 +701,8 @@ export async function POST(request: Request) {
         referenceNo: revisionTag,
         projectId: existingProject?.id ?? null,
         customerName,
-        customerTaxId: String(body.customerTaxId ?? ""),
-        customerBranch: "สำนักงานใหญ่",
+        customerTaxId,
+        customerBranch,
         customerAddress,
         customerPhone,
         projectName,

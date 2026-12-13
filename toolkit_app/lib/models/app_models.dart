@@ -1232,8 +1232,14 @@ class SavedQuotation {
   final String issueDate;
   final String validUntil;
   final String customerName;
+  final String customerEntityType; // 'CORPORATE' | 'INDIVIDUAL' | ''
+  final String customerTaxId;
+  final String customerBranch;
   final String customerAddress;
+  final String customerPostalCode;
+  final String customerContactPerson;
   final String customerContact;
+  final String customerEmail;
   final String projectName;
   final String projectLocation;
   final List<QuotationLineEntry> lines;
@@ -1259,8 +1265,14 @@ class SavedQuotation {
     required this.issueDate,
     required this.validUntil,
     required this.customerName,
+    this.customerEntityType = '',
+    this.customerTaxId = '',
+    this.customerBranch = '',
     this.customerAddress = '',
+    this.customerPostalCode = '',
+    this.customerContactPerson = '',
     this.customerContact = '',
+    this.customerEmail = '',
     required this.projectName,
     this.projectLocation = '',
     required this.lines,
@@ -1290,8 +1302,14 @@ class SavedQuotation {
         'issue_date': issueDate,
         'valid_until': validUntil,
         'customer_name': customerName,
+        'customer_entity_type': customerEntityType,
+        'customer_tax_id': customerTaxId,
+        'customer_branch': customerBranch,
         'customer_address': customerAddress,
+        'customer_postal_code': customerPostalCode,
+        'customer_contact_person': customerContactPerson,
         'customer_contact': customerContact,
+        'customer_email': customerEmail,
         'project_name': projectName,
         'project_location': projectLocation,
         'lines_json': jsonEncode(lines.map((e) => e.toJson()).toList()),
@@ -1318,8 +1336,14 @@ class SavedQuotation {
         issueDate: m['issue_date'] as String,
         validUntil: m['valid_until'] as String,
         customerName: m['customer_name'] as String,
+        customerEntityType: m['customer_entity_type'] as String? ?? '',
+        customerTaxId: m['customer_tax_id'] as String? ?? '',
+        customerBranch: m['customer_branch'] as String? ?? '',
         customerAddress: m['customer_address'] as String? ?? '',
+        customerPostalCode: m['customer_postal_code'] as String? ?? '',
+        customerContactPerson: m['customer_contact_person'] as String? ?? '',
         customerContact: m['customer_contact'] as String? ?? '',
+        customerEmail: m['customer_email'] as String? ?? '',
         projectName: m['project_name'] as String,
         projectLocation: m['project_location'] as String? ?? '',
         lines: (jsonDecode(m['lines_json'] as String) as List<dynamic>)

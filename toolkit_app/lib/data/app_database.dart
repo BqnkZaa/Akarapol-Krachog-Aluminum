@@ -159,8 +159,14 @@ class CustomMaterialRateOverride {
 class ProjectQuotationCustomerDraft {
   final String docTitle;
   final String customerName;
+  final String customerEntityType; // 'CORPORATE' | 'INDIVIDUAL' | ''
+  final String customerTaxId;
+  final String customerBranch;
   final String customerAddress;
+  final String customerPostalCode;
+  final String customerContactPerson;
   final String customerContact;
+  final String customerEmail;
   final String projectName;
   final String projectLocation;
   final String updatedAt;
@@ -168,8 +174,14 @@ class ProjectQuotationCustomerDraft {
   const ProjectQuotationCustomerDraft({
     this.docTitle = '',
     this.customerName = '',
+    this.customerEntityType = '',
+    this.customerTaxId = '',
+    this.customerBranch = '',
     this.customerAddress = '',
+    this.customerPostalCode = '',
+    this.customerContactPerson = '',
     this.customerContact = '',
+    this.customerEmail = '',
     this.projectName = '',
     this.projectLocation = '',
     this.updatedAt = '',
@@ -177,15 +189,25 @@ class ProjectQuotationCustomerDraft {
 
   bool get hasAnyCustomerDetail =>
       customerName.trim().isNotEmpty ||
+      customerTaxId.trim().isNotEmpty ||
       customerAddress.trim().isNotEmpty ||
+      customerPostalCode.trim().isNotEmpty ||
+      customerContactPerson.trim().isNotEmpty ||
       customerContact.trim().isNotEmpty ||
+      customerEmail.trim().isNotEmpty ||
       projectLocation.trim().isNotEmpty;
 
   Map<String, dynamic> toJson() => {
         'docTitle': docTitle,
         'customerName': customerName,
+        'customerEntityType': customerEntityType,
+        'customerTaxId': customerTaxId,
+        'customerBranch': customerBranch,
         'customerAddress': customerAddress,
+        'customerPostalCode': customerPostalCode,
+        'customerContactPerson': customerContactPerson,
         'customerContact': customerContact,
+        'customerEmail': customerEmail,
         'projectName': projectName,
         'projectLocation': projectLocation,
         'updatedAt': updatedAt.isNotEmpty
@@ -197,8 +219,14 @@ class ProjectQuotationCustomerDraft {
       ProjectQuotationCustomerDraft(
         docTitle: j['docTitle'] as String? ?? '',
         customerName: j['customerName'] as String? ?? '',
+        customerEntityType: j['customerEntityType'] as String? ?? '',
+        customerTaxId: j['customerTaxId'] as String? ?? '',
+        customerBranch: j['customerBranch'] as String? ?? '',
         customerAddress: j['customerAddress'] as String? ?? '',
+        customerPostalCode: j['customerPostalCode'] as String? ?? '',
+        customerContactPerson: j['customerContactPerson'] as String? ?? '',
         customerContact: j['customerContact'] as String? ?? '',
+        customerEmail: j['customerEmail'] as String? ?? '',
         projectName: j['projectName'] as String? ?? '',
         projectLocation: j['projectLocation'] as String? ?? '',
         updatedAt: j['updatedAt'] as String? ?? '',
@@ -207,23 +235,41 @@ class ProjectQuotationCustomerDraft {
 
 class SavedCustomerHistoryEntry {
   final String customerName;
+  final String customerEntityType;
+  final String customerTaxId;
+  final String customerBranch;
   final String customerAddress;
+  final String customerPostalCode;
+  final String customerContactPerson;
   final String customerContact;
+  final String customerEmail;
   final String projectLocation;
   final String sourceLabel;
 
   const SavedCustomerHistoryEntry({
     required this.customerName,
+    this.customerEntityType = '',
+    this.customerTaxId = '',
+    this.customerBranch = '',
     this.customerAddress = '',
+    this.customerPostalCode = '',
+    this.customerContactPerson = '',
     this.customerContact = '',
+    this.customerEmail = '',
     this.projectLocation = '',
     this.sourceLabel = '',
   });
 
   Map<String, dynamic> toJson() => {
         'customerName': customerName,
+        'customerEntityType': customerEntityType,
+        'customerTaxId': customerTaxId,
+        'customerBranch': customerBranch,
         'customerAddress': customerAddress,
+        'customerPostalCode': customerPostalCode,
+        'customerContactPerson': customerContactPerson,
         'customerContact': customerContact,
+        'customerEmail': customerEmail,
         'projectLocation': projectLocation,
         'sourceLabel': sourceLabel,
       };
@@ -231,8 +277,14 @@ class SavedCustomerHistoryEntry {
   factory SavedCustomerHistoryEntry.fromJson(Map<String, dynamic> j) =>
       SavedCustomerHistoryEntry(
         customerName: j['customerName'] as String? ?? '',
+        customerEntityType: j['customerEntityType'] as String? ?? '',
+        customerTaxId: j['customerTaxId'] as String? ?? '',
+        customerBranch: j['customerBranch'] as String? ?? '',
         customerAddress: j['customerAddress'] as String? ?? '',
+        customerPostalCode: j['customerPostalCode'] as String? ?? '',
+        customerContactPerson: j['customerContactPerson'] as String? ?? '',
         customerContact: j['customerContact'] as String? ?? '',
+        customerEmail: j['customerEmail'] as String? ?? '',
         projectLocation: j['projectLocation'] as String? ?? '',
         sourceLabel: j['sourceLabel'] as String? ?? '',
       );
@@ -263,7 +315,7 @@ class AppDatabase {
     final path = p.join(dbDir, 'akkaraphon_toolkit_v1.db');
     _db = await openDatabase(
       path,
-      version: 7,
+      version: 8,
       onCreate: (db, _) => _ensureAllTables(db),
       onUpgrade: (db, _, _) => _ensureAllTables(db),
       onConfigure: (db) async {
@@ -424,8 +476,14 @@ class AppDatabase {
         issue_date TEXT NOT NULL,
         valid_until TEXT NOT NULL,
         customer_name TEXT NOT NULL,
+        customer_entity_type TEXT NOT NULL DEFAULT '',
+        customer_tax_id TEXT NOT NULL DEFAULT '',
+        customer_branch TEXT NOT NULL DEFAULT '',
         customer_address TEXT NOT NULL DEFAULT '',
+        customer_postal_code TEXT NOT NULL DEFAULT '',
+        customer_contact_person TEXT NOT NULL DEFAULT '',
         customer_contact TEXT NOT NULL DEFAULT '',
+        customer_email TEXT NOT NULL DEFAULT '',
         project_name TEXT NOT NULL,
         project_location TEXT NOT NULL DEFAULT '',
         lines_json TEXT NOT NULL,
@@ -445,7 +503,24 @@ class AppDatabase {
       )
     ''');
 
-    // Non-destructive v2 -> v3 -> v7 column additions on `projects`
+    // Non-destructive v2 -> v3 -> v8 column additions on `projects` & `quotations`
+    final qtCols = await db.rawQuery("PRAGMA table_info('quotations')");
+    final qtColNames = qtCols.map((r) => r['name'] as String).toSet();
+    for (final col in const [
+      'customer_entity_type',
+      'customer_tax_id',
+      'customer_branch',
+      'customer_postal_code',
+      'customer_contact_person',
+      'customer_email',
+    ]) {
+      if (!qtColNames.contains(col)) {
+        await db.execute(
+          "ALTER TABLE quotations ADD COLUMN $col TEXT NOT NULL DEFAULT ''",
+        );
+      }
+    }
+
     final projCols = await db.rawQuery("PRAGMA table_info('projects')");
     final projColNames = projCols.map((r) => r['name'] as String).toSet();
     if (!projColNames.contains('cloud_id')) {
@@ -2437,8 +2512,18 @@ class AppDatabase {
 
     final db = await database;
     final cleanName = draft.customerName.trim();
+    final cleanTax = draft.customerTaxId.trim();
+    final cleanBranch = draft.customerBranch.trim();
+    final cleanPostal = draft.customerPostalCode.trim();
+    final cleanPerson = draft.customerContactPerson.trim();
     final cleanPhone = draft.customerContact.trim();
+    final cleanEmail = draft.customerEmail.trim();
     final cleanAddr = draft.customerAddress.trim();
+    final cleanFullAddr = (cleanPostal.isNotEmpty &&
+            cleanAddr.isNotEmpty &&
+            !cleanAddr.endsWith(cleanPostal))
+        ? '$cleanAddr $cleanPostal'
+        : (cleanAddr.isNotEmpty ? cleanAddr : cleanPostal);
     final cleanLoc = draft.projectLocation.trim();
 
     String existingProjTitle = '';
@@ -2456,35 +2541,38 @@ class AppDatabase {
         final prevName = (row['customer_name'] as String? ?? '').trim();
         final prevPhone = (row['customer_phone'] as String? ?? '').trim();
         final prevAddr = (row['customer_address'] as String? ?? '').trim();
-        final isJustAutoProjectTitle = cleanName == existingProjTitle &&
-            cleanPhone.isEmpty &&
-            cleanAddr.isEmpty;
-        if (!isJustAutoProjectTitle) {
-          final nextCustName = cleanName != existingProjTitle ? cleanName : prevName;
-          if (nextCustName != prevName ||
-              cleanPhone != prevPhone ||
-              cleanAddr != prevAddr) {
-            final nextUpdatedAt =
-                await _nextMonotonicProjectUpdatedAt(db, projectId);
-            await db.update(
-              'projects',
-              {
-                'customer_name': nextCustName,
-                'customer_phone': cleanPhone,
-                'customer_address': cleanAddr,
-                'sync_status': 'pending',
-                'updated_at': nextUpdatedAt,
-              },
-              where: 'id = ?',
-              whereArgs: [projectId],
-            );
-          }
-        }
+            final isJustAutoProjectTitle = cleanName == existingProjTitle &&
+                cleanPhone.isEmpty &&
+                cleanTax.isEmpty &&
+                cleanFullAddr.isEmpty;
+            if (!isJustAutoProjectTitle) {
+              final nextCustName =
+                  cleanName != existingProjTitle ? cleanName : prevName;
+              if (nextCustName != prevName ||
+                  cleanPhone != prevPhone ||
+                  cleanFullAddr != prevAddr) {
+                final nextUpdatedAt =
+                    await _nextMonotonicProjectUpdatedAt(db, projectId);
+                await db.update(
+                  'projects',
+                  {
+                    'customer_name': nextCustName,
+                    'customer_phone': cleanPhone,
+                    'customer_address': cleanFullAddr,
+                    'sync_status': 'pending',
+                    'updated_at': nextUpdatedAt,
+                  },
+                  where: 'id = ?',
+                  whereArgs: [projectId],
+                );
+              }
+            }
       }
     }
 
     final shouldRecordHistory = cleanName.isNotEmpty &&
         (recordGlobalHistory ||
+            cleanTax.isNotEmpty ||
             cleanPhone.isNotEmpty ||
             cleanAddr.isNotEmpty ||
             cleanLoc.isNotEmpty ||
@@ -2492,13 +2580,20 @@ class AppDatabase {
     if (shouldRecordHistory &&
         !(existingProjTitle.isNotEmpty &&
             cleanName == existingProjTitle &&
+            cleanTax.isEmpty &&
             cleanPhone.isEmpty &&
             cleanAddr.isEmpty)) {
       await _upsertSavedCustomerHistoryEntry(
         SavedCustomerHistoryEntry(
           customerName: cleanName,
+          customerEntityType: draft.customerEntityType.trim(),
+          customerTaxId: cleanTax,
+          customerBranch: cleanBranch,
           customerAddress: cleanAddr,
+          customerPostalCode: cleanPostal,
+          customerContactPerson: cleanPerson,
           customerContact: cleanPhone,
+          customerEmail: cleanEmail,
           projectLocation: cleanLoc,
           sourceLabel: 'บันทึกล่าสุด',
         ),
@@ -2541,12 +2636,30 @@ class AppDatabase {
 
     final merged = SavedCustomerHistoryEntry(
       customerName: cleanName,
+      customerEntityType: entry.customerEntityType.trim().isNotEmpty
+          ? entry.customerEntityType.trim()
+          : (previous?.customerEntityType ?? ''),
+      customerTaxId: entry.customerTaxId.trim().isNotEmpty
+          ? entry.customerTaxId.trim()
+          : (previous?.customerTaxId ?? ''),
+      customerBranch: entry.customerBranch.trim().isNotEmpty
+          ? entry.customerBranch.trim()
+          : (previous?.customerBranch ?? ''),
       customerAddress: entry.customerAddress.trim().isNotEmpty
           ? entry.customerAddress.trim()
           : (previous?.customerAddress ?? ''),
+      customerPostalCode: entry.customerPostalCode.trim().isNotEmpty
+          ? entry.customerPostalCode.trim()
+          : (previous?.customerPostalCode ?? ''),
+      customerContactPerson: entry.customerContactPerson.trim().isNotEmpty
+          ? entry.customerContactPerson.trim()
+          : (previous?.customerContactPerson ?? ''),
       customerContact: entry.customerContact.trim().isNotEmpty
           ? entry.customerContact.trim()
           : (previous?.customerContact ?? ''),
+      customerEmail: entry.customerEmail.trim().isNotEmpty
+          ? entry.customerEmail.trim()
+          : (previous?.customerEmail ?? ''),
       projectLocation: entry.projectLocation.trim().isNotEmpty
           ? entry.projectLocation.trim()
           : (previous?.projectLocation ?? ''),
@@ -2576,20 +2689,44 @@ class AppDatabase {
       if (existing == null) {
         byKey[key] = SavedCustomerHistoryEntry(
           customerName: name,
+          customerEntityType: cand.customerEntityType.trim(),
+          customerTaxId: cand.customerTaxId.trim(),
+          customerBranch: cand.customerBranch.trim(),
           customerAddress: cand.customerAddress.trim(),
+          customerPostalCode: cand.customerPostalCode.trim(),
+          customerContactPerson: cand.customerContactPerson.trim(),
           customerContact: cand.customerContact.trim(),
+          customerEmail: cand.customerEmail.trim(),
           projectLocation: cand.projectLocation.trim(),
           sourceLabel: cand.sourceLabel,
         );
       } else {
         byKey[key] = SavedCustomerHistoryEntry(
           customerName: existing.customerName,
+          customerEntityType: existing.customerEntityType.isNotEmpty
+              ? existing.customerEntityType
+              : cand.customerEntityType.trim(),
+          customerTaxId: existing.customerTaxId.isNotEmpty
+              ? existing.customerTaxId
+              : cand.customerTaxId.trim(),
+          customerBranch: existing.customerBranch.isNotEmpty
+              ? existing.customerBranch
+              : cand.customerBranch.trim(),
           customerAddress: existing.customerAddress.isNotEmpty
               ? existing.customerAddress
               : cand.customerAddress.trim(),
+          customerPostalCode: existing.customerPostalCode.isNotEmpty
+              ? existing.customerPostalCode
+              : cand.customerPostalCode.trim(),
+          customerContactPerson: existing.customerContactPerson.isNotEmpty
+              ? existing.customerContactPerson
+              : cand.customerContactPerson.trim(),
           customerContact: existing.customerContact.isNotEmpty
               ? existing.customerContact
               : cand.customerContact.trim(),
+          customerEmail: existing.customerEmail.isNotEmpty
+              ? existing.customerEmail
+              : cand.customerEmail.trim(),
           projectLocation: existing.projectLocation.isNotEmpty
               ? existing.projectLocation
               : cand.projectLocation.trim(),
@@ -2626,8 +2763,14 @@ class AppDatabase {
         columns: [
           'qt_number',
           'customer_name',
+          'customer_entity_type',
+          'customer_tax_id',
+          'customer_branch',
           'customer_address',
+          'customer_postal_code',
+          'customer_contact_person',
           'customer_contact',
+          'customer_email',
           'project_name',
           'project_location',
         ],
@@ -2636,18 +2779,32 @@ class AppDatabase {
       );
       for (final r in qtRows) {
         final cName = (r['customer_name'] as String? ?? '').trim();
+        final cType = (r['customer_entity_type'] as String? ?? '').trim();
+        final cTax = (r['customer_tax_id'] as String? ?? '').trim();
+        final cBranch = (r['customer_branch'] as String? ?? '').trim();
         final cAddr = (r['customer_address'] as String? ?? '').trim();
+        final cZip = (r['customer_postal_code'] as String? ?? '').trim();
+        final cPerson = (r['customer_contact_person'] as String? ?? '').trim();
         final cPhone = (r['customer_contact'] as String? ?? '').trim();
+        final cEmail = (r['customer_email'] as String? ?? '').trim();
         final pName = (r['project_name'] as String? ?? '').trim();
         final pLoc = (r['project_location'] as String? ?? '').trim();
         final qtNo = (r['qt_number'] as String? ?? '').trim();
         if (cName.isEmpty) continue;
-        if (cName == pName && cAddr.isEmpty && cPhone.isEmpty) continue;
+        if (cName == pName && cAddr.isEmpty && cPhone.isEmpty && cTax.isEmpty) {
+          continue;
+        }
         mergeCandidate(
           SavedCustomerHistoryEntry(
             customerName: cName,
+            customerEntityType: cType,
+            customerTaxId: cTax,
+            customerBranch: cBranch,
             customerAddress: cAddr,
+            customerPostalCode: cZip,
+            customerContactPerson: cPerson,
             customerContact: cPhone,
+            customerEmail: cEmail,
             projectLocation: pLoc,
             sourceLabel: qtNo.isNotEmpty ? 'ใบเสนอราคา $qtNo' : 'ใบเสนอราคาเดิม',
           ),
@@ -2659,25 +2816,46 @@ class AppDatabase {
     try {
       final cRows = await db.query(
         'erp_contacts',
-        columns: ['name', 'address', 'phone', 'contact_name'],
+        columns: [
+          'name',
+          'branch_name',
+          'tax_id',
+          'address',
+          'phone',
+          'contact_name',
+          'email',
+        ],
         where: "deleted_at IS NULL AND contact_type IN ('CUSTOMER', 'BOTH')",
         orderBy: 'updated_at DESC',
         limit: 80,
       );
       for (final r in cRows) {
         final cName = (r['name'] as String? ?? '').trim();
+        final cBranch = (r['branch_name'] as String? ?? '').trim();
+        final cTax = (r['tax_id'] as String? ?? '').trim();
         final cAddr = (r['address'] as String? ?? '').trim();
         final phone = (r['phone'] as String? ?? '').trim();
         final contactPerson = (r['contact_name'] as String? ?? '').trim();
-        final contactStr = [
-          if (phone.isNotEmpty) phone,
-          if (contactPerson.isNotEmpty && contactPerson != cName) contactPerson,
-        ].join(' · ');
+        final email = (r['email'] as String? ?? '').trim();
+        final zipMatch = RegExp(r'(\d{5})\s*$').firstMatch(cAddr);
+        final cZip = zipMatch?.group(1) ?? '';
+        final cStreet = zipMatch != null
+            ? cAddr.substring(0, zipMatch.start).trim()
+            : cAddr;
         mergeCandidate(
           SavedCustomerHistoryEntry(
             customerName: cName,
-            customerAddress: cAddr,
-            customerContact: contactStr,
+            customerEntityType: cTax.isNotEmpty ? 'CORPORATE' : '',
+            customerTaxId: cTax,
+            customerBranch: cBranch,
+            customerAddress: cStreet,
+            customerPostalCode: cZip,
+            customerContactPerson:
+                (contactPerson.isNotEmpty && contactPerson != cName)
+                    ? contactPerson
+                    : '',
+            customerContact: phone,
+            customerEmail: email,
             sourceLabel: 'ทะเบียนลูกค้า',
           ),
         );
