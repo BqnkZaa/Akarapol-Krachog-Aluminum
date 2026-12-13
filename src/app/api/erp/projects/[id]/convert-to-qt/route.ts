@@ -126,6 +126,26 @@ export async function POST(
         },
       ];
     } else {
+      const customPatternImageMap = new Map<string, string>();
+      const rawPatOverrides = await prisma.erpFormulaOverride.findMany({
+        where: { patternId: { startsWith: "__pat_img__:" }, deletedAt: null },
+        select: { patternId: true, formulaJson: true },
+      });
+      for (const row of rawPatOverrides) {
+        const innerPid = row.patternId.slice("__pat_img__:".length).trim();
+        if (!innerPid) continue;
+        try {
+          const parsed = JSON.parse(row.formulaJson) as Record<string, unknown>;
+          const safeUrl = normalizeWebImageUrl(
+            typeof parsed.imageUrl === "string" ? parsed.imageUrl : ""
+          );
+          if (safeUrl) {
+            customPatternImageMap.set(innerPid, safeUrl);
+          }
+        } catch {
+          // ignore malformed JSON
+        }
+      }
 
       const prepared = parsedItems.map((item, idx) => {
         const refCode = String(item.refCode ?? item.ref_code ?? `W${idx + 1}`);
@@ -179,6 +199,7 @@ export async function POST(
 
         const imageUrl =
           normalizeWebImageUrl(typeof item.imageUrl === "string" ? item.imageUrl : "") ||
+          customPatternImageMap.get(patternId) ||
           resolveWebPatternImage(patternId);
 
         // Determine proportional weight per opening:

@@ -856,7 +856,7 @@ class _PatternSelectScreenState extends State<PatternSelectScreen> {
   }
 }
 
-class _PatternListBody extends StatelessWidget {
+class _PatternListBody extends StatefulWidget {
   final List<PatternCardDef> patterns;
   final String? selectedId;
   final ValueChanged<PatternCardDef> onSelect;
@@ -868,132 +868,187 @@ class _PatternListBody extends StatelessWidget {
   });
 
   @override
+  State<_PatternListBody> createState() => _PatternListBodyState();
+}
+
+class _PatternListBodyState extends State<_PatternListBody> {
+  Future<void> _openPhotoEditor(PatternCardDef p) async {
+    if (_isStaffLoggedIn()) {
+      showToolkitSnackBar(context, 'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น');
+      return;
+    }
+    final changed = await showPatternPhotoEditorSheet(
+      context,
+      patternId: p.id,
+      patternTitle: p.title,
+      patternSubtitle: p.subtitle,
+      onPhotoMutated: () {
+        if (mounted) setState(() {});
+      },
+    );
+    if (changed && mounted) {
+      setState(() {});
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final listW = constraints.maxWidth;
-        final isCompact = listW < 560;
-        final thumbW = listW < 400 ? 60.0 : 68.0;
-        final thumbH = listW < 400 ? 44.0 : 48.0;
+    return ValueListenableBuilder<CloudSyncState>(
+      valueListenable: CloudSyncService.instance.state,
+      builder: (context, syncState, _) {
+        final isStaff = _isStaffLoggedIn(syncState);
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final listW = constraints.maxWidth;
+            final isCompact = listW < 560;
+            final thumbW = listW < 400 ? 60.0 : 68.0;
+            final thumbH = listW < 400 ? 44.0 : 48.0;
 
-        return ListView.separated(
-          padding: const EdgeInsets.all(16),
-          itemCount: patterns.length,
-          separatorBuilder: (_, _) => const SizedBox(height: 10),
-          itemBuilder: (ctx, i) {
-            final p = patterns[i];
-            final isSel = p.id == selectedId;
-            final imgAsset =
-                AluproImageRegistry.instance.resolvePatternAsset(p.id);
-            final hasDisabledBadge = !p.enabled && p.disabledBadge != null;
+            return ListView.separated(
+              padding: const EdgeInsets.all(16),
+              itemCount: widget.patterns.length,
+              separatorBuilder: (_, _) => const SizedBox(height: 10),
+              itemBuilder: (ctx, i) {
+                final p = widget.patterns[i];
+                final isSel = p.id == widget.selectedId;
+                final imgAsset =
+                    AluproImageRegistry.instance.resolvePatternAsset(p.id);
+                final hasCustomImg = AluproImageRegistry.instance
+                        .resolveUserPatternOverride(p.id) !=
+                    null;
+                final hasDisabledBadge = !p.enabled && p.disabledBadge != null;
 
-            return InkWell(
-              borderRadius: BorderRadius.circular(14),
-              onTap: p.enabled ? () => onSelect(p) : null,
-              child: Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: p.enabled
-                      ? (isSel ? ToolkitColors.softBlueBg : Colors.white)
-                      : ToolkitColors.disabledBg,
+                return InkWell(
                   borderRadius: BorderRadius.circular(14),
-                  border: Border.all(
-                    color: isSel
-                        ? ToolkitColors.royalBlue
-                        : ToolkitColors.cardBorder,
-                    width: isSel ? 1.8 : 1.0,
-                  ),
-                ),
-                child: Row(
-                  children: [
-                    Icon(
-                      p.enabled
-                          ? (isSel
-                              ? Icons.radio_button_checked_rounded
-                              : Icons.radio_button_off_rounded)
-                          : Icons.lock_clock_outlined,
+                  onTap: p.enabled ? () => widget.onSelect(p) : null,
+                  child: Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
                       color: p.enabled
-                          ? (isSel
-                              ? ToolkitColors.royalBlue
-                              : ToolkitColors.slateMuted)
-                          : ToolkitColors.slateMuted,
-                      size: 21,
-                    ),
-                    const SizedBox(width: 10),
-                    if (imgAsset != null) ...[
-                      AluproThumbnail(
-                        assetPath: imgAsset,
-                        width: thumbW,
-                        height: thumbH,
-                        enableTapToZoom: true,
-                        showZoomBadge: true,
-                        zoomTitle: p.title,
-                        zoomSubtitle: p.subtitle,
-                        opacity: p.enabled ? 1.0 : 0.55,
+                          ? (isSel ? ToolkitColors.softBlueBg : Colors.white)
+                          : ToolkitColors.disabledBg,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: isSel
+                            ? ToolkitColors.royalBlue
+                            : ToolkitColors.cardBorder,
+                        width: isSel ? 1.8 : 1.0,
                       ),
-                      const SizedBox(width: 12),
-                    ],
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            p.title,
-                            style: TextStyle(
-                              fontSize: 14.5,
-                              fontWeight: FontWeight.w700,
-                              color: p.enabled
-                                  ? ToolkitColors.slateDark
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          p.enabled
+                              ? (isSel
+                                  ? Icons.radio_button_checked_rounded
+                                  : Icons.radio_button_off_rounded)
+                              : Icons.lock_clock_outlined,
+                          color: p.enabled
+                              ? (isSel
+                                  ? ToolkitColors.royalBlue
+                                  : ToolkitColors.slateMuted)
+                              : ToolkitColors.slateMuted,
+                          size: 21,
+                        ),
+                        const SizedBox(width: 10),
+                        if (imgAsset != null) ...[
+                          AluproThumbnail(
+                            assetPath: imgAsset,
+                            width: thumbW,
+                            height: thumbH,
+                            enableTapToZoom: true,
+                            showZoomBadge: true,
+                            zoomTitle: p.title,
+                            zoomSubtitle: p.subtitle,
+                            opacity: p.enabled ? 1.0 : 0.55,
+                          ),
+                          const SizedBox(width: 12),
+                        ],
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                p.title,
+                                style: TextStyle(
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: p.enabled
+                                      ? ToolkitColors.slateDark
+                                      : ToolkitColors.slateMuted,
+                                ),
+                              ),
+                              if (p.subtitle != null &&
+                                  p.subtitle!.isNotEmpty) ...[
+                                const SizedBox(height: 2),
+                                Text(
+                                  p.subtitle!,
+                                  style: const TextStyle(
+                                    fontSize: 12.5,
+                                    color: ToolkitColors.slateMuted,
+                                  ),
+                                ),
+                              ],
+                              if (p.warningBadge != null) ...[
+                                const SizedBox(height: 6),
+                                buildStatusBadge(
+                                  p.warningBadge!,
+                                  isWarning: true,
+                                ),
+                              ],
+                              if (isCompact && hasDisabledBadge) ...[
+                                const SizedBox(height: 6),
+                                buildStatusBadge(p.disabledBadge!),
+                              ],
+                            ],
+                          ),
+                        ),
+                        if (!isCompact && hasDisabledBadge) ...[
+                          const SizedBox(width: 8),
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 220),
+                            child: buildStatusBadge(p.disabledBadge!),
+                          ),
+                        ] else if (p.enabled && !isStaff) ...[
+                          IconButton(
+                            key: ValueKey('pat_photo_btn_${p.id}'),
+                            visualDensity: VisualDensity.compact,
+                            tooltip: imgAsset == null
+                                ? 'เพิ่มรูปผังบาน'
+                                : 'เปลี่ยนรูปผังบาน',
+                            onPressed: () => _openPhotoEditor(p),
+                            icon: Icon(
+                              imgAsset == null
+                                  ? Icons.add_photo_alternate_outlined
+                                  : Icons.photo_camera_outlined,
+                              size: 19,
+                              color: hasCustomImg
+                                  ? ToolkitColors.royalBlue
                                   : ToolkitColors.slateMuted,
                             ),
                           ),
-                          if (p.subtitle != null && p.subtitle!.isNotEmpty) ...[
-                            const SizedBox(height: 2),
-                            Text(
-                              p.subtitle!,
-                              style: const TextStyle(
-                                fontSize: 12.5,
-                                color: ToolkitColors.slateMuted,
-                              ),
+                        ] else if (p.enabled && imgAsset != null) ...[
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            tooltip: 'ซูมดูผังบาน',
+                            onPressed: () => showAluproImageZoomDialog(
+                              ctx,
+                              assetPath: imgAsset,
+                              title: p.title,
+                              subtitle: p.subtitle,
                             ),
-                          ],
-                          if (p.warningBadge != null) ...[
-                            const SizedBox(height: 6),
-                            buildStatusBadge(p.warningBadge!, isWarning: true),
-                          ],
-                          if (isCompact && hasDisabledBadge) ...[
-                            const SizedBox(height: 6),
-                            buildStatusBadge(p.disabledBadge!),
-                          ],
+                            icon: const Icon(
+                              Icons.zoom_in_rounded,
+                              size: 20,
+                              color: ToolkitColors.slateMuted,
+                            ),
+                          ),
                         ],
-                      ),
+                      ],
                     ),
-                    if (!isCompact && hasDisabledBadge) ...[
-                      const SizedBox(width: 8),
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 220),
-                        child: buildStatusBadge(p.disabledBadge!),
-                      ),
-                    ] else if (p.enabled && imgAsset != null) ...[
-                      IconButton(
-                        visualDensity: VisualDensity.compact,
-                        tooltip: 'ซูมดูผังบาน',
-                        onPressed: () => showAluproImageZoomDialog(
-                          ctx,
-                          assetPath: imgAsset,
-                          title: p.title,
-                          subtitle: p.subtitle,
-                        ),
-                        icon: const Icon(
-                          Icons.zoom_in_rounded,
-                          size: 20,
-                          color: ToolkitColors.slateMuted,
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
+                  ),
+                );
+              },
             );
           },
         );
@@ -1827,7 +1882,60 @@ class _SizeAndSpecInputScreenState extends State<SizeAndSpecInputScreen> {
                                 ),
                               ),
                               if (!_isStaffLoggedIn()) ...[
-                                const SizedBox(width: 8),
+                                const SizedBox(width: 6),
+                                OutlinedButton(
+                                  key: const ValueKey(
+                                      'btn_input_edit_pattern_photo'),
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: AluproImageRegistry.instance
+                                                .resolveUserPatternOverride(
+                                                    pat.id) !=
+                                            null
+                                        ? ToolkitColors.royalBlue
+                                        : ToolkitColors.slateDark,
+                                    side: BorderSide(
+                                      color: AluproImageRegistry.instance
+                                                  .resolveUserPatternOverride(
+                                                      pat.id) !=
+                                              null
+                                          ? ToolkitColors.royalBlue
+                                          : ToolkitColors.cardBorder,
+                                    ),
+                                    padding: const EdgeInsets.symmetric(
+                                        vertical: 8, horizontal: 9),
+                                    minimumSize: Size.zero,
+                                    visualDensity: VisualDensity.compact,
+                                  ),
+                                  onPressed: () async {
+                                    if (_isStaffLoggedIn()) return;
+                                    final changed =
+                                        await showPatternPhotoEditorSheet(
+                                      context,
+                                      patternId: pat.id,
+                                      patternTitle: pat.title,
+                                      patternSubtitle:
+                                          '$_brandTitle · $_systemTitle',
+                                      onPhotoMutated: () {
+                                        if (mounted) setState(() {});
+                                      },
+                                    );
+                                    if (changed && mounted) {
+                                      setState(() {});
+                                    }
+                                  },
+                                  child: Tooltip(
+                                    message: patAsset == null
+                                        ? 'เพิ่มรูปผังบาน'
+                                        : 'เปลี่ยนรูปผังบาน',
+                                    child: Icon(
+                                      patAsset == null
+                                          ? Icons.add_photo_alternate_outlined
+                                          : Icons.photo_camera_outlined,
+                                      size: 17,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
                                 Builder(
                                   builder: (_) {
                                     final hasOv = SeedRepository.instance
@@ -1850,7 +1958,7 @@ class _SizeAndSpecInputScreenState extends State<SizeAndSpecInputScreen> {
                                               : ToolkitColors.cardBorder,
                                         ),
                                         padding: const EdgeInsets.symmetric(
-                                            vertical: 8, horizontal: 10),
+                                            vertical: 8, horizontal: 9),
                                         visualDensity: VisualDensity.compact,
                                       ),
                                       onPressed: () async {

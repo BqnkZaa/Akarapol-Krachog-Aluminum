@@ -614,6 +614,56 @@ export function normalizeWebImageUrl(raw?: string | null): string {
   return "";
 }
 
+const ALU_FOLDING_FALLBACK_RE = /^fold_alu_(\d+)_(\d+)_(\d+)$/;
+const FUJI_FOLDING_FALLBACK_RE = /^fold_fuji_(?:std|u)_(\d+)_(\d+)_(\d+)$/;
+const ORM_FOLDING_FALLBACK_RE = /^fold_(?:orm90|orm101)_(\d+)-(\d+)-(\d+)$/;
+const SP_FOLDING_FALLBACK_RE = /^fold_sp_(\d+)-(\d+)-(\d+)$/;
+
+const EXTENDED_BUILTIN_PATTERN_FALLBACKS: Record<string, string> = {
+  c2_orm_case1_top_card: "/assets/profiles/orm_pat_case_1_top.png",
+  c2_sp_case1_top_card: "/assets/profiles/sp_pat_case_1_top.png",
+  c3_sp_win1_top_card: "/assets/profiles/sp_pat_case_1_top.png",
+  c3_sp_win2_top_card: "/assets/profiles/sp_pat_case_2_top.png",
+  c2_sp_awn1_top_card: "/assets/profiles/sp_pat_awn_1_top.png",
+  c2_uai_s6_card: "/assets/profiles/uai_pat_s6.png",
+  c3_fuji_s2_1s1f_card: "/assets/profiles/fuji_pat_s2_1s1f.png",
+  c3_sp_90_s2_top_card: "/assets/profiles/sp_pat_s2_top.png",
+  c3_sp_90_s3_top_card: "/assets/profiles/sp_pat_s3_top.png",
+  c3_sp_90_s4_top_card: "/assets/profiles/sp_pat_s4_top.png",
+  c3_alu_s4_1w_card: "/assets/profiles/alumet_pat_s4_1w.png",
+  c3_alu_s4_1w_top_card: "/assets/profiles/alumet_pat_s4_1w_top.png",
+  c2_alu_corner22_card: "/assets/profiles/alumet_pat_corner_22.png",
+  c2_alu_corner23_card: "/assets/profiles/alumet_pat_corner_23.png",
+  c2_alu_corner32_card: "/assets/profiles/alumet_pat_corner_32.png",
+  c2_alu_corner33_card: "/assets/profiles/alumet_pat_corner_33.png",
+  fold_sp_corner_1: "/assets/profiles/sp_pat_corner_22.png",
+  fold_sp_corner_2: "/assets/profiles/sp_pat_corner_33.png",
+  c4_sch_3_1l2r_card: "/assets/profiles/sch_pat_fold_3_1_2.png",
+};
+
+function resolveExtendedBuiltInPatternFallback(patternId: string): string {
+  if (patternId in EXTENDED_BUILTIN_PATTERN_FALLBACKS) {
+    return EXTENDED_BUILTIN_PATTERN_FALLBACKS[patternId];
+  }
+  const ma = ALU_FOLDING_FALLBACK_RE.exec(patternId);
+  if (ma) {
+    return `/assets/profiles/alumet_pat_fold_${ma[1]}_${ma[2]}_${ma[3]}.png`;
+  }
+  const mf = FUJI_FOLDING_FALLBACK_RE.exec(patternId);
+  if (mf) {
+    return `/assets/profiles/fuji_pat_fold_${mf[1]}_${mf[2]}_${mf[3]}.png`;
+  }
+  const mo = ORM_FOLDING_FALLBACK_RE.exec(patternId);
+  if (mo) {
+    return `/assets/profiles/orm_pat_fold_${mo[1]}_${mo[2]}_${mo[3]}.png`;
+  }
+  const ms = SP_FOLDING_FALLBACK_RE.exec(patternId);
+  if (ms) {
+    return `/assets/profiles/sp_pat_fold_${ms[1]}_${ms[2]}_${ms[3]}.png`;
+  }
+  return "";
+}
+
 /**
  * Resolves a patternId (e.g. `c2_nex_s4_card`, `c2_alu_s2_card`, `c1_mkt_s3`, `c5_vvp_shw_01`)
  * to its mirrored static elevation diagram URL under `/assets/...`.
@@ -638,6 +688,11 @@ export function resolveWebPatternImage(patternId?: string | null): string {
       return normalizeWebImageUrl(mapped);
     }
     return normalizeWebImageUrl(`/assets/alupro/${mapped}`);
+  }
+
+  const fallback = resolveExtendedBuiltInPatternFallback(id);
+  if (fallback) {
+    return normalizeWebImageUrl(fallback);
   }
 
   return "";

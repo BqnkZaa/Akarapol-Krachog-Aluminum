@@ -306,18 +306,20 @@ Future<_ProjectQuotationCostContext> _computeProjectQuotationCostContext(
 }
 
 // =============================================================================
-// Save Calculation Modal (บันทึกงานเข้าโปรเจกต์ — Exact 3 Fields)
+// Save Calculation Modal (บันทึกงานเข้าโปรเจกต์ + ข้อมูลลูกค้า + แยกชุดตามขนาด)
 // =============================================================================
 class SaveToProjectDialog extends StatefulWidget {
   final CalculationOutput output;
   final List<SizeRowInput> sizeRows;
   final int? preselectedProjectId;
+  final bool hasMaterialEdits;
 
   const SaveToProjectDialog({
     super.key,
     required this.output,
     required this.sizeRows,
     this.preselectedProjectId,
+    this.hasMaterialEdits = false,
   });
 
   @override
@@ -329,6 +331,20 @@ class _SaveToProjectDialogState extends State<SaveToProjectDialog> {
   int? _destProjectId; // null == สร้างโปรเจกต์ใหม่
   late final TextEditingController _nameCtrl;
   final TextEditingController _noteCtrl = TextEditingController();
+
+  // Customer info fields (saved directly to project + quotation customer draft)
+  String _custEntityType = 'INDIVIDUAL';
+  final TextEditingController _custNameCtrl = TextEditingController();
+  final TextEditingController _custTaxIdCtrl = TextEditingController();
+  final TextEditingController _custBranchCtrl =
+      TextEditingController(text: 'สำนักงานใหญ่');
+  final TextEditingController _custAddrCtrl = TextEditingController();
+  final TextEditingController _custPostalCtrl = TextEditingController();
+  final TextEditingController _custPhoneCtrl = TextEditingController();
+  final TextEditingController _projLocCtrl = TextEditingController();
+
+  bool _splitMultiSizes = true;
+  bool _lookingUpTaxId = false;
   bool _loading = true;
   bool _saving = false;
 
@@ -342,23 +358,83 @@ class _SaveToProjectDialogState extends State<SaveToProjectDialog> {
     _loadProjects();
   }
 
+  Future<void> _hydrateCustomerForProject(SavedProject? sel) async {
+    if (sel == null || sel.id == null) {
+      if (!mounted) return;
+      setState(() {
+        _custEntityType = 'INDIVIDUAL';
+        _custNameCtrl.clear();
+        _custTaxIdCtrl.clear();
+        _custBranchCtrl.text = 'สำนักงานใหญ่';
+        _custAddrCtrl.clear();
+        _custPostalCtrl.clear();
+        _custPhoneCtrl.clear();
+        _projLocCtrl.clear();
+      });
+      return;
+    }
+    ProjectQuotationCustomerDraft? draft;
+    if (!_isStaffLoggedIn()) {
+      try {
+        draft =
+            await AppDatabase.instance.getProjectQuotationCustomerDraft(sel.id!);
+      } catch (_) {}
+    }
+    if (!mounted || _destProjectId != sel.id) return;
+    final rawAddr = (draft?.customerAddress.trim().isNotEmpty == true)
+        ? draft!.customerAddress.trim()
+        : sel.customerAddress.trim();
+    final rawPostal = draft?.customerPostalCode.trim() ?? '';
+    final rawCustName = (draft?.customerName.trim().isNotEmpty == true &&
+            draft!.customerName.trim() != sel.name.trim())
+        ? draft.customerName.trim()
+        : sel.customerName.trim();
+    final rawPhone = (draft?.customerContact.trim().isNotEmpty == true)
+        ? draft!.customerContact.trim()
+        : sel.customerPhone.trim();
+    final rawTax = draft?.customerTaxId.trim() ?? '';
+    setState(() {
+      _custEntityType = (draft?.customerEntityType.trim().isNotEmpty == true)
+          ? draft!.customerEntityType.trim()
+          : ((rawTax.isNotEmpty ||
+                  ThaiCustomerHeaderFormatter.isLikelyCorporateName(rawCustName))
+              ? 'CORPORATE'
+              : 'INDIVIDUAL');
+      _custNameCtrl.text = rawCustName;
+      _custTaxIdCtrl.text = rawTax;
+      _custBranchCtrl.text = (draft?.customerBranch.trim().isNotEmpty == true)
+          ? draft!.customerBranch.trim()
+          : 'สำนักงานใหญ่';
+      _custAddrCtrl.text = rawAddr;
+      _custPostalCtrl.text = rawPostal;
+      _custPhoneCtrl.text = rawPhone;
+      _projLocCtrl.text = draft?.projectLocation.trim() ?? '';
+    });
+  }
+
   Future<void> _loadProjects() async {
     try {
       final list = await AppDatabase.instance.listProjects();
       if (!mounted) return;
+      SavedProject? selectedProj;
+      if (_destProjectId != null &&
+          !list.any((p) => p.id == _destProjectId)) {
+        _destProjectId = null;
+      }
+      if (_destProjectId != null) {
+        selectedProj = list.firstWhere((p) => p.id == _destProjectId);
+      }
       setState(() {
         _projects = list;
-        if (_destProjectId != null &&
-            !_projects.any((p) => p.id == _destProjectId)) {
-          _destProjectId = null;
-        }
-        if (_destProjectId != null) {
-          final sel = _projects.firstWhere((p) => p.id == _destProjectId);
-          _nameCtrl.text = sel.name;
-          _noteCtrl.text = sel.note;
+        if (selectedProj != null) {
+          _nameCtrl.text = selectedProj.name;
+          _noteCtrl.text = selectedProj.note;
         }
         _loading = false;
       });
+      if (selectedProj != null) {
+        await _hydrateCustomerForProject(selectedProj);
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() => _loading = false);
@@ -366,62 +442,216 @@ class _SaveToProjectDialogState extends State<SaveToProjectDialog> {
     }
   }
 
+  Future<void> _openCustomerHistoryPicker() async {
+    if (_isStaffLoggedIn()) return;
+    final history = await AppDatabase.instance.listSavedCustomerHistory();
+    if (!mounted) return;
+    if (history.isEmpty) {
+      showToolkitSnackBar(
+        context,
+        'ยังไม่มีประวัติลูกค้าเดิม — กรอกชื่อและที่อยู่ลูกค้าด้านล่างได้เลย ระบบจะจำไว้ให้อัตโนมัติครับ',
+      );
+      return;
+    }
+    final picked = await showModalBottomSheet<SavedCustomerHistoryEntry>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => _CustomerHistoryPickerSheet(entries: history),
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      if (picked.customerEntityType.isNotEmpty) {
+        _custEntityType = picked.customerEntityType;
+      } else if (picked.customerTaxId.isNotEmpty ||
+          ThaiCustomerHeaderFormatter.isLikelyCorporateName(
+            picked.customerName,
+          )) {
+        _custEntityType = 'CORPORATE';
+      } else {
+        _custEntityType = 'INDIVIDUAL';
+      }
+      _custNameCtrl.text = picked.customerName;
+      _custTaxIdCtrl.text = picked.customerTaxId;
+      if (picked.customerBranch.isNotEmpty) {
+        _custBranchCtrl.text = picked.customerBranch;
+      }
+      _custAddrCtrl.text = picked.customerAddress;
+      _custPostalCtrl.text = picked.customerPostalCode;
+      _custPhoneCtrl.text = picked.customerContact;
+      if (picked.projectLocation.trim().isNotEmpty &&
+          _projLocCtrl.text.trim().isEmpty) {
+        _projLocCtrl.text = picked.projectLocation.trim();
+      }
+    });
+  }
+
+  Future<void> _lookupCustomerByTaxId() async {
+    if (_lookingUpTaxId || _isStaffLoggedIn()) return;
+    final clean = ThaiTaxLookupService.sanitizeTaxId(_custTaxIdCtrl.text);
+    if (!ThaiTaxLookupService.isValid13DigitTaxId(clean)) {
+      showToolkitSnackBar(
+        context,
+        'กรุณากรอกเลขประจำตัวผู้เสียภาษีให้ครบ 13 หลักก่อนกดค้นหา',
+      );
+      return;
+    }
+    setState(() => _lookingUpTaxId = true);
+    try {
+      final res = await ThaiTaxLookupService.instance.lookupByTaxId(clean);
+      if (!mounted) return;
+      if (!res.ok || res.profile == null) {
+        showToolkitSnackBar(context, res.message);
+        return;
+      }
+      final p = res.profile!;
+      setState(() {
+        _custEntityType = 'CORPORATE';
+        _custTaxIdCtrl.text = p.taxId;
+        _custNameCtrl.text = p.companyName;
+        _custBranchCtrl.text =
+            p.branchName.isNotEmpty ? p.branchName : 'สำนักงานใหญ่';
+        _custAddrCtrl.text = p.streetAddress;
+        _custPostalCtrl.text = p.postalCode;
+        if (p.phone.isNotEmpty && _custPhoneCtrl.text.trim().isEmpty) {
+          _custPhoneCtrl.text = p.phone;
+        }
+      });
+      showToolkitSnackBar(context, res.message);
+    } finally {
+      if (mounted) setState(() => _lookingUpTaxId = false);
+    }
+  }
+
   @override
   void dispose() {
     _nameCtrl.dispose();
     _noteCtrl.dispose();
+    _custNameCtrl.dispose();
+    _custTaxIdCtrl.dispose();
+    _custBranchCtrl.dispose();
+    _custAddrCtrl.dispose();
+    _custPostalCtrl.dispose();
+    _custPhoneCtrl.dispose();
+    _projLocCtrl.dispose();
     super.dispose();
   }
 
   Future<void> _saveAndOpen() async {
     if (_saving || _loading) return;
-    if (_destProjectId == null && _nameCtrl.text.trim().isEmpty) {
-      showToolkitSnackBar(context, 'กรุณากรอกชื่อโปรเจกต์ / ลูกค้า');
+    final cleanProjName = _nameCtrl.text.trim();
+    final cleanCustName = _custNameCtrl.text.trim();
+    if (_destProjectId == null &&
+        cleanProjName.isEmpty &&
+        cleanCustName.isEmpty) {
+      showToolkitSnackBar(context, 'กรุณากรอกชื่อโปรเจกต์ หรือชื่อลูกค้า');
       return;
     }
     setState(() => _saving = true);
     try {
+      final isStaff = _isStaffLoggedIn();
+      final effectiveProjName =
+          cleanProjName.isNotEmpty ? cleanProjName : cleanCustName;
+      final cleanAddr = _custAddrCtrl.text.trim();
+      final cleanPostal = isStaff ? '' : _custPostalCtrl.text.trim();
+      final fullAddr = (cleanPostal.isNotEmpty &&
+              cleanAddr.isNotEmpty &&
+              !cleanAddr.endsWith(cleanPostal))
+          ? '$cleanAddr $cleanPostal'
+          : (cleanAddr.isNotEmpty ? cleanAddr : cleanPostal);
+      final cleanPhone = _custPhoneCtrl.text.trim();
+      final cleanTax = isStaff ? '' : _custTaxIdCtrl.text.trim();
+      final cleanBranch = isStaff ? '' : _custBranchCtrl.text.trim();
+      final cleanLoc = isStaff ? '' : _projLocCtrl.text.trim();
+
       int projectId;
       if (_destProjectId == null) {
-        final pName = _nameCtrl.text.trim();
         projectId = await AppDatabase.instance.createProject(
-          name: pName,
+          name: effectiveProjName,
           note: _noteCtrl.text.trim(),
+          customerName: cleanCustName,
+          customerPhone: cleanPhone,
+          customerAddress: fullAddr,
         );
       } else {
         projectId = _destProjectId!;
-        if (_noteCtrl.text.trim().isNotEmpty) {
-          await AppDatabase.instance.updateProjectMeta(
-            projectId,
-            name: _nameCtrl.text.trim().isEmpty
-                ? 'โปรเจกต์'
-                : _nameCtrl.text.trim(),
-            note: _noteCtrl.text.trim(),
-          );
-        }
+        await AppDatabase.instance.updateProjectMeta(
+          projectId,
+          name: effectiveProjName.isEmpty ? 'โปรเจกต์' : effectiveProjName,
+          note: _noteCtrl.text.trim(),
+          customerName: cleanCustName,
+          customerPhone: cleanPhone,
+          customerAddress: fullAddr,
+        );
       }
 
-      final item = SavedProjectItem(
-        projectId: projectId,
-        sortIndex: 0,
-        brandTitle: widget.output.brandTitle,
-        priceBrandKey: widget.output.priceBrandKey,
-        systemTitle: widget.output.systemTitle,
-        patternId: widget.output.patternId,
-        patternTitle: widget.output.patternTitle,
-        selectedOptions: widget.output.selectedOptions,
-        sizeRows: widget.sizeRows,
-        evaluatedSets: widget.output.sets,
-        hardware: widget.output.hardware,
-      );
-      await AppDatabase.instance.addProjectItem(item);
+      if (!isStaff &&
+          (cleanCustName.isNotEmpty ||
+              cleanTax.isNotEmpty ||
+              cleanAddr.isNotEmpty ||
+              cleanPostal.isNotEmpty ||
+              cleanPhone.isNotEmpty ||
+              cleanLoc.isNotEmpty)) {
+        final prevDraft = await AppDatabase.instance
+            .getProjectQuotationCustomerDraft(projectId);
+        await AppDatabase.instance.saveProjectQuotationCustomerDraft(
+          projectId,
+          ProjectQuotationCustomerDraft(
+            docTitle: prevDraft?.docTitle ?? '',
+            customerEntityType: _custEntityType,
+            customerName: cleanCustName,
+            customerTaxId: cleanTax,
+            customerBranch:
+                cleanBranch.isNotEmpty ? cleanBranch : 'สำนักงานใหญ่',
+            customerAddress: cleanAddr,
+            customerPostalCode: cleanPostal,
+            customerContactPerson: prevDraft?.customerContactPerson ?? '',
+            customerContact: cleanPhone,
+            customerEmail: prevDraft?.customerEmail ?? '',
+            projectName: effectiveProjName,
+            projectLocation: cleanLoc,
+          ),
+          syncProjectCustomerColumns: true,
+          recordGlobalHistory: true,
+        );
+      }
+
+      final shouldSplit = _splitMultiSizes && widget.sizeRows.length > 1;
+      if (shouldSplit) {
+        final splitItems = MaterialMutationHelper.buildPerSizeProjectItems(
+          projectId: projectId,
+          output: widget.output,
+          sizeRows: widget.sizeRows,
+          hasMaterialEdits: widget.hasMaterialEdits,
+        );
+        for (final it in splitItems) {
+          await AppDatabase.instance.addProjectItem(it);
+        }
+      } else {
+        final item = SavedProjectItem(
+          projectId: projectId,
+          sortIndex: 0,
+          brandTitle: widget.output.brandTitle,
+          priceBrandKey: widget.output.priceBrandKey,
+          systemTitle: widget.output.systemTitle,
+          patternId: widget.output.patternId,
+          patternTitle: widget.output.patternTitle,
+          selectedOptions: widget.output.selectedOptions,
+          sizeRows: widget.sizeRows,
+          evaluatedSets: widget.output.sets,
+          hardware: widget.output.hardware,
+        );
+        await AppDatabase.instance.addProjectItem(item);
+      }
 
       if (!mounted) return;
       final nav = Navigator.of(context);
       if (ModalRoute.of(context)?.isCurrent == true) {
         nav.pop(); // close modal
         nav.push(
-          MaterialPageRoute(builder: (_) => const MyProjectsScreen()),
+          MaterialPageRoute(
+            builder: (_) => ProjectDetailScreen(projectId: projectId),
+          ),
         );
       }
     } catch (e) {
@@ -435,87 +665,418 @@ class _SaveToProjectDialogState extends State<SaveToProjectDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final isStaff = _isStaffLoggedIn();
+    final hasMultipleSizes = widget.sizeRows.length > 1;
+    final isCorporate = _custEntityType == 'CORPORATE' ||
+        _custTaxIdCtrl.text.trim().isNotEmpty ||
+        ThaiCustomerHeaderFormatter.isLikelyCorporateName(_custNameCtrl.text);
+
     return PopScope(
       canPop: !_saving,
       child: AlertDialog(
+        insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
         title: const Text('บันทึกเข้าแฟ้มงานโปรเจกต์'),
         content: _loading
             ? const SizedBox(
                 height: 80,
                 child: Center(child: CircularProgressIndicator()),
               )
-            : SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    DropdownButtonFormField<int?>(
-                      initialValue: _destProjectId,
-                      isExpanded: true,
-                      decoration: const InputDecoration(
-                        labelText: 'ปลายทาง',
-                        border: OutlineInputBorder(),
-                        isDense: true,
-                      ),
-                      items: [
-                        const DropdownMenuItem<int?>(
-                          value: null,
-                          child: Text(
-                            'สร้างโปรเจกต์ใหม่',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
+            : ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 500),
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      DropdownButtonFormField<int?>(
+                        initialValue: _destProjectId,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'ปลายทางแฟ้มงาน',
+                          border: OutlineInputBorder(),
+                          isDense: true,
                         ),
-                        ..._projects.map(
-                          (p) => DropdownMenuItem<int?>(
-                            value: p.id,
+                        items: [
+                          const DropdownMenuItem<int?>(
+                            value: null,
                             child: Text(
-                              p.name,
+                              'สร้างโปรเจกต์ใหม่',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                             ),
                           ),
+                          ..._projects.map(
+                            (p) => DropdownMenuItem<int?>(
+                              value: p.id,
+                              child: Text(
+                                p.customerName.trim().isNotEmpty &&
+                                        p.customerName.trim() != p.name.trim()
+                                    ? '${p.name} (${p.customerName.trim()})'
+                                    : p.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ),
+                        ],
+                        onChanged: _saving
+                            ? null
+                            : (v) async {
+                                SavedProject? sel;
+                                if (v != null) {
+                                  sel = _projects.firstWhere((e) => e.id == v);
+                                }
+                                setState(() {
+                                  _destProjectId = v;
+                                  if (sel == null) {
+                                    _nameCtrl.text =
+                                        '${widget.output.patternTitle} (${widget.output.totalSetsCount} ชุด)';
+                                    _noteCtrl.clear();
+                                  } else {
+                                    _nameCtrl.text = sel.name;
+                                    _noteCtrl.text = sel.note;
+                                  }
+                                });
+                                await _hydrateCustomerForProject(sel);
+                              },
+                      ),
+                      const SizedBox(height: 10),
+                      TextField(
+                        key: const ValueKey('save_proj_name_input'),
+                        controller: _nameCtrl,
+                        enabled: !_saving,
+                        decoration: const InputDecoration(
+                          labelText: 'ชื่อโปรเจกต์ / หน้างาน *',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                      ),
+                      if (hasMultipleSizes) ...[
+                        const SizedBox(height: 10),
+                        Container(
+                          decoration: BoxDecoration(
+                            color: _splitMultiSizes
+                                ? const Color(0xFFEFF6FF)
+                                : const Color(0xFFF8FAFC),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: _splitMultiSizes
+                                  ? ToolkitColors.royalBlue
+                                  : ToolkitColors.cardBorder,
+                            ),
+                          ),
+                          child: CheckboxListTile(
+                            key: const ValueKey(
+                                'save_proj_split_sizes_checkbox'),
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 2,
+                            ),
+                            dense: true,
+                            controlAffinity: ListTileControlAffinity.leading,
+                            value: _splitMultiSizes,
+                            onChanged: _saving
+                                ? null
+                                : (val) => setState(
+                                    () => _splitMultiSizes = val ?? true),
+                            title: Text(
+                              'แยกรายการตามขนาด — ชุดใครชุดมัน (${widget.sizeRows.length} รายการ)',
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w800,
+                                color: ToolkitColors.deepNavy,
+                              ),
+                            ),
+                            subtitle: const Text(
+                              'เวลาออกใบเสนอราคาจะแยกราคาแต่ละขนาดคนละบรรทัดให้เลย ส่วนการจัดเส้นรวมทั้งโครงการยังคำนวณรวมกันประหยัดเหมือนเดิม',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: ToolkitColors.slateBody,
+                              ),
+                            ),
+                          ),
                         ),
                       ],
-                      onChanged: _saving
-                          ? null
-                          : (v) {
-                              setState(() {
-                                _destProjectId = v;
-                                if (v == null) {
-                                  _nameCtrl.text =
-                                      '${widget.output.patternTitle} (${widget.output.totalSetsCount} ชุด)';
-                                  _noteCtrl.clear();
-                                } else {
-                                  final sel =
-                                      _projects.firstWhere((e) => e.id == v);
-                                  _nameCtrl.text = sel.name;
-                                  _noteCtrl.text = sel.note;
-                                }
-                              });
-                            },
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: _nameCtrl,
-                      enabled: !_saving && _destProjectId == null,
-                      decoration: const InputDecoration(
-                        labelText: 'ชื่อโปรเจกต์ / ลูกค้า *',
-                        border: OutlineInputBorder(),
-                        isDense: true,
+                      const SizedBox(height: 12),
+                      Container(
+                        padding: const EdgeInsets.all(11),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF8FAFC),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: ToolkitColors.cardBorder),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 6,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              alignment: WrapAlignment.spaceBetween,
+                              children: [
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(
+                                      Icons.person_pin_circle_outlined,
+                                      size: 17,
+                                      color: ToolkitColors.royalBlue,
+                                    ),
+                                    const SizedBox(width: 5),
+                                    Flexible(
+                                      child: Text(
+                                        isStaff
+                                            ? 'ชื่อและที่อยู่ลูกค้า / หน้างาน'
+                                            : 'ข้อมูลลูกค้าและที่อยู่ (นำไปออกใบเสนอราคาต่อได้ทันที)',
+                                        style: const TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w800,
+                                          color: ToolkitColors.deepNavy,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                if (!isStaff)
+                                  OutlinedButton.icon(
+                                    key: const ValueKey(
+                                        'save_proj_btn_pick_customer_history'),
+                                    style: OutlinedButton.styleFrom(
+                                      visualDensity: VisualDensity.compact,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 4,
+                                      ),
+                                      minimumSize: Size.zero,
+                                      tapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
+                                    ),
+                                    onPressed: _saving
+                                        ? null
+                                        : _openCustomerHistoryPicker,
+                                    icon: const Icon(
+                                      Icons.history_rounded,
+                                      size: 14,
+                                    ),
+                                    label: const Text(
+                                      'ดึงประวัติลูกค้าเดิม',
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            if (!isStaff) ...[
+                              const SizedBox(height: 8),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  ChoiceChip(
+                                    label: const Text(
+                                      'บุคคลธรรมดา',
+                                      style: TextStyle(fontSize: 11.5),
+                                    ),
+                                    visualDensity: VisualDensity.compact,
+                                    selected: !isCorporate,
+                                    onSelected: _saving
+                                        ? null
+                                        : (_) => setState(() =>
+                                            _custEntityType = 'INDIVIDUAL'),
+                                  ),
+                                  ChoiceChip(
+                                    label: const Text(
+                                      'นิติบุคคล (บริษัท/หจก.)',
+                                      style: TextStyle(fontSize: 11.5),
+                                    ),
+                                    visualDensity: VisualDensity.compact,
+                                    selected: isCorporate,
+                                    onSelected: _saving
+                                        ? null
+                                        : (_) => setState(() =>
+                                            _custEntityType = 'CORPORATE'),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 8),
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Expanded(
+                                    child: TextField(
+                                      key: const ValueKey(
+                                          'save_proj_cust_tax_id'),
+                                      controller: _custTaxIdCtrl,
+                                      enabled: !_saving && !_lookingUpTaxId,
+                                      keyboardType: TextInputType.number,
+                                      decoration: const InputDecoration(
+                                        labelText: 'เลขผู้เสียภาษี 13 หลัก',
+                                        hintText: 'พิมพ์ 13 หลักแล้วกดค้นหา',
+                                        border: OutlineInputBorder(),
+                                        isDense: true,
+                                        filled: true,
+                                        fillColor: Colors.white,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  FilledButton.tonalIcon(
+                                    key: const ValueKey(
+                                        'save_proj_btn_tax_lookup'),
+                                    style: FilledButton.styleFrom(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 11,
+                                      ),
+                                    ),
+                                    onPressed: (_saving || _lookingUpTaxId)
+                                        ? null
+                                        : _lookupCustomerByTaxId,
+                                    icon: _lookingUpTaxId
+                                        ? const SizedBox(
+                                            width: 14,
+                                            height: 14,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                            ),
+                                          )
+                                        : const Icon(
+                                            Icons.manage_search_rounded,
+                                            size: 17,
+                                          ),
+                                    label: const Text(
+                                      'ค้นหาบริษัท',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                            const SizedBox(height: 8),
+                            TextField(
+                              key: const ValueKey('save_proj_cust_name'),
+                              controller: _custNameCtrl,
+                              enabled: !_saving,
+                              onChanged: (_) => setState(() {}),
+                              decoration: InputDecoration(
+                                labelText: isStaff
+                                    ? 'ชื่อลูกค้า'
+                                    : 'ชื่อลูกค้า / ชื่อบริษัท',
+                                border: const OutlineInputBorder(),
+                                isDense: true,
+                                filled: true,
+                                fillColor: Colors.white,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            TextField(
+                              key: const ValueKey('save_proj_cust_address'),
+                              controller: _custAddrCtrl,
+                              enabled: !_saving,
+                              maxLines: 2,
+                              decoration: InputDecoration(
+                                labelText: isStaff
+                                    ? 'ที่อยู่ลูกค้า / สถานที่ติดตั้ง'
+                                    : 'ที่อยู่ลูกค้า',
+                                border: const OutlineInputBorder(),
+                                isDense: true,
+                                filled: true,
+                                fillColor: Colors.white,
+                              ),
+                            ),
+                            if (!isStaff) ...[
+                              const SizedBox(height: 8),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: TextField(
+                                      key: const ValueKey(
+                                          'save_proj_cust_postal'),
+                                      controller: _custPostalCtrl,
+                                      enabled: !_saving,
+                                      keyboardType: TextInputType.number,
+                                      decoration: const InputDecoration(
+                                        labelText: 'รหัสไปรษณีย์',
+                                        border: OutlineInputBorder(),
+                                        isDense: true,
+                                        filled: true,
+                                        fillColor: Colors.white,
+                                      ),
+                                    ),
+                                  ),
+                                  if (isCorporate) ...[
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: TextField(
+                                        key: const ValueKey(
+                                            'save_proj_cust_branch'),
+                                        controller: _custBranchCtrl,
+                                        enabled: !_saving,
+                                        decoration: const InputDecoration(
+                                          labelText: 'สาขา',
+                                          border: OutlineInputBorder(),
+                                          isDense: true,
+                                          filled: true,
+                                          fillColor: Colors.white,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ],
+                            const SizedBox(height: 8),
+                            TextField(
+                              key: const ValueKey('save_proj_cust_phone'),
+                              controller: _custPhoneCtrl,
+                              enabled: !_saving,
+                              keyboardType: TextInputType.phone,
+                              decoration: const InputDecoration(
+                                labelText: 'เบอร์โทรศัพท์ติดต่อ',
+                                border: OutlineInputBorder(),
+                                isDense: true,
+                                filled: true,
+                                fillColor: Colors.white,
+                              ),
+                            ),
+                            if (!isStaff) ...[
+                              const SizedBox(height: 8),
+                              TextField(
+                                key: const ValueKey('save_proj_location'),
+                                controller: _projLocCtrl,
+                                enabled: !_saving,
+                                decoration: const InputDecoration(
+                                  labelText:
+                                      'สถานที่ติดตั้ง (ถ้าต่างจากที่อยู่ลูกค้า)',
+                                  border: OutlineInputBorder(),
+                                  isDense: true,
+                                  filled: true,
+                                  fillColor: Colors.white,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: _noteCtrl,
-                      enabled: !_saving,
-                      maxLines: 2,
-                      decoration: const InputDecoration(
-                        labelText: 'โน้ตเพิ่มเติม',
-                        border: OutlineInputBorder(),
-                        isDense: true,
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: _noteCtrl,
+                        enabled: !_saving,
+                        maxLines: 2,
+                        decoration: const InputDecoration(
+                          labelText: 'โน้ตเพิ่มเติม',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
         actions: [
@@ -524,6 +1085,7 @@ class _SaveToProjectDialogState extends State<SaveToProjectDialog> {
             child: const Text('ยกเลิก'),
           ),
           FilledButton(
+            key: const ValueKey('save_proj_btn_submit'),
             style: FilledButton.styleFrom(
               backgroundColor: ToolkitColors.royalBlue,
             ),
@@ -670,6 +1232,31 @@ class _MyProjectsScreenState extends State<MyProjectsScreen> {
                                       color: ToolkitColors.slateDark,
                                     ),
                                   ),
+                                  if (p.customerName.trim().isNotEmpty ||
+                                      p.customerPhone.trim().isNotEmpty ||
+                                      p.customerAddress.trim().isNotEmpty)
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 2),
+                                      child: Text(
+                                        [
+                                          if (p.customerName.trim().isNotEmpty)
+                                            'ลูกค้า: ${p.customerName.trim()}',
+                                          if (p.customerPhone.trim().isNotEmpty)
+                                            'โทร ${p.customerPhone.trim()}',
+                                          if (p.customerAddress
+                                              .trim()
+                                              .isNotEmpty)
+                                            p.customerAddress.trim(),
+                                        ].join(' · '),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: ToolkitColors.royalBlue,
+                                        ),
+                                      ),
+                                    ),
                                   if (p.note.trim().isNotEmpty)
                                     Text(
                                       p.note,
@@ -872,6 +1459,32 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
     );
     if (result == null || !mounted) return;
     await _applyItemQuantityUpdate(item, result);
+  }
+
+  Future<void> _splitMultiSizeItem(SavedProjectItem item) async {
+    final proj = _project;
+    if (proj == null || proj.id == null || item.id == null) return;
+    if (item.sizeRows.length <= 1) return;
+    try {
+      final splitItems =
+          MaterialMutationHelper.splitSavedProjectItemPerSizeRow(item);
+      await AppDatabase.instance.replaceProjectItemWithSplitItems(
+        projectId: proj.id!,
+        existingItemId: item.id!,
+        splitItems: splitItems,
+      );
+      if (!mounted) return;
+      await _reload();
+      if (!mounted) return;
+      showToolkitSnackBar(
+        context,
+        'แยกรายการออกเป็น ${splitItems.length} ขนาด (ชุดใครชุดมัน) เรียบร้อยแล้ว',
+      );
+    } catch (e) {
+      if (mounted) {
+        showToolkitSnackBar(context, 'ไม่สามารถแยกรายการได้: $e');
+      }
+    }
   }
 
   Future<void> _showExportPdfDialog() async {
@@ -1147,39 +1760,159 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
               : ListView(
               padding: const EdgeInsets.all(14),
               children: [
-                // Quick Action: เบิก/ตัดสต็อกอุปกรณ์ตามโปรเจกต์
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: SizedBox(
-                    width: double.infinity,
-                    child: OutlinedButton.icon(
-                      key: const ValueKey('proj_btn_issue_stock'),
-                      style: OutlinedButton.styleFrom(
-                        backgroundColor: Colors.white,
-                        foregroundColor: const Color(0xFF047857),
-                        side: const BorderSide(color: Color(0xFFA7F3D0)),
+                if (proj.customerName.trim().isNotEmpty ||
+                    proj.customerAddress.trim().isNotEmpty ||
+                    proj.customerPhone.trim().isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: InkWell(
+                      key: const ValueKey('proj_detail_customer_card'),
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: _editProjectDialog,
+                      child: Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 12,
                           vertical: 10,
                         ),
-                        shape: RoundedRectangleBorder(
+                        decoration: BoxDecoration(
+                          color: Colors.white,
                           borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: ToolkitColors.cardBorder),
                         ),
-                      ),
-                      onPressed: () => openProjectStockIssueSheet(context, proj),
-                      icon: const Icon(Icons.inventory_2_outlined, size: 18),
-                      label: Text(
-                        projectHardware.isNotEmpty
-                            ? 'เบิก/ตัดสต็อกอุปกรณ์ (${projectHardware.length} รายการ)'
-                            : 'เบิก/ตัดสต็อกอุปกรณ์โครงการ',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
+                        child: Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(8),
+                              decoration: BoxDecoration(
+                                color: ToolkitColors.softBlueBg,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: const Icon(
+                                Icons.person_pin_circle_outlined,
+                                size: 20,
+                                color: ToolkitColors.royalBlue,
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    proj.customerName.trim().isNotEmpty
+                                        ? proj.customerName.trim()
+                                        : 'ข้อมูลลูกค้าโครงการ',
+                                    style: const TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: ToolkitColors.slateDark,
+                                    ),
+                                  ),
+                                  if (proj.customerAddress.trim().isNotEmpty ||
+                                      proj.customerPhone.trim().isNotEmpty)
+                                    Text(
+                                      [
+                                        if (proj.customerAddress
+                                            .trim()
+                                            .isNotEmpty)
+                                          proj.customerAddress.trim(),
+                                        if (proj.customerPhone
+                                            .trim()
+                                            .isNotEmpty)
+                                          'โทร ${proj.customerPhone.trim()}',
+                                      ].join(' · '),
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        color: ToolkitColors.slateBody,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            const Icon(
+                              Icons.edit_outlined,
+                              size: 17,
+                              color: ToolkitColors.royalBlue,
+                            ),
+                          ],
                         ),
                       ),
                     ),
+                  ),
+                // Quick Action Row: เบิก/ตัดสต็อกอุปกรณ์ + เพิ่มข้อมูลลูกค้า (0px extra height when customer empty!)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          key: const ValueKey('proj_btn_issue_stock'),
+                          style: OutlinedButton.styleFrom(
+                            backgroundColor: Colors.white,
+                            foregroundColor: const Color(0xFF047857),
+                            side: const BorderSide(color: Color(0xFFA7F3D0)),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 10,
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                          onPressed: () =>
+                              openProjectStockIssueSheet(context, proj),
+                          icon:
+                              const Icon(Icons.inventory_2_outlined, size: 18),
+                          label: Text(
+                            projectHardware.isNotEmpty
+                                ? 'เบิก/ตัดสต็อกอุปกรณ์ (${projectHardware.length} รายการ)'
+                                : 'เบิก/ตัดสต็อกอุปกรณ์โครงการ',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (proj.customerName.trim().isEmpty &&
+                          proj.customerAddress.trim().isEmpty &&
+                          proj.customerPhone.trim().isEmpty) ...[
+                        const SizedBox(width: 8),
+                        OutlinedButton.icon(
+                          key: const ValueKey('proj_detail_customer_card'),
+                          style: OutlinedButton.styleFrom(
+                            backgroundColor: Colors.white,
+                            foregroundColor: ToolkitColors.royalBlue,
+                            side: const BorderSide(
+                                color: ToolkitColors.cardBorder),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 11,
+                              vertical: 10,
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                          onPressed: _editProjectDialog,
+                          icon: const Icon(
+                            Icons.person_add_alt_1_outlined,
+                            size: 17,
+                          ),
+                          label: const Text(
+                            'ข้อมูลลูกค้า',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                 ),
                 // Accordion 1: รายการบานในโครงการ
@@ -1562,6 +2295,35 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
                                           ),
                                         ),
                                       ),
+                                      if (it.sizeRows.length > 1)
+                                        FilledButton.tonalIcon(
+                                          key: ValueKey(
+                                              'proj_split_sizes_${it.id ?? idx}'),
+                                          style: FilledButton.styleFrom(
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 9, vertical: 4),
+                                            minimumSize: Size.zero,
+                                            tapTargetSize:
+                                                MaterialTapTargetSize.shrinkWrap,
+                                            backgroundColor:
+                                                const Color(0xFFFEF3C7),
+                                            foregroundColor:
+                                                const Color(0xFF92400E),
+                                          ),
+                                          onPressed: () =>
+                                              _splitMultiSizeItem(it),
+                                          icon: const Icon(
+                                            Icons.call_split_rounded,
+                                            size: 14,
+                                          ),
+                                          label: Text(
+                                            'แยกเป็น ${it.sizeRows.length} รายการ (ชุดละขนาด)',
+                                            style: const TextStyle(
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w800,
+                                            ),
+                                          ),
+                                        ),
                                     ],
                                   ),
                                 ],
@@ -1571,6 +2333,8 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
                               onSelected: (action) async {
                                 if (action == 'pattern') {
                                   await _openEditPatternAndSpecs(it);
+                                } else if (action == 'split') {
+                                  await _splitMultiSizeItem(it);
                                 } else if (action == 'qty') {
                                   await _openItemQtyDialog(it);
                                 } else if (action == 'materials') {
@@ -1594,24 +2358,31 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
                                   _reload();
                                 }
                               },
-                              itemBuilder: (_) => const [
-                                PopupMenuItem(
+                              itemBuilder: (_) => [
+                                const PopupMenuItem(
                                   value: 'pattern',
                                   child: Text('แก้ไขแบบ / ขนาด / เปลี่ยนโปรไฟล์'),
                                 ),
-                                PopupMenuItem(
+                                if (it.sizeRows.length > 1)
+                                  PopupMenuItem(
+                                    value: 'split',
+                                    child: Text(
+                                      'แยกเป็น ${it.sizeRows.length} รายการ (ชุดใครชุดมัน)',
+                                    ),
+                                  ),
+                                const PopupMenuItem(
                                   value: 'qty',
                                   child: Text('ปรับจำนวนชุด'),
                                 ),
-                                PopupMenuItem(
+                                const PopupMenuItem(
                                   value: 'materials',
                                   child: Text('แก้ไข / เปลี่ยนชิ้นส่วนวัสดุ'),
                                 ),
-                                PopupMenuItem(
+                                const PopupMenuItem(
                                   value: 'meta',
                                   child: Text('แก้ไขเลขอ้างอิง / ตำแหน่งติดตั้ง'),
                                 ),
-                                PopupMenuItem(
+                                const PopupMenuItem(
                                   value: 'del',
                                   child: Text('ลบรายการนี้'),
                                 ),
@@ -2244,6 +3015,13 @@ class _ProjectPricingScreenState extends State<ProjectPricingScreen> {
         id: _workingProject.id,
         name: _workingProject.name,
         note: _workingProject.note,
+        customerName: _workingProject.customerName,
+        customerPhone: _workingProject.customerPhone,
+        customerAddress: _workingProject.customerAddress,
+        customerContactId: _workingProject.customerContactId,
+        status: _workingProject.status,
+        vatEnabled: _workingProject.vatEnabled,
+        costSummaryJson: _workingProject.costSummaryJson,
         createdAt: _workingProject.createdAt,
         updatedAt: DateTime.now(),
         items: nextItems,
@@ -2278,6 +3056,13 @@ class _ProjectPricingScreenState extends State<ProjectPricingScreen> {
         id: _workingProject.id,
         name: _workingProject.name,
         note: _workingProject.note,
+        customerName: _workingProject.customerName,
+        customerPhone: _workingProject.customerPhone,
+        customerAddress: _workingProject.customerAddress,
+        customerContactId: _workingProject.customerContactId,
+        status: _workingProject.status,
+        vatEnabled: _workingProject.vatEnabled,
+        costSummaryJson: _workingProject.costSummaryJson,
         createdAt: _workingProject.createdAt,
         updatedAt: DateTime.now(),
         items: nextItems,
@@ -6640,6 +7425,16 @@ class _EditProjectMetaDialog extends StatefulWidget {
 class _EditProjectMetaDialogState extends State<_EditProjectMetaDialog> {
   late final TextEditingController _nameCtrl;
   late final TextEditingController _noteCtrl;
+  String _custEntityType = 'INDIVIDUAL';
+  final TextEditingController _custNameCtrl = TextEditingController();
+  final TextEditingController _custTaxIdCtrl = TextEditingController();
+  final TextEditingController _custBranchCtrl =
+      TextEditingController(text: 'สำนักงานใหญ่');
+  final TextEditingController _custAddrCtrl = TextEditingController();
+  final TextEditingController _custPostalCtrl = TextEditingController();
+  final TextEditingController _custPhoneCtrl = TextEditingController();
+  final TextEditingController _projLocCtrl = TextEditingController();
+  bool _lookingUpTaxId = false;
   bool _saving = false;
 
   @override
@@ -6647,42 +7442,428 @@ class _EditProjectMetaDialogState extends State<_EditProjectMetaDialog> {
     super.initState();
     _nameCtrl = TextEditingController(text: widget.project.name);
     _noteCtrl = TextEditingController(text: widget.project.note);
+    _custNameCtrl.text = widget.project.customerName;
+    _custAddrCtrl.text = widget.project.customerAddress;
+    _custPhoneCtrl.text = widget.project.customerPhone;
+    _loadDraft();
+  }
+
+  Future<void> _loadDraft() async {
+    if (widget.project.id == null || _isStaffLoggedIn()) return;
+    try {
+      final draft = await AppDatabase.instance
+          .getProjectQuotationCustomerDraft(widget.project.id!);
+      if (!mounted || draft == null) return;
+      setState(() {
+        if (draft.customerEntityType.trim().isNotEmpty) {
+          _custEntityType = draft.customerEntityType.trim();
+        } else if (draft.customerTaxId.trim().isNotEmpty ||
+            ThaiCustomerHeaderFormatter.isLikelyCorporateName(
+              draft.customerName,
+            )) {
+          _custEntityType = 'CORPORATE';
+        }
+        if (draft.customerName.trim().isNotEmpty &&
+            draft.customerName.trim() != widget.project.name.trim()) {
+          _custNameCtrl.text = draft.customerName.trim();
+        }
+        if (draft.customerTaxId.trim().isNotEmpty) {
+          _custTaxIdCtrl.text = draft.customerTaxId.trim();
+        }
+        if (draft.customerBranch.trim().isNotEmpty) {
+          _custBranchCtrl.text = draft.customerBranch.trim();
+        }
+        if (draft.customerAddress.trim().isNotEmpty) {
+          _custAddrCtrl.text = draft.customerAddress.trim();
+        }
+        if (draft.customerPostalCode.trim().isNotEmpty) {
+          _custPostalCtrl.text = draft.customerPostalCode.trim();
+        }
+        if (draft.customerContact.trim().isNotEmpty) {
+          _custPhoneCtrl.text = draft.customerContact.trim();
+        }
+        if (draft.projectLocation.trim().isNotEmpty) {
+          _projLocCtrl.text = draft.projectLocation.trim();
+        }
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _openCustomerHistoryPicker() async {
+    if (_isStaffLoggedIn()) return;
+    final history = await AppDatabase.instance.listSavedCustomerHistory();
+    if (!mounted) return;
+    if (history.isEmpty) {
+      showToolkitSnackBar(
+        context,
+        'ยังไม่มีประวัติลูกค้าเดิม — กรอกข้อมูลด้านล่างแล้วบันทึกได้เลยครับ',
+      );
+      return;
+    }
+    final picked = await showModalBottomSheet<SavedCustomerHistoryEntry>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => _CustomerHistoryPickerSheet(entries: history),
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _custEntityType = picked.customerEntityType.isNotEmpty
+          ? picked.customerEntityType
+          : (picked.customerTaxId.isNotEmpty ||
+                  ThaiCustomerHeaderFormatter.isLikelyCorporateName(
+                    picked.customerName,
+                  )
+              ? 'CORPORATE'
+              : 'INDIVIDUAL');
+      _custNameCtrl.text = picked.customerName;
+      _custTaxIdCtrl.text = picked.customerTaxId;
+      if (picked.customerBranch.isNotEmpty) {
+        _custBranchCtrl.text = picked.customerBranch;
+      }
+      _custAddrCtrl.text = picked.customerAddress;
+      _custPostalCtrl.text = picked.customerPostalCode;
+      _custPhoneCtrl.text = picked.customerContact;
+      if (picked.projectLocation.trim().isNotEmpty &&
+          _projLocCtrl.text.trim().isEmpty) {
+        _projLocCtrl.text = picked.projectLocation.trim();
+      }
+    });
+  }
+
+  Future<void> _lookupCustomerByTaxId() async {
+    if (_lookingUpTaxId || _isStaffLoggedIn()) return;
+    final clean = ThaiTaxLookupService.sanitizeTaxId(_custTaxIdCtrl.text);
+    if (!ThaiTaxLookupService.isValid13DigitTaxId(clean)) {
+      showToolkitSnackBar(
+        context,
+        'กรุณากรอกเลขประจำตัวผู้เสียภาษีให้ครบ 13 หลักก่อนกดค้นหา',
+      );
+      return;
+    }
+    setState(() => _lookingUpTaxId = true);
+    try {
+      final res = await ThaiTaxLookupService.instance.lookupByTaxId(clean);
+      if (!mounted) return;
+      if (!res.ok || res.profile == null) {
+        showToolkitSnackBar(context, res.message);
+        return;
+      }
+      final p = res.profile!;
+      setState(() {
+        _custEntityType = 'CORPORATE';
+        _custTaxIdCtrl.text = p.taxId;
+        _custNameCtrl.text = p.companyName;
+        _custBranchCtrl.text =
+            p.branchName.isNotEmpty ? p.branchName : 'สำนักงานใหญ่';
+        _custAddrCtrl.text = p.streetAddress;
+        _custPostalCtrl.text = p.postalCode;
+        if (p.phone.isNotEmpty && _custPhoneCtrl.text.trim().isEmpty) {
+          _custPhoneCtrl.text = p.phone;
+        }
+      });
+      showToolkitSnackBar(context, res.message);
+    } finally {
+      if (mounted) setState(() => _lookingUpTaxId = false);
+    }
   }
 
   @override
   void dispose() {
     _nameCtrl.dispose();
     _noteCtrl.dispose();
+    _custNameCtrl.dispose();
+    _custTaxIdCtrl.dispose();
+    _custBranchCtrl.dispose();
+    _custAddrCtrl.dispose();
+    _custPostalCtrl.dispose();
+    _custPhoneCtrl.dispose();
+    _projLocCtrl.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final isStaff = _isStaffLoggedIn();
+    final isCorporate = _custEntityType == 'CORPORATE' ||
+        _custTaxIdCtrl.text.trim().isNotEmpty ||
+        ThaiCustomerHeaderFormatter.isLikelyCorporateName(_custNameCtrl.text);
+
     return PopScope(
       canPop: !_saving,
       child: AlertDialog(
-        title: const Text('แก้ไขข้อมูลโปรเจกต์'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: _nameCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'ชื่อโปรเจกต์ / ลูกค้า *',
-                  border: OutlineInputBorder(),
+        insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
+        title: const Text('แก้ไขข้อมูลโปรเจกต์และลูกค้า'),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 500),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  key: const ValueKey('edit_proj_name_input'),
+                  controller: _nameCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'ชื่อโปรเจกต์ / หน้างาน *',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _noteCtrl,
-                maxLines: 2,
-                decoration: const InputDecoration(
-                  labelText: 'โน้ตเพิ่มเติม',
-                  border: OutlineInputBorder(),
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.all(11),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: ToolkitColors.cardBorder),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        alignment: WrapAlignment.spaceBetween,
+                        children: [
+                          const Text(
+                            'ข้อมูลลูกค้าและที่อยู่',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w800,
+                              color: ToolkitColors.deepNavy,
+                            ),
+                          ),
+                          if (!isStaff)
+                            OutlinedButton.icon(
+                              key: const ValueKey(
+                                  'edit_proj_btn_pick_customer_history'),
+                              style: OutlinedButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 4,
+                                ),
+                                minimumSize: Size.zero,
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              onPressed:
+                                  _saving ? null : _openCustomerHistoryPicker,
+                              icon:
+                                  const Icon(Icons.history_rounded, size: 14),
+                              label: const Text(
+                                'ดึงประวัติลูกค้าเดิม',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                      if (!isStaff) ...[
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            ChoiceChip(
+                              label: const Text(
+                                'บุคคลธรรมดา',
+                                style: TextStyle(fontSize: 11.5),
+                              ),
+                              visualDensity: VisualDensity.compact,
+                              selected: !isCorporate,
+                              onSelected: _saving
+                                  ? null
+                                  : (_) => setState(
+                                      () => _custEntityType = 'INDIVIDUAL'),
+                            ),
+                            ChoiceChip(
+                              label: const Text(
+                                'นิติบุคคล (บริษัท/หจก.)',
+                                style: TextStyle(fontSize: 11.5),
+                              ),
+                              visualDensity: VisualDensity.compact,
+                              selected: isCorporate,
+                              onSelected: _saving
+                                  ? null
+                                  : (_) => setState(
+                                      () => _custEntityType = 'CORPORATE'),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                key: const ValueKey('edit_proj_cust_tax_id'),
+                                controller: _custTaxIdCtrl,
+                                enabled: !_saving && !_lookingUpTaxId,
+                                keyboardType: TextInputType.number,
+                                decoration: const InputDecoration(
+                                  labelText: 'เลขผู้เสียภาษี 13 หลัก',
+                                  border: OutlineInputBorder(),
+                                  isDense: true,
+                                  filled: true,
+                                  fillColor: Colors.white,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            FilledButton.tonalIcon(
+                              key: const ValueKey('edit_proj_btn_tax_lookup'),
+                              style: FilledButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 11,
+                                ),
+                              ),
+                              onPressed: (_saving || _lookingUpTaxId)
+                                  ? null
+                                  : _lookupCustomerByTaxId,
+                              icon: _lookingUpTaxId
+                                  ? const SizedBox(
+                                      width: 14,
+                                      height: 14,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : const Icon(
+                                      Icons.manage_search_rounded,
+                                      size: 17,
+                                    ),
+                              label: const Text(
+                                'ค้นหาบริษัท',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                      const SizedBox(height: 8),
+                      TextField(
+                        key: const ValueKey('edit_proj_cust_name'),
+                        controller: _custNameCtrl,
+                        enabled: !_saving,
+                        onChanged: (_) => setState(() {}),
+                        decoration: InputDecoration(
+                          labelText: isStaff
+                              ? 'ชื่อลูกค้า'
+                              : 'ชื่อลูกค้า / ชื่อบริษัท',
+                          border: const OutlineInputBorder(),
+                          isDense: true,
+                          filled: true,
+                          fillColor: Colors.white,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      TextField(
+                        key: const ValueKey('edit_proj_cust_address'),
+                        controller: _custAddrCtrl,
+                        enabled: !_saving,
+                        maxLines: 2,
+                        decoration: InputDecoration(
+                          labelText: isStaff
+                              ? 'ที่อยู่ลูกค้า / สถานที่ติดตั้ง'
+                              : 'ที่อยู่ลูกค้า',
+                          border: const OutlineInputBorder(),
+                          isDense: true,
+                          filled: true,
+                          fillColor: Colors.white,
+                        ),
+                      ),
+                      if (!isStaff) ...[
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                key: const ValueKey('edit_proj_cust_postal'),
+                                controller: _custPostalCtrl,
+                                enabled: !_saving,
+                                keyboardType: TextInputType.number,
+                                decoration: const InputDecoration(
+                                  labelText: 'รหัสไปรษณีย์',
+                                  border: OutlineInputBorder(),
+                                  isDense: true,
+                                  filled: true,
+                                  fillColor: Colors.white,
+                                ),
+                              ),
+                            ),
+                            if (isCorporate) ...[
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: TextField(
+                                  key: const ValueKey('edit_proj_cust_branch'),
+                                  controller: _custBranchCtrl,
+                                  enabled: !_saving,
+                                  decoration: const InputDecoration(
+                                    labelText: 'สาขา',
+                                    border: OutlineInputBorder(),
+                                    isDense: true,
+                                    filled: true,
+                                    fillColor: Colors.white,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ],
+                      const SizedBox(height: 8),
+                      TextField(
+                        key: const ValueKey('edit_proj_cust_phone'),
+                        controller: _custPhoneCtrl,
+                        enabled: !_saving,
+                        keyboardType: TextInputType.phone,
+                        decoration: const InputDecoration(
+                          labelText: 'เบอร์โทรศัพท์ติดต่อ',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                          filled: true,
+                          fillColor: Colors.white,
+                        ),
+                      ),
+                      if (!isStaff) ...[
+                        const SizedBox(height: 8),
+                        TextField(
+                          key: const ValueKey('edit_proj_location'),
+                          controller: _projLocCtrl,
+                          enabled: !_saving,
+                          decoration: const InputDecoration(
+                            labelText:
+                                'สถานที่ติดตั้ง (ถ้าต่างจากที่อยู่ลูกค้า)',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                            filled: true,
+                            fillColor: Colors.white,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
                 ),
-              ),
-            ],
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _noteCtrl,
+                  maxLines: 2,
+                  decoration: const InputDecoration(
+                    labelText: 'โน้ตเพิ่มเติม',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
         actions: [
@@ -6691,17 +7872,69 @@ class _EditProjectMetaDialogState extends State<_EditProjectMetaDialog> {
             child: const Text('ยกเลิก'),
           ),
           FilledButton(
+            key: const ValueKey('edit_proj_btn_save'),
             onPressed: _saving
                 ? null
                 : () async {
-                    if (_nameCtrl.text.trim().isEmpty) return;
+                    if (_nameCtrl.text.trim().isEmpty &&
+                        _custNameCtrl.text.trim().isEmpty) {
+                      return;
+                    }
                     setState(() => _saving = true);
                     try {
+                      final pid = widget.project.id!;
+                      final effectiveName = _nameCtrl.text.trim().isNotEmpty
+                          ? _nameCtrl.text.trim()
+                          : _custNameCtrl.text.trim();
+                      final cleanCust = _custNameCtrl.text.trim();
+                      final cleanAddr = _custAddrCtrl.text.trim();
+                      final cleanPostal =
+                          isStaff ? '' : _custPostalCtrl.text.trim();
+                      final fullAddr = (cleanPostal.isNotEmpty &&
+                              cleanAddr.isNotEmpty &&
+                              !cleanAddr.endsWith(cleanPostal))
+                          ? '$cleanAddr $cleanPostal'
+                          : (cleanAddr.isNotEmpty ? cleanAddr : cleanPostal);
+                      final cleanPhone = _custPhoneCtrl.text.trim();
+
                       await AppDatabase.instance.updateProjectMeta(
-                        widget.project.id!,
-                        name: _nameCtrl.text.trim(),
+                        pid,
+                        name: effectiveName,
                         note: _noteCtrl.text.trim(),
+                        customerName: cleanCust,
+                        customerPhone: cleanPhone,
+                        customerAddress: fullAddr,
                       );
+
+                      if (!isStaff) {
+                        final prevDraft = await AppDatabase.instance
+                            .getProjectQuotationCustomerDraft(pid);
+                        await AppDatabase.instance
+                            .saveProjectQuotationCustomerDraft(
+                          pid,
+                          ProjectQuotationCustomerDraft(
+                            docTitle: prevDraft?.docTitle ?? '',
+                            customerEntityType: _custEntityType,
+                            customerName: cleanCust,
+                            customerTaxId: _custTaxIdCtrl.text.trim(),
+                            customerBranch:
+                                _custBranchCtrl.text.trim().isNotEmpty
+                                    ? _custBranchCtrl.text.trim()
+                                    : 'สำนักงานใหญ่',
+                            customerAddress: cleanAddr,
+                            customerPostalCode: cleanPostal,
+                            customerContactPerson:
+                                prevDraft?.customerContactPerson ?? '',
+                            customerContact: cleanPhone,
+                            customerEmail: prevDraft?.customerEmail ?? '',
+                            projectName: effectiveName,
+                            projectLocation: _projLocCtrl.text.trim(),
+                          ),
+                          syncProjectCustomerColumns: true,
+                          recordGlobalHistory: true,
+                        );
+                      }
+
                       if (context.mounted &&
                           ModalRoute.of(context)?.isCurrent == true) {
                         Navigator.pop(context, true);

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:image/image.dart' as img;
 import 'package:image_picker/image_picker.dart';
 import '../data/alupro_image_registry.dart';
+import '../data/app_database.dart';
 import '../engine/quotation_spec_formatter.dart';
 import 'theme_tokens.dart';
 
@@ -1004,6 +1005,361 @@ class _HardwarePhotoEditorSectionState
             ),
           ],
         ],
+      ),
+    );
+  }
+}
+
+/// Optional test hook so widget tests can simulate pattern photo camera/gallery
+/// selection without platform channels.
+Future<String?> Function(ImageSource source)?
+    debugPatternPhotoPickerOverride;
+
+/// Encodes raw raster bytes into a bounded max-480px white-backed JPEG data URI
+/// (`data:image/jpeg;base64,...`) suitable for SQLite + 2-way Cloud Sync + PDF.
+String encodePatternPhotoBytesToDataUri(Uint8List rawBytes) {
+  final decoded = img.decodeImage(rawBytes);
+  if (decoded == null) {
+    throw const FormatException('ไม่สามารถอ่านไฟล์รูปภาพนี้ได้');
+  }
+  const int maxSide = 480;
+  img.Image working = decoded;
+  if (working.width > maxSide || working.height > maxSide) {
+    if (working.width >= working.height) {
+      working = img.copyResize(
+        working,
+        width: maxSide,
+        interpolation: img.Interpolation.average,
+      );
+    } else {
+      working = img.copyResize(
+        working,
+        height: maxSide,
+        interpolation: img.Interpolation.average,
+      );
+    }
+  }
+  final whiteCanvas = img.Image(width: working.width, height: working.height);
+  img.fill(whiteCanvas, color: img.ColorRgb8(255, 255, 255));
+  img.compositeImage(whiteCanvas, working);
+  final jpgBytes = img.encodeJpg(whiteCanvas, quality: 84);
+  final dataUri = 'data:image/jpeg;base64,${base64Encode(jpgBytes)}';
+  if (dataUri.length > 440000) {
+    final smallerJpg = img.encodeJpg(whiteCanvas, quality: 66);
+    return 'data:image/jpeg;base64,${base64Encode(smallerJpg)}';
+  }
+  return dataUri;
+}
+
+Future<String?> pickAndEncodePatternPhoto(ImageSource source) async {
+  if (debugPatternPhotoPickerOverride != null) {
+    return debugPatternPhotoPickerOverride!(source);
+  }
+  if (debugHardwarePhotoPickerOverride != null) {
+    return debugHardwarePhotoPickerOverride!(source);
+  }
+  final picker = ImagePicker();
+  final picked = await picker.pickImage(
+    source: source,
+    maxWidth: 960,
+    maxHeight: 960,
+    imageQuality: 86,
+  );
+  if (picked == null) return null;
+  final rawBytes = await picked.readAsBytes();
+  return encodePatternPhotoBytesToDataUri(rawBytes);
+}
+
+/// Opens a self-service bottom sheet for OWNER/OFFICE to upload, shoot, or
+/// reset the elevation photo/diagram of any pattern (`patternId`), persisting
+/// to SQLite + AluproImageRegistry + 2-way Cloud Sync queue.
+Future<bool> showPatternPhotoEditorSheet(
+  BuildContext context, {
+  required String patternId,
+  required String patternTitle,
+  String? patternSubtitle,
+  VoidCallback? onPhotoMutated,
+}) async {
+  var didMutate = false;
+  await showModalBottomSheet<bool>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    backgroundColor: Colors.white,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+    ),
+    builder: (_) => _PatternPhotoEditorSheet(
+      patternId: patternId,
+      patternTitle: patternTitle,
+      patternSubtitle: patternSubtitle,
+      onMutated: () {
+        didMutate = true;
+        onPhotoMutated?.call();
+      },
+    ),
+  );
+  return didMutate;
+}
+
+class _PatternPhotoEditorSheet extends StatefulWidget {
+  final String patternId;
+  final String patternTitle;
+  final String? patternSubtitle;
+  final VoidCallback? onMutated;
+
+  const _PatternPhotoEditorSheet({
+    required this.patternId,
+    required this.patternTitle,
+    this.patternSubtitle,
+    this.onMutated,
+  });
+
+  @override
+  State<_PatternPhotoEditorSheet> createState() =>
+      _PatternPhotoEditorSheetState();
+}
+
+class _PatternPhotoEditorSheetState extends State<_PatternPhotoEditorSheet> {
+  bool _busy = false;
+  bool _didMutate = false;
+  String? _errorText;
+
+  Future<void> _pickAndSave(ImageSource source) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _errorText = null;
+    });
+    try {
+      final uri = await pickAndEncodePatternPhoto(source);
+      if (!mounted) return;
+      if (uri != null && uri.isNotEmpty) {
+        await AppDatabase.instance.saveCustomPatternPhoto(
+          patternId: widget.patternId,
+          imageDataUri: uri,
+          markDirty: true,
+        );
+        if (!mounted) return;
+        setState(() => _didMutate = true);
+        widget.onMutated?.call();
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _errorText = 'อัปเดตรูปไม่สำเร็จ: $e');
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _resetToDefault() async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _errorText = null;
+    });
+    try {
+      await AppDatabase.instance.saveCustomPatternPhoto(
+        patternId: widget.patternId,
+        imageDataUri: null,
+        markDirty: true,
+      );
+      if (!mounted) return;
+      setState(() => _didMutate = true);
+      widget.onMutated?.call();
+    } catch (e) {
+      if (mounted) {
+        setState(() => _errorText = 'คืนค่ารูปเดิมไม่สำเร็จ: $e');
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final customPath =
+        AluproImageRegistry.instance.resolveUserPatternOverride(widget.patternId);
+    final defaultPath =
+        AluproImageRegistry.instance.resolveDefaultPatternAsset(widget.patternId);
+    final activePath = (customPath != null && customPath.isNotEmpty)
+        ? customPath
+        : (defaultPath ?? '');
+    final hasCustom = customPath != null && customPath.isNotEmpty;
+
+    return PopScope(
+      canPop: !_busy,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          16,
+          14,
+          16,
+          18 + MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  const Icon(
+                    Icons.add_photo_alternate_outlined,
+                    color: ToolkitColors.royalBlue,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          widget.patternTitle,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w800,
+                            color: ToolkitColors.slateDark,
+                          ),
+                        ),
+                        if (widget.patternSubtitle != null &&
+                            widget.patternSubtitle!.trim().isNotEmpty)
+                          Text(
+                            widget.patternSubtitle!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: ToolkitColors.slateMuted,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    key: const ValueKey('pat_photo_sheet_close'),
+                    onPressed:
+                        _busy ? null : () => Navigator.pop(context, _didMutate),
+                    icon: const Icon(Icons.close_rounded),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Container(
+                height: 170,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF8FAFC),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: ToolkitColors.cardBorder),
+                ),
+                child: activePath.isNotEmpty
+                    ? Center(
+                        child: buildAssetOrFileImage(
+                          activePath,
+                          fit: BoxFit.contain,
+                          filterQuality: FilterQuality.high,
+                          errorBuilder: (_, _, _) => const Icon(
+                            Icons.image_not_supported_outlined,
+                            size: 42,
+                            color: ToolkitColors.slateMuted,
+                          ),
+                        ),
+                      )
+                    : const Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.add_photo_alternate_outlined,
+                              size: 40,
+                              color: ToolkitColors.slateMuted,
+                            ),
+                            SizedBox(height: 6),
+                            Text(
+                              'ยังไม่มีรูปผังบาน — กดถ่ายรูปหรือเลือกรูปด้านล่างได้เลย',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: ToolkitColors.slateMuted,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                alignment: WrapAlignment.center,
+                children: [
+                  OutlinedButton.icon(
+                    key: const ValueKey('pat_photo_camera_btn'),
+                    onPressed:
+                        _busy ? null : () => _pickAndSave(ImageSource.camera),
+                    icon: const Icon(Icons.photo_camera_outlined, size: 18),
+                    label: const Text('ถ่ายรูปใหม่'),
+                  ),
+                  FilledButton.icon(
+                    key: const ValueKey('pat_photo_gallery_btn'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: ToolkitColors.royalBlue,
+                    ),
+                    onPressed:
+                        _busy ? null : () => _pickAndSave(ImageSource.gallery),
+                    icon: const Icon(Icons.photo_library_outlined, size: 18),
+                    label: Text(_busy ? 'กำลังบันทึกรูป...' : 'เลือกรูปจากเครื่อง'),
+                  ),
+                  if (hasCustom)
+                    TextButton.icon(
+                      key: const ValueKey('pat_photo_reset_btn'),
+                      style: TextButton.styleFrom(
+                        foregroundColor: const Color(0xFFB45309),
+                      ),
+                      onPressed: _busy ? null : _resetToDefault,
+                      icon: const Icon(Icons.restart_alt_rounded, size: 18),
+                      label: const Text('คืนค่ารูปมาตรฐานเดิม'),
+                    ),
+                ],
+              ),
+              if (hasCustom)
+                const Padding(
+                  padding: EdgeInsets.only(top: 8),
+                  child: Text(
+                    'กำลังใช้รูปที่ร้านอัปโหลดเอง — แสดงอัตโนมัติในใบเสนอราคา PDF และซิงค์ไปทุกเครื่อง',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: ToolkitColors.royalBlue,
+                    ),
+                  ),
+                ),
+              if (_errorText != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(
+                    _errorText!,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFFDC2626),
+                    ),
+                  ),
+                ),
+              const SizedBox(height: 10),
+              FilledButton.tonal(
+                key: const ValueKey('pat_photo_done_btn'),
+                onPressed:
+                    _busy ? null : () => Navigator.pop(context, _didMutate),
+                child: const Text('เสร็จสิ้น'),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

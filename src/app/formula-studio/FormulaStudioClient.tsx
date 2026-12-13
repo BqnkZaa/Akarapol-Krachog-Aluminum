@@ -934,7 +934,10 @@ function toAppFormulaOverrideJson(ov: BuiltinOverrideRecord) {
   };
 }
 
-async function compressImageFileToDataUrl(file: File): Promise<string> {
+async function compressImageFileToDataUrl(
+  file: File,
+  maxSide = 260
+): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error("อ่านไฟล์รูปภาพไม่สำเร็จ"));
@@ -942,9 +945,8 @@ async function compressImageFileToDataUrl(file: File): Promise<string> {
       const img = new window.Image();
       img.onerror = () => reject(new Error("ไฟล์รูปภาพไม่ถูกต้อง"));
       img.onload = () => {
-        const maxSide = 260;
-        let w = img.naturalWidth || 260;
-        let h = img.naturalHeight || 260;
+        let w = img.naturalWidth || maxSide;
+        let h = img.naturalHeight || maxSide;
         if (w > maxSide || h > maxSide) {
           const ratio = Math.min(maxSide / w, maxSide / h);
           w = Math.max(1, Math.round(w * ratio));
@@ -979,7 +981,7 @@ function fromAppFormulaOverrideJson(
   raw: Record<string, unknown>
 ): BuiltinOverrideRecord | null {
   const patternId = String(raw.patternId ?? "").trim();
-  if (!patternId) return null;
+  if (!patternId || patternId.startsWith("__pat_img__:")) return null;
   const ft = (raw.formulaTable as Record<string, unknown> | undefined) ?? {};
   return {
     patternId,
@@ -1015,6 +1017,12 @@ export default function FormulaStudioClient({
   const [builtinOverrides, setBuiltinOverrides] = useState<
     Record<string, BuiltinOverrideRecord>
   >({});
+  const [builtinPatternImages, setBuiltinPatternImages] = useState<
+    Record<string, string>
+  >({});
+  const [deletedBuiltinPatternImages, setDeletedBuiltinPatternImages] =
+    useState<Record<string, boolean>>({});
+  const patternImageInputRef = useRef<HTMLInputElement | null>(null);
   const [builtinSearch, setBuiltinSearch] = useState("");
   const [builtinCatFilter, setBuiltinCatFilter] = useState("ALL");
   const [builtinBrandFilter, setBuiltinBrandFilter] = useState("ALL");
@@ -1132,11 +1140,23 @@ export default function FormulaStudioClient({
 
       if (Array.isArray(data.formulaOverrides)) {
         const pulledOverrides: Record<string, BuiltinOverrideRecord> = {};
+        const pulledPatImgs: Record<string, string> = {};
         for (const row of data.formulaOverrides) {
           try {
+            const rawPid = String(row.patternId ?? "").trim();
             const parsed = JSON.parse(row.formulaJson) as Record<string, unknown>;
+            if (rawPid.startsWith("__pat_img__:")) {
+              const innerPid = rawPid.slice("__pat_img__:".length).trim();
+              const safeImg = sanitizeStudioCustomImageUrl(
+                typeof parsed.imageUrl === "string" ? parsed.imageUrl : ""
+              );
+              if (innerPid && safeImg) {
+                pulledPatImgs[innerPid] = safeImg;
+              }
+              continue;
+            }
             const rec = fromAppFormulaOverrideJson({
-              patternId: row.patternId,
+              patternId: rawPid,
               formulaTable: parsed.formulaTable ?? parsed,
               updatedAt: row.updatedAt,
             });
@@ -1144,6 +1164,10 @@ export default function FormulaStudioClient({
           } catch {
             // skip invalid row
           }
+        }
+        setBuiltinPatternImages((prev) => (silent ? { ...pulledPatImgs, ...prev } : pulledPatImgs));
+        if (!silent) {
+          setDeletedBuiltinPatternImages({});
         }
         setBuiltinOverrides((prev) => {
           const next: Record<string, BuiltinOverrideRecord> = { ...pulledOverrides };
@@ -1229,10 +1253,35 @@ export default function FormulaStudioClient({
     setCloudSyncing(true);
     setCloudError(null);
     try {
-      const formulaOverrides = Object.values(builtinOverrides).map((ov) => ({
+      const formulaOverrides: Array<{
+        patternId: string;
+        formulaJson: string;
+        deleted?: boolean;
+      }> = Object.values(builtinOverrides).map((ov) => ({
         patternId: ov.patternId,
         formulaJson: JSON.stringify(toAppFormulaOverrideJson(ov)),
       }));
+      for (const [pid, imgUri] of Object.entries(builtinPatternImages)) {
+        const safeImg = sanitizeStudioCustomImageUrl(imgUri);
+        if (pid.trim() && safeImg) {
+          formulaOverrides.push({
+            patternId: `__pat_img__:${pid.trim()}`,
+            formulaJson: JSON.stringify({
+              patternId: pid.trim(),
+              imageUrl: safeImg,
+            }),
+          });
+        }
+      }
+      for (const pid of Object.keys(deletedBuiltinPatternImages)) {
+        if (pid.trim() && !builtinPatternImages[pid]) {
+          formulaOverrides.push({
+            patternId: `__pat_img__:${pid.trim()}`,
+            formulaJson: "{}",
+            deleted: true,
+          });
+        }
+      }
       const customSystemsPayload = systems
         .filter((s) => !(s.id === STARTER_ID && s.updatedAt === STARTER_TS))
         .map((sys) => {
@@ -1277,6 +1326,7 @@ export default function FormulaStudioClient({
 
       const savedOverrideIds = new Set(formulaOverrides.map((f) => f.patternId));
       const savedSystemIds = new Set(customSystemsPayload.map((s) => s.id));
+      setDeletedBuiltinPatternImages({});
       setBuiltinOverrides((prev) => {
         const next: Record<string, BuiltinOverrideRecord> = {};
         for (const [k, v] of Object.entries(prev)) {
@@ -2069,7 +2119,9 @@ export default function FormulaStudioClient({
           priceBrandKey: (p.priceBrandKey || "").trim().toUpperCase(),
           systemTitle: p.systemTitle,
           categoryTitle: p.categoryTitle,
-          imageUrl: resolveWebPatternImage(p.id),
+          imageUrl:
+            sanitizeStudioCustomImageUrl(builtinPatternImages[p.id]) ||
+            resolveWebPatternImage(p.id),
           isEdited: Boolean(ov),
           isCustom: false,
           cuts,
@@ -2078,7 +2130,7 @@ export default function FormulaStudioClient({
       }
     }
     return list;
-  }, [builtinsData, builtinOverrides, systems]);
+  }, [builtinsData, builtinOverrides, builtinPatternImages, systems]);
 
   const copyPatternBrandOptions = useMemo(() => {
     const set = new Set<string>();
@@ -2768,35 +2820,87 @@ export default function FormulaStudioClient({
               {workspaceMode === "builtins" && activeBuiltin ? (
                 <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3 shadow-xs">
                   <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-3">
-                    <div className="space-y-1 min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-50 text-[#0F2557] border border-blue-200 text-[11px] font-bold">
-                          <BookOpen className="w-3 h-3" />
-                          <span>โหมดแก้ไขสูตรเดิมในแอป</span>
-                        </span>
-                        {activeBuiltinIsEdited ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 text-[11px] font-bold">
-                            <CheckCircle2 className="w-3 h-3" />
-                            <span>แก้ไขแล้ว · พร้อมส่งทับสูตรเดิมในแอป</span>
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[11px] font-semibold">
-                            สูตรมาตรฐานโรงงาน (ยังไม่แก้ไข)
-                          </span>
-                        )}
+                    <div className="flex items-start gap-3 min-w-0">
+                      <div className="w-20 h-16 rounded-xl border border-slate-200 bg-slate-50/70 p-1.5 flex items-center justify-center shrink-0 overflow-hidden">
+                        <StudioThumbImg
+                          src={
+                            sanitizeStudioCustomImageUrl(
+                              builtinPatternImages[activeBuiltin.id]
+                            ) || resolveWebPatternImage(activeBuiltin.id)
+                          }
+                          alt={activeBuiltin.title}
+                          fallbackKind="pattern"
+                        />
                       </div>
-                      <h2 className="text-lg font-bold text-slate-900">
-                        {activeBuiltin.title}
-                      </h2>
-                      <p className="text-xs text-[#0F2557] font-semibold">
-                        {activeBuiltin.categoryTitle} ›{" "}
-                        {activeBuiltin.brandTitle} › {activeBuiltin.systemTitle}
-                        {activeBuiltin.subtitle
-                          ? ` (${activeBuiltin.subtitle})`
-                          : ""}
-                      </p>
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-50 text-[#0F2557] border border-blue-200 text-[11px] font-bold">
+                            <BookOpen className="w-3 h-3" />
+                            <span>โหมดแก้ไขสูตรเดิมในแอป</span>
+                          </span>
+                          {activeBuiltinIsEdited ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 text-[11px] font-bold">
+                              <CheckCircle2 className="w-3 h-3" />
+                              <span>แก้ไขแล้ว · พร้อมส่งทับสูตรเดิมในแอป</span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[11px] font-semibold">
+                              สูตรมาตรฐานโรงงาน (ยังไม่แก้ไข)
+                            </span>
+                          )}
+                          {builtinPatternImages[activeBuiltin.id] && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-800 border border-indigo-200 text-[11px] font-bold">
+                              <Camera className="w-3 h-3" />
+                              <span>รูปที่อัปโหลดเอง</span>
+                            </span>
+                          )}
+                        </div>
+                        <h2 className="text-lg font-bold text-slate-900">
+                          {activeBuiltin.title}
+                        </h2>
+                        <p className="text-xs text-[#0F2557] font-semibold">
+                          {activeBuiltin.categoryTitle} ›{" "}
+                          {activeBuiltin.brandTitle} › {activeBuiltin.systemTitle}
+                          {activeBuiltin.subtitle
+                            ? ` (${activeBuiltin.subtitle})`
+                            : ""}
+                        </p>
+                      </div>
                     </div>
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        data-testid="btn-studio-upload-pattern-photo"
+                        onClick={() => patternImageInputRef.current?.click()}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-900 text-xs font-semibold hover:bg-indigo-100 cursor-pointer"
+                      >
+                        <Camera className="w-3.5 h-3.5" />
+                        <span>เปลี่ยนรูปผังบาน</span>
+                      </button>
+                      {builtinPatternImages[activeBuiltin.id] && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const pid = activeBuiltin.id;
+                            setBuiltinPatternImages((prev) => {
+                              const next = { ...prev };
+                              delete next[pid];
+                              return next;
+                            });
+                            setDeletedBuiltinPatternImages((prev) => ({
+                              ...prev,
+                              [pid]: true,
+                            }));
+                            showToast(
+                              "คืนค่ารูปผังบานมาตรฐานแล้ว (กดบันทึกขึ้นคลาวด์เพื่อซิงค์ไปแอป)"
+                            );
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-amber-300 bg-amber-50 text-amber-800 text-xs font-semibold hover:bg-amber-100 cursor-pointer"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          <span>คืนรูปเดิม</span>
+                        </button>
+                      )}
                       {activeBuiltinIsEdited && (
                         <button
                           type="button"
@@ -2841,18 +2945,60 @@ export default function FormulaStudioClient({
                 </div>
               ) : (
               <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4 shadow-xs">
-                <div className="flex items-center justify-between gap-3 border-b border-slate-100 pb-3">
-                  <div>
-                    <h2 className="text-base font-bold text-slate-900">
-                      1. หมวดหมู่ แบรนด์ และชื่อรูปแบบบาน
-                    </h2>
-                    <p className="text-xs text-slate-500">
-                      เลือกหมวดหลักและหมวดหมู่ย่อยให้ตรงกับแอป เพื่อให้รูปแบบบานไปแสดงรวมในหมวดที่ต้องการอัตโนมัติ
-                    </p>
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+                  <div className="flex items-center gap-3">
+                    <div className="w-16 h-13 rounded-xl border border-slate-200 bg-slate-50/70 p-1 flex items-center justify-center shrink-0 overflow-hidden">
+                      <StudioThumbImg
+                        src={
+                          sanitizeStudioCustomImageUrl(
+                            activeSystem.patternImagePath
+                          ) || resolveWebPatternImage(activeSystem.id)
+                        }
+                        alt={activeSystem.patternTitle || "pattern"}
+                        fallbackKind="pattern"
+                      />
+                    </div>
+                    <div>
+                      <h2 className="text-base font-bold text-slate-900">
+                        1. หมวดหมู่ แบรนด์ และชื่อรูปแบบบาน
+                      </h2>
+                      <p className="text-xs text-slate-500">
+                        เลือกหมวดหลักและหมวดหมู่ย่อยให้ตรงกับแอป เพื่อให้รูปแบบบานไปแสดงรวมในหมวดที่ต้องการอัตโนมัติ
+                      </p>
+                    </div>
                   </div>
-                  <span className="text-[11px] font-mono text-slate-400">
-                    ID: {activeSystem.id}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => patternImageInputRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-900 text-xs font-semibold hover:bg-indigo-100 cursor-pointer"
+                    >
+                      <Camera className="w-3.5 h-3.5" />
+                      <span>
+                        {activeSystem.patternImagePath
+                          ? "เปลี่ยนรูปผังบาน"
+                          : "เพิ่มรูปผังบาน"}
+                      </span>
+                    </button>
+                    {activeSystem.patternImagePath && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateActive((cur) => ({
+                            ...cur,
+                            patternImagePath: null,
+                          }))
+                        }
+                        className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-amber-300 bg-amber-50 text-amber-800 text-xs font-semibold hover:bg-amber-100 cursor-pointer"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>ล้างรูป</span>
+                      </button>
+                    )}
+                    <span className="text-[11px] font-mono text-slate-400">
+                      ID: {activeSystem.id}
+                    </span>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -4123,6 +4269,40 @@ export default function FormulaStudioClient({
         type="file"
         accept="image/png,image/jpeg,image/webp"
         onChange={handleRowImageFileChange}
+        className="hidden"
+      />
+      {/* Hidden File Input for Pattern Diagram Upload */}
+      <input
+        ref={patternImageInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        onChange={async (e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (!file) return;
+          try {
+            const dataUri = await compressImageFileToDataUrl(file, 440);
+            if (workspaceMode === "builtins" && activeBuiltin) {
+              const pid = activeBuiltin.id;
+              setBuiltinPatternImages((prev) => ({ ...prev, [pid]: dataUri }));
+              setDeletedBuiltinPatternImages((prev) => {
+                const next = { ...prev };
+                delete next[pid];
+                return next;
+              });
+              showToast(
+                `อัปโหลดรูปผังบาน "${activeBuiltin.title}" แล้ว — กดบันทึกขึ้นคลาวด์เพื่อซิงค์ไปแอปทุกเครื่อง`
+              );
+            } else if (activeSystem) {
+              updateActive((cur) => ({ ...cur, patternImagePath: dataUri }));
+              showToast("อัปโหลดรูปผังบานแล้ว");
+            }
+          } catch (err) {
+            showToast(
+              err instanceof Error ? err.message : "อัปโหลดรูปไม่สำเร็จ"
+            );
+          }
+        }}
         className="hidden"
       />
 

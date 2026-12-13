@@ -1141,15 +1141,16 @@ class CloudSyncService {
       pulled++;
     }
 
-    // Apply Cloud Formula Overrides (from PC Formula Studio!)
+    // Apply Cloud Formula Overrides & Pattern Photo Overrides ('__pat_img__:<id>')
     for (final raw in (delta['formulaOverrides'] as List<dynamic>? ?? const [])) {
       if (_sessionGeneration != syncGen) return pulled;
       final m = raw as Map<String, dynamic>;
       final patternId = m['patternId'] as String? ?? '';
       if (patternId.isEmpty) continue;
+      final isPatternPhoto =
+          patternId.startsWith(AppDatabase.patternPhotoSyncPrefix);
       if (canAccessOffice && await db.isFormulaOverrideDirty(patternId)) {
-        final localOv = await db.getFormulaOverride(patternId);
-        final localUpdIso = localOv?.updatedAt.toUtc().toIso8601String();
+        final localUpdIso = await db.getFormulaSyncUpdatedAt(patternId);
         if (shouldForceEntity('formulaOverrides', patternId)) {
           final pushedUpd = pushedEntityUpd('formulaOverrides', patternId);
           if (pushedUpd == '__DELETED__') {
@@ -1160,7 +1161,7 @@ class CloudSyncService {
               continue;
             }
           }
-        } else if (localOv == null ||
+        } else if (localUpdIso == null ||
             AppDatabase.shouldPreserveLocalPendingRow(
               localSyncStatus: 'pending',
               localUpdatedAt: localUpdIso,
@@ -1169,6 +1170,35 @@ class CloudSyncService {
             )) {
           continue;
         }
+      }
+      if (isPatternPhoto) {
+        final innerPid =
+            patternId.substring(AppDatabase.patternPhotoSyncPrefix.length).trim();
+        if (innerPid.isEmpty) continue;
+        final rowUpd = (m['updatedAt'] ?? serverTime).toString();
+        if (m['deletedAt'] != null) {
+          await db.applyCloudPatternPhotoOverride(
+            patternId: innerPid,
+            imageUrl: null,
+            updatedAt: rowUpd,
+          );
+          pulled++;
+        } else {
+          try {
+            final rawFormula = m['formulaJson'];
+            final parsed = rawFormula is Map
+                ? Map<String, dynamic>.from(rawFormula)
+                : jsonDecode(rawFormula as String) as Map<String, dynamic>;
+            final imgUrl = (parsed['imageUrl'] as String?)?.trim();
+            await db.applyCloudPatternPhotoOverride(
+              patternId: innerPid,
+              imageUrl: imgUrl,
+              updatedAt: rowUpd,
+            );
+            pulled++;
+          } catch (_) {}
+        }
+        continue;
       }
       if (m['deletedAt'] != null) {
         await db.deleteFormulaOverride(patternId, markDirty: false);

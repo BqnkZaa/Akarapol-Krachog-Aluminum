@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/services.dart' show rootBundle;
@@ -237,6 +238,11 @@ class PdfFonts {
       clean = clean.substring(1);
     }
     try {
+      // 0. Base64 raster data URI (custom hardware / pattern / logo photo)
+      if (clean.startsWith('data:image/') && clean.contains(';base64,')) {
+        final b64 = clean.substring(clean.indexOf(';base64,') + 8);
+        return tryDecodeMemoryImage(base64Decode(b64));
+      }
       // 1. Direct filesystem file (custom user upload or headless test CWD)
       final file = File(clean);
       if (file.existsSync()) {

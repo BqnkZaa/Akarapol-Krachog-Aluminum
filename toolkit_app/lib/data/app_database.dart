@@ -308,6 +308,10 @@ class AppDatabase {
   bool? _cachedCompanyDiscountsDirty;
   Map<String, String>? _cachedUserHardwareImages;
   Map<String, String>? _cachedUserHardwareImageMeta;
+  Map<String, String>? _cachedUserPatternImages;
+  Map<String, String>? _cachedUserPatternImageMeta;
+
+  static const String patternPhotoSyncPrefix = '__pat_img__:';
 
   Future<Database> get database async {
     if (_db != null) return _db!;
@@ -340,6 +344,8 @@ class AppDatabase {
     _cachedCompanyDiscountsDirty = null;
     _cachedUserHardwareImages = null;
     _cachedUserHardwareImageMeta = null;
+    _cachedUserPatternImages = null;
+    _cachedUserPatternImageMeta = null;
   }
 
   Future<void> initForTesting(Database testDb) async {
@@ -360,7 +366,10 @@ class AppDatabase {
     _cachedCompanyDiscountsDirty = false;
     _cachedUserHardwareImages = {};
     _cachedUserHardwareImageMeta = {};
+    _cachedUserPatternImages = {};
+    _cachedUserPatternImageMeta = {};
     AluproImageRegistry.instance.syncUserHardwareImages(const {});
+    AluproImageRegistry.instance.syncUserPatternOverrides(const {});
     await _ensureAllTables(testDb);
   }
 
@@ -949,16 +958,43 @@ class AppDatabase {
     await _setFlag('dirty_formula_override_ids_v1', null);
   }
 
+  Future<String?> getFormulaSyncUpdatedAt(String syncPatternId) async {
+    if (syncPatternId.startsWith(patternPhotoSyncPrefix)) {
+      final innerPid =
+          syncPatternId.substring(patternPhotoSyncPrefix.length).trim();
+      final meta = await _getUserPatternImageMetaMap();
+      return meta[innerPid];
+    }
+    final ov = await getFormulaOverride(syncPatternId);
+    return ov?.updatedAt.toUtc().toIso8601String();
+  }
+
   Future<void> removeDirtyFormulaIdsIfUnchanged(
     List<Map<String, dynamic>> pushedFormulas,
   ) async {
     if (pushedFormulas.isEmpty) return;
     final all = await getAllFormulaOverrides();
+    final patPhotoMap = await _getUserPatternImagesMap();
+    final patPhotoMeta = await _getUserPatternImageMetaMap();
     final safeToClear = <String>[];
     for (final m in pushedFormulas) {
       final pid = m['patternId'] as String? ?? '';
       if (pid.isEmpty) continue;
       final isDelete = m['deletedAt'] != null && m['deletedAt'].toString().isNotEmpty;
+      if (pid.startsWith(patternPhotoSyncPrefix)) {
+        final innerPid = pid.substring(patternPhotoSyncPrefix.length).trim();
+        final hasPhoto = patPhotoMap.containsKey(innerPid);
+        if (isDelete) {
+          if (!hasPhoto) safeToClear.add(pid);
+        } else if (hasPhoto) {
+          final pushedDt = DateTime.tryParse(m['updatedAt']?.toString() ?? '')?.toUtc();
+          final curDt = DateTime.tryParse(patPhotoMeta[innerPid] ?? '')?.toUtc();
+          if (pushedDt == null || curDt == null || !curDt.isAfter(pushedDt)) {
+            safeToClear.add(pid);
+          }
+        }
+        continue;
+      }
       final cur = all[pid];
       if (isDelete) {
         if (cur == null) safeToClear.add(pid);
@@ -991,6 +1027,29 @@ class AppDatabase {
         'patternId': ov.patternId,
         'formulaJson': jsonEncode(ov.toJson()),
         'updatedAt': ov.updatedAt.toUtc().toIso8601String(),
+      });
+    }
+
+    final patPhotoMap = await _getUserPatternImagesMap();
+    final patPhotoMeta = await _getUserPatternImageMetaMap();
+    for (final e in patPhotoMap.entries) {
+      final innerPid = e.key.trim();
+      final imgVal = e.value.trim();
+      if (innerPid.isEmpty || imgVal.isEmpty) continue;
+      final syncId = '$patternPhotoSyncPrefix$innerPid';
+      if (!fullPush && !dirtyIds.contains(syncId)) continue;
+      seen.add(syncId);
+      final rawUpd = patPhotoMeta[innerPid];
+      final iso =
+          (DateTime.tryParse(rawUpd ?? '')?.toUtc() ?? DateTime.now().toUtc())
+              .toIso8601String();
+      out.add({
+        'patternId': syncId,
+        'formulaJson': jsonEncode({
+          'patternId': innerPid,
+          'imageUrl': imgVal,
+        }),
+        'updatedAt': iso,
       });
     }
 
@@ -1843,6 +1902,161 @@ class AppDatabase {
     await hydrateUserHardwareImages();
   }
 
+  // --- User-Replaced Pattern Photos (stored in app_flags + synced via erp_formula_overrides '__pat_img__:<id>') ---
+  Future<Map<String, String>> _getUserPatternImagesMap() async {
+    if (_cachedUserPatternImages != null) {
+      return Map<String, String>.from(_cachedUserPatternImages!);
+    }
+    final raw = await _getFlag('user_pattern_images_v1');
+    final map = <String, String>{};
+    if (raw != null && raw.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          for (final e in decoded.entries) {
+            final k = e.key.toString().trim();
+            final v = e.value?.toString().trim() ?? '';
+            if (k.isNotEmpty && v.isNotEmpty) {
+              map[k] = v;
+            }
+          }
+        }
+      } catch (_) {}
+    }
+    _cachedUserPatternImages = map;
+    return Map<String, String>.from(map);
+  }
+
+  Future<Map<String, String>> _getUserPatternImageMetaMap() async {
+    if (_cachedUserPatternImageMeta != null) {
+      return Map<String, String>.from(_cachedUserPatternImageMeta!);
+    }
+    final raw = await _getFlag('user_pattern_images_meta_v1');
+    final map = <String, String>{};
+    if (raw != null && raw.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          for (final e in decoded.entries) {
+            final k = e.key.toString().trim();
+            final v = e.value?.toString().trim() ?? '';
+            if (k.isNotEmpty && v.isNotEmpty) {
+              map[k] = v;
+            }
+          }
+        }
+      } catch (_) {}
+    }
+    _cachedUserPatternImageMeta = map;
+    return Map<String, String>.from(map);
+  }
+
+  Future<bool> hasUserPatternPhoto(String patternId) async {
+    final map = await _getUserPatternImagesMap();
+    return map.containsKey(patternId.trim());
+  }
+
+  Future<void> hydrateUserPatternImages() async {
+    final merged = await _getUserPatternImagesMap();
+    AluproImageRegistry.instance.syncUserPatternOverrides(merged);
+  }
+
+  Future<void> saveCustomPatternPhoto({
+    required String patternId,
+    required String? imageDataUri,
+    String? updatedAt,
+    bool markDirty = true,
+  }) async {
+    final cleanId = patternId.trim();
+    if (cleanId.isEmpty) return;
+
+    final cleanUri = imageDataUri?.trim() ?? '';
+    final nowIso = updatedAt ?? DateTime.now().toUtc().toIso8601String();
+    final map = await _getUserPatternImagesMap();
+    final meta = await _getUserPatternImageMetaMap();
+
+    if (cleanUri.isEmpty) {
+      map.remove(cleanId);
+      meta.remove(cleanId);
+    } else {
+      map[cleanId] = cleanUri;
+      meta[cleanId] = nowIso;
+    }
+
+    _cachedUserPatternImages = Map<String, String>.from(map);
+    _cachedUserPatternImageMeta = Map<String, String>.from(meta);
+
+    await _setFlag(
+      'user_pattern_images_v1',
+      map.isEmpty ? null : jsonEncode(map),
+    );
+    await _setFlag(
+      'user_pattern_images_meta_v1',
+      meta.isEmpty ? null : jsonEncode(meta),
+    );
+
+    final syncId = '$patternPhotoSyncPrefix$cleanId';
+    if (markDirty) {
+      await _addDirtyFormulaId(syncId);
+    } else {
+      await removeDirtyFormulaIds([syncId]);
+    }
+
+    // Also keep CustomProfileSystem.patternImagePath aligned if this pattern is a user custom system
+    try {
+      final db = await database;
+      final sysRows = await db.query(
+        'custom_profile_systems',
+        where: 'id = ?',
+        whereArgs: [cleanId],
+        limit: 1,
+      );
+      if (sysRows.isNotEmpty) {
+        final sys = CustomProfileSystem.fromMap(sysRows.first);
+        final updatedSys = CustomProfileSystem(
+          id: sys.id,
+          categoryId: sys.categoryId,
+          brandId: sys.brandId,
+          brandTitle: sys.brandTitle,
+          priceBrandKey: sys.priceBrandKey,
+          brandLogoPath: sys.brandLogoPath,
+          systemTitle: sys.systemTitle,
+          patternTitle: sys.patternTitle,
+          patternSubtitle: sys.patternSubtitle,
+          patternImagePath: cleanUri.isEmpty ? null : cleanUri,
+          tableMode: sys.tableMode,
+          auxType: sys.auxType,
+          auxLabel: sys.auxLabel,
+          formulaTable: sys.formulaTable,
+          profileImagePaths: sys.profileImagePaths,
+          enabled: sys.enabled,
+          createdAt: sys.createdAt,
+          updatedAt: DateTime.tryParse(nowIso)?.toUtc() ?? DateTime.now().toUtc(),
+        );
+        await upsertCustomProfileSystem(updatedSys, markDirty: markDirty);
+        final allCustom = await listCustomProfileSystems();
+        AluproImageRegistry.instance.syncCustomSystems(allCustom);
+      }
+    } catch (_) {}
+
+    await hydrateUserPatternImages();
+  }
+
+  Future<void> applyCloudPatternPhotoOverride({
+    required String patternId,
+    required String? imageUrl,
+    required String updatedAt,
+  }) async {
+    final cleanId = patternId.trim();
+    if (cleanId.isEmpty) return;
+    await saveCustomPatternPhoto(
+      patternId: cleanId,
+      imageDataUri: imageUrl,
+      updatedAt: updatedAt,
+      markDirty: false,
+    );
+  }
+
   // --- Pricing JSON Backup Export / Import ---
   Future<String> exportPricesBackupJson() async {
     final profs = await getAllCustomPrices();
@@ -2182,13 +2396,22 @@ class AppDatabase {
     );
   }
 
-  Future<int> createProject({required String name, String note = ''}) async {
+  Future<int> createProject({
+    required String name,
+    String note = '',
+    String customerName = '',
+    String customerPhone = '',
+    String customerAddress = '',
+  }) async {
     final db = await database;
     final now = DateTime.now().toUtc().toIso8601String();
     final cloudId = _generateCloudId('prj');
     return db.insert('projects', {
       'name': name,
       'note': note,
+      'customer_name': customerName.trim(),
+      'customer_phone': customerPhone.trim(),
+      'customer_address': customerAddress.trim(),
       'cloud_id': cloudId,
       'sync_status': 'pending',
       'created_at': now,
@@ -2221,18 +2444,30 @@ class AppDatabase {
     return nowUtc.toIso8601String();
   }
 
-  Future<void> updateProjectMeta(int projectId,
-      {required String name, required String note}) async {
+  Future<void> updateProjectMeta(
+    int projectId, {
+    required String name,
+    required String note,
+    String? customerName,
+    String? customerPhone,
+    String? customerAddress,
+  }) async {
     final db = await database;
     final nextUpdatedAt = await _nextMonotonicProjectUpdatedAt(db, projectId);
+    final payload = <String, Object?>{
+      'name': name,
+      'note': note,
+      'sync_status': 'pending',
+      'updated_at': nextUpdatedAt,
+    };
+    if (customerName != null) payload['customer_name'] = customerName.trim();
+    if (customerPhone != null) payload['customer_phone'] = customerPhone.trim();
+    if (customerAddress != null) {
+      payload['customer_address'] = customerAddress.trim();
+    }
     await db.update(
       'projects',
-      {
-        'name': name,
-        'note': note,
-        'sync_status': 'pending',
-        'updated_at': nextUpdatedAt,
-      },
+      payload,
       where: 'id = ?',
       whereArgs: [projectId],
     );
@@ -2425,6 +2660,81 @@ class AppDatabase {
       where: 'id = ?',
       whereArgs: [projectId],
     );
+  }
+
+  /// Atomically replaces a single multi-size [existingItemId] in [projectId]
+  /// with [splitItems] (one item per size row) at the exact same position in
+  /// the project's item order, re-indexing `sort_index` sequentially.
+  Future<void> replaceProjectItemWithSplitItems({
+    required int projectId,
+    required int existingItemId,
+    required List<SavedProjectItem> splitItems,
+  }) async {
+    if (splitItems.isEmpty) return;
+    final db = await database;
+    await db.transaction((txn) async {
+      final rows = await txn.query(
+        'project_items',
+        where: 'project_id = ?',
+        whereArgs: [projectId],
+        orderBy: 'sort_index ASC, id ASC',
+      );
+      final current = rows.map(SavedProjectItem.fromMap).toList();
+      final targetIdx = current.indexWhere((it) => it.id == existingItemId);
+      if (targetIdx < 0) return;
+
+      await txn.delete(
+        'project_items',
+        where: 'id = ?',
+        whereArgs: [existingItemId],
+      );
+
+      final reordered = <SavedProjectItem>[
+        ...current.sublist(0, targetIdx),
+        ...splitItems,
+        ...current.sublist(targetIdx + 1),
+      ];
+
+      for (int idx = 0; idx < reordered.length; idx++) {
+        final it = reordered[idx];
+        if (it.id != null && it.id != existingItemId) {
+          await txn.update(
+            'project_items',
+            {'sort_index': idx},
+            where: 'id = ?',
+            whereArgs: [it.id],
+          );
+        } else {
+          final toInsert = SavedProjectItem(
+            projectId: projectId,
+            sortIndex: idx,
+            refCode: it.refCode,
+            installLocation: it.installLocation,
+            brandTitle: it.brandTitle,
+            priceBrandKey: it.priceBrandKey,
+            systemTitle: it.systemTitle,
+            patternId: it.patternId,
+            patternTitle: it.patternTitle,
+            selectedOptions: it.selectedOptions,
+            sizeRows: it.sizeRows,
+            evaluatedSets: it.evaluatedSets,
+            hardware: it.hardware,
+          );
+          await txn.insert('project_items', toInsert.toMap());
+        }
+      }
+
+      final nextUpdatedAt = await _nextMonotonicProjectUpdatedAt(txn, projectId);
+      await txn.update(
+        'projects',
+        {
+          'sync_status': 'pending',
+          'updated_at': nextUpdatedAt,
+        },
+        where: 'id = ?',
+        whereArgs: [projectId],
+      );
+    });
   }
 
   // --- Quotations ---

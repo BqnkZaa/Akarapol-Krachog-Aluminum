@@ -25,6 +25,8 @@ class AluproImageRegistry {
   final Map<String, String> _userBrandImages = {};
   final Map<String, String> _userPatternImages = {};
   final Map<String, String> _userProfileImages = {}; // 'BRAND|CODE' -> path
+  // User-replaced / added pattern photos ('<patternId>' -> path / data:image/...;base64,...)
+  final Map<String, String> _userPatternPhotoOverrides = {};
   // User-replaced hardware item photos ('CODE::<UPPER>' or 'NAME::<norm>' -> path / data:image/...;base64,...)
   final Map<String, String> _userHardwareImages = {};
   // Official v0.1.14 extracted hardware catalog photos (ALUMET, VVP, RP Steel Glass)
@@ -87,6 +89,41 @@ class AluproImageRegistry {
       if (byName != null && byName.isNotEmpty) {
         return _toAsset(byName);
       }
+    }
+    return null;
+  }
+
+  void syncUserPatternOverrides(Map<String, String> overrides) {
+    _userPatternPhotoOverrides.clear();
+    for (final e in overrides.entries) {
+      final k = e.key.trim();
+      final v = e.value.trim();
+      if (k.isNotEmpty && v.isNotEmpty) {
+        _userPatternPhotoOverrides[k] = v;
+      }
+    }
+  }
+
+  void setUserPatternOverride({
+    required String patternId,
+    required String? imagePath,
+  }) {
+    final cleanId = patternId.trim();
+    if (cleanId.isEmpty) return;
+    final cleanImg = imagePath?.trim() ?? '';
+    if (cleanImg.isEmpty) {
+      _userPatternPhotoOverrides.remove(cleanId);
+    } else {
+      _userPatternPhotoOverrides[cleanId] = cleanImg;
+    }
+  }
+
+  String? resolveUserPatternOverride(String patternId) {
+    final cleanId = patternId.trim();
+    if (cleanId.isEmpty) return null;
+    final raw = _userPatternPhotoOverrides[cleanId];
+    if (raw != null && raw.isNotEmpty) {
+      return _toAsset(raw);
     }
     return null;
   }
@@ -627,12 +664,71 @@ class AluproImageRegistry {
     return null;
   }
 
-  String? resolvePatternAsset(String patternId) => _toAsset(
+  static final RegExp _aluFoldingRe = RegExp(r'^fold_alu_(\d+)_(\d+)_(\d+)$');
+  static final RegExp _fujiFoldingRe =
+      RegExp(r'^fold_fuji_(?:std|u)_(\d+)_(\d+)_(\d+)$');
+  static final RegExp _ormFoldingRe =
+      RegExp(r'^fold_(?:orm90|orm101)_(\d+)-(\d+)-(\d+)$');
+  static final RegExp _spFoldingRe = RegExp(r'^fold_sp_(\d+)-(\d+)-(\d+)$');
+
+  static String? _resolveExtendedBuiltInPatternFallback(String patternId) {
+    const directFallbacks = <String, String>{
+      'c2_orm_case1_top_card': 'assets/profiles/orm_pat_case_1_top.png',
+      'c2_sp_case1_top_card': 'assets/profiles/sp_pat_case_1_top.png',
+      'c3_sp_win1_top_card': 'assets/profiles/sp_pat_case_1_top.png',
+      'c3_sp_win2_top_card': 'assets/profiles/sp_pat_case_2_top.png',
+      'c2_sp_awn1_top_card': 'assets/profiles/sp_pat_awn_1_top.png',
+      'c2_uai_s6_card': 'assets/profiles/uai_pat_s6.png',
+      'c3_fuji_s2_1s1f_card': 'assets/profiles/fuji_pat_s2_1s1f.png',
+      'c3_sp_90_s2_top_card': 'assets/profiles/sp_pat_s2_top.png',
+      'c3_sp_90_s3_top_card': 'assets/profiles/sp_pat_s3_top.png',
+      'c3_sp_90_s4_top_card': 'assets/profiles/sp_pat_s4_top.png',
+      'c3_alu_s4_1w_card': 'assets/profiles/alumet_pat_s4_1w.png',
+      'c3_alu_s4_1w_top_card': 'assets/profiles/alumet_pat_s4_1w_top.png',
+      'c2_alu_corner22_card': 'assets/profiles/alumet_pat_corner_22.png',
+      'c2_alu_corner23_card': 'assets/profiles/alumet_pat_corner_23.png',
+      'c2_alu_corner32_card': 'assets/profiles/alumet_pat_corner_32.png',
+      'c2_alu_corner33_card': 'assets/profiles/alumet_pat_corner_33.png',
+      'fold_sp_corner_1': 'assets/profiles/sp_pat_corner_22.png',
+      'fold_sp_corner_2': 'assets/profiles/sp_pat_corner_33.png',
+      'c4_sch_3_1l2r_card': 'assets/profiles/sch_pat_fold_3_1_2.png',
+    };
+    if (directFallbacks.containsKey(patternId)) {
+      return directFallbacks[patternId];
+    }
+
+    final ma = _aluFoldingRe.firstMatch(patternId);
+    if (ma != null) {
+      return 'assets/profiles/alumet_pat_fold_${ma.group(1)!}_${ma.group(2)!}_${ma.group(3)!}.png';
+    }
+    final mf = _fujiFoldingRe.firstMatch(patternId);
+    if (mf != null) {
+      return 'assets/profiles/fuji_pat_fold_${mf.group(1)!}_${mf.group(2)!}_${mf.group(3)!}.png';
+    }
+    final mo = _ormFoldingRe.firstMatch(patternId);
+    if (mo != null) {
+      return 'assets/profiles/orm_pat_fold_${mo.group(1)!}_${mo.group(2)!}_${mo.group(3)!}.png';
+    }
+    final ms = _spFoldingRe.firstMatch(patternId);
+    if (ms != null) {
+      return 'assets/profiles/sp_pat_fold_${ms.group(1)!}_${ms.group(2)!}_${ms.group(3)!}.png';
+    }
+    return null;
+  }
+
+  String? resolveDefaultPatternAsset(String patternId) => _toAsset(
       _userPatternImages[patternId] ??
           _customPatternOverrides[patternId] ??
           _resolveCat5PatternAsset(patternId) ??
           _resolveAlumetPatternAsset(patternId) ??
-          _patterns[patternId]);
+          _patterns[patternId] ??
+          _resolveExtendedBuiltInPatternFallback(patternId));
+
+  String? resolvePatternAsset(String patternId) {
+    final userOv = resolveUserPatternOverride(patternId);
+    if (userOv != null && userOv.isNotEmpty) return userOv;
+    return resolveDefaultPatternAsset(patternId);
+  }
 
   /// Resolves ONLY exact 1:1 verified profile CAD cross-sections for the matching brand,
   /// plus any user-uploaded custom profile cross-section for that brand+code.

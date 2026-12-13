@@ -1141,6 +1141,7 @@ class _ResultScreenState extends State<ResultScreen>
                                   output: _outputWithSelectedPricingSpecs(),
                                   sizeRows: widget.sizeRows,
                                   preselectedProjectId: widget.targetProjectId,
+                                  hasMaterialEdits: _hasMaterialEdits,
                                 ),
                               );
                             },
