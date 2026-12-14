@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft, Save, Printer, Download, CheckCircle2, UserPlus, Sparkles } from "lucide-react";
+import { ArrowLeft, Save, Printer, Download, CheckCircle2, UserPlus, Sparkles, Trash2 } from "lucide-react";
 import { calculatePayrollItem, formatMoney, formatThaiDate, round2 } from "@/lib/erp-calc";
 
 interface PayrollItemRow {
@@ -49,6 +49,7 @@ interface PayrollRunDetail {
 
 export default function PayrollRunSheetPage() {
   const params = useParams();
+  const router = useRouter();
   const id = String(params.id);
 
   const [run, setRun] = useState<PayrollRunDetail | null>(null);
@@ -250,6 +251,34 @@ export default function PayrollRunSheetPage() {
   const totalSso = round2(run.items.reduce((a, b) => a + b.ssoEmployee, 0));
   const grandNet = round2(transferTotal + cashTotal);
 
+  async function handleDeleteRun() {
+    if (!run || saving) return;
+    if (
+      !confirm(
+        `ยืนยันลบรอบจ่ายค่าแรง "${run.title}" (${run.runCode}) ?\nรอบนี้จะถูกลบออกจากทั้งบนเว็บและแอป`
+      )
+    ) {
+      return;
+    }
+    setSaving(true);
+    setError("");
+    try {
+      const res = await fetch(`/api/erp/payroll/runs/${run.id}`, {
+        method: "DELETE",
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        setError(d.error || "ลบรอบจ่ายค่าแรงไม่สำเร็จ");
+        return;
+      }
+      router.push("/erp/payroll/runs");
+    } catch {
+      setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+    } finally {
+      setSaving(false);
+    }
+  }
+
   return (
     <div className="space-y-5">
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
@@ -314,6 +343,15 @@ export default function PayrollRunSheetPage() {
               ยืนยันจ่ายแล้ว
             </button>
           )}
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => void handleDeleteRun()}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-red-200 hover:bg-red-50 text-red-600 text-xs font-semibold"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            ลบรอบนี้
+          </button>
         </div>
       </div>
 

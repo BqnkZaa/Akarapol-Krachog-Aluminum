@@ -392,6 +392,134 @@ class _ErpPayrollScreenState extends State<ErpPayrollScreen> {
     }
   }
 
+  Future<void> _deletePayrollRun(ErpPayrollRunModel run) async {
+    if (!_canPayroll) return;
+    final isPaid = run.status == 'PAID';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('ลบรอบจ่ายค่าแรงนี้?'),
+        content: Text(
+          '${run.title}\n(${run.runCode} • ${run.items.length} คน • สุทธิ ฿${_money.format(run.totalNetPay)})\n\n'
+          '${isPaid ? 'คำเตือน: รอบนี้ยืนยันจ่ายแล้ว ต้องการลบออกจากระบบ (ทั้งในแอปและบนเว็บ) ใช่หรือไม่?' : 'รอบนี้จะถูกลบออกจากทั้งในแอปและบนเว็บอัตโนมัติเมื่อซิงค์'}',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('ยกเลิก'),
+          ),
+          FilledButton.icon(
+            key: const ValueKey('payroll_delete_confirm_btn'),
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFFDC2626),
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            icon: const Icon(Icons.delete_outline_rounded, size: 18),
+            label: const Text('ยืนยันลบ'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      final db = AppDatabase.instance;
+      final access = await db.getCloudAccessState();
+      final canPayrollNow =
+          !access.expired && (access.session != null && access.session!.canAccessPayroll);
+      if (!canPayrollNow) {
+        if (mounted && ScaffoldMessenger.maybeOf(context) != null) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('เฉพาะเจ้าของกิจการหรือบัญชีที่ได้รับสิทธิ์ค่าแรงเท่านั้น'),
+            ),
+          );
+        }
+        return;
+      }
+      final fresh = await db.getErpPayrollRun(run.id) ?? run;
+      final nowIso = DateTime.now().toUtc().toIso8601String();
+      final tombstoneJson = fresh.toJson()
+        ..['deletedAt'] = nowIso
+        ..['updatedAt'] = nowIso;
+      await db.upsertErpPayrollRun(
+        ErpPayrollRunModel.fromCloudJson(tombstoneJson, syncStatus: 'pending'),
+      );
+      CloudSyncService.instance.syncNow();
+      await _load();
+      if (mounted && ScaffoldMessenger.maybeOf(context) != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('ลบรอบจ่ายค่าแรง ${fresh.runCode} เรียบร้อยแล้ว')),
+        );
+      }
+    } catch (e) {
+      if (mounted && ScaffoldMessenger.maybeOf(context) != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('ลบรอบจ่ายค่าแรงไม่สำเร็จ: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _deleteEmployee(ErpEmployeeModel emp) async {
+    if (!_canPayroll) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('ลบรายชื่อช่างคนนี้?'),
+        content: Text(
+          '${emp.fullName}${emp.nickname.isNotEmpty ? ' (${emp.nickname})' : ''} [${emp.empCode}]\n\n'
+          'ต้องการลบออกจากทะเบียนช่าง (ซิงค์ลบทั้งแอปและเว็บ) ใช่หรือไม่?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('ยกเลิก'),
+          ),
+          FilledButton.icon(
+            key: const ValueKey('payroll_emp_delete_confirm_btn'),
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFFDC2626),
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            icon: const Icon(Icons.delete_outline_rounded, size: 18),
+            label: const Text('ยืนยันลบ'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      final db = AppDatabase.instance;
+      final access = await db.getCloudAccessState();
+      final canPayrollNow =
+          !access.expired && (access.session != null && access.session!.canAccessPayroll);
+      if (!canPayrollNow) return;
+      final fresh = await db.getErpEmployee(emp.id) ?? emp;
+      final nowIso = DateTime.now().toUtc().toIso8601String();
+      final tombstoneJson = fresh.toCloudJson()
+        ..['deletedAt'] = nowIso
+        ..['updatedAt'] = nowIso;
+      await db.upsertErpEmployee(
+        ErpEmployeeModel.fromCloudJson(tombstoneJson, syncStatus: 'pending'),
+      );
+      CloudSyncService.instance.syncNow();
+      await _load();
+      if (mounted && ScaffoldMessenger.maybeOf(context) != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('ลบรายชื่อ "${fresh.fullName}" เรียบร้อยแล้ว')),
+        );
+      }
+    } catch (e) {
+      if (mounted && ScaffoldMessenger.maybeOf(context) != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('ลบรายชื่อไม่สำเร็จ: $e')),
+        );
+      }
+    }
+  }
+
   Future<void> _sharePayslips(ErpPayrollRunModel run) async {
     if (!_canPayroll || _exportingPdf) return;
     setState(() => _exportingPdf = true);
@@ -554,6 +682,16 @@ class _ErpPayrollScreenState extends State<ErpPayrollScreen> {
                                     alignment: WrapAlignment.end,
                                     children: [
                                       OutlinedButton.icon(
+                                        key: ValueKey('payroll_run_delete_${r.id}'),
+                                        onPressed: () => _deletePayrollRun(r),
+                                        style: OutlinedButton.styleFrom(
+                                          foregroundColor: const Color(0xFFDC2626),
+                                          side: const BorderSide(color: Color(0xFFFCA5A5)),
+                                        ),
+                                        icon: const Icon(Icons.delete_outline_rounded, size: 16),
+                                        label: const Text('ลบ', style: TextStyle(fontSize: 12)),
+                                      ),
+                                      OutlinedButton.icon(
                                         onPressed: () async {
                                           await Navigator.push(
                                             context,
@@ -621,7 +759,22 @@ class _ErpPayrollScreenState extends State<ErpPayrollScreen> {
                             '฿${_money.format(e.baseWageRate)}/${e.wageType == 'DAILY' ? 'วัน' : 'เดือน'} • ${e.paymentMethod == 'TRANSFER' ? 'เงินโอน' : 'เงินสด'} • ${e.ssoEnabled ? 'ประกันสังคม 5%' : 'ไม่หัก ปกส.'}',
                             style: const TextStyle(fontSize: 12),
                           ),
-                          trailing: const Icon(Icons.edit_outlined, size: 18, color: ToolkitColors.slateMuted),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              IconButton(
+                                tooltip: 'แก้ไขข้อมูลช่าง',
+                                icon: const Icon(Icons.edit_outlined, size: 18, color: ToolkitColors.slateMuted),
+                                onPressed: () => _addOrEditEmployee(existing: e),
+                              ),
+                              IconButton(
+                                key: ValueKey('payroll_emp_delete_${e.id}'),
+                                tooltip: 'ลบรายชื่อช่าง',
+                                icon: const Icon(Icons.delete_outline_rounded, size: 19, color: Color(0xFFDC2626)),
+                                onPressed: () => _deleteEmployee(e),
+                              ),
+                            ],
+                          ),
                         );
                       },
                     ),
@@ -1225,6 +1378,60 @@ class _ErpPayrollRunEditorScreenState extends State<ErpPayrollRunEditorScreen> {
     }
   }
 
+  Future<void> _deleteCurrentRun() async {
+    if (_saving || _exportingPdf) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('ลบรอบจ่ายค่าแรงนี้?'),
+        content: Text(
+          '${_run.title}\n(${_run.runCode})\n\nต้องการลบรอบจ่ายค่าแรงนี้ออกจากระบบ (ทั้งแอปและเว็บ) ใช่หรือไม่?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('ยกเลิก'),
+          ),
+          FilledButton.icon(
+            key: const ValueKey('payroll_editor_delete_confirm_btn'),
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFFDC2626),
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            icon: const Icon(Icons.delete_outline_rounded, size: 18),
+            label: const Text('ยืนยันลบ'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _saving = true);
+    try {
+      final db = AppDatabase.instance;
+      final access = await db.getCloudAccessState();
+      final canPayrollNow =
+          !access.expired && (access.session != null && access.session!.canAccessPayroll);
+      if (!canPayrollNow) return;
+      final fresh = await db.getErpPayrollRun(_run.id) ?? _run;
+      final nowIso = DateTime.now().toUtc().toIso8601String();
+      final tombstoneJson = fresh.toJson()
+        ..['deletedAt'] = nowIso
+        ..['updatedAt'] = nowIso;
+      await db.upsertErpPayrollRun(
+        ErpPayrollRunModel.fromCloudJson(tombstoneJson, syncStatus: 'pending'),
+      );
+      CloudSyncService.instance.syncNow();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('ลบรอบจ่ายค่าแรง ${fresh.runCode} เรียบร้อยแล้ว')),
+      );
+      Navigator.pop(context, true);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     if (!_sessionLoaded) {
@@ -1272,6 +1479,12 @@ class _ErpPayrollRunEditorScreenState extends State<ErpPayrollRunEditorScreen> {
       appBar: AppBar(
         title: Text(_run.runCode),
         actions: [
+          IconButton(
+            key: const ValueKey('payroll_editor_delete_btn'),
+            tooltip: 'ลบรอบจ่ายค่าแรงนี้',
+            icon: const Icon(Icons.delete_outline_rounded, color: Color(0xFFDC2626)),
+            onPressed: (_saving || _exportingPdf) ? null : _deleteCurrentRun,
+          ),
           IconButton(
             tooltip: 'พิมพ์สลิป PDF',
             icon: _exportingPdf
