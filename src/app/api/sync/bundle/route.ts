@@ -29,6 +29,12 @@ import {
   normalizeStockTxnType,
 } from "@/lib/erp-inventory";
 import {
+  nextToolCheckoutNoTx,
+  normalizeToolReturnCondition,
+  recomputeToolCheckedOutQtyTx,
+  syncToolCheckoutSeqForwardTx,
+} from "@/lib/erp-tools";
+import {
   ApiHttpError,
   parseOptionalNonNegativeFloat,
   parseOptionalPositiveInt,
@@ -210,11 +216,15 @@ export async function POST(request: Request) {
       companyProfileDiscounts: 0,
       inventoryItems: 0,
       stockTransactions: 0,
+      toolItems: 0,
+      toolCheckouts: 0,
     };
     const appliedProjectIds: string[] = [];
     const rejectedProjectIds: string[] = [];
     const appliedStockTxnIds: string[] = [];
     const rejectedStockTxnIds: string[] = [];
+    const appliedToolCheckoutIds: string[] = [];
+    const rejectedToolCheckoutIds: string[] = [];
     const rekeyedNumbers: Record<string, string> = {};
     const rekeyedDocIds: string[] = [];
     const reconciledDocIds: string[] = [];
@@ -223,6 +233,8 @@ export async function POST(request: Request) {
     const rekeyedRunIds: string[] = [];
     const rekeyedStkIds: string[] = [];
     const touchedInventoryItemIds: string[] = [];
+    const touchedToolItemIds: string[] = [];
+    const rekeyedToolCheckoutIds: string[] = [];
     const staleContactIds: string[] = [];
     const staleEmployeeIds: string[] = [];
     const staleFormulaIds: string[] = [];
@@ -1797,6 +1809,298 @@ export async function POST(request: Request) {
       }
     }
 
+    // 10. Shop Tool Items metadata (OWNER & OFFICE 2-way LWW sync)
+    if (
+      canOffice &&
+      Array.isArray(mutations.toolItems) &&
+      mutations.toolItems.length > 0
+    ) {
+      for (const raw of mutations.toolItems) {
+        if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+        const it = raw as JsonRecord;
+        const id = String(it.id ?? "").trim();
+        const incomingCode = String(it.toolCode ?? "")
+          .trim()
+          .toUpperCase()
+          .replace(/[^A-Z0-9\-_]/g, "");
+        if (!id || !incomingCode) continue;
+
+        let toolOutcome: { skipped: boolean; lwwStale: boolean } | null = null;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            toolOutcome = await prisma.$transaction(async (tx) => {
+              await tx.$executeRaw`
+                SELECT pg_advisory_xact_lock(hashtext(${`erp_tool:${id}`})::bigint)
+              `;
+              const existing = await tx.erpToolItem.findUnique({
+                where: { id },
+                select: { updatedAt: true },
+              });
+              if (!isIncomingNewer(it.updatedAt, existing?.updatedAt ?? null)) {
+                return { skipped: true, lwwStale: Boolean(existing) };
+              }
+
+              let toolCode = incomingCode;
+              const incomingDeletedAt = parseIsoOrNull(it.deletedAt);
+              if (incomingDeletedAt && !toolCode.includes("__DEL_")) {
+                toolCode = `${toolCode}__DEL_${Date.now().toString(36).toUpperCase()}`;
+              }
+
+              const codeConflict = await tx.erpToolItem.findUnique({
+                where: { toolCode },
+                select: { id: true },
+              });
+              if ((codeConflict && codeConflict.id !== id) || attempt > 0) {
+                toolCode = `${toolCode}-${id.slice(-4).toUpperCase()}${attempt > 0 ? `-${attempt}` : ""}`;
+              }
+
+              const metaData = {
+                toolCode,
+                name: String(it.name ?? toolCode).trim() || toolCode,
+                category: String(it.category ?? "เครื่องมือไฟฟ้า").trim() || "เครื่องมือไฟฟ้า",
+                brandModel: String(it.brandModel ?? "").trim(),
+                unit: String(it.unit ?? "เครื่อง").trim() || "เครื่อง",
+                totalQty: round2(Math.max(0, parseFiniteNumber(it.totalQty, 1))),
+                maintenanceQty: round2(
+                  Math.max(0, parseFiniteNumber(it.maintenanceQty, 0))
+                ),
+                location: String(it.location ?? "").trim(),
+                imageUrl: normalizeWebImageUrl(
+                  typeof it.imageUrl === "string" ? it.imageUrl : ""
+                ),
+                isActive: incomingDeletedAt ? false : it.isActive !== false,
+                note: String(it.note ?? "").trim(),
+                deletedAt: incomingDeletedAt,
+              };
+
+              await tx.erpToolItem.upsert({
+                where: { id },
+                create: { id, ...metaData, checkedOutQty: 0 },
+                update: metaData,
+              });
+              await recomputeToolCheckedOutQtyTx(tx, id);
+              return { skipped: false, lwwStale: false };
+            });
+            break;
+          } catch (tErr) {
+            if (isPrismaUniqueConflict(tErr) && attempt < 2) continue;
+            console.warn("[api/sync/bundle] Skipping toolItem:", id, tErr);
+            break;
+          }
+        }
+
+        if (!toolOutcome || toolOutcome.skipped) {
+          if (toolOutcome?.lwwStale && !touchedToolItemIds.includes(id)) {
+            touchedToolItemIds.push(id);
+          }
+          continue;
+        }
+        appliedCounts.toolItems++;
+        if (!touchedToolItemIds.includes(id)) {
+          touchedToolItemIds.push(id);
+        }
+      }
+    }
+
+    // 11. Shop Tool Checkouts & Returns (All roles: OWNER, OFFICE, STAFF)
+    if (
+      Array.isArray(mutations.toolCheckouts) &&
+      mutations.toolCheckouts.length > 0
+    ) {
+      for (const raw of mutations.toolCheckouts) {
+        if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+        const c = raw as JsonRecord;
+        const id = String(c.id ?? "").trim();
+        const toolId = String(c.toolId ?? "").trim();
+        const borrowerName = String(c.borrowerName ?? "").trim();
+        if (!id || !toolId || !borrowerName) continue;
+
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            const chkRes = await prisma.$transaction(async (tx) => {
+              await tx.$executeRaw`
+                SELECT pg_advisory_xact_lock(hashtext(${`erp_tool:${toolId}`})::bigint)
+              `;
+              const toolExists = await tx.erpToolItem.findUnique({
+                where: { id: toolId },
+                select: { id: true, totalQty: true, maintenanceQty: true },
+              });
+              if (!toolExists) {
+                return { notFound: true as const };
+              }
+
+              const existing = await tx.erpToolCheckout.findUnique({
+                where: { id },
+              });
+              if (
+                existing &&
+                !isIncomingNewer(c.updatedAt, existing.updatedAt)
+              ) {
+                return {
+                  notFound: false as const,
+                  skipped: true as const,
+                  checkout: existing,
+                  rekeyedFrom: null as string | null,
+                };
+              }
+
+              const checkoutDate =
+                typeof c.checkoutDate === "string" &&
+                /^\d{4}-\d{2}-\d{2}$/.test(c.checkoutDate.trim())
+                  ? c.checkoutDate.trim()
+                  : todayBangkokIso();
+              let checkoutNo = String(c.checkoutNo ?? "").trim();
+              let rekeyedFrom: string | null = null;
+              if (existing) {
+                checkoutNo = existing.checkoutNo;
+              } else if (!checkoutNo || attempt > 0) {
+                if (checkoutNo) rekeyedFrom = checkoutNo;
+                checkoutNo = await nextToolCheckoutNoTx(tx, checkoutDate);
+              } else {
+                const conflict = await tx.erpToolCheckout.findUnique({
+                  where: { checkoutNo },
+                  select: { id: true },
+                });
+                if (conflict && conflict.id !== id) {
+                  rekeyedFrom = checkoutNo;
+                  checkoutNo = await nextToolCheckoutNoTx(tx, checkoutDate);
+                } else {
+                  await syncToolCheckoutSeqForwardTx(tx, checkoutNo);
+                }
+              }
+
+              const qtyOut = round2(Math.max(0.01, parseFiniteNumber(c.qtyOut, 1)));
+              const qtyReturned = round2(
+                Math.min(qtyOut, Math.max(0, parseFiniteNumber(c.qtyReturned, 0)))
+              );
+              const isReturned =
+                String(c.status ?? "OPEN").trim().toUpperCase() === "RETURNED" ||
+                qtyReturned >= qtyOut - 1e-6;
+              const returnCondition = normalizeToolReturnCondition(
+                c.returnCondition
+              );
+              const incomingDamaged = round2(
+                Math.max(0, parseFiniteNumber(c.damagedQty, 0))
+              );
+              const prevDamaged = existing ? round2(existing.damagedQty) : 0;
+              const addedDamaged = round2(Math.max(0, incomingDamaged - prevDamaged));
+              const incomingDeletedAt = canOffice
+                ? parseIsoOrNull(c.deletedAt)
+                : existing?.deletedAt ?? null;
+
+              const saved = await tx.erpToolCheckout.upsert({
+                where: { id },
+                create: {
+                  id,
+                  checkoutNo,
+                  toolId,
+                  status: isReturned ? "RETURNED" : "OPEN",
+                  qtyOut,
+                  qtyReturned: isReturned ? qtyOut : qtyReturned,
+                  damagedQty: incomingDamaged,
+                  borrowerId: c.borrowerId ? String(c.borrowerId) : null,
+                  borrowerName,
+                  projectId: c.projectId ? String(c.projectId) : null,
+                  projectName: String(c.projectName ?? "").trim(),
+                  checkoutDate,
+                  dueDate: String(c.dueDate ?? "").trim(),
+                  returnedDate: String(c.returnedDate ?? "").trim(),
+                  returnCondition,
+                  checkedOutBy:
+                    String(c.checkedOutBy ?? "").trim() || user.displayName,
+                  returnedBy: String(c.returnedBy ?? "").trim(),
+                  note: String(c.note ?? "").trim(),
+                  returnNote: String(c.returnNote ?? "").trim(),
+                  deletedAt: incomingDeletedAt,
+                },
+                update: {
+                  status: isReturned ? "RETURNED" : "OPEN",
+                  qtyOut,
+                  qtyReturned: isReturned ? qtyOut : qtyReturned,
+                  damagedQty: incomingDamaged,
+                  borrowerId: c.borrowerId ? String(c.borrowerId) : null,
+                  borrowerName,
+                  projectId: c.projectId ? String(c.projectId) : null,
+                  projectName: String(c.projectName ?? "").trim(),
+                  checkoutDate,
+                  dueDate: String(c.dueDate ?? "").trim(),
+                  returnedDate: String(c.returnedDate ?? "").trim(),
+                  returnCondition,
+                  returnedBy: String(c.returnedBy ?? "").trim(),
+                  note: String(c.note ?? "").trim(),
+                  returnNote: String(c.returnNote ?? "").trim(),
+                  deletedAt: incomingDeletedAt,
+                },
+              });
+
+              // If STAFF (not pushing toolItems) recorded a DAMAGED/LOST return offline, reflect delta on tool
+              if (!canOffice && addedDamaged > 0) {
+                if (returnCondition === "LOST") {
+                  await tx.erpToolItem.update({
+                    where: { id: toolId },
+                    data: {
+                      totalQty: round2(
+                        Math.max(0, toolExists.totalQty - addedDamaged)
+                      ),
+                    },
+                  });
+                } else if (returnCondition === "DAMAGED") {
+                  await tx.erpToolItem.update({
+                    where: { id: toolId },
+                    data: {
+                      maintenanceQty: round2(
+                        toolExists.maintenanceQty + addedDamaged
+                      ),
+                    },
+                  });
+                }
+              }
+
+              await recomputeToolCheckedOutQtyTx(tx, toolId);
+              return {
+                notFound: false as const,
+                skipped: false as const,
+                checkout: saved,
+                rekeyedFrom,
+              };
+            });
+
+            if (chkRes.notFound) {
+              if (!rejectedToolCheckoutIds.includes(id)) {
+                rejectedToolCheckoutIds.push(id);
+              }
+              break;
+            }
+            if (!appliedToolCheckoutIds.includes(id)) {
+              appliedToolCheckoutIds.push(id);
+            }
+            if (!chkRes.skipped) {
+              appliedCounts.toolCheckouts++;
+            }
+            if (!touchedToolItemIds.includes(toolId)) {
+              touchedToolItemIds.push(toolId);
+            }
+            if (chkRes.rekeyedFrom) {
+              rekeyedNumbers[chkRes.rekeyedFrom] = chkRes.checkout.checkoutNo;
+              if (!rekeyedToolCheckoutIds.includes(chkRes.checkout.id)) {
+                rekeyedToolCheckoutIds.push(chkRes.checkout.id);
+              }
+            } else if (
+              chkRes.skipped &&
+              !rekeyedToolCheckoutIds.includes(chkRes.checkout.id)
+            ) {
+              rekeyedToolCheckoutIds.push(chkRes.checkout.id);
+            }
+            break;
+          } catch (chkErr) {
+            if (isPrismaUniqueConflict(chkErr) && attempt < 2) continue;
+            console.warn("[api/sync/bundle] Skipping toolCheckout:", id, chkErr);
+            break;
+          }
+        }
+      }
+    }
+
     const pushForceDeltaIds = {
       formulaOverrides: staleFormulaIds,
       customSystems: staleSystemIds,
@@ -1809,6 +2113,8 @@ export async function POST(request: Request) {
       payrollRuns: rekeyedRunIds,
       inventoryItems: touchedInventoryItemIds,
       stockTransactions: rekeyedStkIds,
+      toolItems: touchedToolItemIds,
+      toolCheckouts: rekeyedToolCheckoutIds,
     };
 
     // Fast-path pushOnly batch mode: skip Pull Delta queries completely
@@ -1823,6 +2129,8 @@ export async function POST(request: Request) {
         rejectedProjectIds,
         appliedStockTxnIds,
         rejectedStockTxnIds,
+        appliedToolCheckoutIds,
+        rejectedToolCheckoutIds,
         forceDeltaIds: pushForceDeltaIds,
         rekeyedNumbers,
       });
@@ -1892,6 +2200,8 @@ export async function POST(request: Request) {
         rejectedProjectIds,
         appliedStockTxnIds,
         rejectedStockTxnIds,
+        appliedToolCheckoutIds,
+        rejectedToolCheckoutIds,
         rekeyedNumbers,
         delta: {
           projects: pageProjects,
@@ -1906,6 +2216,8 @@ export async function POST(request: Request) {
           whtCerts: [],
           inventoryItems: [],
           stockTransactions: [],
+          toolItems: [],
+          toolCheckouts: [],
         },
       });
     }
@@ -1934,6 +2246,8 @@ export async function POST(request: Request) {
     const forceRunIds = mergeForceIds(rekeyedRunIds, "payrollRuns");
     const forceInvIds = mergeForceIds(touchedInventoryItemIds, "inventoryItems");
     const forceStkIds = mergeForceIds(rekeyedStkIds, "stockTransactions");
+    const forceToolIds = mergeForceIds(touchedToolItemIds, "toolItems");
+    const forceToolChkIds = mergeForceIds(rekeyedToolCheckoutIds, "toolCheckouts");
 
     const formulaWhere =
       sinceDate && forceFormulaIds.length > 0
@@ -1959,6 +2273,14 @@ export async function POST(request: Request) {
           ],
         }
       : {};
+    const toolWhere =
+      sinceDate && forceToolIds.length > 0
+        ? { OR: [updatedFilter, { id: { in: forceToolIds } }] }
+        : updatedFilter;
+    const toolChkWhere =
+      sinceDate && forceToolChkIds.length > 0
+        ? { OR: [updatedFilter, { id: { in: forceToolChkIds } }] }
+        : updatedFilter;
 
     const [
       company,
@@ -1969,6 +2291,8 @@ export async function POST(request: Request) {
       priceOverrides,
       rawInventoryItems,
       rawStockTransactions,
+      toolItems,
+      toolCheckouts,
     ] = await Promise.all([
       prisma.erpCompanyProfile.upsert({
         where: { id: "default" },
@@ -1995,6 +2319,15 @@ export async function POST(request: Request) {
         where: stkWhere,
         orderBy: { createdAt: "desc" },
         take: sinceDate ? 1000 : 300,
+      }),
+      prisma.erpToolItem.findMany({
+        where: toolWhere,
+        orderBy: [{ category: "asc" }, { toolCode: "asc" }],
+      }),
+      prisma.erpToolCheckout.findMany({
+        where: toolChkWhere,
+        orderBy: [{ checkoutDate: "desc" }, { updatedAt: "desc" }],
+        take: sinceDate ? 1000 : 400,
       }),
     ]);
 
@@ -2077,6 +2410,8 @@ export async function POST(request: Request) {
       payrollRuns: forceRunIds,
       inventoryItems: forceInvIds,
       stockTransactions: forceStkIds,
+      toolItems: forceToolIds,
+      toolCheckouts: forceToolChkIds,
     };
 
     return NextResponse.json({
@@ -2092,6 +2427,8 @@ export async function POST(request: Request) {
       rejectedProjectIds,
       appliedStockTxnIds,
       rejectedStockTxnIds,
+      appliedToolCheckoutIds,
+      rejectedToolCheckoutIds,
       forceDeltaIds: pageForceDeltaIds,
       rekeyedNumbers,
       delta: {
@@ -2107,6 +2444,8 @@ export async function POST(request: Request) {
         whtCerts,
         inventoryItems,
         stockTransactions,
+        toolItems,
+        toolCheckouts,
       },
     });
   } catch (err) {

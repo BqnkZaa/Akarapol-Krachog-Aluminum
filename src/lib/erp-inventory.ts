@@ -31,9 +31,168 @@ export interface HardwareCatalogSeedEntry {
 export const HARDWARE_CATALOG_SEED: HardwareCatalogSeedEntry[] =
   hardwareCatalogSeedRaw as HardwareCatalogSeedEntry[];
 
+const NON_MULTI_COLOR_HARDWARE_NOTES = new Set<string>([
+  "GET ON PAT. 300D",
+  "Mill",
+  "ดำ",
+  "พร้อมแขนและจุดหมุนบน-ล่าง",
+  "พร้อมไส้กุญแจ",
+  "ยางดำ",
+  "ล้อไนล่อนคู่ 8 ล้อ",
+  "สีดำ (ม้วนมาตรฐาน)",
+  "สเตนเลส 304",
+  "สแตนเลส PBM",
+  "สแตนเลส ซ้าย-ขวา",
+  "ไม่มีสี",
+]);
+
+/**
+ * Splits a combined multi-color `colorNote` (e.g. "ขาว, ดำ", "ขาว / ดำ / ชา / บรอนซ์",
+ * "สเตนเลสเงา (PS) / ด้าน (SS)") into distinct per-color stock labels.
+ * Must stay 100% 1:1 with `splitHardwareCatalogColors` in `toolkit_app/lib/models/erp_models.dart`.
+ */
+export function splitHardwareCatalogColors(rawColorNote: string): string[] {
+  let c = (rawColorNote ?? "").trim();
+  if (!c) return [""];
+  if (NON_MULTI_COLOR_HARDWARE_NOTES.has(c)) return [c];
+  if (c === "สเตนเลสเงา (PS) / ด้าน (SS)") {
+    return ["สเตนเลสเงา (PS)", "สเตนเลสด้าน (SS)"];
+  }
+
+  let suffixMod = "";
+  const lrMatch = /^(.+?)\s*(\((?:ซ้าย|ขวา)[^)]*\))$/.exec(c);
+  if (lrMatch && (lrMatch[1].includes("/") || lrMatch[1].includes(","))) {
+    c = lrMatch[1].trim();
+    suffixMod = ` ${lrMatch[2].trim()}`;
+  }
+
+  if (!c.includes(",") && !c.includes("/")) {
+    return [`${c}${suffixMod}`];
+  }
+
+  const parts = c
+    .split(/[,/]/)
+    .map((p) => p.trim())
+    .filter((p) => p.length > 0);
+  if (parts.length <= 1) {
+    return [`${c}${suffixMod}`];
+  }
+
+  return parts.map((p) => {
+    let clean = p;
+    if (clean.startsWith("สี") && clean !== "สีดำ (ม้วนมาตรฐาน)") {
+      const stripped = clean.slice(2).trim();
+      if (stripped) clean = stripped;
+    }
+    return `${clean}${suffixMod}`;
+  });
+}
+
+/** Deterministic uppercase SKU suffix for a color variant (1:1 with Dart `hardwareColorVariantSuffix`). */
+export function hardwareColorVariantSuffix(colorLabel: string): string {
+  const s = (colorLabel ?? "").trim();
+  if (s.includes("สเตนเลสด้าน") || s.includes("(SS)")) return "SS";
+  if (s.includes("สเตนเลสเงา") || s.includes("(PS)")) return "PS";
+  if (s.startsWith("ขาว")) return "WHT";
+  if (s.startsWith("ดำ")) return "BLK";
+  if (s.startsWith("เงิน")) return "SLV";
+  if (s.startsWith("ชา")) return "BRN";
+  if (s.startsWith("บรอนซ์")) return "BRZ";
+  if (s.startsWith("เทา")) return "GRY";
+  if (s.startsWith("ไม่มีสี")) return "RAW";
+  const slug = s.replace(/[^a-zA-Z0-9]+/g, "").toUpperCase();
+  return slug || "VAR";
+}
+
+export function stripInventoryColorSuffix(skuCode: string): string {
+  return (skuCode ?? "")
+    .trim()
+    .replace(/-(WHT|BLK|SLV|BRN|BRZ|GRY|RAW|SS|PS)$/i, "");
+}
+
+export function inferInventoryColorSuffix(rawColorHint: string): string {
+  const s = (rawColorHint ?? "").trim().toLowerCase();
+  if (!s) return "";
+  if (s.includes("สเตนเลสด้าน") || s.includes("(ss)")) return "SS";
+  if (s.includes("สเตนเลสเงา") || s.includes("(ps)")) return "PS";
+  if (s.includes("ดำ") || s.includes("black")) return "BLK";
+  if (s.includes("ขาว") || s.includes("white")) return "WHT";
+  if (
+    s.includes("เทา") ||
+    s.includes("ซาฮาร่า") ||
+    s.includes("grey") ||
+    s.includes("gray")
+  ) {
+    return "GRY";
+  }
+  if (s.includes("ชา")) return "BRN";
+  if (s.includes("บรอนซ์") || s.includes("bronze")) return "BRZ";
+  if (
+    s.includes("เงิน") ||
+    s.includes("อโนไดซ์") ||
+    s.includes("ธรรมชาติ") ||
+    s.includes("silver")
+  ) {
+    return "SLV";
+  }
+  return "";
+}
+
+export function formatHardwareColorBadgeLabel(colorNote: string): string {
+  const c = (colorNote ?? "").trim();
+  if (!c) return "";
+  if (["ขาว", "ดำ", "เงิน", "ชา", "บรอนซ์", "เทา"].includes(c)) {
+    return `สี${c}`;
+  }
+  if (
+    c.startsWith("ขาว (") ||
+    c.startsWith("ดำ (") ||
+    c.startsWith("บรอนซ์ (") ||
+    c.startsWith("ชา (") ||
+    c.startsWith("เทา (") ||
+    c.startsWith("เงิน (")
+  ) {
+    return `สี${c}`;
+  }
+  return c;
+}
+
+export interface ExpandedHardwareInventorySeedEntry extends HardwareCatalogSeedEntry {
+  legacyCombinedColorNote: string;
+  isPrimaryVariant: boolean;
+}
+
+export const EXPANDED_HARDWARE_INVENTORY_SEED: ExpandedHardwareInventorySeedEntry[] =
+  (() => {
+    const out: ExpandedHardwareInventorySeedEntry[] = [];
+    let sortIdx = 1;
+    for (const entry of HARDWARE_CATALOG_SEED) {
+      const rawNote = (entry.colorNote ?? "").trim();
+      const colors = splitHardwareCatalogColors(rawNote);
+      const baseSku = entry.skuCode.trim();
+      const baseId = entry.id.trim();
+      for (let i = 0; i < colors.length; i++) {
+        const col = colors[i];
+        const suf = hardwareColorVariantSuffix(col);
+        const itemId = i === 0 ? baseId : `${baseId}__${suf.toLowerCase()}`;
+        const skuCode = i === 0 ? baseSku : `${baseSku}-${suf}`;
+        out.push({
+          ...entry,
+          id: itemId,
+          skuCode,
+          colorNote: col,
+          sortOrder: sortIdx++,
+          legacyCombinedColorNote: colors.length > 1 ? rawNote : "",
+          isPrimaryVariant: i === 0,
+        });
+      }
+    }
+    return out;
+  })();
+
 const DEFAULT_CATALOG_IMAGE_BY_ID = new Map<string, string>();
 const DEFAULT_CATALOG_IMAGE_BY_SKU = new Map<string, string>();
-for (const entry of HARDWARE_CATALOG_SEED) {
+for (const entry of EXPANDED_HARDWARE_INVENTORY_SEED) {
   if (entry.id && entry.imageUrl) {
     DEFAULT_CATALOG_IMAGE_BY_ID.set(entry.id, entry.imageUrl);
   }
@@ -44,11 +203,17 @@ for (const entry of HARDWARE_CATALOG_SEED) {
 
 export function resolveDefaultCatalogImageUrl(id?: string | null, skuCode?: string | null): string {
   if (id) {
-    const byId = DEFAULT_CATALOG_IMAGE_BY_ID.get(id.trim());
+    const cleanId = id.trim();
+    const byId =
+      DEFAULT_CATALOG_IMAGE_BY_ID.get(cleanId) ??
+      DEFAULT_CATALOG_IMAGE_BY_ID.get(cleanId.replace(/__[a-z0-9]+$/i, ""));
     if (byId) return byId;
   }
   if (skuCode) {
-    const bySku = DEFAULT_CATALOG_IMAGE_BY_SKU.get(skuCode.trim().toUpperCase());
+    const cleanSku = skuCode.trim().toUpperCase();
+    const bySku =
+      DEFAULT_CATALOG_IMAGE_BY_SKU.get(cleanSku) ??
+      DEFAULT_CATALOG_IMAGE_BY_SKU.get(stripInventoryColorSuffix(cleanSku));
     if (bySku) return bySku;
   }
   return "";
@@ -61,6 +226,7 @@ export interface ProjectHardwareBomLine {
   key: string;
   code: string;
   name: string;
+  colorHint: string;
   qty: number;
   unit: string;
   hasNumericQty: boolean;
@@ -169,50 +335,83 @@ export function todayIsoDate(): string {
 }
 
 /**
- * Idempotently ensures all 284 official hardware catalog items exist in Postgres.
- * Safe to call repeatedly; uses skipDuplicates and caches after first check per process.
+ * Idempotently ensures all 434 per-color hardware catalog items exist in Postgres
+ * and non-destructively upgrades legacy combined-color rows (e.g. "ขาว, ดำ" -> "ขาว").
  */
 export async function ensureHardwareInventorySeeded(force = false): Promise<{
   inserted: number;
   totalCatalog: number;
 }> {
+  const targetTotal = EXPANDED_HARDWARE_INVENTORY_SEED.length;
   if (catalogSeedChecked && !force) {
-    return { inserted: 0, totalCatalog: HARDWARE_CATALOG_SEED.length };
+    return { inserted: 0, totalCatalog: targetTotal };
   }
 
   const existingCount = await prisma.erpInventoryItem.count({
     where: { isCustom: false },
   });
 
-  if (existingCount >= HARDWARE_CATALOG_SEED.length && !force) {
-    catalogSeedChecked = true;
-    return { inserted: 0, totalCatalog: HARDWARE_CATALOG_SEED.length };
+  let insertedCount = 0;
+  if (existingCount < targetTotal || force) {
+    const result = await prisma.erpInventoryItem.createMany({
+      data: EXPANDED_HARDWARE_INVENTORY_SEED.map((entry) => ({
+        id: entry.id,
+        skuCode: entry.skuCode,
+        rateKey: entry.rateKey,
+        name: entry.name,
+        brand: entry.brand,
+        subCategory: entry.subCategory,
+        colorNote: entry.colorNote,
+        unit: entry.unit,
+        unitCost: round2(entry.unitCost),
+        qtyOnHand: 0,
+        minStock: 0,
+        location: "",
+        imageUrl: entry.imageUrl,
+        isCustom: false,
+        isActive: true,
+        note: "",
+      })),
+      skipDuplicates: true,
+    });
+    insertedCount = result.count;
+
+    // Upgrade existing primary rows that still hold combined multi-color strings (e.g. "ขาว, ดำ")
+    const primaryUpgrades = EXPANDED_HARDWARE_INVENTORY_SEED.filter(
+      (e) => e.isPrimaryVariant && e.legacyCombinedColorNote.length > 0
+    );
+    if (primaryUpgrades.length > 0) {
+      const legacyRows = await prisma.erpInventoryItem.findMany({
+        where: {
+          id: { in: primaryUpgrades.map((e) => e.id) },
+          isCustom: false,
+        },
+        select: { id: true, colorNote: true },
+      });
+      const targetById = new Map(primaryUpgrades.map((e) => [e.id, e]));
+      const toMigrate = legacyRows.filter((row) => {
+        const spec = targetById.get(row.id);
+        return (
+          spec &&
+          row.colorNote.trim() === spec.legacyCombinedColorNote &&
+          row.colorNote.trim() !== spec.colorNote
+        );
+      });
+      if (toMigrate.length > 0) {
+        await prisma.$transaction(
+          toMigrate.map((row) =>
+            prisma.erpInventoryItem.update({
+              where: { id: row.id },
+              data: { colorNote: targetById.get(row.id)!.colorNote },
+            })
+          )
+        );
+      }
+    }
   }
 
-  const result = await prisma.erpInventoryItem.createMany({
-    data: HARDWARE_CATALOG_SEED.map((entry) => ({
-      id: entry.id,
-      skuCode: entry.skuCode,
-      rateKey: entry.rateKey,
-      name: entry.name,
-      brand: entry.brand,
-      subCategory: entry.subCategory,
-      colorNote: entry.colorNote,
-      unit: entry.unit,
-      unitCost: round2(entry.unitCost),
-      qtyOnHand: 0,
-      minStock: 0,
-      location: "",
-      imageUrl: entry.imageUrl,
-      isCustom: false,
-      isActive: true,
-      note: "",
-    })),
-    skipDuplicates: true,
-  });
-
   catalogSeedChecked = true;
-  return { inserted: result.count, totalCatalog: HARDWARE_CATALOG_SEED.length };
+  return { inserted: insertedCount, totalCatalog: targetTotal };
 }
 
 /**
@@ -241,6 +440,42 @@ export function extractProjectHardwareBom(itemsJson: string): ProjectHardwareBom
       itemObj.fullItem && typeof itemObj.fullItem === "object" && !Array.isArray(itemObj.fullItem)
         ? (itemObj.fullItem as Record<string, unknown>)
         : null;
+
+    let itemColorHint = "";
+    const rawOpts =
+      fullItem?.selected_options_json ??
+      itemObj.selected_options_json ??
+      itemObj.selectedOptions ??
+      null;
+    let optsObj: Record<string, unknown> | null = null;
+    if (rawOpts && typeof rawOpts === "object" && !Array.isArray(rawOpts)) {
+      optsObj = rawOpts as Record<string, unknown>;
+    } else if (typeof rawOpts === "string" && rawOpts.trim()) {
+      try {
+        const parsedOpts: unknown = JSON.parse(rawOpts);
+        if (parsedOpts && typeof parsedOpts === "object" && !Array.isArray(parsedOpts)) {
+          optsObj = parsedOpts as Record<string, unknown>;
+        }
+      } catch {
+        optsObj = null;
+      }
+    }
+    if (optsObj) {
+      for (const [optKey, optVal] of Object.entries(optsObj)) {
+        const k = optKey.toLowerCase();
+        if (k.includes("color") || k.includes("finish")) {
+          const v = String(optVal ?? "").trim();
+          if (inferInventoryColorSuffix(v)) {
+            itemColorHint = v;
+            break;
+          }
+        }
+      }
+    }
+    if (!itemColorHint && typeof itemObj.profileColor === "string") {
+      itemColorHint = itemObj.profileColor.trim();
+    }
+    const colorSuffixKey = inferInventoryColorSuffix(itemColorHint);
 
     const rawHwSource =
       fullItem?.hardware_json ?? itemObj.hardware_json ?? itemObj.hardware ?? null;
@@ -281,9 +516,10 @@ export function extractProjectHardwareBom(itemsJson: string): ProjectHardwareBom
       const hasNumericQty = Number.isFinite(qtyVal) && qtyVal > 0;
       const effectiveQty = hasNumericQty ? round2(qtyVal) : 0;
 
-      const key = code
+      const baseKey = code
         ? `CODE:${normalizeSkuKey(code)}`
         : `NAME:${normalizeHardwareName(name)}`;
+      const key = colorSuffixKey ? `${baseKey}::${colorSuffixKey}` : baseKey;
 
       const existing = byKey.get(key);
       if (existing) {
@@ -297,6 +533,7 @@ export function extractProjectHardwareBom(itemsJson: string): ProjectHardwareBom
           key,
           code,
           name: name || code,
+          colorHint: itemColorHint,
           qty: effectiveQty,
           unit: unitOrNote,
           hasNumericQty,
@@ -313,14 +550,29 @@ export function extractProjectHardwareBom(itemsJson: string): ProjectHardwareBom
  * Matches a BOM line or PO line item against inventory items by SKU code, rateKey, or name.
  */
 export function matchHardwareToInventory<T extends InventoryLookupItem>(
-  query: { code?: string; name?: string },
+  query: { code?: string; name?: string; colorHint?: string },
   inventory: T[]
 ): { item: T | null; matchType: "CODE" | "NAME" | "NONE" } {
   const cleanCode = normalizeSkuKey(query.code ?? "");
   const cleanName = (query.name ?? "").trim().toLowerCase();
   const normName = normalizeHardwareName(query.name ?? "");
+  const wantedSuffix = inferInventoryColorSuffix(query.colorHint ?? "");
 
   if (cleanCode) {
+    if (wantedSuffix) {
+      const baseCode = stripInventoryColorSuffix(cleanCode);
+      const suffixedCode = `${baseCode}-${wantedSuffix}`;
+      const byColorSku = inventory.find(
+        (it) => normalizeSkuKey(it.skuCode) === suffixedCode
+      );
+      if (byColorSku) return { item: byColorSku, matchType: "CODE" };
+      const byBaseColorNote = inventory.find(
+        (it) =>
+          normalizeSkuKey(it.skuCode) === baseCode &&
+          inferInventoryColorSuffix(it.colorNote) === wantedSuffix
+      );
+      if (byBaseColorNote) return { item: byBaseColorNote, matchType: "CODE" };
+    }
     const byCode = inventory.find((it) => normalizeSkuKey(it.skuCode) === cleanCode);
     if (byCode) return { item: byCode, matchType: "CODE" };
   }

@@ -1,0 +1,2160 @@
+import 'dart:convert';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:intl/intl.dart';
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
+import 'package:printing/printing.dart';
+import '../data/app_database.dart';
+import '../engine/erp_calc.dart';
+import '../models/app_models.dart';
+import '../models/erp_models.dart';
+import '../pdf/pdf_fonts.dart';
+import '../services/cloud_sync_service.dart';
+import 'alupro_thumbnail_widgets.dart';
+import 'theme_tokens.dart';
+
+final NumberFormat _toolIntFmt = NumberFormat('#,##0', 'en_US');
+
+String _fmtToolQty(double v) {
+  if (!v.isFinite) return '0';
+  if ((v - v.roundToDouble()).abs() < 1e-6) {
+    return _toolIntFmt.format(v.round());
+  }
+  final s = v.toStringAsFixed(2);
+  if (s.endsWith('00')) return s.substring(0, s.length - 3);
+  if (s.endsWith('0')) return s.substring(0, s.length - 1);
+  return s;
+}
+
+String _todayIso() => DateFormat('yyyy-MM-dd').format(DateTime.now());
+
+final RegExp _toolCsvPlainNum = RegExp(r'^[+-]?\d+(?:\.\d+)?$');
+final RegExp _toolCsvFormulaLead = RegExp(r'^[=+\-@\t\r]|^\s+[=+\-@]');
+
+String _toolCsvCell(Object? val) {
+  final raw = (val ?? '').toString();
+  final safe = (!_toolCsvPlainNum.hasMatch(raw) && _toolCsvFormulaLead.hasMatch(raw))
+      ? "'$raw"
+      : raw;
+  if (safe.contains(',') ||
+      safe.contains('"') ||
+      safe.contains('\n') ||
+      safe.contains('\r')) {
+    return '"${safe.replaceAll('"', '""')}"';
+  }
+  return safe;
+}
+
+String buildToolStockCsv(List<ErpToolItemModel> items) {
+  final sb = StringBuffer('\uFEFF');
+  sb.writeln([
+    'รหัสเครื่องมือ',
+    'ชื่อเครื่องมือ',
+    'หมวดหมู่',
+    'ยี่ห้อ/รุ่น/Serial',
+    'จำนวนทั้งหมด',
+    'พร้อมเบิก',
+    'กำลังเบิกใช้',
+    'ชำรุด/ส่งซ่อม',
+    'หน่วย',
+    'จุดเก็บเครื่องมือ',
+    'หมายเหตุ',
+  ].map(_toolCsvCell).join(','));
+  for (final t in items) {
+    sb.writeln([
+      t.toolCode,
+      t.name,
+      t.category,
+      t.brandModel,
+      _fmtToolQty(t.totalQty),
+      _fmtToolQty(t.availableQty),
+      _fmtToolQty(t.checkedOutQty),
+      _fmtToolQty(t.maintenanceQty),
+      t.unit,
+      t.location,
+      t.note,
+    ].map(_toolCsvCell).join(','));
+  }
+  return sb.toString();
+}
+
+String buildToolCheckoutsCsv(
+  List<ErpToolCheckoutModel> checkouts,
+  Map<String, ErpToolItemModel> toolById,
+) {
+  final sb = StringBuffer('\uFEFF');
+  sb.writeln([
+    'เลขที่ใบเบิก',
+    'วันที่เบิก',
+    'รหัสเครื่องมือ',
+    'ชื่อเครื่องมือ',
+    'ผู้เบิก (ช่าง)',
+    'หน้างาน/โปรเจกต์',
+    'จำนวนเบิก',
+    'คืนแล้ว',
+    'ค้างคืน',
+    'หน่วย',
+    'สถานะ',
+    'วันที่คืน',
+    'สภาพตอนคืน',
+    'หมายเหตุ',
+  ].map(_toolCsvCell).join(','));
+  for (final c in checkouts) {
+    final t = toolById[c.toolId];
+    final condTh = c.returnCondition == 'DAMAGED'
+        ? 'ชำรุด/ส่งซ่อม'
+        : (c.returnCondition == 'LOST' ? 'สูญหาย' : 'ปกติ');
+    sb.writeln([
+      c.checkoutNo,
+      c.checkoutDate,
+      t?.toolCode ?? '',
+      t?.name ?? '',
+      c.borrowerName,
+      c.projectName,
+      _fmtToolQty(c.qtyOut),
+      _fmtToolQty(c.qtyReturned),
+      _fmtToolQty(c.openRemainingQty),
+      t?.unit ?? 'เครื่อง',
+      c.status == 'RETURNED' ? 'คืนครบแล้ว' : 'กำลังเบิกใช้',
+      c.returnedDate,
+      c.returnedDate.isNotEmpty ? condTh : '',
+      [c.note, c.returnNote].where((s) => s.trim().isNotEmpty).join(' | '),
+    ].map(_toolCsvCell).join(','));
+  }
+  return sb.toString();
+}
+
+Future<Uint8List> buildToolStockReportPdf({
+  required List<ErpToolItemModel> items,
+  required List<ErpToolCheckoutModel> activeCheckouts,
+  required Map<String, ErpToolItemModel> toolById,
+  required ShopInfo shop,
+}) async {
+  final fonts = await PdfFonts.load();
+  final doc = pw.Document();
+  final nowLabel = DateFormat('dd/MM/yyyy HH:mm').format(DateTime.now());
+
+  double totalUnits = 0;
+  double availUnits = 0;
+  double outUnits = 0;
+  double maintUnits = 0;
+  for (final t in items) {
+    totalUnits = ErpCalc.round2(totalUnits + t.totalQty);
+    availUnits = ErpCalc.round2(availUnits + t.availableQty);
+    outUnits = ErpCalc.round2(outUnits + t.checkedOutQty);
+    maintUnits = ErpCalc.round2(maintUnits + t.maintenanceQty);
+  }
+
+  doc.addPage(
+    pw.MultiPage(
+      pageFormat: PdfPageFormat.a4,
+      margin: const pw.EdgeInsets.all(28),
+      theme: pw.ThemeData.withFont(base: fonts.regular, bold: fonts.bold),
+      header: (ctx) => pw.Column(
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
+        children: [
+          pw.Row(
+            mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+            children: [
+              pw.Text(
+                shop.shopName.trim().isNotEmpty
+                    ? shop.shopName.trim()
+                    : 'บริษัท อัครพลกระจกอลูมิเนียม จำกัด',
+                style: pw.TextStyle(font: fonts.bold, fontSize: 13),
+              ),
+              pw.Text(
+                'พิมพ์เมื่อ $nowLabel น.',
+                style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey700),
+              ),
+            ],
+          ),
+          pw.SizedBox(height: 2),
+          pw.Text(
+            'ใบตรวจเช็คสต๊อกเครื่องมือช่าง & รายการเบิกเครื่องมือค้างคืน',
+            style: pw.TextStyle(
+              font: fonts.bold,
+              fontSize: 11.5,
+              color: PdfColor.fromInt(0xFF1E3A8A),
+            ),
+          ),
+          pw.SizedBox(height: 6),
+          pw.Divider(color: PdfColors.grey300, height: 1),
+          pw.SizedBox(height: 8),
+        ],
+      ),
+      build: (ctx) => [
+        pw.Container(
+          padding: const pw.EdgeInsets.all(8),
+          decoration: pw.BoxDecoration(
+            color: PdfColor.fromInt(0xFFF8FAFC),
+            border: pw.Border.all(color: PdfColors.grey300),
+            borderRadius: pw.BorderRadius.circular(6),
+          ),
+          child: pw.Row(
+            mainAxisAlignment: pw.MainAxisAlignment.spaceAround,
+            children: [
+              pw.Text('เครื่องมือหลัก: ${items.length} รายการ (${_fmtToolQty(totalUnits)} ชิ้น)',
+                  style: pw.TextStyle(font: fonts.bold, fontSize: 9.5)),
+              pw.Text('พร้อมเบิก: ${_fmtToolQty(availUnits)}',
+                  style: pw.TextStyle(font: fonts.bold, fontSize: 9.5, color: PdfColors.green800)),
+              pw.Text('กำลังเบิกใช้: ${_fmtToolQty(outUnits)}',
+                  style: pw.TextStyle(font: fonts.bold, fontSize: 9.5, color: PdfColors.blue800)),
+              pw.Text('ชำรุด/ซ่อม: ${_fmtToolQty(maintUnits)}',
+                  style: pw.TextStyle(font: fonts.bold, fontSize: 9.5, color: PdfColors.orange800)),
+            ],
+          ),
+        ),
+        pw.SizedBox(height: 12),
+        pw.Text('1. ทะเบียนสต๊อกเครื่องมือช่างทั้งหมด',
+            style: pw.TextStyle(font: fonts.bold, fontSize: 10.5)),
+        pw.SizedBox(height: 6),
+        if (items.isEmpty)
+          pw.Text('ยังไม่มีรายการเครื่องมือในคลัง', style: const pw.TextStyle(fontSize: 9.5))
+        else
+          pw.TableHelper.fromTextArray(
+            headerStyle: pw.TextStyle(font: fonts.bold, fontSize: 8.5, color: PdfColors.white),
+            headerDecoration: const pw.BoxDecoration(color: PdfColor.fromInt(0xFF1E3A8A)),
+            cellStyle: const pw.TextStyle(fontSize: 8.5),
+            cellPadding: const pw.EdgeInsets.symmetric(horizontal: 5, vertical: 4),
+            headers: const [
+              'รหัส',
+              'ชื่อเครื่องมือ / รุ่น',
+              'หมวดหมู่',
+              'ทั้งหมด',
+              'พร้อมเบิก',
+              'เบิกใช้',
+              'ซ่อม',
+              'จุดเก็บ',
+            ],
+            data: items
+                .map((t) => [
+                      t.toolCode,
+                      t.brandModel.isNotEmpty ? '${t.name} (${t.brandModel})' : t.name,
+                      t.category,
+                      '${_fmtToolQty(t.totalQty)} ${t.unit}',
+                      _fmtToolQty(t.availableQty),
+                      _fmtToolQty(t.checkedOutQty),
+                      _fmtToolQty(t.maintenanceQty),
+                      t.location.isNotEmpty ? t.location : '-',
+                    ])
+                .toList(),
+          ),
+        if (activeCheckouts.isNotEmpty) ...[
+          pw.SizedBox(height: 16),
+          pw.Text('2. รายการเครื่องมือที่กำลังเบิกใช้งาน (ค้างคืน)',
+              style: pw.TextStyle(font: fonts.bold, fontSize: 10.5)),
+          pw.SizedBox(height: 6),
+          pw.TableHelper.fromTextArray(
+            headerStyle: pw.TextStyle(font: fonts.bold, fontSize: 8.5, color: PdfColors.white),
+            headerDecoration: const pw.BoxDecoration(color: PdfColor.fromInt(0xFF0F766E)),
+            cellStyle: const pw.TextStyle(fontSize: 8.5),
+            cellPadding: const pw.EdgeInsets.symmetric(horizontal: 5, vertical: 4),
+            headers: const [
+              'เลขที่ใบเบิก',
+              'วันที่เบิก',
+              'เครื่องมือ',
+              'ผู้เบิก (ช่าง)',
+              'หน้างาน / โปรเจกต์',
+              'ค้างคืน',
+            ],
+            data: activeCheckouts.map((c) {
+              final t = toolById[c.toolId];
+              return [
+                c.checkoutNo,
+                c.checkoutDate,
+                t != null ? '${t.toolCode} · ${t.name}' : c.toolId,
+                c.borrowerName,
+                c.projectName.isNotEmpty ? c.projectName : '-',
+                '${_fmtToolQty(c.openRemainingQty)} ${t?.unit ?? 'เครื่อง'}',
+              ];
+            }).toList(),
+          ),
+        ],
+      ],
+    ),
+  );
+  return doc.save();
+}
+
+Widget _buildToolThumbnail(ErpToolItemModel item, {double size = 48}) {
+  final raw = item.imageUrl.trim();
+  Widget inner;
+  if (raw.startsWith('data:image/')) {
+    try {
+      final commaIdx = raw.indexOf(',');
+      final bytes = base64Decode(commaIdx >= 0 ? raw.substring(commaIdx + 1) : raw);
+      inner = Image.memory(bytes, fit: BoxFit.cover, width: size, height: size);
+    } catch (_) {
+      inner = const Icon(Icons.handyman_rounded, color: ToolkitColors.slateMuted, size: 22);
+    }
+  } else if (raw.isNotEmpty && raw.startsWith('assets/')) {
+    inner = Image.asset(raw, fit: BoxFit.cover, width: size, height: size);
+  } else if (raw.isNotEmpty && raw.startsWith('/assets/')) {
+    inner = Image.asset(raw.substring(1), fit: BoxFit.cover, width: size, height: size);
+  } else {
+    inner = const Icon(Icons.handyman_rounded, color: Color(0xFF4F46E5), size: 22);
+  }
+
+  return Container(
+    width: size,
+    height: size,
+    clipBehavior: Clip.antiAlias,
+    decoration: BoxDecoration(
+      color: const Color(0xFFEEF2FF),
+      borderRadius: BorderRadius.circular(10),
+      border: Border.all(color: ToolkitColors.cardBorder),
+    ),
+    child: inner,
+  );
+}
+
+class ErpToolsScreen extends StatefulWidget {
+  const ErpToolsScreen({super.key});
+
+  @override
+  State<ErpToolsScreen> createState() => _ErpToolsScreenState();
+}
+
+class _ErpToolsScreenState extends State<ErpToolsScreen>
+    with SingleTickerProviderStateMixin {
+  late final TabController _tabCtrl;
+  final TextEditingController _searchCtrl = TextEditingController();
+
+  CloudSession? _session;
+  bool _sessionLoaded = false;
+  bool _sessionExpired = false;
+  bool _sessionFailed = false;
+  bool _loading = true;
+  bool _syncing = false;
+  bool _printing = false;
+  String _categoryFilter = 'ทั้งหมด';
+
+  List<ErpToolItemModel> _tools = const [];
+  Map<String, ErpToolItemModel> _toolById = const {};
+  List<ErpToolCheckoutModel> _checkouts = const [];
+  List<ErpEmployeeModel> _employees = const [];
+  List<SavedProject> _projects = const [];
+  late CloudSyncState _lastSyncState;
+
+  bool get _canEditMaster =>
+      _sessionLoaded &&
+      !_sessionFailed &&
+      !_sessionExpired &&
+      (_session != null && _session!.canAccessOffice);
+
+  String get _actorName => _session?.displayName ?? 'ช่างหน้างาน';
+
+  @override
+  void initState() {
+    super.initState();
+    _tabCtrl = TabController(length: 3, vsync: this);
+    _lastSyncState = CloudSyncService.instance.state.value;
+    CloudSyncService.instance.state.addListener(_onSyncChanged);
+    _reload();
+  }
+
+  @override
+  void dispose() {
+    CloudSyncService.instance.state.removeListener(_onSyncChanged);
+    _tabCtrl.dispose();
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  void _onSyncChanged() {
+    if (!mounted) return;
+    final next = CloudSyncService.instance.state.value;
+    final prev = _lastSyncState;
+    _lastSyncState = next;
+    if (CloudSyncService.didAuthOrSyncChange(prev, next)) {
+      _reload();
+    }
+  }
+
+  Future<void> _reload() async {
+    final db = AppDatabase.instance;
+    CloudSession? sess;
+    bool exp = false;
+    bool failed = false;
+    try {
+      final acc = await db.getCloudAccessState();
+      sess = acc.session;
+      exp = acc.expired;
+    } catch (_) {
+      failed = true;
+    }
+    try {
+      final res = await Future.wait<Object?>([
+        db.listErpToolItems(includeDeleted: true),
+        db.listErpToolCheckouts(limit: 400),
+        db.listErpEmployees(),
+        db.listProjects(),
+      ]);
+      final allTools = res[0] as List<ErpToolItemModel>;
+      final activeTools = allTools.where((t) => t.deletedAt == null).toList();
+      final byId = {for (final t in allTools) t.id: t};
+      final chks = res[1] as List<ErpToolCheckoutModel>;
+      final emps = res[2] as List<ErpEmployeeModel>;
+      final projs = res[3] as List<SavedProject>;
+      if (!mounted) return;
+      setState(() {
+        _session = sess;
+        _sessionExpired = exp;
+        _sessionFailed = failed;
+        _sessionLoaded = true;
+        _tools = activeTools;
+        _toolById = byId;
+        _checkouts = chks;
+        _employees = emps.where((e) => e.isActive).toList();
+        _projects = projs;
+        _loading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _session = sess;
+        _sessionExpired = exp;
+        _sessionFailed = failed;
+        _sessionLoaded = true;
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _syncNow() async {
+    if (_syncing) return;
+    setState(() => _syncing = true);
+    final res = await CloudSyncService.instance.syncNow();
+    await _reload();
+    if (!mounted) return;
+    setState(() => _syncing = false);
+    showToolkitSnackBar(context, res.message);
+  }
+
+  List<ErpToolCheckoutModel> get _openCheckouts => _checkouts
+      .where((c) => c.status == 'OPEN' && c.openRemainingQty > 0)
+      .toList();
+
+  List<String> get _categories {
+    final set = <String>{...kDefaultToolCategories};
+    for (final t in _tools) {
+      if (t.category.trim().isNotEmpty) set.add(t.category.trim());
+    }
+    return ['ทั้งหมด', ...set];
+  }
+
+  List<ErpToolItemModel> get _filteredTools {
+    final q = _searchCtrl.text.trim().toLowerCase();
+    return _tools.where((t) {
+      if (_categoryFilter != 'ทั้งหมด' && t.category != _categoryFilter) {
+        return false;
+      }
+      if (q.isNotEmpty) {
+        final openText = _openCheckouts
+            .where((c) => c.toolId == t.id)
+            .map((c) => '${c.borrowerName} ${c.projectName}')
+            .join(' ')
+            .toLowerCase();
+        final hay =
+            '${t.toolCode} ${t.name} ${t.brandModel} ${t.category} ${t.location} ${t.note} $openText'
+                .toLowerCase();
+        if (!hay.contains(q)) return false;
+      }
+      return true;
+    }).toList();
+  }
+
+  List<ErpToolCheckoutModel> _filterCheckouts(List<ErpToolCheckoutModel> src) {
+    final q = _searchCtrl.text.trim().toLowerCase();
+    if (q.isEmpty) return src;
+    return src.where((c) {
+      final t = _toolById[c.toolId];
+      final hay =
+          '${c.checkoutNo} ${c.borrowerName} ${c.projectName} ${t?.toolCode ?? ''} ${t?.name ?? ''} ${c.note} ${c.returnNote}'
+              .toLowerCase();
+      return hay.contains(q);
+    }).toList();
+  }
+
+  Future<void> _openToolMasterSheet({ErpToolItemModel? existing}) async {
+    if (!_canEditMaster) return;
+    final changed = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => _ToolMasterEditorSheet(existing: existing),
+    );
+    if (changed == true) {
+      await _reload();
+    }
+  }
+
+  Future<void> _openCheckoutSheet(ErpToolItemModel tool) async {
+    if (tool.availableQty <= 0) {
+      showToolkitSnackBar(context, 'เครื่องมือนี้ถูกเบิกใช้งานครบแล้ว ไม่มีเหลือพร้อมเบิก');
+      return;
+    }
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => _ToolCheckoutSheet(
+        tool: tool,
+        employees: _employees,
+        projects: _projects,
+        actorName: _actorName,
+      ),
+    );
+    if (saved == true) {
+      await _reload();
+    }
+  }
+
+  Future<void> _openReturnSheet(ErpToolCheckoutModel checkout) async {
+    final tool = _toolById[checkout.toolId];
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => _ToolReturnSheet(
+        checkout: checkout,
+        tool: tool,
+        actorName: _actorName,
+      ),
+    );
+    if (saved == true) {
+      await _reload();
+    }
+  }
+
+  Future<void> _printReport() async {
+    if (_printing) return;
+    setState(() => _printing = true);
+    try {
+      final shop = await AppDatabase.instance.getShopInfo();
+      final bytes = await buildToolStockReportPdf(
+        items: _tools,
+        activeCheckouts: _openCheckouts,
+        toolById: _toolById,
+        shop: shop,
+      );
+      await Printing.layoutPdf(
+        name: 'ใบเช็คสต๊อกเครื่องมือช่าง_${_todayIso()}.pdf',
+        onLayout: (_) async => bytes,
+      );
+    } catch (e) {
+      if (mounted) {
+        showToolkitSnackBar(context, 'สร้าง PDF ไม่สำเร็จ: $e');
+      }
+    } finally {
+      if (mounted) setState(() => _printing = false);
+    }
+  }
+
+  Future<void> _copyCsv() async {
+    final csv = _tabCtrl.index == 0
+        ? buildToolStockCsv(_tools)
+        : buildToolCheckoutsCsv(_checkouts, _toolById);
+    await Clipboard.setData(ClipboardData(text: csv));
+    if (mounted) {
+      showToolkitSnackBar(context, 'คัดลอกตาราง CSV ลงคลิปบอร์ดเรียบร้อยแล้ว');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    double availUnits = 0;
+    double outUnits = 0;
+    double maintUnits = 0;
+    for (final t in _tools) {
+      availUnits += t.availableQty;
+      outUnits += t.checkedOutQty;
+      maintUnits += t.maintenanceQty;
+    }
+    final openChks = _openCheckouts;
+
+    return Scaffold(
+      backgroundColor: ToolkitColors.bgScaffold,
+      appBar: AppBar(
+        title: const Text('สต๊อกเครื่องมือ & เบิกใช้'),
+        actions: [
+          IconButton(
+            tooltip: 'พิมพ์ใบเช็คเครื่องมือ PDF',
+            onPressed: _printing ? null : _printReport,
+            icon: const Icon(Icons.picture_as_pdf_outlined),
+          ),
+          IconButton(
+            tooltip: 'คัดลอก CSV',
+            onPressed: _copyCsv,
+            icon: const Icon(Icons.table_view_outlined),
+          ),
+          IconButton(
+            tooltip: 'ซิงค์คลาวด์',
+            onPressed: _syncing ? null : _syncNow,
+            icon: const Icon(Icons.sync_rounded),
+          ),
+        ],
+        bottom: TabBar(
+          controller: _tabCtrl,
+          onTap: (_) => setState(() {}),
+          isScrollable: true,
+          tabAlignment: TabAlignment.start,
+          labelColor: ToolkitColors.royalBlue,
+          unselectedLabelColor: ToolkitColors.slateMuted,
+          indicatorColor: ToolkitColors.royalBlue,
+          tabs: [
+            Tab(text: 'เครื่องมือ (${_tools.length})'),
+            Tab(text: 'กำลังเบิกใช้ (${openChks.length})'),
+            Tab(text: 'ประวัติ (${_checkouts.length})'),
+          ],
+        ),
+      ),
+      floatingActionButton: _canEditMaster
+          ? FloatingActionButton.extended(
+              key: const ValueKey('tools_btn_add_tool'),
+              backgroundColor: const Color(0xFF4F46E5),
+              foregroundColor: Colors.white,
+              onPressed: () => _openToolMasterSheet(),
+              icon: const Icon(Icons.add_rounded),
+              label: const Text(
+                'เพิ่มเครื่องมือ',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+            )
+          : null,
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : Column(
+              children: [
+                // Summary Strip + Search Bar
+                Container(
+                  color: Colors.white,
+                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                  child: Column(
+                    children: [
+                      SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            _ToolKpiChip(
+                              label: 'เครื่องมือหลัก',
+                              value: '${_tools.length} รายการ',
+                              color: ToolkitColors.slateDark,
+                              bg: const Color(0xFFF1F5F9),
+                            ),
+                            const SizedBox(width: 8),
+                            _ToolKpiChip(
+                              label: 'พร้อมเบิก',
+                              value: _fmtToolQty(availUnits),
+                              color: const Color(0xFF047857),
+                              bg: const Color(0xFFECFDF5),
+                            ),
+                            const SizedBox(width: 8),
+                            _ToolKpiChip(
+                              label: 'กำลังเบิกใช้',
+                              value: _fmtToolQty(outUnits),
+                              color: const Color(0xFF1D4ED8),
+                              bg: const Color(0xFFEFF6FF),
+                            ),
+                            if (maintUnits > 0) ...[
+                              const SizedBox(width: 8),
+                              _ToolKpiChip(
+                                label: 'ชำรุด/ซ่อม',
+                                value: _fmtToolQty(maintUnits),
+                                color: const Color(0xFFB45309),
+                                bg: const Color(0xFFFEF3C7),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      TextField(
+                        key: const ValueKey('tools_search_field'),
+                        controller: _searchCtrl,
+                        onChanged: (_) => setState(() {}),
+                        decoration: InputDecoration(
+                          isDense: true,
+                          hintText: 'ค้นหาชื่อเครื่องมือ, รหัส, ชื่อช่างผู้เบิก, หน้างาน...',
+                          prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                          suffixIcon: _searchCtrl.text.isNotEmpty
+                              ? IconButton(
+                                  icon: const Icon(Icons.clear_rounded, size: 18),
+                                  onPressed: () {
+                                    _searchCtrl.clear();
+                                    setState(() {});
+                                  },
+                                )
+                              : null,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(11),
+                          ),
+                        ),
+                      ),
+                      if (_tabCtrl.index == 0) ...[
+                        const SizedBox(height: 8),
+                        SizedBox(
+                          height: 32,
+                          child: ListView.separated(
+                            scrollDirection: Axis.horizontal,
+                            itemCount: _categories.length,
+                            separatorBuilder: (_, _) => const SizedBox(width: 6),
+                            itemBuilder: (_, idx) {
+                              final cat = _categories[idx];
+                              final active = _categoryFilter == cat;
+                              return ChoiceChip(
+                                label: Text(
+                                  cat,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: active ? Colors.white : ToolkitColors.slateDark,
+                                  ),
+                                ),
+                                selected: active,
+                                selectedColor: const Color(0xFF4F46E5),
+                                backgroundColor: const Color(0xFFF1F5F9),
+                                showCheckmark: false,
+                                visualDensity: VisualDensity.compact,
+                                onSelected: (_) =>
+                                    setState(() => _categoryFilter = cat),
+                              );
+                            },
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const Divider(height: 1, color: ToolkitColors.cardBorder),
+
+                // Tab Views
+                Expanded(
+                  child: TabBarView(
+                    controller: _tabCtrl,
+                    children: [
+                      _buildToolsListTab(openChks),
+                      _buildActiveCheckoutsTab(openChks),
+                      _buildHistoryTab(),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+    );
+  }
+
+  Widget _buildToolsListTab(List<ErpToolCheckoutModel> openChks) {
+    final list = _filteredTools;
+    if (list.isEmpty) {
+      return Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: Container(
+            constraints: const BoxConstraints(maxWidth: 420),
+            padding: const EdgeInsets.all(22),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: ToolkitColors.cardBorder),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFEEF2FF),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: const Icon(
+                    Icons.handyman_rounded,
+                    color: Color(0xFF4F46E5),
+                    size: 30,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  _tools.isEmpty
+                      ? 'ยังไม่มีรายการเครื่องมือในคลัง'
+                      : 'ไม่พบเครื่องมือที่ค้นหา',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 15.5,
+                    color: ToolkitColors.slateDark,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  _tools.isEmpty
+                      ? (_canEditMaster
+                          ? 'กดปุ่ม "+ เพิ่มเครื่องมือ" ด้านล่างเพื่อลงรายละเอียดเครื่องมือของร้าน (ชื่อ, รุ่น, รูปถ่าย, จำนวน, จุดเก็บ) จากนั้นช่างสามารถกดเบิกไปใช้งานและกดรับคืนได้ทันที'
+                          : 'ให้เจ้าของร้านหรือออฟฟิศล็อกอินเพื่อเพิ่มรายการเครื่องมือหลักก่อน จากนั้นช่างจะกดเบิกและคืนเครื่องมือได้ทันที')
+                      : 'ลองเปลี่ยนคำค้นหาหรือเลือกหมวดหมู่ "ทั้งหมด"',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    height: 1.45,
+                    color: ToolkitColors.slateMuted,
+                  ),
+                ),
+                if (_tools.isEmpty && _canEditMaster) ...[
+                  const SizedBox(height: 14),
+                  FilledButton.icon(
+                    onPressed: () => _openToolMasterSheet(),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0xFF4F46E5),
+                      foregroundColor: Colors.white,
+                    ),
+                    icon: const Icon(Icons.add_rounded, size: 18),
+                    label: const Text('เพิ่มเครื่องมือชิ้นแรก'),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 84),
+      itemCount: list.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 10),
+      itemBuilder: (_, idx) {
+        final t = list[idx];
+        final toolOpenChks = openChks.where((c) => c.toolId == t.id).toList();
+        return Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: ToolkitColors.cardBorder),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _buildToolThumbnail(t, size: 46),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFEEF2FF),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                t.toolCode,
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF4338CA),
+                                ),
+                              ),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFF1F5F9),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                t.category,
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: ToolkitColors.slateDark,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          t.name,
+                          style: const TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w700,
+                            color: ToolkitColors.slateDark,
+                          ),
+                        ),
+                        if (t.brandModel.isNotEmpty || t.location.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 2),
+                            child: Text(
+                              [
+                                if (t.brandModel.isNotEmpty) t.brandModel,
+                                if (t.location.isNotEmpty) 'เก็บที่: ${t.location}',
+                              ].join(' · '),
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: ToolkitColors.slateMuted,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Text(
+                        '${_fmtToolQty(t.availableQty)} / ${_fmtToolQty(t.totalQty)}',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          color: t.availableQty > 0
+                              ? const Color(0xFF047857)
+                              : const Color(0xFFDC2626),
+                        ),
+                      ),
+                      Text(
+                        'พร้อมเบิก (${t.unit})',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: ToolkitColors.slateMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+              if (toolOpenChks.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.all(9),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFEFF6FF),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: const Color(0xFFBFDBFE)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'กำลังเบิกใช้งาน (${_fmtToolQty(t.checkedOutQty)} ${t.unit}):',
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF1E40AF),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      for (final oc in toolOpenChks)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 4),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  '• ${oc.borrowerName}${oc.projectName.isNotEmpty ? ' (${oc.projectName})' : ''} — ${_fmtToolQty(oc.openRemainingQty)} ${t.unit}',
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: ToolkitColors.slateDark,
+                                  ),
+                                ),
+                              ),
+                              TextButton(
+                                key: ValueKey('tool_inline_return_${oc.id}'),
+                                style: TextButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 4,
+                                  ),
+                                  backgroundColor: const Color(0xFF059669),
+                                  foregroundColor: Colors.white,
+                                ),
+                                onPressed: () => _openReturnSheet(oc),
+                                child: const Text(
+                                  'รับคืน',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+              if (t.maintenanceQty > 0) ...[
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFEF3C7),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: const Color(0xFFFCD34D)),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.build_circle_outlined,
+                        size: 16,
+                        color: Color(0xFFB45309),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          'ชำรุด/ส่งซ่อม ${_fmtToolQty(t.maintenanceQty)} ${t.unit}',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF92400E),
+                          ),
+                        ),
+                      ),
+                      if (_canEditMaster)
+                        TextButton(
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            backgroundColor: const Color(0xFFD97706),
+                            foregroundColor: Colors.white,
+                          ),
+                          onPressed: () async {
+                            await AppDatabase.instance.markLocalToolRepaired(
+                              toolId: t.id,
+                            );
+                            await _reload();
+                            if (mounted) {
+                              showToolkitSnackBar(
+                                context,
+                                'คืนสถานะพร้อมเบิกให้ "${t.name}" เรียบร้อยแล้ว',
+                              );
+                            }
+                          },
+                          child: const Text(
+                            'ซ่อมเสร็จ',
+                            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  FilledButton.icon(
+                    key: ValueKey('tool_btn_checkout_${t.id}'),
+                    onPressed:
+                        t.availableQty > 0 ? () => _openCheckoutSheet(t) : null,
+                    style: FilledButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      backgroundColor: const Color(0xFF4F46E5),
+                      foregroundColor: Colors.white,
+                    ),
+                    icon: const Icon(Icons.outbox_rounded, size: 16),
+                    label: const Text(
+                      'เบิกเครื่องมือใช้',
+                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  if (_canEditMaster)
+                    OutlinedButton.icon(
+                      key: ValueKey('tool_btn_edit_${t.id}'),
+                      onPressed: () => _openToolMasterSheet(existing: t),
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      icon: const Icon(Icons.edit_outlined, size: 16),
+                      label: const Text(
+                        'แก้ไขรายละเอียด',
+                        style: TextStyle(fontSize: 12.5),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildActiveCheckoutsTab(List<ErpToolCheckoutModel> openChks) {
+    final filtered = _filterCheckouts(openChks);
+    if (filtered.isEmpty) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: Text(
+            'ไม่มีเครื่องมือที่ค้างเบิกอยู่ในขณะนี้',
+            style: TextStyle(color: ToolkitColors.slateMuted, fontSize: 13.5),
+          ),
+        ),
+      );
+    }
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 84),
+      itemCount: filtered.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 10),
+      itemBuilder: (_, idx) {
+        final c = filtered[idx];
+        final t = _toolById[c.toolId];
+        return Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: ToolkitColors.cardBorder),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEFF6FF),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      c.checkoutNo,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF1D4ED8),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      t != null ? '${t.toolCode} · ${t.name}' : c.toolId,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 13.5,
+                        color: ToolkitColors.slateDark,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'ผู้เบิก: ${c.borrowerName}${c.projectName.isNotEmpty ? ' · หน้างาน: ${c.projectName}' : ''}',
+                style: const TextStyle(fontSize: 12.5, color: ToolkitColors.slateDark),
+              ),
+              Text(
+                'วันที่เบิก: ${c.checkoutDate} · ค้างคืน ${_fmtToolQty(c.openRemainingQty)} ${t?.unit ?? 'เครื่อง'}',
+                style: const TextStyle(fontSize: 12, color: ToolkitColors.slateMuted),
+              ),
+              if (c.note.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Text(
+                    'หมายเหตุ: ${c.note}',
+                    style: const TextStyle(fontSize: 12, color: ToolkitColors.slateMuted),
+                  ),
+                ),
+              const SizedBox(height: 10),
+              Align(
+                alignment: Alignment.centerRight,
+                child: FilledButton.icon(
+                  key: ValueKey('tool_active_return_${c.id}'),
+                  style: FilledButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    backgroundColor: const Color(0xFF059669),
+                    foregroundColor: Colors.white,
+                  ),
+                  onPressed: () => _openReturnSheet(c),
+                  icon: const Icon(Icons.assignment_return_outlined, size: 16),
+                  label: const Text(
+                    'รับคืนเครื่องมือ',
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildHistoryTab() {
+    final filtered = _filterCheckouts(_checkouts);
+    if (filtered.isEmpty) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: Text(
+            'ยังไม่มีประวัติการเบิก-คืนเครื่องมือ',
+            style: TextStyle(color: ToolkitColors.slateMuted, fontSize: 13.5),
+          ),
+        ),
+      );
+    }
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 84),
+      itemCount: filtered.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 8),
+      itemBuilder: (_, idx) {
+        final c = filtered[idx];
+        final t = _toolById[c.toolId];
+        final isReturned = c.status == 'RETURNED';
+        return Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: ToolkitColors.cardBorder),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    c.checkoutNo,
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: ToolkitColors.royalBlue,
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: isReturned
+                          ? const Color(0xFFECFDF5)
+                          : const Color(0xFFEFF6FF),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      isReturned
+                          ? 'คืนครบแล้ว (${c.returnedDate})'
+                          : 'กำลังเบิกใช้ (ค้าง ${_fmtToolQty(c.openRemainingQty)})',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: isReturned
+                            ? const Color(0xFF047857)
+                            : const Color(0xFF1D4ED8),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                t != null ? '${t.toolCode} · ${t.name}' : c.toolId,
+                style: const TextStyle(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 13.5,
+                  color: ToolkitColors.slateDark,
+                ),
+              ),
+              Text(
+                'ผู้เบิก: ${c.borrowerName}${c.projectName.isNotEmpty ? ' · ${c.projectName}' : ''} · เบิก ${_fmtToolQty(c.qtyOut)} / คืน ${_fmtToolQty(c.qtyReturned)} ${t?.unit ?? 'เครื่อง'}',
+                style: const TextStyle(fontSize: 12, color: ToolkitColors.slateMuted),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _ToolKpiChip extends StatelessWidget {
+  final String label;
+  final String value;
+  final Color color;
+  final Color bg;
+
+  const _ToolKpiChip({
+    required this.label,
+    required this.value,
+    required this.color,
+    required this.bg,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            '$label: ',
+            style: TextStyle(fontSize: 11.5, color: color.withValues(alpha: 0.85)),
+          ),
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w800,
+              color: color,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ToolMasterEditorSheet extends StatefulWidget {
+  final ErpToolItemModel? existing;
+
+  const _ToolMasterEditorSheet({this.existing});
+
+  @override
+  State<_ToolMasterEditorSheet> createState() => _ToolMasterEditorSheetState();
+}
+
+class _ToolMasterEditorSheetState extends State<_ToolMasterEditorSheet> {
+  late final TextEditingController _codeCtrl;
+  late final TextEditingController _nameCtrl;
+  late final TextEditingController _catCtrl;
+  late final TextEditingController _brandCtrl;
+  late final TextEditingController _unitCtrl;
+  late final TextEditingController _totalCtrl;
+  late final TextEditingController _maintCtrl;
+  late final TextEditingController _locCtrl;
+  late final TextEditingController _noteCtrl;
+  String _imageUrl = '';
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final e = widget.existing;
+    _codeCtrl = TextEditingController(text: e?.toolCode ?? '');
+    _nameCtrl = TextEditingController(text: e?.name ?? '');
+    _catCtrl = TextEditingController(text: e?.category ?? 'เครื่องมือไฟฟ้า');
+    _brandCtrl = TextEditingController(text: e?.brandModel ?? '');
+    _unitCtrl = TextEditingController(text: e?.unit ?? 'เครื่อง');
+    _totalCtrl = TextEditingController(
+      text: e != null ? _fmtToolQty(e.totalQty) : '1',
+    );
+    _maintCtrl = TextEditingController(
+      text: e != null ? _fmtToolQty(e.maintenanceQty) : '0',
+    );
+    _locCtrl = TextEditingController(text: e?.location ?? '');
+    _noteCtrl = TextEditingController(text: e?.note ?? '');
+    _imageUrl = e?.imageUrl ?? '';
+  }
+
+  @override
+  void dispose() {
+    _codeCtrl.dispose();
+    _nameCtrl.dispose();
+    _catCtrl.dispose();
+    _brandCtrl.dispose();
+    _unitCtrl.dispose();
+    _totalCtrl.dispose();
+    _maintCtrl.dispose();
+    _locCtrl.dispose();
+    _noteCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickPhoto(ImageSource source) async {
+    try {
+      final uri = await pickAndEncodeHardwarePhoto(source);
+      if (uri != null && mounted) {
+        setState(() => _imageUrl = uri);
+      }
+    } catch (e) {
+      if (mounted) showToolkitSnackBar(context, 'เลือกรูปไม่สำเร็จ: $e');
+    }
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    final name = _nameCtrl.text.trim();
+    if (name.isEmpty) {
+      showToolkitSnackBar(context, 'กรุณาระบุชื่อเครื่องมือ');
+      return;
+    }
+    final total =
+        double.tryParse(_totalCtrl.text.trim().replaceAll(',', '')) ?? 1.0;
+    final maint =
+        double.tryParse(_maintCtrl.text.trim().replaceAll(',', '')) ?? 0.0;
+    setState(() => _saving = true);
+    try {
+      await AppDatabase.instance.saveLocalToolItem(
+        id: widget.existing?.id,
+        toolCode: _codeCtrl.text.trim(),
+        name: name,
+        category: _catCtrl.text.trim().isNotEmpty
+            ? _catCtrl.text.trim()
+            : 'เครื่องมือไฟฟ้า',
+        brandModel: _brandCtrl.text.trim(),
+        unit: _unitCtrl.text.trim().isNotEmpty ? _unitCtrl.text.trim() : 'เครื่อง',
+        totalQty: total,
+        maintenanceQty: maint,
+        location: _locCtrl.text.trim(),
+        imageUrl: _imageUrl,
+        note: _noteCtrl.text.trim(),
+      );
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (mounted) showToolkitSnackBar(context, 'บันทึกไม่สำเร็จ: $e');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _delete() async {
+    final existing = widget.existing;
+    if (existing == null || _saving) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('ลบรายการเครื่องมือ'),
+        content: Text('ยืนยันลบ "${existing.toolCode} · ${existing.name}" ออกจากระบบ?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('ยกเลิก'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: const Color(0xFFDC2626)),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('ลบรายการ'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await AppDatabase.instance.deleteLocalToolItem(existing.id);
+    if (mounted) Navigator.pop(context, true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isEdit = widget.existing != null;
+    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+    return Padding(
+      padding: EdgeInsets.only(bottom: bottomInset),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    isEdit ? 'แก้ไขรายละเอียดเครื่องมือ' : 'เพิ่มเครื่องมือใหม่เข้าคลัง',
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                      color: ToolkitColors.slateDark,
+                    ),
+                  ),
+                ),
+                if (isEdit)
+                  IconButton(
+                    tooltip: 'ลบเครื่องมือ',
+                    onPressed: _delete,
+                    icon: const Icon(Icons.delete_outline_rounded, color: Color(0xFFDC2626)),
+                  ),
+                IconButton(
+                  onPressed: () => Navigator.pop(context, false),
+                  icon: const Icon(Icons.close_rounded),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                _buildToolThumbnail(
+                  ErpToolItemModel(
+                    id: 'preview',
+                    toolCode: '',
+                    name: '',
+                    imageUrl: _imageUrl,
+                    updatedAt: '',
+                  ),
+                  size: 60,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: () => _pickPhoto(ImageSource.camera),
+                        style: OutlinedButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        icon: const Icon(Icons.camera_alt_outlined, size: 16),
+                        label: const Text('ถ่ายรูป'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: () => _pickPhoto(ImageSource.gallery),
+                        style: OutlinedButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        icon: const Icon(Icons.photo_library_outlined, size: 16),
+                        label: const Text('เลือกรูป'),
+                      ),
+                      if (_imageUrl.isNotEmpty)
+                        TextButton(
+                          onPressed: () => setState(() => _imageUrl = ''),
+                          child: const Text(
+                            'ลบรูป',
+                            style: TextStyle(color: Color(0xFFDC2626)),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              key: const ValueKey('tool_form_name'),
+              controller: _nameCtrl,
+              decoration: const InputDecoration(
+                labelText: 'ชื่อเครื่องมือ *',
+                hintText: 'เช่น สว่านโรตารี่ไร้สาย, หินเจียร 4 นิ้ว, ระดับน้ำเลเซอร์',
+                isDense: true,
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    key: const ValueKey('tool_form_code'),
+                    controller: _codeCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'รหัสเครื่องมือ (เว้นว่าง=อัตโนมัติ)',
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextField(
+                    controller: _brandCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'ยี่ห้อ / รุ่น / Serial',
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: kDefaultToolCategories.map((cat) {
+                final selected = _catCtrl.text.trim() == cat;
+                return ActionChip(
+                  visualDensity: VisualDensity.compact,
+                  backgroundColor: selected
+                      ? const Color(0xFFEEF2FF)
+                      : const Color(0xFFF8FAFC),
+                  label: Text(
+                    cat,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                      color: selected
+                          ? const Color(0xFF4338CA)
+                          : ToolkitColors.slateDark,
+                    ),
+                  ),
+                  onPressed: () => setState(() => _catCtrl.text = cat),
+                );
+              }).toList(),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _catCtrl,
+              decoration: const InputDecoration(
+                labelText: 'หมวดหมู่เครื่องมือ',
+                isDense: true,
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    key: const ValueKey('tool_form_total_qty'),
+                    controller: _totalCtrl,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(
+                      labelText: 'จำนวนทั้งหมด',
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextField(
+                    controller: _unitCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'หน่วยนับ',
+                      hintText: 'เครื่อง / อัน / ชุด',
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextField(
+                    controller: _maintCtrl,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(
+                      labelText: 'ชำรุด/ซ่อม',
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _locCtrl,
+              decoration: const InputDecoration(
+                labelText: 'จุดเก็บเครื่องมือ',
+                hintText: 'เช่น ตู้เครื่องมือ A / รถติดตั้งคันที่ 1',
+                isDense: true,
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _noteCtrl,
+              maxLines: 2,
+              decoration: const InputDecoration(
+                labelText: 'รายละเอียดเพิ่มเติม / หมายเหตุ',
+                isDense: true,
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 14),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                key: const ValueKey('tool_form_btn_save'),
+                onPressed: _saving ? null : _save,
+                style: FilledButton.styleFrom(
+                  backgroundColor: const Color(0xFF4F46E5),
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                ),
+                icon: const Icon(Icons.save_outlined, size: 18),
+                label: Text(
+                  _saving ? 'กำลังบันทึก...' : 'บันทึกรายการเครื่องมือ',
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ToolCheckoutSheet extends StatefulWidget {
+  final ErpToolItemModel tool;
+  final List<ErpEmployeeModel> employees;
+  final List<SavedProject> projects;
+  final String actorName;
+
+  const _ToolCheckoutSheet({
+    required this.tool,
+    required this.employees,
+    required this.projects,
+    required this.actorName,
+  });
+
+  @override
+  State<_ToolCheckoutSheet> createState() => _ToolCheckoutSheetState();
+}
+
+class _ToolCheckoutSheetState extends State<_ToolCheckoutSheet> {
+  final TextEditingController _borrowerCtrl = TextEditingController();
+  final TextEditingController _projCtrl = TextEditingController();
+  final TextEditingController _qtyCtrl = TextEditingController(text: '1');
+  late final TextEditingController _dateCtrl;
+  final TextEditingController _noteCtrl = TextEditingController();
+  String? _borrowerId;
+  String? _projectId;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _dateCtrl = TextEditingController(text: _todayIso());
+  }
+
+  @override
+  void dispose() {
+    _borrowerCtrl.dispose();
+    _projCtrl.dispose();
+    _qtyCtrl.dispose();
+    _dateCtrl.dispose();
+    _noteCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_saving) return;
+    final borrower = _borrowerCtrl.text.trim();
+    if (borrower.isEmpty) {
+      showToolkitSnackBar(context, 'กรุณาระบุชื่อช่างหรือผู้เบิกเครื่องมือ');
+      return;
+    }
+    final qty = double.tryParse(_qtyCtrl.text.trim().replaceAll(',', '')) ?? 0;
+    if (qty <= 0) {
+      showToolkitSnackBar(context, 'กรุณาระบุจำนวนที่ต้องการเบิกมากกว่า 0');
+      return;
+    }
+    setState(() => _saving = true);
+    try {
+      await AppDatabase.instance.recordLocalToolCheckout(
+        toolId: widget.tool.id,
+        qtyOut: qty,
+        borrowerId: _borrowerId,
+        borrowerName: borrower,
+        projectId: _projectId,
+        projectName: _projCtrl.text.trim(),
+        checkoutDate: _dateCtrl.text.trim(),
+        checkedOutBy: widget.actorName,
+        note: _noteCtrl.text.trim(),
+      );
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (mounted) showToolkitSnackBar(context, '$e');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+    return Padding(
+      padding: EdgeInsets.only(bottom: bottomInset),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'เบิกเครื่องมือไปใช้งาน',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                          color: ToolkitColors.slateDark,
+                        ),
+                      ),
+                      Text(
+                        '${widget.tool.toolCode} · ${widget.tool.name} (พร้อมเบิก ${_fmtToolQty(widget.tool.availableQty)} ${widget.tool.unit})',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: ToolkitColors.slateMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  onPressed: () => Navigator.pop(context, false),
+                  icon: const Icon(Icons.close_rounded),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            if (widget.employees.isNotEmpty) ...[
+              const Text(
+                'เลือกชื่อช่างด่วน:',
+                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: widget.employees.take(8).map((emp) {
+                  final label = emp.nickname.trim().isNotEmpty
+                      ? '${emp.fullName} (${emp.nickname})'
+                      : emp.fullName;
+                  return ActionChip(
+                    visualDensity: VisualDensity.compact,
+                    label: Text(
+                      emp.nickname.trim().isNotEmpty ? emp.nickname : emp.fullName,
+                      style: const TextStyle(fontSize: 11.5),
+                    ),
+                    onPressed: () => setState(() {
+                      _borrowerId = emp.id;
+                      _borrowerCtrl.text = label;
+                    }),
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 8),
+            ],
+            TextField(
+              key: const ValueKey('tool_chk_borrower'),
+              controller: _borrowerCtrl,
+              decoration: const InputDecoration(
+                labelText: 'ชื่อช่าง / ผู้เบิกเครื่องมือ *',
+                hintText: 'เช่น ช่างเอก',
+                isDense: true,
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 10),
+            if (widget.projects.isNotEmpty) ...[
+              SizedBox(
+                height: 30,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  itemCount: widget.projects.take(10).length,
+                  separatorBuilder: (_, _) => const SizedBox(width: 6),
+                  itemBuilder: (_, idx) {
+                    final p = widget.projects[idx];
+                    return ActionChip(
+                      visualDensity: VisualDensity.compact,
+                      label: Text(p.name, style: const TextStyle(fontSize: 11)),
+                      onPressed: () async {
+                        final cid = p.id != null
+                            ? await AppDatabase.instance.getProjectCloudId(p.id!)
+                            : null;
+                        if (!mounted) return;
+                        setState(() {
+                          _projectId = cid;
+                          _projCtrl.text = p.name;
+                        });
+                      },
+                    );
+                  },
+                ),
+              ),
+              const SizedBox(height: 8),
+            ],
+            TextField(
+              key: const ValueKey('tool_chk_project'),
+              controller: _projCtrl,
+              decoration: const InputDecoration(
+                labelText: 'หน้างาน / โปรเจกต์ที่นำไปใช้',
+                hintText: 'เช่น บ้านคุณสมชาย / ติดบานเฟี้ยมคลอง 3',
+                isDense: true,
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    key: const ValueKey('tool_chk_qty'),
+                    controller: _qtyCtrl,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: InputDecoration(
+                      labelText: 'จำนวนที่เบิก (${widget.tool.unit})',
+                      isDense: true,
+                      border: const OutlineInputBorder(),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextField(
+                    controller: _dateCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'วันที่เบิก (YYYY-MM-DD)',
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _noteCtrl,
+              decoration: const InputDecoration(
+                labelText: 'หมายเหตุ',
+                hintText: 'เช่น เบิกพร้อมแบต 2 ก้อน',
+                isDense: true,
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 14),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                key: const ValueKey('tool_chk_btn_confirm'),
+                onPressed: _saving ? null : _submit,
+                style: FilledButton.styleFrom(
+                  backgroundColor: const Color(0xFF4F46E5),
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                ),
+                icon: const Icon(Icons.check_circle_outline_rounded, size: 18),
+                label: Text(
+                  _saving ? 'กำลังบันทึก...' : 'ยืนยันเบิกเครื่องมือ',
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ToolReturnSheet extends StatefulWidget {
+  final ErpToolCheckoutModel checkout;
+  final ErpToolItemModel? tool;
+  final String actorName;
+
+  const _ToolReturnSheet({
+    required this.checkout,
+    required this.tool,
+    required this.actorName,
+  });
+
+  @override
+  State<_ToolReturnSheet> createState() => _ToolReturnSheetState();
+}
+
+class _ToolReturnSheetState extends State<_ToolReturnSheet> {
+  late final TextEditingController _qtyCtrl;
+  late final TextEditingController _dateCtrl;
+  final TextEditingController _noteCtrl = TextEditingController();
+  String _condition = 'GOOD';
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _qtyCtrl = TextEditingController(
+      text: _fmtToolQty(widget.checkout.openRemainingQty),
+    );
+    _dateCtrl = TextEditingController(text: _todayIso());
+  }
+
+  @override
+  void dispose() {
+    _qtyCtrl.dispose();
+    _dateCtrl.dispose();
+    _noteCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_saving) return;
+    final qty = double.tryParse(_qtyCtrl.text.trim().replaceAll(',', '')) ?? 0;
+    if (qty <= 0) {
+      showToolkitSnackBar(context, 'กรุณาระบุจำนวนที่รับคืนมากกว่า 0');
+      return;
+    }
+    setState(() => _saving = true);
+    try {
+      await AppDatabase.instance.recordLocalToolReturn(
+        checkoutId: widget.checkout.id,
+        returnQty: qty,
+        returnCondition: _condition,
+        returnedDate: _dateCtrl.text.trim(),
+        returnedBy: widget.actorName,
+        returnNote: _noteCtrl.text.trim(),
+      );
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (mounted) showToolkitSnackBar(context, '$e');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+    final unit = widget.tool?.unit ?? 'เครื่อง';
+    return Padding(
+      padding: EdgeInsets.only(bottom: bottomInset),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'รับคืนเครื่องมือเข้าคลัง',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                          color: ToolkitColors.slateDark,
+                        ),
+                      ),
+                      Text(
+                        '${widget.checkout.checkoutNo} · ผู้เบิก: ${widget.checkout.borrowerName}',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: ToolkitColors.slateMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  onPressed: () => Navigator.pop(context, false),
+                  icon: const Icon(Icons.close_rounded),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    key: const ValueKey('tool_ret_qty'),
+                    controller: _qtyCtrl,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: InputDecoration(
+                      labelText:
+                          'จำนวนที่คืน (ค้าง ${_fmtToolQty(widget.checkout.openRemainingQty)} $unit)',
+                      isDense: true,
+                      border: const OutlineInputBorder(),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextField(
+                    controller: _dateCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'วันที่คืน',
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            const Text(
+              'สภาพเครื่องมือตอนคืน:',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                ChoiceChip(
+                  label: const Text('ปกติ (พร้อมใช้ต่อ)'),
+                  selected: _condition == 'GOOD',
+                  onSelected: (_) => setState(() => _condition = 'GOOD'),
+                ),
+                ChoiceChip(
+                  label: const Text('ชำรุด / ส่งซ่อม'),
+                  selected: _condition == 'DAMAGED',
+                  onSelected: (_) => setState(() => _condition = 'DAMAGED'),
+                ),
+                ChoiceChip(
+                  label: const Text('สูญหาย (ตัดยอด)'),
+                  selected: _condition == 'LOST',
+                  onSelected: (_) => setState(() => _condition = 'LOST'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _noteCtrl,
+              decoration: const InputDecoration(
+                labelText: 'หมายเหตุตอนคืน',
+                isDense: true,
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 14),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                key: const ValueKey('tool_ret_btn_confirm'),
+                onPressed: _saving ? null : _submit,
+                style: FilledButton.styleFrom(
+                  backgroundColor: const Color(0xFF059669),
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                ),
+                icon: const Icon(Icons.assignment_returned_outlined, size: 18),
+                label: Text(
+                  _saving ? 'กำลังบันทึก...' : 'ยืนยันรับคืนเครื่องมือ',
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

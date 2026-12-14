@@ -146,7 +146,7 @@ void main() {
 
       final firstInsert = await AppDatabase.instance
           .ensureHardwareInventorySeeded(preUpgradeRates);
-      expect(firstInsert, 258);
+      expect(firstInsert, 380);
 
       // Simulate existing stock on an ALUMET item before upgrading to v0.3.18
       await AppDatabase.instance.recordLocalStockMovement(
@@ -160,10 +160,10 @@ void main() {
           .ensureHardwareInventorySeeded(
             SeedRepository.instance.visibleHardwareRates,
           );
-      expect(upgradeInsert, 26);
+      expect(upgradeInsert, 54);
 
       final allAfter = await AppDatabase.instance.listErpInventoryItems();
-      expect(allAfter.length, 284);
+      expect(allAfter.length, 434);
       final preservedAkl =
           await AppDatabase.instance.getErpInventoryItem('hw_akl_smbf001');
       expect(preservedAkl!.qtyOnHand, 15.0);

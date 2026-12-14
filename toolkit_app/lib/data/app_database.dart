@@ -319,7 +319,7 @@ class AppDatabase {
     final path = p.join(dbDir, 'akkaraphon_toolkit_v1.db');
     _db = await openDatabase(
       path,
-      version: 8,
+      version: 9,
       onCreate: (db, _) => _ensureAllTables(db),
       onUpgrade: (db, _, _) => _ensureAllTables(db),
       onConfigure: (db) async {
@@ -702,6 +702,51 @@ class AppDatabase {
     );
     await db.execute(
       'CREATE INDEX IF NOT EXISTS idx_erp_inv_sku ON erp_inventory_items(sku_code)',
+    );
+
+    // Phase 4 v0.3.26 Shop Tool Stock & Tool Checkout / Return Tables (additive only)
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS erp_tool_items (
+        id TEXT PRIMARY KEY,
+        tool_code TEXT NOT NULL,
+        name TEXT NOT NULL,
+        category TEXT NOT NULL DEFAULT 'เครื่องมือไฟฟ้า',
+        total_qty REAL NOT NULL DEFAULT 1,
+        checked_out_qty REAL NOT NULL DEFAULT 0,
+        maintenance_qty REAL NOT NULL DEFAULT 0,
+        payload_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT,
+        sync_status TEXT NOT NULL DEFAULT 'synced'
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS erp_tool_checkouts (
+        id TEXT PRIMARY KEY,
+        checkout_no TEXT NOT NULL,
+        tool_id TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'OPEN',
+        borrower_name TEXT NOT NULL DEFAULT '',
+        checkout_date TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT,
+        sync_status TEXT NOT NULL DEFAULT 'synced'
+      )
+    ''');
+
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_erp_tool_cat ON erp_tool_items(category)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_erp_tool_code ON erp_tool_items(tool_code)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_erp_tool_chk_tool ON erp_tool_checkouts(tool_id)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_erp_tool_chk_status ON erp_tool_checkouts(status)',
     );
     await db.execute(
       'CREATE INDEX IF NOT EXISTS idx_erp_stk_item ON erp_stock_transactions(item_id)',
@@ -3378,6 +3423,46 @@ class AppDatabase {
     );
   }
 
+  Future<List<ErpToolCheckoutModel>> listPendingToolCheckouts() async {
+    final db = await database;
+    final rows = await db.query(
+      'erp_tool_checkouts',
+      where: "sync_status != 'synced'",
+      orderBy: 'updated_at ASC',
+    );
+    return rows.map(ErpToolCheckoutModel.fromDbMap).toList();
+  }
+
+  Future<void> rollbackRejectedToolCheckout(String id) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      final rows = await txn.query(
+        'erp_tool_checkouts',
+        where: 'id = ?',
+        whereArgs: [id],
+        limit: 1,
+      );
+      if (rows.isEmpty) return;
+      final chk = ErpToolCheckoutModel.fromDbMap(rows.first);
+      await txn.delete(
+        'erp_tool_checkouts',
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      if (chk.toolId.isNotEmpty) {
+        final tRows = await txn.query(
+          'erp_tool_items',
+          where: 'id = ?',
+          whereArgs: [chk.toolId],
+          limit: 1,
+        );
+        if (tRows.isNotEmpty) {
+          await _recomputeToolCheckedOutInExec(txn, chk.toolId);
+        }
+      }
+    });
+  }
+
   Future<void> deleteStockTransaction(String id) async {
     final db = await database;
     await db.delete(
@@ -3998,58 +4083,89 @@ class AppDatabase {
   }
 
   /// Idempotently seeds all official hardware catalog items (`visibleHardwareRates`)
-  /// using deterministic IDs (`buildHardwareCatalogItemId(r.code)`) that match Web 1:1.
-  /// Inserted rows start with `qtyOnHand = 0`, `minStock = 0`, `sync_status = 'synced'`
-  /// so unmodified catalog rows are not redundantly pushed on sync.
+  /// split into distinct per-color stock SKUs (`434` total across `284` base items),
+  /// matching Web `EXPANDED_HARDWARE_INVENTORY_SEED` 1:1.
+  /// Also non-destructively migrates any existing primary catalog row that still holds
+  /// a legacy combined multi-color string (e.g. `'ขาว, ดำ'` -> `'ขาว'`) without
+  /// modifying `qtyOnHand`, `minStock`, `location`, `unitCost`, or `sync_status`.
   Future<int> ensureHardwareInventorySeeded(
     List<MaterialRateItem> visibleHardwareRates,
   ) async {
     if (visibleHardwareRates.isEmpty) return 0;
     final db = await database;
-    final existingRows = await db.query('erp_inventory_items', columns: ['id']);
-    final existingIds = existingRows
-        .map((r) => (r['id'] as String?) ?? '')
-        .where((s) => s.isNotEmpty)
-        .toSet();
+    final existingRows = await db.query(
+      'erp_inventory_items',
+      columns: ['id', 'payload_json', 'qty_on_hand', 'min_stock', 'deleted_at', 'sync_status'],
+    );
+    final existingById = <String, Map<String, Object?>>{};
+    for (final r in existingRows) {
+      final id = (r['id'] as String?) ?? '';
+      if (id.isNotEmpty) existingById[id] = r;
+    }
 
     final seenInBatch = <String>{};
     final toInsert = <ErpInventoryItemModel>[];
+    final toUpgradeColor = <ErpInventoryItemModel>[];
     final nowIso = DateTime.now().toUtc().toIso8601String();
 
     for (final r in visibleHardwareRates) {
       final rawCode = r.code.trim().isNotEmpty ? r.code.trim() : r.name.trim();
-      final itemId = buildHardwareCatalogItemId(rawCode);
-      if (existingIds.contains(itemId) || !seenInBatch.add(itemId)) {
-        continue;
-      }
+      final baseId = buildHardwareCatalogItemId(rawCode);
+      final rawColorNote = (r.colorNote ?? '').trim();
+      final colors = splitHardwareCatalogColors(rawColorNote);
       final rawImg = (r.imageAssetPath ?? '').trim();
       final normalizedImg = rawImg.startsWith('assets/') ? '/$rawImg' : rawImg;
-      toInsert.add(
-        ErpInventoryItemModel(
-          id: itemId,
-          skuCode: rawCode,
-          rateKey: r.rateKey,
-          name: r.name,
-          brand: r.brand.trim().isNotEmpty ? r.brand.trim() : 'OTHER',
-          subCategory:
-              r.subCategory.trim().isNotEmpty ? r.subCategory.trim() : 'ทั่วไป',
-          colorNote: (r.colorNote ?? '').trim(),
-          unit: r.unit.trim().isNotEmpty ? r.unit.trim() : 'ชิ้น',
-          unitCost: _roundStock2(r.effectivePrice),
-          qtyOnHand: 0.0,
-          minStock: 0.0,
-          location: '',
-          imageUrl: normalizedImg,
-          isCustom: false,
-          isActive: true,
-          note: '',
-          updatedAt: nowIso,
-          syncStatus: 'synced',
-        ),
-      );
+
+      for (int i = 0; i < colors.length; i++) {
+        final col = colors[i];
+        final suf = hardwareColorVariantSuffix(col);
+        final itemId = i == 0 ? baseId : '${baseId}__${suf.toLowerCase()}';
+        final skuCode = i == 0 ? rawCode : '$rawCode-$suf';
+
+        if (!seenInBatch.add(itemId)) continue;
+
+        final existingMap = existingById[itemId];
+        if (existingMap != null) {
+          if (i == 0 && colors.length > 1) {
+            try {
+              final cur = ErpInventoryItemModel.fromDbMap(existingMap);
+              if (!cur.isCustom &&
+                  cur.colorNote.trim() == rawColorNote &&
+                  cur.colorNote.trim() != col) {
+                toUpgradeColor.add(cur.copyWith(colorNote: col));
+              }
+            } catch (_) {}
+          }
+          continue;
+        }
+
+        toInsert.add(
+          ErpInventoryItemModel(
+            id: itemId,
+            skuCode: skuCode,
+            rateKey: r.rateKey,
+            name: r.name,
+            brand: r.brand.trim().isNotEmpty ? r.brand.trim() : 'OTHER',
+            subCategory:
+                r.subCategory.trim().isNotEmpty ? r.subCategory.trim() : 'ทั่วไป',
+            colorNote: col,
+            unit: r.unit.trim().isNotEmpty ? r.unit.trim() : 'ชิ้น',
+            unitCost: _roundStock2(r.effectivePrice),
+            qtyOnHand: 0.0,
+            minStock: 0.0,
+            location: '',
+            imageUrl: normalizedImg,
+            isCustom: false,
+            isActive: true,
+            note: '',
+            updatedAt: nowIso,
+            syncStatus: 'synced',
+          ),
+        );
+      }
     }
 
-    if (toInsert.isEmpty) return 0;
+    if (toInsert.isEmpty && toUpgradeColor.isEmpty) return 0;
 
     await db.transaction((txn) async {
       final batch = txn.batch();
@@ -4058,6 +4174,14 @@ class AppDatabase {
           'erp_inventory_items',
           item.toDbMap(),
           conflictAlgorithm: ConflictAlgorithm.ignore,
+        );
+      }
+      for (final upgraded in toUpgradeColor) {
+        batch.update(
+          'erp_inventory_items',
+          {'payload_json': jsonEncode(upgraded.toCloudJson())},
+          where: 'id = ?',
+          whereArgs: [upgraded.id],
         );
       }
       await batch.commit(noResult: true);
@@ -4350,6 +4474,448 @@ class AppDatabase {
     });
   }
 
+  // =========================================================================
+  // PHASE 4 (v0.3.26) — SHOP TOOL STOCK & CHECKOUT / RETURN MANAGEMENT
+  // =========================================================================
+
+  Future<List<ErpToolItemModel>> listErpToolItems({
+    bool includeDeleted = false,
+  }) async {
+    final db = await database;
+    final rows = await db.query(
+      'erp_tool_items',
+      where: includeDeleted ? null : 'deleted_at IS NULL',
+      orderBy: 'category ASC, tool_code ASC',
+    );
+    return rows.map(ErpToolItemModel.fromDbMap).toList();
+  }
+
+  Future<ErpToolItemModel?> getErpToolItem(String id) async {
+    final db = await database;
+    final rows = await db.query(
+      'erp_tool_items',
+      where: 'id = ?',
+      whereArgs: [id],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return ErpToolItemModel.fromDbMap(rows.first);
+  }
+
+  Future<void> upsertErpToolItem(ErpToolItemModel item) async {
+    final db = await database;
+    await db.insert(
+      'erp_tool_items',
+      item.toDbMap(),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<String> generateNextLocalToolCode([String? preferredCode]) async {
+    final existing = await listErpToolItems(includeDeleted: true);
+    final used = existing
+        .map((e) => e.toolCode.trim().toUpperCase())
+        .where((s) => s.isNotEmpty)
+        .toSet();
+    final cleaned = (preferredCode ?? '')
+        .trim()
+        .toUpperCase()
+        .replaceAll(RegExp(r'[^A-Z0-9\-_]'), '');
+    if (cleaned.isNotEmpty && !used.contains(cleaned)) return cleaned;
+    final prefix = cleaned.isNotEmpty ? '$cleaned-' : 'TOOL-';
+    for (int i = 1; i <= 9999; i++) {
+      final cand = '$prefix${i.toString().padLeft(3, '0')}';
+      if (!used.contains(cand)) return cand;
+    }
+    return 'TOOL-${DateTime.now().millisecondsSinceEpoch.toRadixString(36).toUpperCase()}';
+  }
+
+  Future<ErpToolItemModel> saveLocalToolItem({
+    String? id,
+    String? toolCode,
+    required String name,
+    String category = 'เครื่องมือไฟฟ้า',
+    String brandModel = '',
+    String unit = 'เครื่อง',
+    double totalQty = 1.0,
+    double? maintenanceQty,
+    String location = '',
+    String imageUrl = '',
+    String note = '',
+  }) async {
+    final cleanName = name.trim();
+    if (cleanName.isEmpty) {
+      throw ArgumentError('กรุณาระบุชื่อเครื่องมือ');
+    }
+    final safeTotal = _roundStock2(totalQty < 0 ? 0 : totalQty);
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    final existing = (id != null && id.trim().isNotEmpty)
+        ? await getErpToolItem(id.trim())
+        : null;
+
+    final String resolvedCode;
+    if (existing != null &&
+        (toolCode == null ||
+            toolCode.trim().toUpperCase() == existing.toolCode.toUpperCase())) {
+      resolvedCode = existing.toolCode;
+    } else {
+      resolvedCode = await generateNextLocalToolCode(toolCode);
+    }
+
+    final safeMaint = maintenanceQty != null
+        ? _roundStock2(maintenanceQty < 0 ? 0 : maintenanceQty)
+        : (existing?.maintenanceQty ?? 0.0);
+
+    final model = ErpToolItemModel(
+      id: existing?.id ?? _generateCloudId('tl'),
+      toolCode: resolvedCode,
+      name: cleanName,
+      category: category.trim().isNotEmpty ? category.trim() : 'เครื่องมือไฟฟ้า',
+      brandModel: brandModel.trim(),
+      unit: unit.trim().isNotEmpty ? unit.trim() : 'เครื่อง',
+      totalQty: safeTotal,
+      checkedOutQty: existing?.checkedOutQty ?? 0.0,
+      maintenanceQty: safeMaint,
+      location: location.trim(),
+      imageUrl: imageUrl.trim(),
+      isActive: true,
+      note: note.trim(),
+      updatedAt: nowIso,
+      syncStatus: 'pending',
+    );
+    await upsertErpToolItem(model);
+    return recomputeLocalToolCheckedOutQty(model.id);
+  }
+
+  Future<void> deleteLocalToolItem(String id) async {
+    final existing = await getErpToolItem(id);
+    if (existing == null) return;
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    await upsertErpToolItem(
+      existing.copyWith(
+        isActive: false,
+        deletedAt: nowIso,
+        updatedAt: nowIso,
+        syncStatus: 'pending',
+      ),
+    );
+  }
+
+  Future<ErpToolItemModel> markLocalToolRepaired({
+    required String toolId,
+    double? repairedQty,
+  }) async {
+    final existing = await getErpToolItem(toolId);
+    if (existing == null) {
+      throw StateError('ไม่พบรายการเครื่องมือ ($toolId)');
+    }
+    final curMaint = existing.maintenanceQty;
+    final delta = (repairedQty != null && repairedQty > 0)
+        ? _roundStock2(min(curMaint, repairedQty))
+        : curMaint;
+    final nextMaint = _roundStock2(max(0.0, curMaint - delta));
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    final updated = existing.copyWith(
+      maintenanceQty: nextMaint,
+      updatedAt: nowIso,
+      syncStatus: 'pending',
+    );
+    await upsertErpToolItem(updated);
+    return updated;
+  }
+
+  Future<List<ErpToolCheckoutModel>> listErpToolCheckouts({
+    String? toolId,
+    String? status,
+    bool includeDeleted = false,
+    int limit = 400,
+  }) async {
+    final db = await database;
+    final whereParts = <String>[];
+    final args = <Object?>[];
+    if (!includeDeleted) {
+      whereParts.add('deleted_at IS NULL');
+    }
+    if (toolId != null && toolId.trim().isNotEmpty) {
+      whereParts.add('tool_id = ?');
+      args.add(toolId.trim());
+    }
+    if (status != null && status.trim().isNotEmpty) {
+      whereParts.add('status = ?');
+      args.add(status.trim().toUpperCase());
+    }
+    final rows = await db.query(
+      'erp_tool_checkouts',
+      where: whereParts.isEmpty ? null : whereParts.join(' AND '),
+      whereArgs: args.isEmpty ? null : args,
+      orderBy: 'checkout_date DESC, updated_at DESC',
+      limit: limit > 0 ? limit : 400,
+    );
+    return rows.map(ErpToolCheckoutModel.fromDbMap).toList();
+  }
+
+  Future<void> upsertErpToolCheckout(ErpToolCheckoutModel chk) async {
+    final db = await database;
+    await db.insert(
+      'erp_tool_checkouts',
+      chk.toDbMap(),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<String> _nextLocalToolCheckoutNoInExec(
+    DatabaseExecutor exec,
+    String isoDate,
+  ) async {
+    final m = RegExp(r'^(\d{4})-(\d{2})').firstMatch(isoDate.trim());
+    final ym = m != null
+        ? '${m.group(1)}${m.group(2)}'
+        : _todayLocalIsoDate().replaceAll('-', '').substring(0, 6);
+    final prefix = 'TL$ym';
+    final rows = await exec.query(
+      'erp_tool_checkouts',
+      columns: ['checkout_no'],
+      where: 'checkout_no LIKE ?',
+      whereArgs: ['$prefix%'],
+    );
+    int maxSeq = 0;
+    final tailDigits = RegExp(r'(\d+)$');
+    for (final r in rows) {
+      final numStr = (r['checkout_no'] as String?) ?? '';
+      if (!numStr.startsWith(prefix)) continue;
+      final tail = numStr.substring(prefix.length);
+      final dm = tailDigits.firstMatch(tail);
+      if (dm != null) {
+        final parsed = int.tryParse(dm.group(1)!) ?? 0;
+        if (parsed > maxSeq) maxSeq = parsed;
+      }
+    }
+    return '$prefix${(maxSeq + 1).toString().padLeft(4, '0')}';
+  }
+
+  Future<ErpToolItemModel> _recomputeToolCheckedOutInExec(
+    DatabaseExecutor exec,
+    String toolId,
+  ) async {
+    final toolRows = await exec.query(
+      'erp_tool_items',
+      where: 'id = ?',
+      whereArgs: [toolId],
+      limit: 1,
+    );
+    if (toolRows.isEmpty) {
+      throw StateError('ไม่พบรายการเครื่องมือ ($toolId)');
+    }
+    final curTool = ErpToolItemModel.fromDbMap(toolRows.first);
+    final openRows = await exec.query(
+      'erp_tool_checkouts',
+      where: "tool_id = ? AND status = 'OPEN' AND deleted_at IS NULL",
+      whereArgs: [toolId],
+    );
+    double sumOut = 0.0;
+    for (final r in openRows) {
+      final chk = ErpToolCheckoutModel.fromDbMap(r);
+      sumOut = _roundStock2(sumOut + chk.openRemainingQty);
+    }
+    final updatedTool = curTool.copyWith(checkedOutQty: sumOut);
+    await exec.insert(
+      'erp_tool_items',
+      updatedTool.toDbMap(),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+    return updatedTool;
+  }
+
+  Future<ErpToolItemModel> recomputeLocalToolCheckedOutQty(String toolId) async {
+    final db = await database;
+    return db.transaction((txn) => _recomputeToolCheckedOutInExec(txn, toolId));
+  }
+
+  Future<({ErpToolItemModel tool, ErpToolCheckoutModel checkout})>
+      recordLocalToolCheckout({
+    required String toolId,
+    required double qtyOut,
+    String? borrowerId,
+    required String borrowerName,
+    String? projectId,
+    String projectName = '',
+    String? checkoutDate,
+    String dueDate = '',
+    String checkedOutBy = '',
+    String note = '',
+  }) async {
+    final cleanBorrower = borrowerName.trim();
+    if (cleanBorrower.isEmpty) {
+      throw ArgumentError('กรุณาระบุชื่อช่างหรือผู้เบิกเครื่องมือ');
+    }
+    final cleanQty = _roundStock2(qtyOut);
+    if (cleanQty <= 0) {
+      throw ArgumentError('จำนวนเครื่องมือที่เบิกต้องมากกว่า 0');
+    }
+    final dateStr = (checkoutDate != null &&
+            RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(checkoutDate.trim()))
+        ? checkoutDate.trim()
+        : _todayLocalIsoDate();
+
+    final db = await database;
+    return db.transaction((txn) async {
+      final toolRows = await txn.query(
+        'erp_tool_items',
+        where: 'id = ? AND deleted_at IS NULL',
+        whereArgs: [toolId],
+        limit: 1,
+      );
+      if (toolRows.isEmpty) {
+        throw StateError('ไม่พบรายการเครื่องมือในคลัง');
+      }
+      final tool = ErpToolItemModel.fromDbMap(toolRows.first);
+      if (cleanQty > tool.availableQty + 1e-6) {
+        throw StateError(
+          'เครื่องมือ "${tool.name}" พร้อมเบิกเพียง ${tool.availableQty} ${tool.unit}',
+        );
+      }
+
+      final nowIso = DateTime.now().toUtc().toIso8601String();
+      final chkNo = await _nextLocalToolCheckoutNoInExec(txn, dateStr);
+      final chk = ErpToolCheckoutModel(
+        id: _generateCloudId('tlc'),
+        checkoutNo: chkNo,
+        toolId: tool.id,
+        status: 'OPEN',
+        qtyOut: cleanQty,
+        qtyReturned: 0.0,
+        damagedQty: 0.0,
+        borrowerId:
+            (borrowerId != null && borrowerId.trim().isNotEmpty) ? borrowerId.trim() : null,
+        borrowerName: cleanBorrower,
+        projectId:
+            (projectId != null && projectId.trim().isNotEmpty) ? projectId.trim() : null,
+        projectName: projectName.trim(),
+        checkoutDate: dateStr,
+        dueDate: dueDate.trim(),
+        returnedDate: '',
+        returnCondition: 'GOOD',
+        checkedOutBy: checkedOutBy.trim(),
+        returnedBy: '',
+        note: note.trim(),
+        returnNote: '',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        syncStatus: 'pending',
+      );
+      await txn.insert(
+        'erp_tool_checkouts',
+        chk.toDbMap(),
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+      final updatedTool = await _recomputeToolCheckedOutInExec(txn, tool.id);
+      return (tool: updatedTool, checkout: chk);
+    });
+  }
+
+  Future<({ErpToolItemModel tool, ErpToolCheckoutModel checkout})>
+      recordLocalToolReturn({
+    required String checkoutId,
+    double? returnQty,
+    String returnCondition = 'GOOD', // GOOD | DAMAGED | LOST
+    String? returnedDate,
+    String returnedBy = '',
+    String returnNote = '',
+  }) async {
+    final cond = returnCondition.trim().toUpperCase();
+    final safeCond =
+        (cond == 'DAMAGED' || cond == 'LOST') ? cond : 'GOOD';
+    final dateStr = (returnedDate != null &&
+            RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(returnedDate.trim()))
+        ? returnedDate.trim()
+        : _todayLocalIsoDate();
+
+    final db = await database;
+    return db.transaction((txn) async {
+      final chkRows = await txn.query(
+        'erp_tool_checkouts',
+        where: 'id = ? AND deleted_at IS NULL',
+        whereArgs: [checkoutId],
+        limit: 1,
+      );
+      if (chkRows.isEmpty) {
+        throw StateError('ไม่พบรายการเบิกเครื่องมือนี้');
+      }
+      final existing = ErpToolCheckoutModel.fromDbMap(chkRows.first);
+      final remaining = existing.openRemainingQty;
+      if (remaining <= 0) {
+        final tool = await _recomputeToolCheckedOutInExec(txn, existing.toolId);
+        return (tool: tool, checkout: existing);
+      }
+      final reqQty = (returnQty != null && returnQty.isFinite)
+          ? _roundStock2(returnQty)
+          : remaining;
+      if (reqQty <= 0) {
+        throw ArgumentError('กรุณาระบุจำนวนเครื่องมือที่คืนมากกว่า 0');
+      }
+      final actualReturn = _roundStock2(min(remaining, reqQty));
+      final nextReturned = _roundStock2(existing.qtyReturned + actualReturn);
+      final isFullyReturned = nextReturned >= existing.qtyOut - 1e-6;
+      final addedDamaged =
+          (safeCond == 'DAMAGED' || safeCond == 'LOST') ? actualReturn : 0.0;
+      final nowIso = DateTime.now().toUtc().toIso8601String();
+
+      final updatedChk = existing.copyWith(
+        qtyReturned: isFullyReturned ? existing.qtyOut : nextReturned,
+        damagedQty: _roundStock2(existing.damagedQty + addedDamaged),
+        status: isFullyReturned ? 'RETURNED' : 'OPEN',
+        returnedDate: dateStr,
+        returnCondition: safeCond,
+        returnedBy: returnedBy.trim().isNotEmpty
+            ? returnedBy.trim()
+            : existing.returnedBy,
+        returnNote: returnNote.trim().isNotEmpty
+            ? returnNote.trim()
+            : existing.returnNote,
+        updatedAt: nowIso,
+        syncStatus: 'pending',
+      );
+      await txn.insert(
+        'erp_tool_checkouts',
+        updatedChk.toDbMap(),
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+
+      if (addedDamaged > 0) {
+        final tRows = await txn.query(
+          'erp_tool_items',
+          where: 'id = ?',
+          whereArgs: [existing.toolId],
+          limit: 1,
+        );
+        if (tRows.isNotEmpty) {
+          final curTool = ErpToolItemModel.fromDbMap(tRows.first);
+          final mutatedTool = safeCond == 'LOST'
+              ? curTool.copyWith(
+                  totalQty: _roundStock2(max(0.0, curTool.totalQty - addedDamaged)),
+                  updatedAt: nowIso,
+                  syncStatus: 'pending',
+                )
+              : curTool.copyWith(
+                  maintenanceQty:
+                      _roundStock2(curTool.maintenanceQty + addedDamaged),
+                  updatedAt: nowIso,
+                  syncStatus: 'pending',
+                );
+          await txn.insert(
+            'erp_tool_items',
+            mutatedTool.toDbMap(),
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+        }
+      }
+
+      final updatedTool =
+          await _recomputeToolCheckedOutInExec(txn, existing.toolId);
+      return (tool: updatedTool, checkout: updatedChk);
+    });
+  }
+
   /// Purges cloud-synced (`sync_status = 'synced'`) ERP rows and cached
   /// pricing/discount data on logout or account switch so shared devices never
   /// leak OWNER/OFFICE financial, margin, or payroll data, while preserving
@@ -4372,6 +4938,7 @@ class AppDatabase {
         'erp_expenses',
         'erp_wht_certs',
         'erp_stock_transactions',
+        'erp_tool_checkouts',
       ]) {
         await txn.delete(table, where: "sync_status = 'synced'");
       }
@@ -4380,6 +4947,12 @@ class AppDatabase {
         'erp_inventory_items',
         where:
             "sync_status = 'synced' AND id NOT IN (SELECT DISTINCT item_id FROM erp_stock_transactions WHERE sync_status != 'synced' AND item_id IS NOT NULL)",
+      );
+      // Preserve synced tool items still referenced by unsynced local tool checkouts
+      await txn.delete(
+        'erp_tool_items',
+        where:
+            "sync_status = 'synced' AND id NOT IN (SELECT DISTINCT tool_id FROM erp_tool_checkouts WHERE sync_status != 'synced' AND tool_id IS NOT NULL)",
       );
 
       if (!preserveUnsyncedLocalPricing) {
@@ -4509,6 +5082,11 @@ class AppDatabase {
           );
     total += (stkRes.first['c'] as int?) ?? 0;
 
+    final toolChkRes = await db.rawQuery(
+      "SELECT COUNT(*) AS c FROM erp_tool_checkouts WHERE sync_status != 'synced'",
+    );
+    total += (toolChkRes.first['c'] as int?) ?? 0;
+
     if (canOffice) {
       for (final table in [
         'erp_contacts',
@@ -4516,6 +5094,7 @@ class AppDatabase {
         'erp_expenses',
         'erp_wht_certs',
         'erp_inventory_items',
+        'erp_tool_items',
       ]) {
         final r = await db.rawQuery(
           "SELECT COUNT(*) AS c FROM $table WHERE sync_status != 'synced'",

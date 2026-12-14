@@ -18,6 +18,7 @@ import '../pdf/pdf_fonts.dart';
 import '../services/cloud_sync_service.dart';
 import 'alupro_thumbnail_widgets.dart';
 import 'erp_hub_and_sales_screens.dart';
+import 'erp_tools_screen.dart';
 import 'theme_tokens.dart';
 
 final NumberFormat _invMoneyFmt = NumberFormat('#,##0.00', 'en_US');
@@ -750,6 +751,7 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
   late CloudSyncState _lastSyncState;
 
   String _brandFilter = 'ทั้งหมด';
+  String _colorFilter = 'ทุกสี';
   String _statusFilter = 'ทั้งหมด'; // ทั้งหมด | มีของ | ใกล้หมด | เป็น 0 | ติดลบ
   String _ledgerTypeFilter = 'ALL'; // ALL | IN | OUT | ADJUST | RETURN
 
@@ -891,6 +893,16 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
         if (it.brand.toUpperCase() != _brandFilter.toUpperCase()) return false;
       }
 
+      if (_colorFilter != 'ทุกสี') {
+        final cn = it.colorNote.trim().toLowerCase();
+        if (_colorFilter == 'สเตนเลส') {
+          if (!cn.contains('สเตนเลส') && !cn.contains('สแตนเลส')) return false;
+        } else {
+          final target = _colorFilter.replaceFirst(RegExp(r'^สี'), '').trim();
+          if (!cn.startsWith(target) && !cn.contains(target)) return false;
+        }
+      }
+
       switch (_statusFilter) {
         case 'มีของ':
           if (it.qtyOnHand <= 0) return false;
@@ -983,7 +995,7 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
     await _reload();
   }
 
-  Future<void> _openCreateCustomSkuSheet() async {
+  Future<void> _openCreateCustomSkuSheet({ErpInventoryItemModel? templateItem}) async {
     if (_loading || _loadError != null || !_canOffice) return;
     final created = await showModalBottomSheet<bool>(
       context: context,
@@ -993,6 +1005,7 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
       builder: (_) => _CreateCustomSkuSheet(
         existingItems: _items,
         actorName: _actorName,
+        templateItem: templateItem,
       ),
     );
     if (created == true) {
@@ -1495,6 +1508,48 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
                               ),
                             ),
                           ),
+                          if (item.colorNote.trim().isNotEmpty &&
+                              item.colorNote.trim() != 'ไม่มีสี')
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 1.5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: item.colorNote.trim().startsWith('ดำ')
+                                    ? const Color(0xFF1E293B)
+                                    : (item.colorNote.trim().startsWith('ขาว')
+                                        ? Colors.white
+                                        : (item.colorNote.trim().startsWith('ชา') ||
+                                                item.colorNote.trim().startsWith('บรอนซ์')
+                                            ? const Color(0xFFFEF3C7)
+                                            : const Color(0xFFE0F2FE))),
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(
+                                  color: item.colorNote.trim().startsWith('ดำ')
+                                      ? const Color(0xFF1E293B)
+                                      : (item.colorNote.trim().startsWith('ขาว')
+                                          ? const Color(0xFFCBD5E1)
+                                          : (item.colorNote.trim().startsWith('ชา') ||
+                                                  item.colorNote.trim().startsWith('บรอนซ์')
+                                              ? const Color(0xFFF59E0B)
+                                              : const Color(0xFF7DD3FC))),
+                                ),
+                              ),
+                              child: Text(
+                                formatHardwareColorBadgeLabel(item.colorNote),
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: item.colorNote.trim().startsWith('ดำ')
+                                      ? Colors.white
+                                      : (item.colorNote.trim().startsWith('ชา') ||
+                                              item.colorNote.trim().startsWith('บรอนซ์')
+                                          ? const Color(0xFF92400E)
+                                          : ToolkitColors.slateDark),
+                                ),
+                              ),
+                            ),
                           if (isLow)
                             Container(
                               padding: const EdgeInsets.symmetric(
@@ -1657,6 +1712,14 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
                     border: const Color(0xFFBFDBFE),
                     onPressed: () => _openQuickMoveDialog(item, 'RETURN'),
                   ),
+                if (_canOffice)
+                  _compactActionBtn(
+                    label: '+ เพิ่มสีอื่น',
+                    color: const Color(0xFF4338CA),
+                    bg: const Color(0xFFEEF2FF),
+                    border: const Color(0xFFC7D2FE),
+                    onPressed: () => _openCreateCustomSkuSheet(templateItem: item),
+                  ),
               ],
             ),
           ],
@@ -1778,6 +1841,35 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
                         visualDensity: VisualDensity.compact,
                         materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                         onSelected: (_) => setState(() => _brandFilter = b),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+                child: Row(
+                  children: const [
+                    'ทุกสี',
+                    'สีขาว',
+                    'สีดำ',
+                    'สีเงิน',
+                    'สีชา',
+                    'สีบรอนซ์',
+                    'สีเทา',
+                    'สเตนเลส',
+                  ].map((cf) {
+                    final sel = _colorFilter == cf;
+                    return Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: ChoiceChip(
+                        label: Text(cf, style: const TextStyle(fontSize: 11.5)),
+                        selected: sel,
+                        visualDensity: VisualDensity.compact,
+                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        onSelected: (_) => setState(() => _colorFilter = cf),
                       ),
                     );
                   }).toList(),
@@ -2157,6 +2249,17 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
         title: const Text('คลังสต็อกอุปกรณ์'),
         actions: [
           IconButton(
+            key: const ValueKey('inv_btn_open_tools'),
+            tooltip: 'สต๊อกเครื่องมือช่าง & เบิกใช้',
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const ErpToolsScreen()),
+              );
+            },
+            icon: const Icon(Icons.handyman_outlined),
+          ),
+          IconButton(
             tooltip: 'ซิงค์คลาวด์',
             onPressed: _syncing ? null : _syncNow,
             icon: _syncing
@@ -2171,7 +2274,7 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
             IconButton(
               key: const ValueKey('inv_btn_add_sku'),
               tooltip: 'เพิ่มอุปกรณ์ใหม่',
-              onPressed: _openCreateCustomSkuSheet,
+              onPressed: () => _openCreateCustomSkuSheet(),
               icon: const Icon(Icons.add_box_outlined),
             ),
           PopupMenuButton<String>(
@@ -3355,10 +3458,12 @@ class _InventoryItemDetailSheetState extends State<_InventoryItemDetailSheet> {
 class _CreateCustomSkuSheet extends StatefulWidget {
   final List<ErpInventoryItemModel> existingItems;
   final String actorName;
+  final ErpInventoryItemModel? templateItem;
 
   const _CreateCustomSkuSheet({
     required this.existingItems,
     required this.actorName,
+    this.templateItem,
   });
 
   @override
@@ -3379,6 +3484,24 @@ class _CreateCustomSkuSheetState extends State<_CreateCustomSkuSheet> {
   String? _draftCustomPhotoUri;
   String? _error;
   bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final tpl = widget.templateItem;
+    if (tpl != null) {
+      final baseSku = stripInventoryColorSuffix(tpl.skuCode);
+      _skuCtrl.text = '$baseSku-';
+      _nameCtrl.text = tpl.name;
+      _brandCtrl.text = tpl.brand;
+      _subCatCtrl.text = tpl.subCategory;
+      _unitCtrl.text = tpl.unit;
+      _costCtrl.text = tpl.unitCost > 0 ? _fmtStockQty(tpl.unitCost) : '';
+      _minCtrl.text = tpl.minStock > 0 ? _fmtStockQty(tpl.minStock) : '';
+      _locCtrl.text = tpl.location;
+      _draftCustomPhotoUri = tpl.imageUrl.isNotEmpty ? tpl.imageUrl : null;
+    }
+  }
 
   @override
   void dispose() {
@@ -3809,16 +3932,29 @@ class _ProjectStockIssueSheetState extends State<_ProjectStockIssueSheet> {
           ErpCalc.round2((priorByItem[t.itemId] ?? 0.0) - t.qtyDelta);
     }
 
-    // Aggregate BOM across all items in project
-    final agg = <String, ({String code, String name, String unit, double qty})>{};
+    // Aggregate BOM across all items in project (preserving per-opening color hint when present)
+    final agg = <String, ({String code, String name, String colorHint, String unit, double qty})>{};
     for (final it in widget.project.items) {
+      String itemColorHint = '';
+      for (final optEntry in it.selectedOptions.entries) {
+        final k = optEntry.key.toLowerCase();
+        if (k.contains('color') || k.contains('finish')) {
+          final v = optEntry.value.trim();
+          if (inferInventoryColorSuffix(v).isNotEmpty) {
+            itemColorHint = v;
+            break;
+          }
+        }
+      }
+      final colorSuffixKey = inferInventoryColorSuffix(itemColorHint);
       for (final h in it.hardware) {
         final code = h.code.trim();
         final name = h.name.trim();
         if (code.isEmpty && name.isEmpty) continue;
-        final key = code.isNotEmpty
+        final baseKey = code.isNotEmpty
             ? 'CODE:${normalizeInventorySkuKey(code)}'
             : 'NAME:${normalizeInventoryHardwareName(name)}';
+        final key = colorSuffixKey.isNotEmpty ? '$baseKey::$colorSuffixKey' : baseKey;
         final qtyVal = h.effectiveQty ?? 0.0;
         final unit = h.unitOrNote.trim().isNotEmpty ? h.unitOrNote.trim() : 'ชิ้น';
         final ex = agg[key];
@@ -3826,6 +3962,7 @@ class _ProjectStockIssueSheetState extends State<_ProjectStockIssueSheet> {
           agg[key] = (
             code: code,
             name: name.isNotEmpty ? name : code,
+            colorHint: itemColorHint,
             unit: unit,
             qty: ErpCalc.round2(qtyVal),
           );
@@ -3833,6 +3970,7 @@ class _ProjectStockIssueSheetState extends State<_ProjectStockIssueSheet> {
           agg[key] = (
             code: ex.code,
             name: ex.name,
+            colorHint: ex.colorHint,
             unit: ex.unit,
             qty: ErpCalc.round2(ex.qty + qtyVal),
           );
@@ -3844,6 +3982,7 @@ class _ProjectStockIssueSheetState extends State<_ProjectStockIssueSheet> {
       final matched = matchHardwareToInventory(
         code: entry.code,
         name: entry.name,
+        colorHint: entry.colorHint,
         inventory: widget.inventory,
       ).item;
       final priorIssued =

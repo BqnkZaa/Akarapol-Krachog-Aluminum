@@ -545,7 +545,7 @@ void main() {
           SeedRepository.instance.visibleHardwareRates,
         );
         final allItems = await AppDatabase.instance.listErpInventoryItems();
-        expect(allItems.length, 284);
+        expect(allItems.length, 434);
 
         final pdfBytes = await buildInventoryStockSheetPdf(
           items: allItems,

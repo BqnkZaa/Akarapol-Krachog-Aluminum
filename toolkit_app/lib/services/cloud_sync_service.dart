@@ -175,6 +175,8 @@ class _PushChunk {
   final List<ErpWhtCertModel> whtCerts;
   final List<ErpInventoryItemModel> inventoryItems;
   final List<ErpStockTxnModel> stockTransactions;
+  final List<ErpToolItemModel> toolItems;
+  final List<ErpToolCheckoutModel> toolCheckouts;
   final int estimatedBytes;
 
   const _PushChunk({
@@ -193,6 +195,8 @@ class _PushChunk {
     this.whtCerts = const [],
     this.inventoryItems = const [],
     this.stockTransactions = const [],
+    this.toolItems = const [],
+    this.toolCheckouts = const [],
     this.estimatedBytes = 0,
   });
 
@@ -209,7 +213,9 @@ class _PushChunk {
       expenses.isEmpty &&
       whtCerts.isEmpty &&
       inventoryItems.isEmpty &&
-      stockTransactions.isEmpty;
+      stockTransactions.isEmpty &&
+      toolItems.isEmpty &&
+      toolCheckouts.isEmpty;
 
   Map<String, dynamic> toMutationsMap() => {
         'projects': projMutations,
@@ -230,6 +236,8 @@ class _PushChunk {
         'whtCerts': whtCerts.map((w) => w.toCloudJson()).toList(),
         'inventoryItems': inventoryItems.map((i) => i.toCloudJson()).toList(),
         'stockTransactions': stockTransactions.map((t) => t.toCloudJson()).toList(),
+        'toolItems': toolItems.map((t) => t.toCloudJson()).toList(),
+        'toolCheckouts': toolCheckouts.map((c) => c.toCloudJson()).toList(),
       };
 }
 
@@ -284,6 +292,9 @@ class CloudSyncService {
 
   static Set<String>? _parseConfirmedStockTxnIds(Map<String, dynamic> decoded) =>
       _parseConfirmedIdSet(decoded, 'appliedStockTxnIds');
+
+  static Set<String>? _parseConfirmedToolCheckoutIds(Map<String, dynamic> decoded) =>
+      _parseConfirmedIdSet(decoded, 'appliedToolCheckoutIds');
 
   static int _roleRank(String role) {
     switch (role.trim().toUpperCase()) {
@@ -416,6 +427,8 @@ class CloudSyncService {
         'whtCerts': const <Map<String, dynamic>>[],
         'inventoryItems': const <Map<String, dynamic>>[],
         'stockTransactions': const <Map<String, dynamic>>[],
+        'toolItems': const <Map<String, dynamic>>[],
+        'toolCheckouts': const <Map<String, dynamic>>[],
       };
 
   Future<void> refreshStateFromLocal({bool clearError = false}) async {
@@ -673,6 +686,8 @@ class CloudSyncService {
     required List<ErpWhtCertModel> pendingWhts,
     required List<ErpInventoryItemModel> pendingInventoryItems,
     required List<ErpStockTxnModel> pendingStockTxns,
+    required List<ErpToolItemModel> pendingToolItems,
+    required List<ErpToolCheckoutModel> pendingToolCheckouts,
   }) {
     final hasAny = projMutations.isNotEmpty ||
         formulaOverrides.isNotEmpty ||
@@ -686,7 +701,9 @@ class CloudSyncService {
         pendingExps.isNotEmpty ||
         pendingWhts.isNotEmpty ||
         pendingInventoryItems.isNotEmpty ||
-        pendingStockTxns.isNotEmpty;
+        pendingStockTxns.isNotEmpty ||
+        pendingToolItems.isNotEmpty ||
+        pendingToolCheckouts.isNotEmpty;
     if (!hasAny) return const [];
 
     // Fast path check: if projects <= maxProjectsPerChunk and full payload <= maxPushChunkBytes,
@@ -708,6 +725,8 @@ class CloudSyncService {
         whtCerts: pendingWhts,
         inventoryItems: pendingInventoryItems,
         stockTransactions: pendingStockTxns,
+        toolItems: pendingToolItems,
+        toolCheckouts: pendingToolCheckouts,
       );
       final combinedBytes = utf8.encode(jsonEncode({
         'since': since,
@@ -731,6 +750,8 @@ class CloudSyncService {
             whtCerts: pendingWhts,
             inventoryItems: pendingInventoryItems,
             stockTransactions: pendingStockTxns,
+            toolItems: pendingToolItems,
+            toolCheckouts: pendingToolCheckouts,
             estimatedBytes: combinedBytes,
           ),
         ];
@@ -789,6 +810,8 @@ class CloudSyncService {
     var curWhts = <ErpWhtCertModel>[];
     var curInvItems = <ErpInventoryItemModel>[];
     var curStockTxns = <ErpStockTxnModel>[];
+    var curToolItems = <ErpToolItemModel>[];
+    var curToolCheckouts = <ErpToolCheckoutModel>[];
     var otherBytes = _chunkEnvelopeOverheadBytes +
         (curDiscounts != null
             ? utf8.encode(jsonEncode(curDiscounts)).length + 32
@@ -806,7 +829,9 @@ class CloudSyncService {
         curExps.isNotEmpty ||
         curWhts.isNotEmpty ||
         curInvItems.isNotEmpty ||
-        curStockTxns.isNotEmpty;
+        curStockTxns.isNotEmpty ||
+        curToolItems.isNotEmpty ||
+        curToolCheckouts.isNotEmpty;
 
     void flushOtherChunk() {
       if (!otherHasData()) return;
@@ -824,6 +849,8 @@ class CloudSyncService {
         whtCerts: curWhts,
         inventoryItems: curInvItems,
         stockTransactions: curStockTxns,
+        toolItems: curToolItems,
+        toolCheckouts: curToolCheckouts,
         estimatedBytes: otherBytes,
       ));
       curFormulas = <Map<String, dynamic>>[];
@@ -839,6 +866,8 @@ class CloudSyncService {
       curWhts = <ErpWhtCertModel>[];
       curInvItems = <ErpInventoryItemModel>[];
       curStockTxns = <ErpStockTxnModel>[];
+      curToolItems = <ErpToolItemModel>[];
+      curToolCheckouts = <ErpToolCheckoutModel>[];
       otherBytes = _chunkEnvelopeOverheadBytes;
     }
 
@@ -868,6 +897,8 @@ class CloudSyncService {
     addWithBudget(pendingWhts, (e) => e.toCloudJson(), (e) => curWhts.add(e));
     addWithBudget(pendingInventoryItems, (e) => e.toCloudJson(), (e) => curInvItems.add(e));
     addWithBudget(pendingStockTxns, (e) => e.toCloudJson(), (e) => curStockTxns.add(e));
+    addWithBudget(pendingToolItems, (e) => e.toCloudJson(), (e) => curToolItems.add(e));
+    addWithBudget(pendingToolCheckouts, (e) => e.toCloudJson(), (e) => curToolCheckouts.add(e));
     flushOtherChunk();
 
     return chunks;
@@ -880,6 +911,8 @@ class CloudSyncService {
     Set<String>? confirmedProjectIds,
     Set<String>? confirmedStockTxnIds,
     Set<String>? rejectedStockTxnIds,
+    Set<String>? confirmedToolCheckoutIds,
+    Set<String>? rejectedToolCheckoutIds,
     Map<String, Set<String>>? skipForceDeltaIds,
   }) async {
     Set<String> skipBucket(String key) => skipForceDeltaIds?[key] ?? const <String>{};
@@ -968,6 +1001,11 @@ class CloudSyncService {
         if (skipInv.contains(inv.id)) continue;
         await db.markErpRowSyncedIfUnchanged('erp_inventory_items', inv.id, inv.updatedAt);
       }
+      final skipTools = skipBucket('toolItems');
+      for (final tl in chunk.toolItems) {
+        if (skipTools.contains(tl.id)) continue;
+        await db.markErpRowSyncedIfUnchanged('erp_tool_items', tl.id, tl.updatedAt);
+      }
     }
     for (final stk in chunk.stockTransactions) {
       if (rejectedStockTxnIds != null && rejectedStockTxnIds.contains(stk.id)) {
@@ -978,6 +1016,18 @@ class CloudSyncService {
         continue;
       }
       await db.markStockTransactionSynced(stk.id);
+    }
+    final skipToolChks = skipBucket('toolCheckouts');
+    for (final chk in chunk.toolCheckouts) {
+      if (rejectedToolCheckoutIds != null && rejectedToolCheckoutIds.contains(chk.id)) {
+        await db.rollbackRejectedToolCheckout(chk.id);
+        continue;
+      }
+      if (confirmedToolCheckoutIds != null && !confirmedToolCheckoutIds.contains(chk.id)) {
+        continue;
+      }
+      if (skipToolChks.contains(chk.id)) continue;
+      await db.markErpRowSyncedIfUnchanged('erp_tool_checkouts', chk.id, chk.updatedAt);
     }
     if (session.canAccessPayroll) {
       final skipEmps = skipBucket('employees');
@@ -1529,6 +1579,54 @@ class CloudSyncService {
       pulled++;
     }
 
+    // Phase 4 v0.3.26 Shop Tool Stock & Tool Checkouts
+    final touchedToolsOnPull = <String>{};
+    for (final raw in (delta['toolItems'] as List<dynamic>? ?? const [])) {
+      if (_sessionGeneration != syncGen) return pulled;
+      final model = ErpToolItemModel.fromCloudJson(
+        raw as Map<String, dynamic>,
+        syncStatus: 'synced',
+      );
+      if (!canAccessOffice) {
+        await db.upsertErpToolItem(model);
+      } else {
+        await db.applyCloudErpRowIfNotNewerPending(
+          table: 'erp_tool_items',
+          id: model.id,
+          incomingUpdatedAt: model.updatedAt,
+          dbMap: model.toDbMap(),
+          syncStartedAt: syncStartedAt,
+          forceOverwrite: shouldForceEntity('toolItems', model.id),
+          pushedUpdatedAt: pushedEntityUpd('toolItems', model.id),
+        );
+      }
+      touchedToolsOnPull.add(model.id);
+      pulled++;
+    }
+    for (final raw in (delta['toolCheckouts'] as List<dynamic>? ?? const [])) {
+      if (_sessionGeneration != syncGen) return pulled;
+      final chk = ErpToolCheckoutModel.fromCloudJson(
+        raw as Map<String, dynamic>,
+        syncStatus: 'synced',
+      );
+      await db.applyCloudErpRowIfNotNewerPending(
+        table: 'erp_tool_checkouts',
+        id: chk.id,
+        incomingUpdatedAt: chk.updatedAt,
+        dbMap: chk.toDbMap(),
+        syncStartedAt: syncStartedAt,
+        forceOverwrite: shouldForceEntity('toolCheckouts', chk.id),
+        pushedUpdatedAt: pushedEntityUpd('toolCheckouts', chk.id),
+      );
+      if (chk.toolId.isNotEmpty) touchedToolsOnPull.add(chk.toolId);
+      pulled++;
+    }
+    for (final tid in touchedToolsOnPull) {
+      if (await db.getErpToolItem(tid) != null) {
+        await db.recomputeLocalToolCheckedOutQty(tid);
+      }
+    }
+
     return pulled;
   }
 
@@ -1628,6 +1726,12 @@ class CloudSyncService {
           : allPendingStockTxns
               .where((t) => t.txnType == 'OUT' || t.txnType == 'RETURN')
               .toList();
+      final pendingToolItems = session.canAccessOffice
+          ? (await db.listErpToolItems(includeDeleted: true))
+              .where((t) => t.syncStatus != 'synced')
+              .toList()
+          : <ErpToolItemModel>[];
+      final pendingToolCheckouts = await db.listPendingToolCheckouts();
 
       // Build project payloads with exact cost calculation so PC Web sees costs immediately
       final shopDefs = await db.getShopSelectionDefaults();
@@ -1898,6 +2002,8 @@ class CloudSyncService {
         pendingWhts: pendingWhts,
         pendingInventoryItems: pendingInventoryItems,
         pendingStockTxns: pendingStockTxns,
+        pendingToolItems: pendingToolItems,
+        pendingToolCheckouts: pendingToolCheckouts,
       );
 
       final bundleUri = Uri.parse('${session.serverUrl}/api/sync/bundle');
@@ -1922,6 +2028,8 @@ class CloudSyncService {
         'expenses': <String, String>{},
         'whtCerts': <String, String>{},
         'inventoryItems': <String, String>{},
+        'toolItems': <String, String>{},
+        'toolCheckouts': <String, String>{},
       };
       for (final ch in pushChunks) {
         for (final p in ch.pendingProjects) {
@@ -1978,6 +2086,12 @@ class CloudSyncService {
         }
         for (final inv in ch.inventoryItems) {
           pushedEntityUpdatedAt['inventoryItems']![inv.id] = inv.updatedAt;
+        }
+        for (final tl in ch.toolItems) {
+          pushedEntityUpdatedAt['toolItems']![tl.id] = tl.updatedAt;
+        }
+        for (final chk in ch.toolCheckouts) {
+          pushedEntityUpdatedAt['toolCheckouts']![chk.id] = chk.updatedAt;
         }
       }
 
@@ -2088,6 +2202,9 @@ class CloudSyncService {
             confirmedStockTxnIds: _parseConfirmedStockTxnIds(chunkDecoded),
             rejectedStockTxnIds:
                 _parseConfirmedIdSet(chunkDecoded, 'rejectedStockTxnIds'),
+            confirmedToolCheckoutIds: _parseConfirmedToolCheckoutIds(chunkDecoded),
+            rejectedToolCheckoutIds:
+                _parseConfirmedIdSet(chunkDecoded, 'rejectedToolCheckoutIds'),
             skipForceDeltaIds: chunkForceDelta,
           );
           if (_sessionGeneration != syncGen) return _abortedSyncResult;
@@ -2230,6 +2347,9 @@ class CloudSyncService {
               confirmedStockTxnIds: _parseConfirmedStockTxnIds(decoded),
               rejectedStockTxnIds:
                   _parseConfirmedIdSet(decoded, 'rejectedStockTxnIds'),
+              confirmedToolCheckoutIds: _parseConfirmedToolCheckoutIds(decoded),
+              rejectedToolCheckoutIds:
+                  _parseConfirmedIdSet(decoded, 'rejectedToolCheckoutIds'),
               skipForceDeltaIds: pageForceDelta,
             );
           }
@@ -2356,7 +2476,9 @@ class CloudSyncService {
           pendingExps.length +
           pendingWhts.length +
           pendingInventoryItems.length +
-          pendingStockTxns.length;
+          pendingStockTxns.length +
+          pendingToolItems.length +
+          pendingToolCheckouts.length;
 
       final rekeyNote = rekeyedNumbers.isNotEmpty
           ? ' • จัดเลขที่ใหม่อัตโนมัติ ${rekeyedNumbers.length} รายการ'

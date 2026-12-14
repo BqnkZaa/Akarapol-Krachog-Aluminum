@@ -31,13 +31,20 @@ type ApkMeta = {
   fileName: string;
   sizeMb: string;
   sha256: string;
+  fastFileName?: string;
+  fastSizeMb?: string;
+  fastSha256?: string;
   updatedAt: string;
 };
 
 const DIRECT_APK_URL =
   "https://akarapol-krachog-aluminum.vercel.app/downloads/akkaraphon-toolkit.apk";
+const FAST_DIRECT_APK_URL =
+  "https://akarapol-krachog-aluminum.vercel.app/downloads/akkaraphon-toolkit-arm64.apk";
 const MIRROR_APK_URL =
-  "https://github.com/BqnkZaa/Akarapol-Krachog-Aluminum/releases/download/v0.3.25/akkaraphon-toolkit.apk";
+  "https://github.com/BqnkZaa/Akarapol-Krachog-Aluminum/releases/download/v0.3.26/akkaraphon-toolkit.apk";
+const FAST_MIRROR_APK_URL =
+  "https://github.com/BqnkZaa/Akarapol-Krachog-Aluminum/releases/download/v0.3.26/akkaraphon-toolkit-arm64.apk";
 
 async function loadApkMeta(): Promise<ApkMeta> {
   const metaPath = path.join(
@@ -53,9 +60,9 @@ async function loadApkMeta(): Promise<ApkMeta> {
     return {
       appName: "อัครพลกระจกอลูมิเนียม",
       packageId: "com.akkaraphon.toolkit",
-      version: "0.3.25 (Online ERP + Hardware Stock)",
+      version: "0.3.26 (Online ERP + Hardware & Tool Stock)",
       fileName: "akkaraphon-toolkit.apk",
-      sizeMb: "52.51",
+      sizeMb: "30.00",
       sha256: "-",
       updatedAt: "-",
     };
@@ -64,7 +71,9 @@ async function loadApkMeta(): Promise<ApkMeta> {
 
 export default async function DownloadLandingPage() {
   const meta = await loadApkMeta();
-  const qrSvg = await QRCode.toString(DIRECT_APK_URL, {
+  const hasFastApk = Boolean(meta.fastSizeMb && meta.fastFileName);
+  const qrTargetUrl = hasFastApk ? FAST_DIRECT_APK_URL : DIRECT_APK_URL;
+  const qrSvg = await QRCode.toString(qrTargetUrl, {
     type: "svg",
     margin: 1,
     width: 112,
@@ -176,12 +185,12 @@ export default async function DownloadLandingPage() {
           </nav>
 
           <a
-            href="/downloads/akkaraphon-toolkit.apk"
+            href={hasFastApk ? `/downloads/${meta.fastFileName}` : "/downloads/akkaraphon-toolkit.apk"}
             download="akkaraphon-toolkit.apk"
             className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#0F2557] text-white text-xs sm:text-sm font-medium hover:bg-[#17357A] transition-colors duration-200 cursor-pointer"
           >
             <Download className="w-4 h-4 stroke-[1.75]" />
-            <span>ดาวน์โหลด .apk</span>
+            <span>ดาวน์โหลดด่วน {hasFastApk ? `(${meta.fastSizeMb} MB)` : ".apk"}</span>
           </a>
         </div>
       </header>
@@ -231,14 +240,34 @@ export default async function DownloadLandingPage() {
 
                 {/* Primary & Secondary Actions */}
                 <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-3 pt-1">
-                  <a
-                    href="/downloads/akkaraphon-toolkit.apk"
-                    download="akkaraphon-toolkit.apk"
-                    className="inline-flex items-center justify-center gap-2.5 px-6 py-3.5 rounded-xl bg-[#0F2557] text-white text-sm sm:text-base font-medium hover:bg-[#17357A] transition-colors duration-200 shadow-xs cursor-pointer"
-                  >
-                    <Download className="w-4 h-4 stroke-[1.75]" />
-                    <span>ดาวน์โหลดไฟล์ติดตั้ง ({meta.sizeMb} MB)</span>
-                  </a>
+                  {hasFastApk ? (
+                    <>
+                      <a
+                        href={`/downloads/${meta.fastFileName}`}
+                        download="akkaraphon-toolkit.apk"
+                        className="inline-flex items-center justify-center gap-2.5 px-6 py-3.5 rounded-xl bg-[#0F2557] text-white text-sm sm:text-base font-semibold hover:bg-[#17357A] transition-colors duration-200 shadow-xs cursor-pointer"
+                      >
+                        <Download className="w-4 h-4 stroke-[1.75]" />
+                        <span>ดาวน์โหลดด่วน 64-bit ({meta.fastSizeMb} MB)</span>
+                      </a>
+                      <a
+                        href={FAST_MIRROR_APK_URL}
+                        className="inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl bg-amber-500 text-white text-sm font-semibold hover:bg-amber-600 transition-colors duration-200 shadow-xs cursor-pointer"
+                      >
+                        <ExternalLink className="w-4 h-4 stroke-[1.75]" />
+                        <span>เซิร์ฟเวอร์สำรองความเร็วสูง ({meta.fastSizeMb} MB)</span>
+                      </a>
+                    </>
+                  ) : (
+                    <a
+                      href="/downloads/akkaraphon-toolkit.apk"
+                      download="akkaraphon-toolkit.apk"
+                      className="inline-flex items-center justify-center gap-2.5 px-6 py-3.5 rounded-xl bg-[#0F2557] text-white text-sm sm:text-base font-medium hover:bg-[#17357A] transition-colors duration-200 shadow-xs cursor-pointer"
+                    >
+                      <Download className="w-4 h-4 stroke-[1.75]" />
+                      <span>ดาวน์โหลดไฟล์ติดตั้ง ({meta.sizeMb} MB)</span>
+                    </a>
+                  )}
 
                   <Link
                     href="/erp"
@@ -257,11 +286,16 @@ export default async function DownloadLandingPage() {
                   </Link>
 
                   <a
-                    href={MIRROR_APK_URL}
-                    className="inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl bg-white border border-slate-300 text-slate-700 text-sm font-medium hover:bg-slate-50 hover:border-slate-400 transition-colors duration-200 cursor-pointer"
+                    href={hasFastApk ? "/downloads/akkaraphon-toolkit.apk" : MIRROR_APK_URL}
+                    download={hasFastApk ? "akkaraphon-toolkit.apk" : undefined}
+                    className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-white border border-slate-300 text-slate-700 text-xs sm:text-sm font-medium hover:bg-slate-50 hover:border-slate-400 transition-colors duration-200 cursor-pointer"
                   >
-                    <ExternalLink className="w-4 h-4 stroke-[1.75] text-slate-500" />
-                    <span>ลิงก์สำรอง (GitHub)</span>
+                    <Download className="w-4 h-4 stroke-[1.75] text-slate-500" />
+                    <span>
+                      {hasFastApk
+                        ? `รุ่นรองรับเครื่องเก่า 32-bit (${meta.sizeMb} MB)`
+                        : "ลิงก์สำรอง (GitHub)"}
+                    </span>
                   </a>
                 </div>
 
@@ -503,7 +537,9 @@ export default async function DownloadLandingPage() {
                   <div className="py-2.5 flex justify-between gap-4">
                     <dt className="text-slate-600">ขนาดไฟล์</dt>
                     <dd className="font-medium text-slate-900 text-right tabular-nums">
-                      {meta.sizeMb} MB
+                      {hasFastApk
+                        ? `${meta.fastSizeMb} MB (64-bit ด่วน) / ${meta.sizeMb} MB (Universal)`
+                        : `${meta.sizeMb} MB`}
                     </dd>
                   </div>
                   <div className="py-2.5 flex justify-between gap-4">

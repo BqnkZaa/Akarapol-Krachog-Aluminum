@@ -87,7 +87,7 @@ export async function GET(request: Request) {
 
     const lines = bomLines.map((bom) => {
       const matched = matchHardwareToInventory(
-        { code: bom.code, name: bom.name },
+        { code: bom.code, name: bom.name, colorHint: bom.colorHint },
         inventoryItems
       );
       const priorIssuedQty = matched.item
@@ -99,6 +99,7 @@ export async function GET(request: Request) {
         key: bom.key,
         code: bom.code,
         name: bom.name,
+        colorHint: bom.colorHint,
         qty: bom.qty,
         unit: bom.unit,
         hasNumericQty: bom.hasNumericQty,

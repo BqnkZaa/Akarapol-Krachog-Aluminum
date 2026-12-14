@@ -102,10 +102,10 @@ void main() {
 
       final insertedFirst =
           await AppDatabase.instance.ensureHardwareInventorySeeded(visible);
-      expect(insertedFirst, 284);
+      expect(insertedFirst, 434);
 
       final allItems = await AppDatabase.instance.listErpInventoryItems();
-      expect(allItems.length, 284);
+      expect(allItems.length, 434);
       // Seeded rows MUST start synced so they don't flood sync push!
       expect(await AppDatabase.instance.countPendingSyncItems(), 0);
 
@@ -839,7 +839,7 @@ void main() {
         });
         expect(matchedAfter.qtyOnHand, 7.0);
         expect(pendingInvItems, 0);
-        expect(totalItems, 284);
+        expect(totalItems, 434);
 
         // CANCELLED PO hides receive stock CTA
         await tester.pumpWidget(
@@ -867,7 +867,7 @@ void main() {
             SeedRepository.instance.visibleHardwareRates,
           );
           allItems = await AppDatabase.instance.listErpInventoryItems();
-          expect(allItems.length, 284);
+          expect(allItems.length, 434);
 
           // 1. Generate 258+ row PDF for both OWNER (with cost) & STAFF (without cost)
           final ownerPdf = await buildInventoryStockSheetPdf(
@@ -955,7 +955,7 @@ void main() {
           totalAfter = (await AppDatabase.instance.listErpInventoryItems()).length;
         });
         expect(aklAfter.qtyOnHand, 10.0);
-        expect(totalAfter, 284);
+        expect(totalAfter, 434);
       },
     );
   });

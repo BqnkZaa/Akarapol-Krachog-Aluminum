@@ -997,6 +997,130 @@ String buildHardwareCatalogItemId(String skuCode) {
 
 String normalizeInventorySkuKey(String raw) => raw.trim().toUpperCase();
 
+const Set<String> _nonMultiColorHardwareNotes = <String>{
+  'GET ON PAT. 300D',
+  'Mill',
+  'ดำ',
+  'พร้อมแขนและจุดหมุนบน-ล่าง',
+  'พร้อมไส้กุญแจ',
+  'ยางดำ',
+  'ล้อไนล่อนคู่ 8 ล้อ',
+  'สีดำ (ม้วนมาตรฐาน)',
+  'สเตนเลส 304',
+  'สแตนเลส PBM',
+  'สแตนเลส ซ้าย-ขวา',
+  'ไม่มีสี',
+};
+
+/// Splits a combined multi-color `colorNote` (e.g. `'ขาว, ดำ'`, `'ขาว / ดำ / ชา / บรอนซ์'`,
+/// `'สเตนเลสเงา (PS) / ด้าน (SS)'`) into distinct single-color labels.
+/// Must remain 100% 1:1 with `splitHardwareCatalogColors` in `src/lib/erp-inventory.ts`.
+List<String> splitHardwareCatalogColors(String rawColorNote) {
+  var c = rawColorNote.trim();
+  if (c.isEmpty) return const [''];
+  if (_nonMultiColorHardwareNotes.contains(c)) return [c];
+  if (c == 'สเตนเลสเงา (PS) / ด้าน (SS)') {
+    return const ['สเตนเลสเงา (PS)', 'สเตนเลสด้าน (SS)'];
+  }
+
+  var suffixMod = '';
+  final lrMatch = RegExp(r'^(.+?)\s*(\((?:ซ้าย|ขวา)[^)]*\))$').firstMatch(c);
+  if (lrMatch != null) {
+    final head = lrMatch.group(1)!.trim();
+    if (head.contains('/') || head.contains(',')) {
+      c = head;
+      suffixMod = ' ${lrMatch.group(2)!.trim()}';
+    }
+  }
+
+  if (!c.contains(',') && !c.contains('/')) {
+    return ['$c$suffixMod'];
+  }
+
+  final parts = c
+      .split(RegExp(r'[,/]'))
+      .map((p) => p.trim())
+      .where((p) => p.isNotEmpty)
+      .toList();
+  if (parts.length <= 1) {
+    return ['$c$suffixMod'];
+  }
+
+  return parts.map((p) {
+    var clean = p;
+    if (clean.startsWith('สี') && clean != 'สีดำ (ม้วนมาตรฐาน)') {
+      final stripped = clean.substring(2).trim();
+      if (stripped.isNotEmpty) clean = stripped;
+    }
+    return '$clean$suffixMod';
+  }).toList();
+}
+
+/// Deterministic uppercase SKU suffix for a color label (1:1 with Web `hardwareColorVariantSuffix`).
+String hardwareColorVariantSuffix(String colorLabel) {
+  final s = colorLabel.trim();
+  if (s.contains('สเตนเลสด้าน') || s.contains('(SS)')) return 'SS';
+  if (s.contains('สเตนเลสเงา') || s.contains('(PS)')) return 'PS';
+  if (s.startsWith('ขาว')) return 'WHT';
+  if (s.startsWith('ดำ')) return 'BLK';
+  if (s.startsWith('เงิน')) return 'SLV';
+  if (s.startsWith('ชา')) return 'BRN';
+  if (s.startsWith('บรอนซ์')) return 'BRZ';
+  if (s.startsWith('เทา')) return 'GRY';
+  if (s.startsWith('ไม่มีสี')) return 'RAW';
+  final slug = s.replaceAll(RegExp(r'[^a-zA-Z0-9]+'), '').toUpperCase();
+  return slug.isEmpty ? 'VAR' : slug;
+}
+
+/// Strips a trailing `-WHT`/`-BLK`/`-SLV`/`-BRN`/`-BRZ`/`-GRY`/`-RAW`/`-SS`/`-PS` color suffix
+/// so image registry and sibling-variant helpers find the base catalog SKU cleanly.
+String stripInventoryColorSuffix(String skuCode) {
+  return skuCode
+      .trim()
+      .replaceFirst(
+        RegExp(r'-(WHT|BLK|SLV|BRN|BRZ|GRY|RAW|SS|PS)$', caseSensitive: false),
+        '',
+      );
+}
+
+/// Maps a profile/project color name (e.g. `'ดำด้าน'`, `'อบขาว'`, `'ชา'`, `'เทาซาฮาร่า'`, `'อโนไดซ์'`)
+/// to the canonical hardware color suffix (`'BLK'`, `'WHT'`, `'BRN'`, `'GRY'`, `'SLV'`, `'BRZ'`).
+String inferInventoryColorSuffix(String rawColorHint) {
+  final s = rawColorHint.trim().toLowerCase();
+  if (s.isEmpty) return '';
+  if (s.contains('สเตนเลสด้าน') || s.contains('(ss)')) return 'SS';
+  if (s.contains('สเตนเลสเงา') || s.contains('(ps)')) return 'PS';
+  if (s.contains('ดำ') || s.contains('black')) return 'BLK';
+  if (s.contains('ขาว') || s.contains('white')) return 'WHT';
+  if (s.contains('เทา') || s.contains('ซาฮาร่า') || s.contains('grey') || s.contains('gray')) {
+    return 'GRY';
+  }
+  if (s.contains('ชา')) return 'BRN';
+  if (s.contains('บรอนซ์') || s.contains('bronze')) return 'BRZ';
+  if (s.contains('เงิน') || s.contains('อโนไดซ์') || s.contains('ธรรมชาติ') || s.contains('silver')) {
+    return 'SLV';
+  }
+  return '';
+}
+
+/// Human-friendly badge label for single-color `colorNote` values (e.g. `'ขาว'` -> `'สีขาว'`).
+String formatHardwareColorBadgeLabel(String colorNote) {
+  final c = colorNote.trim();
+  if (c.isEmpty) return '';
+  if (const {'ขาว', 'ดำ', 'เงิน', 'ชา', 'บรอนซ์', 'เทา'}.contains(c)) {
+    return 'สี$c';
+  }
+  if (c.startsWith('ขาว (') ||
+      c.startsWith('ดำ (') ||
+      c.startsWith('บรอนซ์ (') ||
+      c.startsWith('ชา (') ||
+      c.startsWith('เทา (') ||
+      c.startsWith('เงิน (')) {
+    return 'สี$c';
+  }
+  return c;
+}
+
 String normalizeInventoryHardwareName(String raw) {
   return raw
       .trim()
@@ -1006,17 +1130,37 @@ String normalizeInventoryHardwareName(String raw) {
       .replaceAll(RegExp(r'\s+'), '');
 }
 
-/// Smart SKU / Name matcher for Project BOM & PO receiving (100% parity with Web).
+/// Smart SKU / Name / Color matcher for Project BOM & PO receiving (100% parity with Web).
 ({ErpInventoryItemModel? item, String matchType}) matchHardwareToInventory({
   String code = '',
   String name = '',
+  String colorHint = '',
   required List<ErpInventoryItemModel> inventory,
 }) {
   final cleanCode = normalizeInventorySkuKey(code);
   final cleanName = name.trim().toLowerCase();
   final normName = normalizeInventoryHardwareName(name);
+  final wantedSuffix = inferInventoryColorSuffix(colorHint);
 
   if (cleanCode.isNotEmpty) {
+    if (wantedSuffix.isNotEmpty) {
+      final baseCode = stripInventoryColorSuffix(cleanCode);
+      // 1. Exact suffixed SKU match (e.g. AHD-ICSL050-BLK)
+      final suffixedCode = '$baseCode-$wantedSuffix';
+      for (final it in inventory) {
+        if (normalizeInventorySkuKey(it.skuCode) == suffixedCode) {
+          return (item: it, matchType: 'CODE');
+        }
+      }
+      // 2. Base SKU whose colorNote matches wantedSuffix (e.g. AHD-ICSL050 whose colorNote is 'ขาว' for WHT)
+      for (final it in inventory) {
+        final itSku = normalizeInventorySkuKey(it.skuCode);
+        if (itSku == baseCode &&
+            inferInventoryColorSuffix(it.colorNote) == wantedSuffix) {
+          return (item: it, matchType: 'CODE');
+        }
+      }
+    }
     for (final it in inventory) {
       if (normalizeInventorySkuKey(it.skuCode) == cleanCode) {
         return (item: it, matchType: 'CODE');
@@ -1386,4 +1530,381 @@ class ErpStockTxnModel {
         jsonDecode(m['payload_json'] as String) as Map<String, dynamic>,
         syncStatus: m['sync_status'] as String? ?? 'synced',
       );
+}
+
+// =============================================================================
+// PHASE 4 (v0.3.26) — SHOP TOOL STOCK & CHECKOUT / RETURN MANAGEMENT MODELS
+// =============================================================================
+
+const List<String> kDefaultToolCategories = <String>[
+  'เครื่องมือไฟฟ้า',
+  'เครื่องมือไร้สาย/แบตเตอรี่',
+  'เครื่องมือตัด/เจาะ',
+  'เครื่องมือวัด/ระดับ',
+  'เครื่องมือมือ (Hand Tools)',
+  'บันได/นั่งร้าน/เซฟตี้',
+  'อื่นๆ',
+];
+
+class ErpToolItemModel {
+  final String id;
+  final String toolCode;
+  final String name;
+  final String category;
+  final String brandModel;
+  final String unit;
+  final double totalQty;
+  final double checkedOutQty;
+  final double maintenanceQty;
+  final String location;
+  final String imageUrl;
+  final bool isActive;
+  final String note;
+  final String updatedAt;
+  final String? deletedAt;
+  final String syncStatus; // synced | pending
+
+  const ErpToolItemModel({
+    required this.id,
+    required this.toolCode,
+    required this.name,
+    this.category = 'เครื่องมือไฟฟ้า',
+    this.brandModel = '',
+    this.unit = 'เครื่อง',
+    this.totalQty = 1.0,
+    this.checkedOutQty = 0.0,
+    this.maintenanceQty = 0.0,
+    this.location = '',
+    this.imageUrl = '',
+    this.isActive = true,
+    this.note = '',
+    required this.updatedAt,
+    this.deletedAt,
+    this.syncStatus = 'pending',
+  });
+
+  double get availableQty {
+    final rem = totalQty - checkedOutQty - maintenanceQty;
+    if (!rem.isFinite || rem <= 0) return 0.0;
+    return (rem * 100.0).round() / 100.0;
+  }
+
+  String get localAssetImagePath {
+    final raw = imageUrl.trim();
+    if (raw.isEmpty) return '';
+    if (raw.startsWith('/assets/')) return raw.substring(1);
+    return raw;
+  }
+
+  ErpToolItemModel copyWith({
+    String? id,
+    String? toolCode,
+    String? name,
+    String? category,
+    String? brandModel,
+    String? unit,
+    double? totalQty,
+    double? checkedOutQty,
+    double? maintenanceQty,
+    String? location,
+    String? imageUrl,
+    bool? isActive,
+    String? note,
+    String? updatedAt,
+    String? deletedAt,
+    bool clearDeletedAt = false,
+    String? syncStatus,
+  }) =>
+      ErpToolItemModel(
+        id: id ?? this.id,
+        toolCode: toolCode ?? this.toolCode,
+        name: name ?? this.name,
+        category: category ?? this.category,
+        brandModel: brandModel ?? this.brandModel,
+        unit: unit ?? this.unit,
+        totalQty: totalQty ?? this.totalQty,
+        checkedOutQty: checkedOutQty ?? this.checkedOutQty,
+        maintenanceQty: maintenanceQty ?? this.maintenanceQty,
+        location: location ?? this.location,
+        imageUrl: imageUrl ?? this.imageUrl,
+        isActive: isActive ?? this.isActive,
+        note: note ?? this.note,
+        updatedAt: updatedAt ?? this.updatedAt,
+        deletedAt: clearDeletedAt ? null : (deletedAt ?? this.deletedAt),
+        syncStatus: syncStatus ?? this.syncStatus,
+      );
+
+  Map<String, dynamic> toCloudJson() => {
+        'id': id,
+        'toolCode': toolCode,
+        'name': name,
+        'category': category,
+        'brandModel': brandModel,
+        'unit': unit,
+        'totalQty': totalQty,
+        'checkedOutQty': checkedOutQty,
+        'maintenanceQty': maintenanceQty,
+        'location': location,
+        'imageUrl': imageUrl,
+        'isActive': isActive,
+        'note': note,
+        'updatedAt': updatedAt,
+        'deletedAt': deletedAt,
+      };
+
+  factory ErpToolItemModel.fromCloudJson(
+    Map<String, dynamic> j, {
+    String syncStatus = 'synced',
+  }) =>
+      ErpToolItemModel(
+        id: j['id'] as String,
+        toolCode: j['toolCode'] as String? ?? '',
+        name: j['name'] as String? ?? '',
+        category: (j['category'] as String?)?.trim().isNotEmpty == true
+            ? (j['category'] as String).trim()
+            : 'เครื่องมือไฟฟ้า',
+        brandModel: j['brandModel'] as String? ?? '',
+        unit: (j['unit'] as String?)?.trim().isNotEmpty == true
+            ? (j['unit'] as String).trim()
+            : 'เครื่อง',
+        totalQty: (j['totalQty'] as num?)?.toDouble() ?? 1.0,
+        checkedOutQty: (j['checkedOutQty'] as num?)?.toDouble() ?? 0.0,
+        maintenanceQty: (j['maintenanceQty'] as num?)?.toDouble() ?? 0.0,
+        location: j['location'] as String? ?? '',
+        imageUrl: j['imageUrl'] as String? ?? '',
+        isActive: j['isActive'] != false,
+        note: j['note'] as String? ?? '',
+        updatedAt:
+            j['updatedAt'] as String? ?? DateTime.now().toUtc().toIso8601String(),
+        deletedAt: j['deletedAt'] as String?,
+        syncStatus: syncStatus,
+      );
+
+  Map<String, dynamic> toDbMap() => {
+        'id': id,
+        'tool_code': toolCode,
+        'name': name,
+        'category': category,
+        'total_qty': totalQty,
+        'checked_out_qty': checkedOutQty,
+        'maintenance_qty': maintenanceQty,
+        'payload_json': jsonEncode(toCloudJson()),
+        'updated_at': updatedAt,
+        'deleted_at': deletedAt,
+        'sync_status': syncStatus,
+      };
+
+  factory ErpToolItemModel.fromDbMap(Map<String, dynamic> m) {
+    final decoded =
+        jsonDecode(m['payload_json'] as String) as Map<String, dynamic>;
+    final base = ErpToolItemModel.fromCloudJson(
+      decoded,
+      syncStatus: m['sync_status'] as String? ?? 'synced',
+    );
+    return base.copyWith(
+      totalQty: (m['total_qty'] as num?)?.toDouble() ?? base.totalQty,
+      checkedOutQty:
+          (m['checked_out_qty'] as num?)?.toDouble() ?? base.checkedOutQty,
+      maintenanceQty:
+          (m['maintenance_qty'] as num?)?.toDouble() ?? base.maintenanceQty,
+      deletedAt: m['deleted_at'] as String?,
+      clearDeletedAt: m['deleted_at'] == null,
+    );
+  }
+}
+
+class ErpToolCheckoutModel {
+  final String id;
+  final String checkoutNo;
+  final String toolId;
+  final String status; // OPEN | RETURNED
+  final double qtyOut;
+  final double qtyReturned;
+  final double damagedQty;
+  final String? borrowerId;
+  final String borrowerName;
+  final String? projectId;
+  final String projectName;
+  final String checkoutDate; // YYYY-MM-DD
+  final String dueDate;
+  final String returnedDate;
+  final String returnCondition; // GOOD | DAMAGED | LOST
+  final String checkedOutBy;
+  final String returnedBy;
+  final String note;
+  final String returnNote;
+  final String createdAt;
+  final String updatedAt;
+  final String? deletedAt;
+  final String syncStatus; // synced | pending
+
+  const ErpToolCheckoutModel({
+    required this.id,
+    required this.checkoutNo,
+    required this.toolId,
+    this.status = 'OPEN',
+    this.qtyOut = 1.0,
+    this.qtyReturned = 0.0,
+    this.damagedQty = 0.0,
+    this.borrowerId,
+    required this.borrowerName,
+    this.projectId,
+    this.projectName = '',
+    required this.checkoutDate,
+    this.dueDate = '',
+    this.returnedDate = '',
+    this.returnCondition = 'GOOD',
+    this.checkedOutBy = '',
+    this.returnedBy = '',
+    this.note = '',
+    this.returnNote = '',
+    required this.createdAt,
+    required this.updatedAt,
+    this.deletedAt,
+    this.syncStatus = 'pending',
+  });
+
+  double get openRemainingQty {
+    if (status.toUpperCase() == 'RETURNED') return 0.0;
+    final rem = qtyOut - qtyReturned;
+    if (!rem.isFinite || rem <= 0) return 0.0;
+    return (rem * 100.0).round() / 100.0;
+  }
+
+  ErpToolCheckoutModel copyWith({
+    String? id,
+    String? checkoutNo,
+    String? toolId,
+    String? status,
+    double? qtyOut,
+    double? qtyReturned,
+    double? damagedQty,
+    String? borrowerId,
+    String? borrowerName,
+    String? projectId,
+    String? projectName,
+    String? checkoutDate,
+    String? dueDate,
+    String? returnedDate,
+    String? returnCondition,
+    String? checkedOutBy,
+    String? returnedBy,
+    String? note,
+    String? returnNote,
+    String? createdAt,
+    String? updatedAt,
+    String? deletedAt,
+    bool clearDeletedAt = false,
+    String? syncStatus,
+  }) =>
+      ErpToolCheckoutModel(
+        id: id ?? this.id,
+        checkoutNo: checkoutNo ?? this.checkoutNo,
+        toolId: toolId ?? this.toolId,
+        status: status ?? this.status,
+        qtyOut: qtyOut ?? this.qtyOut,
+        qtyReturned: qtyReturned ?? this.qtyReturned,
+        damagedQty: damagedQty ?? this.damagedQty,
+        borrowerId: borrowerId ?? this.borrowerId,
+        borrowerName: borrowerName ?? this.borrowerName,
+        projectId: projectId ?? this.projectId,
+        projectName: projectName ?? this.projectName,
+        checkoutDate: checkoutDate ?? this.checkoutDate,
+        dueDate: dueDate ?? this.dueDate,
+        returnedDate: returnedDate ?? this.returnedDate,
+        returnCondition: returnCondition ?? this.returnCondition,
+        checkedOutBy: checkedOutBy ?? this.checkedOutBy,
+        returnedBy: returnedBy ?? this.returnedBy,
+        note: note ?? this.note,
+        returnNote: returnNote ?? this.returnNote,
+        createdAt: createdAt ?? this.createdAt,
+        updatedAt: updatedAt ?? this.updatedAt,
+        deletedAt: clearDeletedAt ? null : (deletedAt ?? this.deletedAt),
+        syncStatus: syncStatus ?? this.syncStatus,
+      );
+
+  Map<String, dynamic> toCloudJson() => {
+        'id': id,
+        'checkoutNo': checkoutNo,
+        'toolId': toolId,
+        'status': status,
+        'qtyOut': qtyOut,
+        'qtyReturned': qtyReturned,
+        'damagedQty': damagedQty,
+        'borrowerId': borrowerId,
+        'borrowerName': borrowerName,
+        'projectId': projectId,
+        'projectName': projectName,
+        'checkoutDate': checkoutDate,
+        'dueDate': dueDate,
+        'returnedDate': returnedDate,
+        'returnCondition': returnCondition,
+        'checkedOutBy': checkedOutBy,
+        'returnedBy': returnedBy,
+        'note': note,
+        'returnNote': returnNote,
+        'createdAt': createdAt,
+        'updatedAt': updatedAt,
+        'deletedAt': deletedAt,
+      };
+
+  factory ErpToolCheckoutModel.fromCloudJson(
+    Map<String, dynamic> j, {
+    String syncStatus = 'synced',
+  }) =>
+      ErpToolCheckoutModel(
+        id: j['id'] as String,
+        checkoutNo: j['checkoutNo'] as String? ?? '',
+        toolId: j['toolId'] as String? ?? '',
+        status: (j['status'] as String? ?? 'OPEN').trim().toUpperCase(),
+        qtyOut: (j['qtyOut'] as num?)?.toDouble() ?? 1.0,
+        qtyReturned: (j['qtyReturned'] as num?)?.toDouble() ?? 0.0,
+        damagedQty: (j['damagedQty'] as num?)?.toDouble() ?? 0.0,
+        borrowerId: j['borrowerId'] as String?,
+        borrowerName: j['borrowerName'] as String? ?? '',
+        projectId: j['projectId'] as String?,
+        projectName: j['projectName'] as String? ?? '',
+        checkoutDate: j['checkoutDate'] as String? ?? '',
+        dueDate: j['dueDate'] as String? ?? '',
+        returnedDate: j['returnedDate'] as String? ?? '',
+        returnCondition:
+            (j['returnCondition'] as String? ?? 'GOOD').trim().toUpperCase(),
+        checkedOutBy: j['checkedOutBy'] as String? ?? '',
+        returnedBy: j['returnedBy'] as String? ?? '',
+        note: j['note'] as String? ?? '',
+        returnNote: j['returnNote'] as String? ?? '',
+        createdAt:
+            j['createdAt'] as String? ?? DateTime.now().toUtc().toIso8601String(),
+        updatedAt:
+            j['updatedAt'] as String? ?? DateTime.now().toUtc().toIso8601String(),
+        deletedAt: j['deletedAt'] as String?,
+        syncStatus: syncStatus,
+      );
+
+  Map<String, dynamic> toDbMap() => {
+        'id': id,
+        'checkout_no': checkoutNo,
+        'tool_id': toolId,
+        'status': status,
+        'borrower_name': borrowerName,
+        'checkout_date': checkoutDate,
+        'payload_json': jsonEncode(toCloudJson()),
+        'updated_at': updatedAt,
+        'deleted_at': deletedAt,
+        'sync_status': syncStatus,
+      };
+
+  factory ErpToolCheckoutModel.fromDbMap(Map<String, dynamic> m) {
+    final decoded =
+        jsonDecode(m['payload_json'] as String) as Map<String, dynamic>;
+    final base = ErpToolCheckoutModel.fromCloudJson(
+      decoded,
+      syncStatus: m['sync_status'] as String? ?? 'synced',
+    );
+    return base.copyWith(
+      status: (m['status'] as String?) ?? base.status,
+      deletedAt: m['deleted_at'] as String?,
+      clearDeletedAt: m['deleted_at'] == null,
+    );
+  }
 }

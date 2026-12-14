@@ -24,6 +24,7 @@ import {
   Tag,
   ShieldAlert,
   Boxes,
+  Hammer,
 } from "lucide-react";
 
 export interface ErpShellUser {
@@ -59,7 +60,8 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { href: "/erp", label: "ภาพรวมกิจการ", icon: LayoutDashboard, exact: true },
       { href: "/erp/projects", label: "โปรเจกต์ & ทำราคา", staffLabel: "โปรเจกต์หน้างาน", icon: FolderKanban },
-      { href: "/erp/inventory", label: "คลังสต็อกอุปกรณ์ (258+)", icon: Boxes },
+      { href: "/erp/inventory", label: "คลังสต็อกอุปกรณ์ (แยกสี)", icon: Boxes },
+      { href: "/erp/tools", label: "สต๊อกเครื่องมือ & เบิกใช้", icon: Hammer },
       { href: "/erp/prices", label: "ราคาวัสดุคลาวด์ (ซิงค์ APK)", icon: Tag, roles: ["OWNER", "OFFICE"] },
       { href: "/formula-studio", label: "ปรับสูตรตัด (Cloud Studio)", icon: Wrench, roles: ["OWNER", "OFFICE"] },
     ],

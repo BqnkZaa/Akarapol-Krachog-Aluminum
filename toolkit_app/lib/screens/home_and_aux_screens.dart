@@ -12,6 +12,7 @@ import 'catalog_and_input_screens.dart';
 import 'cloud_auth_and_sync_screen.dart';
 import 'custom_system_studio_screens.dart';
 import 'erp_hub_and_sales_screens.dart';
+import 'erp_tools_screen.dart';
 import 'projects_and_quotation_screens.dart';
 import 'result_and_pricing_screens.dart';
 import 'theme_tokens.dart';
@@ -353,6 +354,32 @@ class HomeScreen extends StatelessWidget {
                             context,
                             MaterialPageRoute(
                               builder: (_) => const ErpHubScreen(),
+                            ),
+                          );
+                        },
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 12),
+
+                  // Phase 4 Shop Tool Stock & Tool Checkout Card (1-tap from HomeScreen for both Owner/Office & Technicians)
+                  ValueListenableBuilder<CloudSyncState>(
+                    valueListenable: CloudSyncService.instance.state,
+                    builder: (context, syncSt, _) {
+                      final isStaff = _isStaffLoggedIn(syncSt);
+                      return _HomeWideCard(
+                        key: const ValueKey('home_tools_stock_card'),
+                        icon: Icons.handyman_rounded,
+                        iconColor: const Color(0xFF4F46E5),
+                        title: 'สต๊อกเครื่องมือช่าง & เบิกเครื่องมือใช้',
+                        subtitle: isStaff
+                            ? 'เช็คเครื่องมือพร้อมเบิก • บันทึกเบิกเครื่องมือไปหน้างาน • คืนเครื่องมือ'
+                            : 'ลงทะเบียนเครื่องมือประจำร้าน • บันทึกช่างเบิกใช้หน้างาน • รับคืน/แจ้งซ่อม',
+                        onTap: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => const ErpToolsScreen(),
                             ),
                           );
                         },
@@ -893,6 +920,7 @@ class _HomeWideCard extends StatelessWidget {
   final VoidCallback onTap;
 
   const _HomeWideCard({
+    super.key,
     required this.icon,
     required this.iconColor,
     required this.title,

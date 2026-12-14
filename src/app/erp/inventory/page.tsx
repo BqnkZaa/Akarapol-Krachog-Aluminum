@@ -23,6 +23,8 @@ import {
   Boxes,
   MapPin,
   ImagePlus,
+  Hammer,
+  Palette,
 } from "lucide-react";
 import { formatMoney, formatThaiDate, getLastDayOfMonth, round2 } from "@/lib/erp-calc";
 import { currentBangkokYearMonth, todayBangkokIso } from "@/lib/bangkok-date";
@@ -150,6 +152,7 @@ export default function ErpInventoryPage() {
   const [search, setSearch] = useState("");
   const [brandFilter, setBrandFilter] = useState("ALL");
   const [subCatFilter, setSubCatFilter] = useState("ALL");
+  const [colorFilter, setColorFilter] = useState("ALL");
   const [statusFilter, setStatusFilter] = useState<
     "ALL" | "LOW" | "IN_STOCK" | "ZERO" | "NEGATIVE"
   >("ALL");
@@ -319,6 +322,14 @@ export default function ErpInventoryPage() {
       if (tab === "LOW" && !it.isLowStock) return false;
       if (brandFilter !== "ALL" && it.brand !== brandFilter) return false;
       if (subCatFilter !== "ALL" && it.subCategory !== subCatFilter) return false;
+      if (colorFilter !== "ALL") {
+        const cn = (it.colorNote || "").trim().toLowerCase();
+        if (colorFilter === "STAINLESS") {
+          if (!cn.includes("สเตนเลส") && !cn.includes("สแตนเลส")) return false;
+        } else if (!cn.startsWith(colorFilter) && !cn.includes(colorFilter)) {
+          return false;
+        }
+      }
       if (tab === "STOCK") {
         if (statusFilter === "LOW" && !it.isLowStock) return false;
         if (statusFilter === "IN_STOCK" && it.qtyOnHand <= 0) return false;
@@ -337,7 +348,7 @@ export default function ErpInventoryPage() {
         it.location.toLowerCase().includes(q)
       );
     });
-  }, [items, tab, search, brandFilter, subCatFilter, statusFilter]);
+  }, [items, tab, search, brandFilter, subCatFilter, colorFilter, statusFilter]);
 
   const lowStockItems = useMemo(() => items.filter((it) => it.isLowStock), [items]);
 
@@ -430,6 +441,24 @@ export default function ErpInventoryPage() {
     setSkuMinStock(item.minStock);
     setSkuLocation(item.location);
     setSkuInitialQty(item.qtyOnHand);
+    setSkuNote(item.note);
+    setSkuImageUrl(item.imageUrl || "");
+  }
+
+  function openCloneColorSku(item: InventoryItemDto) {
+    const baseSku = item.skuCode.replace(/-(WHT|BLK|SLV|BRN|BRZ|GRY|RAW|SS|PS)$/i, "");
+    setError("");
+    setSkuModal({ mode: "CREATE" });
+    setSkuCode(`${baseSku}-`);
+    setSkuName(item.name);
+    setSkuBrand(item.brand);
+    setSkuSubCat(item.subCategory);
+    setSkuColor("");
+    setSkuUnit(item.unit);
+    setSkuCost(item.unitCost);
+    setSkuMinStock(item.minStock);
+    setSkuLocation(item.location);
+    setSkuInitialQty(0);
     setSkuNote(item.note);
     setSkuImageUrl(item.imageUrl || "");
   }
@@ -563,7 +592,7 @@ export default function ErpInventoryPage() {
         <div>
           <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2.5">
             <Boxes className="w-6 h-6 text-blue-700" />
-            คลังสต็อกอุปกรณ์ฮาร์ดแวร์ (284+ รายการ)
+            คลังสต็อกอุปกรณ์ฮาร์ดแวร์ (แยกนับสต๊อกตามสี)
           </h1>
           <p className="text-sm text-slate-500">
             {canSeeCost
@@ -573,6 +602,13 @@ export default function ErpInventoryPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href="/erp/tools"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs"
+          >
+            <Hammer className="w-4 h-4" />
+            สต๊อกเครื่องมือช่าง & เบิกใช้
+          </Link>
           {canSeeCost && (
             <button
               type="button"
@@ -864,6 +900,36 @@ export default function ErpInventoryPage() {
                 แสดง {filteredItems.length} รายการ
               </span>
             </div>
+
+            <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-100">
+              <span className="text-[11px] font-bold text-slate-400 mr-1 inline-flex items-center gap-1">
+                <Palette className="w-3 h-3" />
+                สี:
+              </span>
+              {[
+                { k: "ALL", label: "ทุกสี" },
+                { k: "ขาว", label: "สีขาว" },
+                { k: "ดำ", label: "สีดำ" },
+                { k: "เงิน", label: "สีเงิน" },
+                { k: "ชา", label: "สีชา" },
+                { k: "บรอนซ์", label: "สีบรอนซ์" },
+                { k: "เทา", label: "สีเทา" },
+                { k: "STAINLESS", label: "สเตนเลส" },
+              ].map((cf) => (
+                <button
+                  key={cf.k}
+                  type="button"
+                  onClick={() => setColorFilter(cf.k)}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold ${
+                    colorFilter === cf.k
+                      ? "bg-slate-900 text-white"
+                      : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                  }`}
+                >
+                  {cf.label}
+                </button>
+              ))}
+            </div>
           </div>
 
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-x-auto">
@@ -950,6 +1016,23 @@ export default function ErpInventoryPage() {
                             <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
                               {it.brand === "MARKET" ? "ชุดท้องตลาด" : it.brand}
                             </span>
+                            {it.colorNote && (
+                              <span
+                                className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                                  it.colorNote.startsWith("ดำ")
+                                    ? "bg-slate-800 text-white border-slate-800"
+                                    : it.colorNote.startsWith("ขาว")
+                                    ? "bg-white text-slate-800 border-slate-300"
+                                    : it.colorNote.startsWith("ชา") || it.colorNote.startsWith("บรอนซ์")
+                                    ? "bg-amber-50 text-amber-900 border-amber-300"
+                                    : "bg-sky-50 text-sky-800 border-sky-200"
+                                }`}
+                              >
+                                {["ขาว", "ดำ", "เงิน", "ชา", "บรอนซ์", "เทา"].includes(it.colorNote.trim())
+                                  ? `สี${it.colorNote.trim()}`
+                                  : it.colorNote}
+                              </span>
+                            )}
                             {it.isCustom && (
                               <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-purple-50 text-purple-700">
                                 กำหนดเอง
@@ -1050,6 +1133,16 @@ export default function ErpInventoryPage() {
                             >
                               <History className="w-3.5 h-3.5" />
                             </button>
+                            {canSeeCost && (
+                              <button
+                                type="button"
+                                onClick={() => openCloneColorSku(it)}
+                                title="เพิ่มสีอื่นของรหัสอุปกรณ์นี้"
+                                className="px-1.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[11px] font-bold"
+                              >
+                                +สี
+                              </button>
+                            )}
                             {canSeeCost && (
                               <button
                                 type="button"

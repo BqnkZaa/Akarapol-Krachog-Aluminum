@@ -770,8 +770,16 @@ class AluproImageRegistry {
     required String code,
     String name = '',
   }) {
-    final clean = code.trim();
-    if (clean.isNotEmpty) {
+    final rawClean = code.trim();
+    final strippedClean = rawClean.replaceFirst(
+      RegExp(r'-(WHT|BLK|SLV|BRN|BRZ|GRY|RAW|SS|PS)$', caseSensitive: false),
+      '',
+    );
+    for (final clean in <String>[
+      rawClean,
+      if (strippedClean != rawClean) strippedClean,
+    ]) {
+      if (clean.isEmpty) continue;
       final upper = clean.toUpperCase();
       if (upper == 'MKT-SL-BMP' && name.contains('เหลี่ยม')) {
         return 'assets/hardware/mkt_sl_bmp_sq.jpg';
@@ -787,6 +795,7 @@ class AluproImageRegistry {
       final direct = _hardwareCodes[clean] ?? _hardwareCodes[upper];
       if (direct != null) return _toAsset(direct);
     }
+    final clean = strippedClean;
 
     final hay = '$clean $name'.toLowerCase();
     if (hay.contains('มือจับฝังล็อก+กุญแจ') ||

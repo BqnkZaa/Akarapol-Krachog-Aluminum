@@ -1011,3 +1011,66 @@ model ErpStockTransaction {
   @@index([createdAt])
   @@map("erp_stock_transactions")
 }
+
+// =============================================================
+// PHASE 4 — SHOP TOOL STOCK & CHECKOUT / RETURN MANAGEMENT (v0.3.26)
+// Additive tables only — Empty by default so shop owner populates own tools
+// =============================================================
+
+model ErpToolItem {
+  id             String    @id @default(cuid())
+  toolCode       String    @unique
+  name           String
+  category       String    @default("เครื่องมือไฟฟ้า")
+  brandModel     String    @default("")
+  unit           String    @default("เครื่อง")
+  totalQty       Float     @default(1)
+  checkedOutQty  Float     @default(0)
+  maintenanceQty Float     @default(0)
+  location       String    @default("")
+  imageUrl       String    @default("")
+  isActive       Boolean   @default(true)
+  note           String    @default("")
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  deletedAt      DateTime?
+
+  checkouts ErpToolCheckout[]
+
+  @@index([category])
+  @@index([updatedAt])
+  @@map("erp_tool_items")
+}
+
+model ErpToolCheckout {
+  id              String    @id @default(cuid())
+  checkoutNo      String    @unique // e.g. "TL2026120001"
+  toolId          String
+  status          String    @default("OPEN") // OPEN | RETURNED
+  qtyOut          Float     @default(1)
+  qtyReturned     Float     @default(0)
+  damagedQty      Float     @default(0)
+  borrowerId      String?
+  borrowerName    String
+  projectId       String?
+  projectName     String    @default("")
+  checkoutDate    String    // YYYY-MM-DD
+  dueDate         String    @default("")
+  returnedDate    String    @default("")
+  returnCondition String    @default("GOOD") // GOOD | DAMAGED | LOST
+  checkedOutBy    String    @default("")
+  returnedBy      String    @default("")
+  note            String    @default("")
+  returnNote      String    @default("")
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  deletedAt       DateTime?
+
+  tool ErpToolItem @relation(fields: [toolId], references: [id], onDelete: Cascade)
+
+  @@index([toolId])
+  @@index([status])
+  @@index([checkoutDate])
+  @@index([updatedAt])
+  @@map("erp_tool_checkouts")
+}

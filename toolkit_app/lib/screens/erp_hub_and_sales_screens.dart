@@ -17,6 +17,7 @@ import 'alupro_thumbnail_widgets.dart';
 import 'cloud_auth_and_sync_screen.dart';
 import 'erp_inventory_screen.dart';
 import 'erp_payroll_and_wht_screens.dart';
+import 'erp_tools_screen.dart';
 import 'theme_tokens.dart';
 
 final _moneyFmt = NumberFormat('#,##0.00');
@@ -178,6 +179,8 @@ class _ErpHubScreenState extends State<ErpHubScreen> {
   int _whtCount = 0;
   int _invCount = 0;
   int _invLowCount = 0;
+  int _toolCount = 0;
+  int _toolOpenCount = 0;
   CloudSession? _session;
   bool _sessionLoaded = false;
   bool _sessionExpired = false;
@@ -256,6 +259,8 @@ class _ErpHubScreenState extends State<ErpHubScreen> {
         canOffice ? db.listErpExpenses() : Future.value(const <ErpExpenseModel>[]),
         canOffice ? db.listErpWhtCerts() : Future.value(const <ErpWhtCertModel>[]),
         db.listErpInventoryItems(),
+        db.listErpToolItems(),
+        db.listErpToolCheckouts(status: 'OPEN', limit: 400),
       ]);
       final sales = results[0] as List<ErpDocumentModel>;
       final pos = results[1] as List<ErpDocumentModel>;
@@ -263,6 +268,8 @@ class _ErpHubScreenState extends State<ErpHubScreen> {
       final exps = results[3] as List<ErpExpenseModel>;
       final whts = results[4] as List<ErpWhtCertModel>;
       final invItems = results[5] as List<ErpInventoryItemModel>;
+      final toolItems = results[6] as List<ErpToolItemModel>;
+      final openChks = results[7] as List<ErpToolCheckoutModel>;
       if (!mounted) return;
       setState(() {
         _salesCount = sales.length;
@@ -272,6 +279,8 @@ class _ErpHubScreenState extends State<ErpHubScreen> {
         _whtCount = whts.length;
         _invCount = invItems.length;
         _invLowCount = invItems.where((i) => i.isLowStock).length;
+        _toolCount = toolItems.length;
+        _toolOpenCount = openChks.where((c) => c.openRemainingQty > 0).length;
       });
     } catch (_) {}
   }
@@ -389,16 +398,36 @@ class _ErpHubScreenState extends State<ErpHubScreen> {
               key: const ValueKey('erp_hub_inventory_tile'),
               icon: Icons.inventory_2_outlined,
               color: const Color(0xFF059669),
-              title: 'คลังสต็อกอุปกรณ์ (${_invCount > 0 ? '$_invCount รายการ' : '284+ รายการ'})',
+              title: 'คลังสต็อกอุปกรณ์ (${_invCount > 0 ? '$_invCount รายการ' : 'แยกนับตามสี'})',
               subtitle: canOffice
-                  ? 'เช็คสต็อก • รับเข้าจาก PO • เบิกตามโปรเจกต์ • Stock Card'
-                  : 'ดูจำนวนคงเหลือ • เบิก/คืนอุปกรณ์ตามโปรเจกต์ (ซ่อนต้นทุน)',
+                  ? 'แยกสีขาว/ดำ/ชา/บรอนซ์ • รับเข้าจาก PO • เบิกตามโปรเจกต์ • Stock Card'
+                  : 'ดูจำนวนคงเหลือแยกตามสี • เบิก/คืนอุปกรณ์ตามโปรเจกต์ (ซ่อนต้นทุน)',
               badgeText: _invLowCount > 0 ? 'ใกล้หมด $_invLowCount' : null,
               badgeColor: const Color(0xFFDC2626),
               onTap: () async {
                 await Navigator.push(
                   context,
                   MaterialPageRoute(builder: (_) => const ErpInventoryScreen()),
+                );
+                await _loadCounts();
+              },
+            ),
+            const SizedBox(height: 10),
+
+            _ErpMenuTile(
+              key: const ValueKey('erp_hub_tools_tile'),
+              icon: Icons.handyman_outlined,
+              color: const Color(0xFF4F46E5),
+              title: 'สต๊อกเครื่องมือช่าง & เบิกใช้ (${_toolCount > 0 ? '$_toolCount รายการ' : 'เพิ่มเครื่องมือได้เอง'})',
+              subtitle: canOffice
+                  ? 'ลงทะเบียนเครื่องมือร้าน • บันทึกช่างเบิกใช้หน้างาน • รับคืน/ซ่อม'
+                  : 'เช็คเครื่องมือพร้อมใช้ • เบิกเครื่องมือไปหน้างาน • คืนเครื่องมือ',
+              badgeText: _toolOpenCount > 0 ? 'กำลังเบิก $_toolOpenCount' : null,
+              badgeColor: const Color(0xFF1D4ED8),
+              onTap: () async {
+                await Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const ErpToolsScreen()),
                 );
                 await _loadCounts();
               },
