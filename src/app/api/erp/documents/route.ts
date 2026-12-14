@@ -13,9 +13,21 @@ import {
   parseOptionalPositiveInt,
 } from "@/lib/erp-api-helpers";
 
+import {
+  DEFAULT_HO_LABEL,
+  DEFAULT_HO_NOTES,
+  DEFAULT_HO_TERMS,
+  DEFAULT_WR_LABEL,
+  DEFAULT_WR_NOTES,
+  DEFAULT_WR_TERMS,
+  DEFAULT_WR_YEARS,
+  addYearsIsoDate,
+  isNonFinancialDocType,
+} from "@/components/erp/erp-labels";
+
 export const dynamic = "force-dynamic";
 
-const ALLOWED_DOC_TYPES = ["QT", "BL", "TIV", "RC", "CN", "DN", "PO"] as const;
+const ALLOWED_DOC_TYPES = ["QT", "BL", "TIV", "RC", "CN", "DN", "PO", "HO", "WR"] as const;
 
 export async function GET(request: Request) {
   const auth = await requireApiAuth(request, ["OWNER", "OFFICE"]);
@@ -31,7 +43,7 @@ export async function GET(request: Request) {
   if (docType && docType !== "ALL") {
     where.docType = docType;
   } else if (group === "SALES") {
-    where.docType = { in: ["QT", "BL", "TIV", "RC", "CN", "DN"] };
+    where.docType = { in: ["QT", "BL", "TIV", "RC", "CN", "DN", "HO", "WR"] };
   } else if (group === "PO") {
     where.docType = "PO";
   }
@@ -124,19 +136,20 @@ export async function POST(request: Request) {
       );
     }
 
-    const vatMode = String(body.vatMode ?? "EXCLUDE_VAT");
-    const vatRate = Math.max(0, parseFiniteNumber(body.vatRate, 7));
+    const nonFinancial = isNonFinancialDocType(docType);
+    const vatMode = nonFinancial ? "NO_VAT" : String(body.vatMode ?? "EXCLUDE_VAT");
+    const vatRate = nonFinancial ? 0 : Math.max(0, parseFiniteNumber(body.vatRate, 7));
     const discountType = body.discountType === "PERCENT" ? "PERCENT" : "AMOUNT";
-    const discountValue = Math.max(0, parseFiniteNumber(body.discountValue, 0));
-    const whtEnabled = Boolean(body.whtEnabled);
-    const whtRate = Math.max(0, parseFiniteNumber(body.whtRate, 3));
+    const discountValue = nonFinancial ? 0 : Math.max(0, parseFiniteNumber(body.discountValue, 0));
+    const whtEnabled = nonFinancial ? false : Boolean(body.whtEnabled);
+    const whtRate = nonFinancial ? 0 : Math.max(0, parseFiniteNumber(body.whtRate, 3));
     const showStamp = body.showStamp !== false;
 
     const calc = calculateDocumentTotals({
       items: rawItems.map((it) => ({
         quantity: Math.max(0, parseFiniteNumber(it.quantity, 0)),
-        unitPrice: Math.max(0, parseFiniteNumber(it.unitPrice, 0)),
-        discount: Math.max(0, parseFiniteNumber(it.discount, 0)),
+        unitPrice: nonFinancial ? 0 : Math.max(0, parseFiniteNumber(it.unitPrice, 0)),
+        discount: nonFinancial ? 0 : Math.max(0, parseFiniteNumber(it.discount, 0)),
       })),
       vatMode,
       vatRate,
@@ -172,9 +185,41 @@ export async function POST(request: Request) {
         ? rawStatus === "CANCELLED"
           ? "CANCELLED"
           : "COMPLETED"
+        : docType === "WR"
+        ? rawStatus || "COMPLETED"
         : rawStatus || "PENDING";
     const initialPaidAmount =
       docType === "RC" && initialStatus !== "CANCELLED" ? calc.grandTotal : 0;
+    const resolvedDueDate =
+      body.dueDate !== undefined && String(body.dueDate).trim() !== ""
+        ? String(body.dueDate).trim()
+        : docType === "WR"
+        ? addYearsIsoDate(issueDate, DEFAULT_WR_YEARS)
+        : "";
+    const resolvedInstallmentLabel =
+      body.installmentLabel !== undefined && String(body.installmentLabel).trim() !== ""
+        ? String(body.installmentLabel).trim()
+        : docType === "HO"
+        ? DEFAULT_HO_LABEL
+        : docType === "WR"
+        ? DEFAULT_WR_LABEL
+        : "";
+    const resolvedPaymentTerms =
+      body.paymentTerms !== undefined && String(body.paymentTerms).trim() !== ""
+        ? String(body.paymentTerms)
+        : docType === "HO"
+        ? DEFAULT_HO_TERMS
+        : docType === "WR"
+        ? DEFAULT_WR_TERMS
+        : "";
+    const resolvedNotes =
+      body.notes !== undefined && String(body.notes).trim() !== ""
+        ? String(body.notes)
+        : docType === "HO"
+        ? DEFAULT_HO_NOTES
+        : docType === "WR"
+        ? DEFAULT_WR_NOTES
+        : "";
 
     const document = await prisma.$transaction(async (tx) => {
       const docNumber = manualDocNumber ?? (await nextDocNumber(docType, issueDate, tx));
@@ -184,7 +229,7 @@ export async function POST(request: Request) {
           docNumber,
           status: initialStatus,
           issueDate,
-          dueDate: String(body.dueDate ?? ""),
+          dueDate: resolvedDueDate,
           referenceNo: String(body.referenceNo ?? ""),
           parentDocId: body.parentDocId ? String(body.parentDocId) : null,
           rootQtId: body.rootQtId ? String(body.rootQtId) : null,
@@ -198,7 +243,7 @@ export async function POST(request: Request) {
           projectName: String(body.projectName ?? ""),
           installmentNo,
           installmentTotal,
-          installmentLabel: String(body.installmentLabel ?? ""),
+          installmentLabel: resolvedInstallmentLabel,
           installmentPercent,
           vatMode,
           vatRate,
@@ -215,10 +260,10 @@ export async function POST(request: Request) {
           whtAmount: calc.whtAmount,
           netPayable: calc.netPayable,
           paidAmount: initialPaidAmount,
-          bahtText: calc.bahtText,
+          bahtText: nonFinancial ? "" : calc.bahtText,
           showStamp,
-          notes: String(body.notes ?? ""),
-          paymentTerms: String(body.paymentTerms ?? ""),
+          notes: resolvedNotes,
+          paymentTerms: resolvedPaymentTerms,
           internalRemark: String(body.internalRemark ?? ""),
           createdById: auth.user.id,
           items: {
@@ -230,9 +275,9 @@ export async function POST(request: Request) {
               imageUrl: normalizeWebImageUrl(typeof it.imageUrl === "string" ? it.imageUrl : ""),
               quantity: Math.max(0, parseFiniteNumber(it.quantity, 0)),
               unit: String(it.unit ?? "ชุด"),
-              unitPrice: Math.max(0, parseFiniteNumber(it.unitPrice, 0)),
-              discount: Math.max(0, parseFiniteNumber(it.discount, 0)),
-              lineTotal: calc.itemTotals[idx] ?? 0,
+              unitPrice: nonFinancial ? 0 : Math.max(0, parseFiniteNumber(it.unitPrice, 0)),
+              discount: nonFinancial ? 0 : Math.max(0, parseFiniteNumber(it.discount, 0)),
+              lineTotal: nonFinancial ? 0 : calc.itemTotals[idx] ?? 0,
             })),
           },
         },

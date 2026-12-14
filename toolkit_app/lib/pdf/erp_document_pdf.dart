@@ -45,6 +45,18 @@ class ErpDocumentPdfGenerator {
         return (th: 'ใบเพิ่มหนี้', en: 'DEBIT NOTE', accent: PdfColor.fromHex('#7C3AED'));
       case 'PO':
         return (th: 'ใบสั่งซื้อ', en: 'PURCHASE ORDER', accent: PdfColor.fromHex('#334155'));
+      case 'HO':
+        return (
+          th: 'ใบส่งมอบงาน',
+          en: 'WORK HANDOVER CERTIFICATE',
+          accent: PdfColor.fromHex('#0E7490'),
+        );
+      case 'WR':
+        return (
+          th: 'ใบรับประกันผลงาน',
+          en: 'WORKMANSHIP WARRANTY CERTIFICATE',
+          accent: PdfColor.fromHex('#4338CA'),
+        );
       default:
         return (th: 'ใบเสนอราคา', en: 'QUOTATION', accent: PdfColor.fromHex('#1D4ED8'));
     }
@@ -104,8 +116,12 @@ class ErpDocumentPdfGenerator {
     PdfFontBundle fonts,
   ) {
     String cleanText(String s) => fonts.sanitize(s);
+    final isHo = doc.docType == 'HO';
+    final isWr = doc.docType == 'WR';
+    final isNonFinancial = isNonFinancialErpDocType(doc.docType);
     final showImageCol = lineImages.any((img) => img != null);
-    final hasLineDiscount = doc.items.any((it) => it.discount > 0);
+    final hasLineDiscount = !isNonFinancial && doc.items.any((it) => it.discount > 0);
+    final totalUnitQty = doc.items.fold<double>(0.0, (acc, it) => acc + it.quantity);
     final meta = _metaFor(doc.docType);
     final rawShopName = shop.shopName.trim();
     final isDefaultCompany =
@@ -164,7 +180,22 @@ class ErpDocumentPdfGenerator {
     );
 
     final Map<int, pw.TableColumnWidth> tableColWidths;
-    if (showImageCol && hasLineDiscount) {
+    if (isNonFinancial && showImageCol) {
+      tableColWidths = const {
+        0: pw.FixedColumnWidth(24),
+        1: pw.FixedColumnWidth(54),
+        2: pw.FlexColumnWidth(4.5),
+        3: pw.FixedColumnWidth(58),
+        4: pw.FixedColumnWidth(96),
+      };
+    } else if (isNonFinancial) {
+      tableColWidths = const {
+        0: pw.FixedColumnWidth(26),
+        1: pw.FlexColumnWidth(5.0),
+        2: pw.FixedColumnWidth(62),
+        3: pw.FixedColumnWidth(104),
+      };
+    } else if (showImageCol && hasLineDiscount) {
       tableColWidths = const {
         0: pw.FixedColumnWidth(22),
         1: pw.FixedColumnWidth(52),
@@ -362,9 +393,24 @@ class ErpDocumentPdfGenerator {
                   crossAxisAlignment: pw.CrossAxisAlignment.stretch,
                   children: [
                     _kv('เลขที่ / No.:', cleanText(doc.docNumber), boldVal: true),
-                    _kv('วันที่ / Date:', cleanText(ErpCalc.formatThaiDate(doc.issueDate))),
+                    _kv(
+                      isHo
+                          ? 'วันที่ส่งมอบ:'
+                          : isWr
+                              ? 'วันเริ่มรับประกัน:'
+                              : 'วันที่ / Date:',
+                      cleanText(ErpCalc.formatThaiDate(doc.issueDate)),
+                    ),
                     if (doc.dueDate.isNotEmpty)
-                      _kv('ครบกำหนด:', cleanText(ErpCalc.formatThaiDate(doc.dueDate))),
+                      _kv(
+                        isHo
+                            ? 'วันที่ตรวจรับ:'
+                            : isWr
+                                ? 'วันหมดรับประกัน:'
+                                : 'ครบกำหนด:',
+                        cleanText(ErpCalc.formatThaiDate(doc.dueDate)),
+                        boldVal: isWr,
+                      ),
                     if (doc.referenceNo.isNotEmpty) _kv('อ้างอิง:', cleanText(doc.referenceNo)),
                     if (doc.projectName.isNotEmpty) _kv('โครงการ:', cleanText(doc.projectName), maxLines: 4),
                     if (doc.installmentLabel.isNotEmpty)
@@ -397,6 +443,127 @@ class ErpDocumentPdfGenerator {
         ],
         pw.SizedBox(height: 10),
 
+        if (isWr) ...[
+          pw.Container(
+            padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: pw.BoxDecoration(
+              color: PdfColor.fromHex('#EEF2FF'),
+              border: pw.Border.all(color: PdfColor.fromHex('#A5B4FC'), width: 1),
+              borderRadius: pw.BorderRadius.circular(5),
+            ),
+            child: pw.Row(
+              children: [
+                pw.Expanded(
+                  child: pw.Column(
+                    crossAxisAlignment: pw.CrossAxisAlignment.start,
+                    children: [
+                      pw.Text(
+                        'ระยะเวลารับประกัน',
+                        style: pw.TextStyle(
+                          fontSize: 8.5,
+                          fontWeight: pw.FontWeight.bold,
+                          color: PdfColor.fromHex('#4338CA'),
+                        ),
+                      ),
+                      pw.Text(
+                        cleanText(
+                          doc.installmentLabel.isNotEmpty
+                              ? doc.installmentLabel
+                              : kDefaultWrLabel,
+                        ),
+                        style: pw.TextStyle(fontSize: 10.5, fontWeight: pw.FontWeight.bold),
+                      ),
+                    ],
+                  ),
+                ),
+                pw.Expanded(
+                  child: pw.Column(
+                    crossAxisAlignment: pw.CrossAxisAlignment.start,
+                    children: [
+                      pw.Text(
+                        'วันเริ่มคุ้มครอง',
+                        style: pw.TextStyle(
+                          fontSize: 8.5,
+                          fontWeight: pw.FontWeight.bold,
+                          color: PdfColor.fromHex('#4338CA'),
+                        ),
+                      ),
+                      pw.Text(
+                        cleanText(ErpCalc.formatThaiDate(doc.issueDate)),
+                        style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold),
+                      ),
+                    ],
+                  ),
+                ),
+                pw.Expanded(
+                  child: pw.Column(
+                    crossAxisAlignment: pw.CrossAxisAlignment.start,
+                    children: [
+                      pw.Text(
+                        'วันสิ้นสุดความคุ้มครอง',
+                        style: pw.TextStyle(
+                          fontSize: 8.5,
+                          fontWeight: pw.FontWeight.bold,
+                          color: PdfColor.fromHex('#4338CA'),
+                        ),
+                      ),
+                      pw.Text(
+                        cleanText(
+                          doc.dueDate.isNotEmpty
+                              ? ErpCalc.formatThaiDate(doc.dueDate)
+                              : 'ตามเงื่อนไขในเอกสาร',
+                        ),
+                        style: pw.TextStyle(
+                          fontSize: 10,
+                          fontWeight: pw.FontWeight.bold,
+                          color: PdfColor.fromHex('#3730A3'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          pw.SizedBox(height: 8),
+        ],
+        if (isHo) ...[
+          pw.Container(
+            padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: pw.BoxDecoration(
+              color: PdfColor.fromHex('#ECFEFF'),
+              border: pw.Border.all(color: PdfColor.fromHex('#A5F3FC'), width: 0.9),
+              borderRadius: pw.BorderRadius.circular(5),
+            ),
+            child: pw.Row(
+              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+              children: [
+                pw.Expanded(
+                  child: pw.Text(
+                    cleanText(
+                      'สถานะการส่งมอบ: ${doc.installmentLabel.isNotEmpty ? doc.installmentLabel : kDefaultHoLabel}',
+                    ),
+                    style: pw.TextStyle(
+                      fontSize: 9.5,
+                      fontWeight: pw.FontWeight.bold,
+                      color: PdfColor.fromHex('#155E75'),
+                    ),
+                  ),
+                ),
+                pw.Text(
+                  'รวม ${doc.items.length} รายการ (${_fmtNum(totalUnitQty)} หน่วย)',
+                  style: pw.TextStyle(
+                    fontSize: 9.5,
+                    fontWeight: pw.FontWeight.bold,
+                    color: PdfColor.fromHex('#0E7490'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          pw.SizedBox(height: 8),
+        ],
+
         // Items table
         pw.Table(
           border: pw.TableBorder.all(color: PdfColors.grey300, width: 0.6),
@@ -409,11 +576,24 @@ class ErpDocumentPdfGenerator {
               children: [
                 _th('#', align: pw.TextAlign.center),
                 if (showImageCol) _th('รูปแบบ', align: pw.TextAlign.center),
-                _th('รายละเอียด / Description'),
+                _th(
+                  isHo
+                      ? 'รายการงานที่ส่งมอบ / Delivered Scope'
+                      : isWr
+                          ? 'รายการผลงานและอุปกรณ์ที่รับประกัน'
+                          : 'รายละเอียด / Description',
+                ),
                 _th('จำนวน', align: pw.TextAlign.right),
-                _th('ราคา/หน่วย', align: pw.TextAlign.right),
-                if (hasLineDiscount) _th('ส่วนลด', align: pw.TextAlign.right),
-                _th('จำนวนเงิน', align: pw.TextAlign.right),
+                if (isNonFinancial)
+                  _th(
+                    isHo ? 'ผลการตรวจรับ' : 'ความคุ้มครอง',
+                    align: pw.TextAlign.center,
+                  )
+                else ...[
+                  _th('ราคา/หน่วย', align: pw.TextAlign.right),
+                  if (hasLineDiscount) _th('ส่วนลด', align: pw.TextAlign.right),
+                  _th('จำนวนเงิน', align: pw.TextAlign.right),
+                ],
               ],
             ),
             ...doc.items.asMap().entries.expand((entry) {
@@ -520,23 +700,34 @@ class ErpDocumentPdfGenerator {
                           : '',
                       align: pw.TextAlign.right,
                     ),
-                    _td(
-                      isFirst ? _fmtMoney(it.unitPrice) : '',
-                      align: pw.TextAlign.right,
-                    ),
-                    if (hasLineDiscount)
+                    if (isNonFinancial)
                       _td(
                         isFirst
-                            ? (it.discount > 0 ? '-${_fmtMoney(it.discount)}' : '-')
+                            ? (isHo ? '[ ] ผ่าน   [ ] แก้ไข' : 'คุ้มครองตามเงื่อนไข')
                             : '',
+                        align: pw.TextAlign.center,
+                        bold: isWr && isFirst,
+                        color: isWr ? PdfColor.fromHex('#3730A3') : PdfColors.grey800,
+                      )
+                    else ...[
+                      _td(
+                        isFirst ? _fmtMoney(it.unitPrice) : '',
                         align: pw.TextAlign.right,
-                        color: it.discount > 0 ? PdfColors.red800 : PdfColors.grey600,
                       ),
-                    _td(
-                      isFirst ? _fmtMoney(it.lineTotal) : '',
-                      align: pw.TextAlign.right,
-                      bold: isFirst,
-                    ),
+                      if (hasLineDiscount)
+                        _td(
+                          isFirst
+                              ? (it.discount > 0 ? '-${_fmtMoney(it.discount)}' : '-')
+                              : '',
+                          align: pw.TextAlign.right,
+                          color: it.discount > 0 ? PdfColors.red800 : PdfColors.grey600,
+                        ),
+                      _td(
+                        isFirst ? _fmtMoney(it.lineTotal) : '',
+                        align: pw.TextAlign.right,
+                        bold: isFirst,
+                      ),
+                    ],
                   ],
                 );
               });
@@ -545,8 +736,8 @@ class ErpDocumentPdfGenerator {
         ),
         pw.SizedBox(height: 10),
 
-        // Totals Row (compact only: baht-text box + totals card; notes/terms
-        // render below as top-level MultiPage children so long text never crashes)
+        // Totals Row (financial documents only; HO & WR render certificate terms below)
+        if (!isNonFinancial)
         pw.Row(
           crossAxisAlignment: pw.CrossAxisAlignment.start,
           children: [
@@ -614,11 +805,27 @@ class ErpDocumentPdfGenerator {
         ),
         if (paymentTermLines.isNotEmpty) ...[
           pw.SizedBox(height: 8),
+          if (isNonFinancial)
+            pw.Padding(
+              padding: const pw.EdgeInsets.only(bottom: 3),
+              child: pw.Text(
+                isHo
+                    ? 'คำรับรองการตรวจรับและส่งมอบงาน:'
+                    : 'ขอบเขตและเงื่อนไขการรับประกันผลงาน:',
+                style: pw.TextStyle(
+                  fontSize: 10,
+                  fontWeight: pw.FontWeight.bold,
+                  color: meta.accent,
+                ),
+              ),
+            ),
           for (int pi = 0; pi < paymentTermLines.length; pi++)
             pw.Padding(
               padding: const pw.EdgeInsets.only(bottom: 1.5),
               child: pw.Text(
-                pi == 0 ? 'เงื่อนไขชำระเงิน: ${paymentTermLines[pi]}' : paymentTermLines[pi],
+                isNonFinancial
+                    ? paymentTermLines[pi]
+                    : (pi == 0 ? 'เงื่อนไขชำระเงิน: ${paymentTermLines[pi]}' : paymentTermLines[pi]),
                 style: const pw.TextStyle(fontSize: 9.5),
               ),
             ),
@@ -629,7 +836,13 @@ class ErpDocumentPdfGenerator {
             pw.Padding(
               padding: const pw.EdgeInsets.only(bottom: 1.5),
               child: pw.Text(
-                ni == 0 ? 'หมายเหตุ: ${noteLines[ni]}' : noteLines[ni],
+                ni == 0
+                    ? (isHo
+                        ? 'หมายเหตุ / รายการแก้ไข: ${noteLines[ni]}'
+                        : isWr
+                            ? 'หมายเหตุ / ช่องทางแจ้งเคลม: ${noteLines[ni]}'
+                            : 'หมายเหตุ: ${noteLines[ni]}')
+                    : noteLines[ni],
                 style: const pw.TextStyle(fontSize: 9.5, color: PdfColors.grey700),
               ),
             ),
@@ -641,8 +854,14 @@ class ErpDocumentPdfGenerator {
           mainAxisAlignment: pw.MainAxisAlignment.spaceAround,
           crossAxisAlignment: pw.CrossAxisAlignment.end,
           children: [
-            _sigBox('ผู้รับสินค้า / ลูกค้าอนุมัติ'),
-            _sigBox('ผู้จัดทำเอกสาร'),
+            _sigBox(
+              isHo
+                  ? 'ผู้รับมอบงาน / ลูกค้าตรวจรับ'
+                  : isWr
+                      ? 'ผู้รับใบรับประกัน / ลูกค้า'
+                      : 'ผู้รับสินค้า / ลูกค้าอนุมัติ',
+            ),
+            _sigBox(isHo ? 'ผู้ส่งมอบงาน / หัวหน้าช่าง' : 'ผู้จัดทำเอกสาร'),
             _sigBox(
               'ผู้มีอำนาจลงนาม',
               showElectronicStamp: doc.showStamp,

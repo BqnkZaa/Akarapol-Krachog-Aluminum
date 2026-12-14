@@ -438,8 +438,8 @@ class _ErpHubScreenState extends State<ErpHubScreen> {
               _ErpMenuTile(
                 icon: Icons.description_outlined,
                 color: ToolkitColors.royalBlue,
-                title: 'เอกสารขาย (QT / BL / TIV / RC / CN / DN)',
-                subtitle: 'แบ่งจ่ายมัดจำ • VAT 7% • WHT 3% • PDF A4 ต้นฉบับ/สำเนา ($_salesCount ฉบับ)',
+                title: 'เอกสารขาย · ส่งมอบ · รับประกัน',
+                subtitle: 'QT/BL/TIV/RC • ใบส่งมอบงาน (HO) • ใบรับประกัน (WR) • PDF/แชร์ LINE ($_salesCount ฉบับ)',
                 onTap: () async {
                   await Navigator.push(
                     context,
@@ -1246,7 +1246,22 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
         return;
       }
       final activeChildren = _activeSalesChildrenOf(allSales, freshSrc);
-      if (targetType == 'RC') {
+      final isNonFinancialTarget = isNonFinancialErpDocType(targetType);
+      if (isNonFinancialTarget) {
+        final allowedSrc = targetType == 'HO'
+            ? const {'QT', 'BL', 'INV', 'TIV', 'RC'}
+            : const {'QT', 'BL', 'INV', 'TIV', 'RC', 'HO'};
+        if (!allowedSrc.contains(freshSrc.docType)) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text('ไม่สามารถออกเอกสาร $targetType จากประเภท ${freshSrc.docType} ได้'),
+              ),
+            );
+          }
+          return;
+        }
+      } else if (targetType == 'RC') {
         final existingRc = activeChildren.where((c) => c.docType == 'RC').firstOrNull;
         if (existingRc != null) {
           if (mounted) {
@@ -1312,13 +1327,17 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
         }
       }
       final now = DateTime.now();
+      final issueIso = DateFormat('yyyy-MM-dd').format(now);
       final newNum = await _nextLocalDocNumber(targetType);
       final newDoc = ErpDocumentModel(
         id: db.generateLocalId('doc'),
         docType: targetType,
         docNumber: newNum,
-        status: targetType == 'RC' ? 'COMPLETED' : 'PENDING',
-        issueDate: DateFormat('yyyy-MM-dd').format(now),
+        status: targetType == 'RC' || targetType == 'WR' ? 'COMPLETED' : 'PENDING',
+        issueDate: issueIso,
+        dueDate: targetType == 'WR'
+            ? addYearsToIsoDate(issueIso, kDefaultWrYears)
+            : (targetType == 'HO' ? '' : freshSrc.dueDate),
         referenceNo: freshSrc.docNumber,
         parentDocId: freshSrc.id,
         rootQtId: freshSrc.rootQtId ??
@@ -1333,60 +1352,115 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
         customerAddress: freshSrc.customerAddress,
         customerPhone: freshSrc.customerPhone,
         projectName: freshSrc.projectName,
-        installmentNo: freshSrc.installmentNo,
-        installmentTotal: freshSrc.installmentTotal,
-        installmentLabel: freshSrc.installmentLabel,
-        installmentPercent: freshSrc.installmentPercent,
-        vatMode: freshSrc.vatMode,
-        vatRate: freshSrc.vatRate,
-        discountType: freshSrc.discountType,
-        discountValue: freshSrc.discountValue,
-        discountAmount: freshSrc.discountAmount,
-        subtotal: freshSrc.subtotal,
-        priceBeforeVat: freshSrc.priceBeforeVat,
-        vatAmount: freshSrc.vatAmount,
-        grandTotal: freshSrc.grandTotal,
-        whtEnabled: freshSrc.whtEnabled,
-        whtRate: freshSrc.whtRate,
-        whtAmount: freshSrc.whtAmount,
-        netPayable: freshSrc.netPayable,
+        installmentNo: isNonFinancialTarget ? null : freshSrc.installmentNo,
+        installmentTotal: isNonFinancialTarget ? null : freshSrc.installmentTotal,
+        installmentLabel: targetType == 'HO'
+            ? kDefaultHoLabel
+            : targetType == 'WR'
+                ? kDefaultWrLabel
+                : freshSrc.installmentLabel,
+        installmentPercent: isNonFinancialTarget ? null : freshSrc.installmentPercent,
+        vatMode: isNonFinancialTarget ? 'NO_VAT' : freshSrc.vatMode,
+        vatRate: isNonFinancialTarget ? 0 : freshSrc.vatRate,
+        discountType: isNonFinancialTarget ? 'AMOUNT' : freshSrc.discountType,
+        discountValue: isNonFinancialTarget ? 0 : freshSrc.discountValue,
+        discountAmount: isNonFinancialTarget ? 0 : freshSrc.discountAmount,
+        subtotal: isNonFinancialTarget ? 0 : freshSrc.subtotal,
+        priceBeforeVat: isNonFinancialTarget ? 0 : freshSrc.priceBeforeVat,
+        vatAmount: isNonFinancialTarget ? 0 : freshSrc.vatAmount,
+        grandTotal: isNonFinancialTarget ? 0 : freshSrc.grandTotal,
+        whtEnabled: isNonFinancialTarget ? false : freshSrc.whtEnabled,
+        whtRate: isNonFinancialTarget ? 0 : freshSrc.whtRate,
+        whtAmount: isNonFinancialTarget ? 0 : freshSrc.whtAmount,
+        netPayable: isNonFinancialTarget ? 0 : freshSrc.netPayable,
         paidAmount: targetType == 'RC' ? freshSrc.grandTotal : 0,
-        bahtText: freshSrc.bahtText,
-        notes: freshSrc.notes,
-        paymentTerms: freshSrc.paymentTerms,
+        bahtText: isNonFinancialTarget ? '' : freshSrc.bahtText,
+        notes: targetType == 'HO'
+            ? kDefaultHoNotes
+            : targetType == 'WR'
+                ? kDefaultWrNotes
+                : freshSrc.notes,
+        paymentTerms: targetType == 'HO'
+            ? kDefaultHoTerms
+            : targetType == 'WR'
+                ? kDefaultWrTerms
+                : freshSrc.paymentTerms,
         internalRemark: freshSrc.internalRemark,
         showStamp: freshSrc.showStamp,
-        items: freshSrc.items,
+        items: isNonFinancialTarget
+            ? freshSrc.items
+                .map(
+                  (it) => ErpDocLineModel(
+                    itemCode: it.itemCode,
+                    description: it.description,
+                    subText: it.subText,
+                    imageUrl: it.imageUrl,
+                    quantity: it.quantity,
+                    unit: it.unit,
+                    unitPrice: 0,
+                    discount: 0,
+                    lineTotal: 0,
+                  ),
+                )
+                .toList()
+            : freshSrc.items,
         updatedAt: now.toUtc().toIso8601String(),
         syncStatus: 'pending',
       );
       await db.upsertErpDocument(newDoc);
 
-      // Update source status cleanly (aligned with Web convert/route.ts)
-      final srcJson = freshSrc.toCloudJson();
-      if (targetType == 'RC') {
-        srcJson['status'] = 'COMPLETED';
-        srcJson['paidAmount'] = math.max(freshSrc.paidAmount, freshSrc.grandTotal);
-      } else if (freshSrc.docType == 'QT' ||
-          freshSrc.docType == 'BL' ||
-          freshSrc.docType == 'INV') {
-        srcJson['status'] = 'PARTIAL';
+      // Update source status cleanly (aligned with Web convert/route.ts; HO/WR never alter billing parent)
+      if (!isNonFinancialTarget) {
+        final srcJson = freshSrc.toCloudJson();
+        if (targetType == 'RC') {
+          srcJson['status'] = 'COMPLETED';
+          srcJson['paidAmount'] = math.max(freshSrc.paidAmount, freshSrc.grandTotal);
+        } else if (freshSrc.docType == 'QT' ||
+            freshSrc.docType == 'BL' ||
+            freshSrc.docType == 'INV') {
+          srcJson['status'] = 'PARTIAL';
+        }
+        srcJson['updatedAt'] = now.toUtc().toIso8601String();
+        await db.upsertErpDocument(
+          ErpDocumentModel.fromCloudJson(srcJson, syncStatus: 'pending'),
+        );
       }
-      srcJson['updatedAt'] = now.toUtc().toIso8601String();
-      await db.upsertErpDocument(
-        ErpDocumentModel.fromCloudJson(srcJson, syncStatus: 'pending'),
-      );
       CloudSyncService.instance.syncNow();
       await _load();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('แปลงเอกสารเป็น $newNum เรียบร้อย')),
+          SnackBar(content: Text('สร้างเอกสาร $newNum เรียบร้อย')),
         );
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('แปลงเอกสารไม่สำเร็จ: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _markHandoverCompleted(ErpDocumentModel doc) async {
+    if (!_canOffice || _busy || doc.docType != 'HO' || doc.status != 'PENDING') return;
+    setState(() => _busy = true);
+    try {
+      final db = AppDatabase.instance;
+      final fresh = await db.getErpDocument(doc.id);
+      if (fresh == null || fresh.status != 'PENDING') return;
+      final updatedJson = fresh.toCloudJson();
+      updatedJson['status'] = 'COMPLETED';
+      updatedJson['updatedAt'] = DateTime.now().toUtc().toIso8601String();
+      await db.upsertErpDocument(
+        ErpDocumentModel.fromCloudJson(updatedJson, syncStatus: 'pending'),
+      );
+      CloudSyncService.instance.syncNow();
+      await _load();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('ยืนยันส่งมอบงาน ${fresh.docNumber} เรียบร้อยแล้ว')),
         );
       }
     } finally {
@@ -1466,7 +1540,7 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final screenTitle = widget.poOnly ? 'ใบสั่งซื้อ (PO)' : 'เอกสารขาย (QT/BL/TIV/RC)';
+    final screenTitle = widget.poOnly ? 'ใบสั่งซื้อ (PO)' : 'เอกสารขาย / ส่งมอบ / รับประกัน';
     if (!_sessionLoaded) {
       return Scaffold(
         appBar: AppBar(title: Text(screenTitle)),
@@ -1520,12 +1594,20 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
               child: Row(
-                children: ['ALL', 'QT', 'BL', 'TIV', 'RC', 'CN', 'DN'].map((t) {
+                children: ['ALL', 'QT', 'BL', 'TIV', 'RC', 'HO', 'WR', 'CN', 'DN'].map((t) {
                   final active = _typeFilter == t;
+                  final chipLabel = t == 'ALL'
+                      ? 'ทั้งหมด'
+                      : t == 'HO'
+                          ? 'ส่งมอบ (HO)'
+                          : t == 'WR'
+                              ? 'รับประกัน (WR)'
+                              : t;
                   return Padding(
                     padding: const EdgeInsets.only(right: 6),
                     child: ChoiceChip(
-                      label: Text(t == 'ALL' ? 'ทั้งหมด' : t),
+                      key: ValueKey('erp_sales_chip_$t'),
+                      label: Text(chipLabel),
                       selected: active,
                       onSelected: (_) {
                         setState(() => _typeFilter = t);
@@ -1545,8 +1627,13 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
                     separatorBuilder: (_, _) => const SizedBox(height: 8),
                     itemBuilder: (_, idx) {
                       final d = _docs[idx];
+                      final isNonFinancial = isNonFinancialErpDocType(d.docType);
                       final isCancelled = d.status == 'CANCELLED';
                       final isSettled = d.status == 'PAID' || d.status == 'COMPLETED';
+                      final canIssueHo = !isCancelled &&
+                          const {'QT', 'BL', 'INV', 'TIV', 'RC'}.contains(d.docType);
+                      final canIssueWr = !isCancelled &&
+                          const {'QT', 'BL', 'INV', 'TIV', 'RC', 'HO'}.contains(d.docType);
                       final activeChildren = _activeSalesChildrenOf(_allDocs, d);
                       final hasAnyActiveChild = activeChildren.isNotEmpty;
                       final hasActiveStep = activeChildren.any(
@@ -1583,19 +1670,50 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
                                 const SizedBox(width: 8),
                                 Flexible(
                                   flex: 0,
-                                  child: Text(
-                                    '฿${_moneyFmt.format(d.grandTotal)}',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
-                                  ),
+                                  child: isNonFinancial
+                                      ? Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 8,
+                                            vertical: 3,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: d.docType == 'HO'
+                                                ? const Color(0xFFECFEFF)
+                                                : const Color(0xFFEEF2FF),
+                                            borderRadius: BorderRadius.circular(8),
+                                            border: Border.all(
+                                              color: d.docType == 'HO'
+                                                  ? const Color(0xFF67E8F9)
+                                                  : const Color(0xFFA5B4FC),
+                                            ),
+                                          ),
+                                          child: Text(
+                                            d.docType == 'HO' ? 'ใบส่งมอบงาน' : 'ใบรับประกัน',
+                                            style: TextStyle(
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: d.docType == 'HO'
+                                                  ? const Color(0xFF0E7490)
+                                                  : const Color(0xFF4338CA),
+                                            ),
+                                          ),
+                                        )
+                                      : Text(
+                                          '฿${_moneyFmt.format(d.grandTotal)}',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.w700,
+                                            fontSize: 15,
+                                          ),
+                                        ),
                                 ),
                               ],
                             ),
                             const SizedBox(height: 3),
                             Text(d.customerName, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
                             Text(
-                              '${ErpCalc.formatThaiDate(d.issueDate)} • สถานะ: ${d.status}${d.installmentLabel.isNotEmpty ? ' • ${d.installmentLabel}' : ''}${d.paidAmount > 0 ? ' • รับแล้ว ฿${_moneyFmt.format(d.paidAmount)}' : ''}',
+                              '${ErpCalc.formatThaiDate(d.issueDate)}${d.docType == 'WR' && d.dueDate.isNotEmpty ? ' ถึง ${ErpCalc.formatThaiDate(d.dueDate)}' : ''} • สถานะ: ${d.status}${d.installmentLabel.isNotEmpty ? ' • ${d.installmentLabel}' : ''}${!isNonFinancial && d.paidAmount > 0 ? ' • รับแล้ว ฿${_moneyFmt.format(d.paidAmount)}' : ''}',
                               style: const TextStyle(fontSize: 12, color: ToolkitColors.slateMuted),
                             ),
                             const SizedBox(height: 8),
@@ -1671,6 +1789,39 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
                                     onPressed: _busy ? null : () => _recordPaymentDialog(d),
                                     icon: const Icon(Icons.payments_outlined, size: 15),
                                     label: const Text('รับเงิน', style: TextStyle(fontSize: 11.5)),
+                                  ),
+                                if (d.docType == 'HO' && d.status == 'PENDING')
+                                  OutlinedButton.icon(
+                                    key: ValueKey('erp_doc_ho_complete_${d.id}'),
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: const Color(0xFF047857),
+                                      side: const BorderSide(color: Color(0xFF6EE7B7)),
+                                    ),
+                                    onPressed: _busy ? null : () => _markHandoverCompleted(d),
+                                    icon: const Icon(Icons.task_alt_rounded, size: 15),
+                                    label: const Text('ยืนยันส่งมอบแล้ว', style: TextStyle(fontSize: 11.5)),
+                                  ),
+                                if (canIssueHo)
+                                  OutlinedButton.icon(
+                                    key: ValueKey('erp_doc_to_ho_${d.id}'),
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: const Color(0xFF0E7490),
+                                      side: const BorderSide(color: Color(0xFF67E8F9)),
+                                    ),
+                                    onPressed: _busy ? null : () => _convertDocument(d, 'HO'),
+                                    icon: const Icon(Icons.assignment_turned_in_outlined, size: 15),
+                                    label: const Text('→ ส่งมอบ (HO)', style: TextStyle(fontSize: 11.5)),
+                                  ),
+                                if (canIssueWr)
+                                  OutlinedButton.icon(
+                                    key: ValueKey('erp_doc_to_wr_${d.id}'),
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: const Color(0xFF4338CA),
+                                      side: const BorderSide(color: Color(0xFFA5B4FC)),
+                                    ),
+                                    onPressed: _busy ? null : () => _convertDocument(d, 'WR'),
+                                    icon: const Icon(Icons.verified_user_outlined, size: 15),
+                                    label: const Text('→ รับประกัน (WR)', style: TextStyle(fontSize: 11.5)),
                                   ),
                                 if (!isCancelled)
                                   OutlinedButton.icon(
@@ -1933,7 +2084,7 @@ class _ErpDocFormSheet extends StatefulWidget {
 }
 
 class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
-  static const _salesDocTypes = ['QT', 'BL', 'TIV', 'RC', 'CN', 'DN'];
+  static const _salesDocTypes = ['QT', 'BL', 'TIV', 'RC', 'HO', 'WR', 'CN', 'DN'];
   static const _vatModes = ['EXCLUDE_VAT', 'INCLUDE_VAT', 'NO_VAT'];
   static const _whtRateOptions = [1.0, 1.5, 2.0, 3.0, 5.0];
 
@@ -1942,6 +2093,9 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
   late final TextEditingController _addrCtrl;
   late final TextEditingController _phoneCtrl;
   late final TextEditingController _projectNameCtrl;
+  late final TextEditingController _dueDateCtrl;
+  late final TextEditingController _installmentLabelCtrl;
+  late final TextEditingController _referenceNoCtrl;
   late final TextEditingController _paymentTermsCtrl;
   late final TextEditingController _notesCtrl;
   late final TextEditingController _discountCtrl;
@@ -2071,12 +2225,28 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
             : (_salesDocTypes.contains(rawDocType) ? rawDocType : 'QT'));
 
     final isNewQt = ex == null && !widget.poOnly && _docType == 'QT';
+    final isNewHo = ex == null && !widget.poOnly && _docType == 'HO';
+    final isNewWr = ex == null && !widget.poOnly && _docType == 'WR';
+    final todayIso = DateFormat('yyyy-MM-dd').format(DateTime.now());
+    final initDueDate = ex != null
+        ? ex.dueDate
+        : (isNewWr ? addYearsToIsoDate(todayIso, kDefaultWrYears) : '');
+    final initInstLabel = ex != null
+        ? ex.installmentLabel
+        : (isNewHo ? kDefaultHoLabel : (isNewWr ? kDefaultWrLabel : ''));
     final initPayTerms = ex != null
         ? ex.paymentTerms
-        : (isNewQt ? ShopSelectionDefaults.defaultQuotationPaymentTerms : '');
+        : (isNewQt
+            ? ShopSelectionDefaults.defaultQuotationPaymentTerms
+            : (isNewHo ? kDefaultHoTerms : (isNewWr ? kDefaultWrTerms : '')));
     final initNotes = ex != null
         ? ex.notes
-        : (isNewQt ? _composeOnlineQtDefaultNote(null) : '');
+        : (isNewQt
+            ? _composeOnlineQtDefaultNote(null)
+            : (isNewHo ? kDefaultHoNotes : (isNewWr ? kDefaultWrNotes : '')));
+    _dueDateCtrl = TextEditingController(text: initDueDate);
+    _installmentLabelCtrl = TextEditingController(text: initInstLabel);
+    _referenceNoCtrl = TextEditingController(text: ex?.referenceNo ?? '');
     _paymentTermsCtrl = TextEditingController(text: initPayTerms);
     _notesCtrl = TextEditingController(text: initNotes);
     if (isNewQt) {
@@ -2131,6 +2301,9 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
     _addrCtrl.dispose();
     _phoneCtrl.dispose();
     _projectNameCtrl.dispose();
+    _dueDateCtrl.dispose();
+    _installmentLabelCtrl.dispose();
+    _referenceNoCtrl.dispose();
     _paymentTermsCtrl.dispose();
     _notesCtrl.dispose();
     _discountCtrl.dispose();
@@ -2305,15 +2478,19 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
     final cleanAddr = _addrCtrl.text.trim();
     final cleanPhone = _phoneCtrl.text.trim();
     final cleanProjectName = _projectNameCtrl.text.trim();
+    final cleanDueDate = _dueDateCtrl.text.trim();
+    final cleanInstallmentLabel = _installmentLabelCtrl.text.trim();
+    final cleanReferenceNo = _referenceNoCtrl.text.trim();
     final cleanPaymentTerms = _paymentTermsCtrl.text.trim();
     final cleanNotes = _notesCtrl.text.trim();
     final rawDiscountText = _discountCtrl.text;
     final docType = _docType;
-    final vatMode = _vatMode;
-    final vatRate = _vatRate;
-    final discountType = _discountType;
-    final whtEnabled = _whtEnabled;
-    final whtRate = _whtRate;
+    final nonFinancial = isNonFinancialErpDocType(docType);
+    final vatMode = nonFinancial ? 'NO_VAT' : _vatMode;
+    final vatRate = nonFinancial ? 0.0 : _vatRate;
+    final discountType = nonFinancial ? 'AMOUNT' : _discountType;
+    final whtEnabled = nonFinancial ? false : _whtEnabled;
+    final whtRate = nonFinancial ? 0.0 : _whtRate;
     final showStamp = _showStamp;
     final autoSaveContact = _autoSaveContact;
     final customerBranch = _customerBranch;
@@ -2374,13 +2551,14 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
       final calcInputs = lineSnapshots
           .map((l) => (
                 quantity: l.quantity,
-                unitPrice: l.unitPrice,
-                discount: l.discount,
+                unitPrice: nonFinancial ? 0.0 : l.unitPrice,
+                discount: nonFinancial ? 0.0 : l.discount,
               ))
           .toList();
       final parsedDiscount = _parseNum(rawDiscountText);
-      final effectiveDiscount =
-          (parsedDiscount != null && parsedDiscount.isFinite && parsedDiscount > 0)
+      final effectiveDiscount = nonFinancial
+          ? 0.0
+          : (parsedDiscount != null && parsedDiscount.isFinite && parsedDiscount > 0)
               ? ErpCalc.round2(
                   math.min(
                     parsedDiscount,
@@ -2438,7 +2616,7 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
       final String resolvedStatus;
       if (baseDoc == null) {
         resolvedPaidAmount = isNewStandaloneRc ? totals.grandTotal : 0.0;
-        resolvedStatus = isNewStandaloneRc ? 'COMPLETED' : 'PENDING';
+        resolvedStatus = (isNewStandaloneRc || docType == 'WR') ? 'COMPLETED' : 'PENDING';
       } else if (baseDoc.status == 'CANCELLED') {
         resolvedPaidAmount = baseDoc.paidAmount;
         resolvedStatus = 'CANCELLED';
@@ -2456,7 +2634,7 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
           resolvedStatus = baseDoc.status;
         }
       } else {
-        resolvedPaidAmount = baseDoc.paidAmount;
+        resolvedPaidAmount = nonFinancial ? 0.0 : baseDoc.paidAmount;
         resolvedStatus = baseDoc.status;
       }
 
@@ -2466,8 +2644,12 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
         docNumber: docNumber,
         status: resolvedStatus,
         issueDate: isoDate,
-        dueDate: baseDoc?.dueDate ?? '',
-        referenceNo: baseDoc?.referenceNo ?? '',
+        dueDate: cleanDueDate.isNotEmpty
+            ? cleanDueDate
+            : (docType == 'WR'
+                ? addYearsToIsoDate(isoDate, kDefaultWrYears)
+                : (baseDoc?.dueDate ?? '')),
+        referenceNo: cleanReferenceNo,
         parentDocId: baseDoc?.parentDocId,
         rootQtId: baseDoc?.rootQtId,
         projectId: resolvedProjectId,
@@ -2478,10 +2660,16 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
         customerAddress: cleanAddr,
         customerPhone: cleanPhone,
         projectName: cleanProjectName,
-        installmentNo: baseDoc?.installmentNo,
-        installmentTotal: baseDoc?.installmentTotal,
-        installmentLabel: baseDoc?.installmentLabel ?? '',
-        installmentPercent: baseDoc?.installmentPercent,
+        installmentNo: nonFinancial ? null : baseDoc?.installmentNo,
+        installmentTotal: nonFinancial ? null : baseDoc?.installmentTotal,
+        installmentLabel: cleanInstallmentLabel.isNotEmpty
+            ? cleanInstallmentLabel
+            : (docType == 'HO'
+                ? kDefaultHoLabel
+                : (docType == 'WR'
+                    ? kDefaultWrLabel
+                    : (baseDoc?.installmentLabel ?? ''))),
+        installmentPercent: nonFinancial ? null : baseDoc?.installmentPercent,
         vatMode: vatMode,
         vatRate: vatRate,
         discountType: discountType,
@@ -2496,7 +2684,7 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
         whtAmount: totals.whtAmount,
         netPayable: totals.netPayable,
         paidAmount: resolvedPaidAmount,
-        bahtText: totals.bahtText,
+        bahtText: nonFinancial ? '' : totals.bahtText,
         notes: cleanNotes,
         paymentTerms: widget.poOnly ? (baseDoc?.paymentTerms ?? '') : cleanPaymentTerms,
         internalRemark: baseDoc?.internalRemark ?? '',
@@ -2512,9 +2700,9 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
             imageUrl: lineSnapshots[i].imageUrl,
             quantity: lineSnapshots[i].quantity,
             unit: lineSnapshots[i].unit,
-            unitPrice: lineSnapshots[i].unitPrice,
-            discount: lineSnapshots[i].discount,
-            lineTotal: totals.itemTotals[i],
+            unitPrice: nonFinancial ? 0.0 : lineSnapshots[i].unitPrice,
+            discount: nonFinancial ? 0.0 : lineSnapshots[i].discount,
+            lineTotal: nonFinancial ? 0.0 : totals.itemTotals[i],
           ),
         ),
         updatedAt: now.toUtc().toIso8601String(),
@@ -3066,6 +3254,7 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
             const SizedBox(height: 12),
             if (!widget.poOnly && widget.existing == null) ...[
               DropdownButtonFormField<String>(
+                key: const ValueKey('erp_doc_type_dropdown'),
                 initialValue: _salesDocTypes.contains(_docType) ? _docType : 'QT',
                 isExpanded: true,
                 decoration: const InputDecoration(
@@ -3077,10 +3266,38 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
                   DropdownMenuItem(value: 'BL', child: Text('BL — ใบวางบิล / แจ้งหนี้', overflow: TextOverflow.ellipsis)),
                   DropdownMenuItem(value: 'TIV', child: Text('TIV — ใบกำกับภาษี', overflow: TextOverflow.ellipsis)),
                   DropdownMenuItem(value: 'RC', child: Text('RC — ใบเสร็จรับเงิน', overflow: TextOverflow.ellipsis)),
+                  DropdownMenuItem(value: 'HO', child: Text('HO — ใบส่งมอบงาน', overflow: TextOverflow.ellipsis)),
+                  DropdownMenuItem(value: 'WR', child: Text('WR — ใบรับประกันผลงาน', overflow: TextOverflow.ellipsis)),
                   DropdownMenuItem(value: 'CN', child: Text('CN — ใบลดหนี้', overflow: TextOverflow.ellipsis)),
                   DropdownMenuItem(value: 'DN', child: Text('DN — ใบเพิ่มหนี้', overflow: TextOverflow.ellipsis)),
                 ],
-                onChanged: _saving ? null : (v) => setState(() => _docType = v ?? 'QT'),
+                onChanged: _saving
+                    ? null
+                    : (v) {
+                        final next = v ?? 'QT';
+                        final prev = _docType;
+                        setState(() {
+                          _docType = next;
+                          final todayIso = DateFormat('yyyy-MM-dd').format(DateTime.now());
+                          if (next == 'HO') {
+                            _dueDateCtrl.text = '';
+                            _installmentLabelCtrl.text = kDefaultHoLabel;
+                            _paymentTermsCtrl.text = kDefaultHoTerms;
+                            _notesCtrl.text = kDefaultHoNotes;
+                          } else if (next == 'WR') {
+                            _dueDateCtrl.text = addYearsToIsoDate(todayIso, kDefaultWrYears);
+                            _installmentLabelCtrl.text = kDefaultWrLabel;
+                            _paymentTermsCtrl.text = kDefaultWrTerms;
+                            _notesCtrl.text = kDefaultWrNotes;
+                          } else if (isNonFinancialErpDocType(prev)) {
+                            _dueDateCtrl.text = '';
+                            _installmentLabelCtrl.text = '';
+                            _paymentTermsCtrl.text =
+                                ShopSelectionDefaults.defaultQuotationPaymentTerms;
+                            _notesCtrl.text = _composeOnlineQtDefaultNote(null);
+                          }
+                        });
+                      },
               ),
               const SizedBox(height: 10),
             ],
@@ -3396,20 +3613,22 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
                             ),
                           ),
                         ),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          flex: 2,
-                          child: TextField(
-                            controller: l.priceCtrl,
-                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                            onChanged: (_) => setState(() {}),
-                            decoration: const InputDecoration(
-                              labelText: 'ราคา/หน่วย (฿)',
-                              isDense: true,
-                              border: OutlineInputBorder(),
+                        if (!isNonFinancialErpDocType(_docType)) ...[
+                          const SizedBox(width: 6),
+                          Expanded(
+                            flex: 2,
+                            child: TextField(
+                              controller: l.priceCtrl,
+                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                              onChanged: (_) => setState(() {}),
+                              decoration: const InputDecoration(
+                                labelText: 'ราคา/หน่วย (฿)',
+                                isDense: true,
+                                border: OutlineInputBorder(),
+                              ),
                             ),
                           ),
-                        ),
+                        ],
                       ],
                     ),
                   ],
@@ -3417,13 +3636,74 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
               );
             }),
             const SizedBox(height: 6),
+            if (isNonFinancialErpDocType(_docType)) ...[
+              TextField(
+                key: const ValueKey('erp_doc_installment_label_field'),
+                controller: _installmentLabelCtrl,
+                decoration: InputDecoration(
+                  labelText: _docType == 'HO'
+                      ? 'สถานะการส่งมอบ / งวดงาน'
+                      : 'ระยะเวลารับประกัน (เช่น รับประกันผลงาน 5 ปี)',
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 10),
+              if (_docType == 'WR') ...[
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [1, 2, 3, 5].map((yr) {
+                    return ActionChip(
+                      key: ValueKey('erp_doc_wr_preset_$yr'),
+                      label: Text('+$yr ปี'),
+                      onPressed: _saving
+                          ? null
+                          : () {
+                              final baseIso = widget.existing?.issueDate ??
+                                  DateFormat('yyyy-MM-dd').format(DateTime.now());
+                              setState(() {
+                                _dueDateCtrl.text = addYearsToIsoDate(baseIso, yr);
+                                _installmentLabelCtrl.text = 'รับประกันผลงาน $yr ปี';
+                              });
+                            },
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: 8),
+              ],
+              TextField(
+                key: const ValueKey('erp_doc_due_date_field'),
+                controller: _dueDateCtrl,
+                decoration: InputDecoration(
+                  labelText: _docType == 'WR'
+                      ? 'วันสิ้นสุดการรับประกัน (YYYY-MM-DD)'
+                      : 'วันที่ตรวจรับ (YYYY-MM-DD ถ้ามี)',
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                key: const ValueKey('erp_doc_reference_no_field'),
+                controller: _referenceNoCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'เลขที่เอกสารอ้างอิง (เช่น QT2026120001)',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 10),
+            ],
             if (!widget.poOnly) ...[
               TextField(
                 key: const ValueKey('erp_doc_payment_terms_field'),
                 controller: _paymentTermsCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'เงื่อนไขการชำระเงิน',
-                  border: OutlineInputBorder(),
+                maxLines: isNonFinancialErpDocType(_docType) ? 4 : 2,
+                decoration: InputDecoration(
+                  labelText: _docType == 'HO'
+                      ? 'คำรับรองการตรวจรับและส่งมอบงาน'
+                      : _docType == 'WR'
+                          ? 'ขอบเขตและเงื่อนไขการรับประกันผลงาน'
+                          : 'เงื่อนไขการชำระเงิน',
+                  border: const OutlineInputBorder(),
                 ),
               ),
               const SizedBox(height: 10),
@@ -3435,12 +3715,63 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
               decoration: InputDecoration(
                 labelText: widget.poOnly
                     ? 'หมายเหตุ / เงื่อนไขชำระเงิน'
-                    : 'หมายเหตุ / ระยะเวลาติดตั้ง / การรับประกัน',
+                    : _docType == 'HO'
+                        ? 'หมายเหตุการส่งมอบ / รายการแก้ไขเพิ่มเติม'
+                        : _docType == 'WR'
+                            ? 'ช่องทางแจ้งเคลม / หมายเหตุใบรับประกัน'
+                            : 'หมายเหตุ / ระยะเวลาติดตั้ง / การรับประกัน',
                 border: const OutlineInputBorder(),
               ),
             ),
             const SizedBox(height: 12),
-            _buildFlowTotalsCard(previewTotals),
+            if (isNonFinancialErpDocType(_docType))
+              Container(
+                key: const ValueKey('erp_doc_non_financial_summary'),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: _docType == 'HO'
+                      ? const Color(0xFFECFEFF)
+                      : const Color(0xFFEEF2FF),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: _docType == 'HO'
+                        ? const Color(0xFF67E8F9)
+                        : const Color(0xFFA5B4FC),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      _docType == 'HO'
+                          ? 'ใบส่งมอบงาน — ไม่แสดงราคาเงินและ VAT บนใบ PDF / ลิงก์แชร์'
+                          : 'ใบรับประกันผลงาน — แสดงระยะเวลาคุ้มครองและเงื่อนไขรับประกันบนใบ PDF / ลิงก์แชร์',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: _docType == 'HO'
+                            ? const Color(0xFF155E75)
+                            : const Color(0xFF3730A3),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    SwitchListTile.adaptive(
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      value: _showStamp,
+                      onChanged: _saving
+                          ? null
+                          : (v) => setState(() => _showStamp = v),
+                      title: const Text(
+                        'แสดงตราประทับและลายเซ็นอิเล็กทรอนิกส์',
+                        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  ],
+                ),
+              )
+            else
+              _buildFlowTotalsCard(previewTotals),
             if (_errorText != null) ...[
               const SizedBox(height: 8),
               Text(

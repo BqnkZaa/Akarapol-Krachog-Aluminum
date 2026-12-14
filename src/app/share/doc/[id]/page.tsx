@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import prisma from "@/lib/prisma";
 import { verifyDocShareToken } from "@/lib/erp-share-token";
-import { DOC_TYPE_META } from "@/components/erp/erp-labels";
+import { DOC_TYPE_META, isNonFinancialDocType } from "@/components/erp/erp-labels";
 import { formatMoney } from "@/lib/erp-calc";
 import type { PrintCompany, PrintDoc } from "@/components/erp/DocumentA4Sheet";
 import SharedDocClient from "./SharedDocClient";
@@ -50,6 +50,7 @@ export async function generateMetadata({
         docNumber: true,
         customerName: true,
         projectName: true,
+        installmentLabel: true,
         grandTotal: true,
       },
     }),
@@ -67,11 +68,14 @@ export async function generateMetadata({
   }
 
   const meta = DOC_TYPE_META[doc.docType] ?? DOC_TYPE_META.QT;
+  const nonFinancial = isNonFinancialDocType(doc.docType);
   const companyName = company?.nameTh || DEFAULT_COMPANY.nameTh;
   const title = `${meta.th} ${doc.docNumber} — ${doc.customerName} | ${companyName}`;
   const description = [
     doc.projectName ? `โครงการ: ${doc.projectName}` : null,
-    `ยอดสุทธิ ฿${formatMoney(doc.grandTotal)}`,
+    nonFinancial
+      ? doc.installmentLabel || meta.th
+      : `ยอดสุทธิ ฿${formatMoney(doc.grandTotal)}`,
     "คลิกเพื่อเปิดดูเอกสาร A4 และดาวน์โหลด PDF",
   ]
     .filter(Boolean)

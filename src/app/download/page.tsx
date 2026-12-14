@@ -42,9 +42,9 @@ const DIRECT_APK_URL =
 const FAST_DIRECT_APK_URL =
   "https://akarapol-krachog-aluminum.vercel.app/downloads/akkaraphon-toolkit-arm64.apk";
 const MIRROR_APK_URL =
-  "https://github.com/BqnkZaa/Akarapol-Krachog-Aluminum/releases/download/v0.3.26/akkaraphon-toolkit.apk";
+  "https://github.com/BqnkZaa/Akarapol-Krachog-Aluminum/releases/download/v0.3.27/akkaraphon-toolkit.apk";
 const FAST_MIRROR_APK_URL =
-  "https://github.com/BqnkZaa/Akarapol-Krachog-Aluminum/releases/download/v0.3.26/akkaraphon-toolkit-arm64.apk";
+  "https://github.com/BqnkZaa/Akarapol-Krachog-Aluminum/releases/download/v0.3.27/akkaraphon-toolkit-arm64.apk";
 
 async function loadApkMeta(): Promise<ApkMeta> {
   const metaPath = path.join(
@@ -60,7 +60,7 @@ async function loadApkMeta(): Promise<ApkMeta> {
     return {
       appName: "อัครพลกระจกอลูมิเนียม",
       packageId: "com.akkaraphon.toolkit",
-      version: "0.3.26 (Online ERP + Hardware & Tool Stock)",
+      version: "0.3.27 (Online ERP + Handover & Warranty Docs)",
       fileName: "akkaraphon-toolkit.apk",
       sizeMb: "30.00",
       sha256: "-",
@@ -109,19 +109,19 @@ export default async function DownloadLandingPage() {
   const installSteps = [
     {
       title: "ดาวน์โหลดไฟล์ติดตั้งลงในอุปกรณ์",
-      desc: "กดปุ่มดาวน์โหลดไฟล์ติดตั้ง (.apk) ด้านบน หรือใช้กล้องมือถือสแกนคิวอาร์โค้ดเพื่อบันทึกไฟล์ akkaraphon-toolkit.apk ลงในเครื่อง",
+      desc: "กดปุ่มดาวน์โหลดไฟล์ติดตั้ง (.apk) ด้านบน หรือใช้กล้องมือถือสแกนคิวอาร์โค้ด หาก Chrome ขึ้นข้อความ \"ไฟล์อาจเป็นอันตราย\" ให้แตะ \"ดาวน์โหลดต่อไป\" (เป็นคำเตือนปกติของ Android สำหรับไฟล์นอก Play Store)",
     },
     {
-      title: "เปิดไฟล์จากแถบแจ้งเตือนหรือโฟลเดอร์ดาวน์โหลด",
-      desc: "เมื่อดาวน์โหลดครบแล้ว แตะที่ชื่อไฟล์จากแถบแจ้งเตือนด้านบนของหน้าจอ หรือเปิดผ่านแอปจัดการไฟล์ในหมวด Downloads",
+      title: "เปิดไฟล์และผ่านหน้าต่าง Play Protect (หากมีแจ้งเตือน)",
+      desc: "เมื่อโหลดเสร็จ แตะที่ไฟล์จากแถบแจ้งเตือนด้านบน หากขึ้นหน้าจอ \"บล็อกแอปที่ไม่ปลอดภัย / Play Protect\" ให้แตะคำว่า \"รายละเอียดเพิ่มเติม\" ด้านล่าง แล้วแตะ \"ติดตั้งต่อไป\"",
     },
     {
-      title: "อนุญาตการติดตั้งจากแหล่งที่มาของเบราว์เซอร์",
-      desc: "หากเป็นการติดตั้งครั้งแรก ระบบ Android จะแสดงหน้าต่างความปลอดภัย ให้เลือก การตั้งค่า (Settings) แล้วเปิดอนุญาตการติดตั้งจากเบราว์เซอร์ที่ใช้",
+      title: "อนุญาตการติดตั้งจากเบราว์เซอร์ (และปิดตัวบล็อกอัตโนมัติชั่วคราวสำหรับ Samsung)",
+      desc: "หากติดตั้งครั้งแรกให้เปิด \"อนุญาตจากแหล่งที่มานี้\" ในการตั้งค่า • เฉพาะมือถือ Samsung รุ่นใหม่ที่กดไม่ได้เลย ให้เข้าไปที่ ตั้งค่า > ความปลอดภัยและความเป็นส่วนตัว > ตัวบล็อกอัตโนมัติ (Auto Blocker) แล้วกดปิดชั่วคราวก่อนติดตั้งครับ",
     },
     {
       title: "ช่างใช้งานหน้างานได้ทันทีโดยไม่ต้อง Login · เจ้าของและออฟฟิศล็อกอินเพื่อดูราคา",
-      desc: "กดปุ่ม ติดตั้ง (Install) แล้วกด เปิด (Open) ช่างสามารถเลือกแบบ กรอกขนาด คำนวณระยะตัด ถอดรายการ และจัดเส้นแบบออฟไลน์ได้ทันทีโดยระบบซ่อนราคาต้นทุน 100% ส่วนเจ้าของกิจการหรือออฟฟิศแตะปุ่ม \"คลาวด์\" มุมขวาบนเพื่อล็อกอินเปิดระบบทำราคา ใบเสนอราคา และ Online ERP",
+      desc: "กดปุ่ม ติดตั้ง (Install) แล้วกด เปิด (Open) ช่างสามารถเลือกแบบ กรอกขนาด คำนวณระยะตัด ถอดรายการ และจัดเส้นแบบออฟไลน์ได้ทันทีโดยระบบซ่อนราคาต้นทุน 100% ส่วนเจ้าของกิจการหรือออฟฟิศแตะปุ่ม \"คลาวด์\" มุมขวาบนเพื่อล็อกอินเปิดระบบทำราคา ใบเสนอราคา ใบส่งมอบงาน ใบรับประกัน และ Online ERP",
     },
   ];
 
@@ -569,6 +569,20 @@ export default async function DownloadLandingPage() {
                   <p className="text-sm text-slate-600">
                     สามารถติดตั้งคู่กับแอปพลิเคชันอื่นบนเครื่องเดียวกันได้ทันทีโดยไม่กระทบข้อมูลเดิม
                   </p>
+                </div>
+
+                <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-4 space-y-2 text-sm text-amber-950">
+                  <p className="font-bold text-amber-900">
+                    กรณีบางเครื่องขึ้นข้อความ &ldquo;ไฟล์อาจเป็นอันตราย&rdquo; หรือ &ldquo;บล็อกแอปที่ไม่ปลอดภัย&rdquo;
+                  </p>
+                  <p className="text-xs sm:text-sm text-amber-900/90 leading-relaxed">
+                    เป็นระบบป้องกันปกติของ Android สำหรับแอปที่ติดตั้งตรงจากบริษัท (ไม่ได้โหลดผ่าน Play Store) ไฟล์นี้ปลอดภัย 100% จาก บริษัท อัครพลกระจก อลูมิเนียม จำกัด สามารถกดผ่านได้ใน 3 วินาที:
+                  </p>
+                  <ul className="list-disc pl-5 text-xs sm:text-sm text-amber-900/90 space-y-1">
+                    <li>หน้า Chrome เตือน <strong>&ldquo;ไฟล์อาจเป็นอันตราย&rdquo;</strong> → แตะ <strong>&ldquo;ดาวน์โหลดต่อไป&rdquo;</strong></li>
+                    <li>หน้า Play Protect เตือน <strong>&ldquo;บล็อกแอปที่ไม่ปลอดภัย&rdquo;</strong> → แตะ <strong>&ldquo;รายละเอียดเพิ่มเติม&rdquo;</strong> → แตะ <strong>&ldquo;ติดตั้งต่อไป&rdquo;</strong></li>
+                    <li>มือถือ <strong>Samsung รุ่นใหม่</strong> ที่กดติดตั้งไม่ได้ → เข้า <strong>ตั้งค่า &gt; ความปลอดภัยและความเป็นส่วนตัว &gt; ตัวบล็อกอัตโนมัติ</strong> → ปิดชั่วคราว (ติดตั้งเสร็จค่อยเปิดกลับได้)</li>
+                  </ul>
                 </div>
 
                 <ol className="space-y-4">

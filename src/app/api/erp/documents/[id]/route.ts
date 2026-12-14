@@ -5,6 +5,7 @@ import { calculateDocumentTotals, parseFiniteNumber, round2 } from "@/lib/erp-ca
 import { syncParentQtStatus } from "@/lib/erp-doc-helpers";
 import { normalizeWebImageUrl } from "@/lib/pattern-image-map";
 import { ApiHttpError, mapPrismaErrorResponse, parseJsonBody } from "@/lib/erp-api-helpers";
+import { isNonFinancialDocType } from "@/components/erp/erp-labels";
 
 export const dynamic = "force-dynamic";
 
@@ -107,6 +108,9 @@ export async function PATCH(
       ...(body.customerAddress !== undefined && { customerAddress: String(body.customerAddress) }),
       ...(body.customerPhone !== undefined && { customerPhone: String(body.customerPhone) }),
       ...(body.projectName !== undefined && { projectName: String(body.projectName) }),
+      ...(body.installmentLabel !== undefined && {
+        installmentLabel: String(body.installmentLabel),
+      }),
       ...(body.showStamp !== undefined && { showStamp: Boolean(body.showStamp) }),
       ...(body.notes !== undefined && { notes: String(body.notes) }),
       ...(body.paymentTerms !== undefined && { paymentTerms: String(body.paymentTerms) }),
@@ -242,7 +246,7 @@ export async function PATCH(
               } else {
                 await syncParentQtStatus(existing, tx);
               }
-            } else if (existing.docType !== "QT") {
+            } else if (existing.docType !== "QT" && !isNonFinancialDocType(existing.docType)) {
               await syncParentQtStatus(existing, tx);
             }
           }
@@ -256,39 +260,50 @@ export async function PATCH(
           };
         }
 
-        const vatMode = body.vatMode !== undefined ? String(body.vatMode) : existing.vatMode;
-        const vatRate =
-          body.vatRate !== undefined
-            ? Math.max(0, parseFiniteNumber(body.vatRate, existing.vatRate))
-            : existing.vatRate;
+        const nonFinancial = isNonFinancialDocType(existing.docType);
+        const vatMode = nonFinancial
+          ? "NO_VAT"
+          : body.vatMode !== undefined
+          ? String(body.vatMode)
+          : existing.vatMode;
+        const vatRate = nonFinancial
+          ? 0
+          : body.vatRate !== undefined
+          ? Math.max(0, parseFiniteNumber(body.vatRate, existing.vatRate))
+          : existing.vatRate;
         const discountType =
           body.discountType !== undefined
             ? body.discountType === "PERCENT"
               ? "PERCENT"
               : "AMOUNT"
             : existing.discountType;
-        const discountValue =
-          body.discountValue !== undefined
-            ? Math.max(0, parseFiniteNumber(body.discountValue, existing.discountValue))
-            : existing.discountValue;
-        const whtEnabled =
-          body.whtEnabled !== undefined ? Boolean(body.whtEnabled) : existing.whtEnabled;
-        const whtRate =
-          body.whtRate !== undefined
-            ? Math.max(0, parseFiniteNumber(body.whtRate, existing.whtRate))
-            : existing.whtRate;
+        const discountValue = nonFinancial
+          ? 0
+          : body.discountValue !== undefined
+          ? Math.max(0, parseFiniteNumber(body.discountValue, existing.discountValue))
+          : existing.discountValue;
+        const whtEnabled = nonFinancial
+          ? false
+          : body.whtEnabled !== undefined
+          ? Boolean(body.whtEnabled)
+          : existing.whtEnabled;
+        const whtRate = nonFinancial
+          ? 0
+          : body.whtRate !== undefined
+          ? Math.max(0, parseFiniteNumber(body.whtRate, existing.whtRate))
+          : existing.whtRate;
 
         const calc = calculateDocumentTotals({
           items: hasIncomingItems
             ? incomingItems.map((it) => ({
                 quantity: Math.max(0, parseFiniteNumber(it.quantity, 0)),
-                unitPrice: Math.max(0, parseFiniteNumber(it.unitPrice, 0)),
-                discount: Math.max(0, parseFiniteNumber(it.discount, 0)),
+                unitPrice: nonFinancial ? 0 : Math.max(0, parseFiniteNumber(it.unitPrice, 0)),
+                discount: nonFinancial ? 0 : Math.max(0, parseFiniteNumber(it.discount, 0)),
               }))
             : existing.items.map((it) => ({
                 quantity: Math.max(0, parseFiniteNumber(it.quantity, 0)),
-                unitPrice: Math.max(0, parseFiniteNumber(it.unitPrice, 0)),
-                discount: Math.max(0, parseFiniteNumber(it.discount, 0)),
+                unitPrice: nonFinancial ? 0 : Math.max(0, parseFiniteNumber(it.unitPrice, 0)),
+                discount: nonFinancial ? 0 : Math.max(0, parseFiniteNumber(it.discount, 0)),
               })),
           vatMode,
           vatRate,
@@ -350,7 +365,7 @@ export async function PATCH(
           whtRate,
           whtAmount: calc.whtAmount,
           netPayable: calc.netPayable,
-          bahtText: calc.bahtText,
+          bahtText: nonFinancial ? "" : calc.bahtText,
         };
 
         if (hasIncomingItems) {
@@ -372,9 +387,9 @@ export async function PATCH(
                     ),
                     quantity: Math.max(0, parseFiniteNumber(it.quantity, 0)),
                     unit: String(it.unit ?? "ชุด"),
-                    unitPrice: Math.max(0, parseFiniteNumber(it.unitPrice, 0)),
-                    discount: Math.max(0, parseFiniteNumber(it.discount, 0)),
-                    lineTotal: calc.itemTotals[idx] ?? 0,
+                    unitPrice: nonFinancial ? 0 : Math.max(0, parseFiniteNumber(it.unitPrice, 0)),
+                    discount: nonFinancial ? 0 : Math.max(0, parseFiniteNumber(it.discount, 0)),
+                    lineTotal: nonFinancial ? 0 : calc.itemTotals[idx] ?? 0,
                   })),
                 },
               }

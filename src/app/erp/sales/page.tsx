@@ -4,7 +4,11 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Plus, Search, Printer, FileText } from "lucide-react";
 import { formatMoney, formatThaiDate } from "@/lib/erp-calc";
-import { DOC_STATUS_META, DOC_TYPE_META } from "@/components/erp/erp-labels";
+import {
+  DOC_STATUS_META,
+  DOC_TYPE_META,
+  isNonFinancialDocType,
+} from "@/components/erp/erp-labels";
 import ShareToLineButtons from "@/components/erp/ShareToLineButtons";
 
 interface DocRow {
@@ -27,6 +31,8 @@ const TABS = [
   { key: "BL", label: "วางบิล/แจ้งหนี้ (BL)" },
   { key: "TIV", label: "ใบกำกับภาษี (TIV)" },
   { key: "RC", label: "ใบเสร็จรับเงิน (RC)" },
+  { key: "HO", label: "ใบส่งมอบงาน (HO)" },
+  { key: "WR", label: "ใบรับประกัน (WR)" },
   { key: "CN", label: "ใบลดหนี้ (CN)" },
   { key: "DN", label: "ใบเพิ่มหนี้ (DN)" },
 ];
@@ -118,7 +124,7 @@ export default function ErpSalesPage() {
   }, []);
 
   const totalSum = docs
-    .filter((d) => d.status !== "CANCELLED")
+    .filter((d) => d.status !== "CANCELLED" && !isNonFinancialDocType(d.docType))
     .reduce((acc, d) => acc + d.grandTotal, 0);
 
   return (
@@ -127,7 +133,7 @@ export default function ErpSalesPage() {
         <div>
           <h1 className="text-2xl font-bold text-slate-900">เอกสารขายครบสายงาน</h1>
           <p className="text-sm text-slate-500">
-            QT → BL/INV → TIV → RC + CN/DN รองรับแบ่งจ่ายมัดจำ หลายงวด, VAT 7%, WHT 3% และพิมพ์ A4 ต้นฉบับ/สำเนา
+            QT → BL/INV → TIV → RC + CN/DN · ใบส่งมอบงาน (HO) · ใบรับประกันผลงาน (WR) พร้อมพิมพ์ A4 และแชร์ลิงก์ LINE
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -269,9 +275,17 @@ export default function ErpSalesPage() {
                       )}
                     </td>
                     <td className="px-4 py-3 text-right whitespace-nowrap">
-                      <p className="font-bold text-slate-900 font-mono">฿{formatMoney(d.grandTotal)}</p>
-                      {d.paidAmount > 0 && (
-                        <p className="text-[11px] text-emerald-700">รับแล้ว ฿{formatMoney(d.paidAmount)}</p>
+                      {isNonFinancialDocType(d.docType) ? (
+                        <span className="text-xs font-semibold text-slate-500">
+                          {d.docType === "HO" ? "เอกสารส่งมอบงาน" : "ใบรับประกันผลงาน"}
+                        </span>
+                      ) : (
+                        <>
+                          <p className="font-bold text-slate-900 font-mono">฿{formatMoney(d.grandTotal)}</p>
+                          {d.paidAmount > 0 && (
+                            <p className="text-[11px] text-emerald-700">รับแล้ว ฿{formatMoney(d.paidAmount)}</p>
+                          )}
+                        </>
                       )}
                     </td>
                     <td className="px-4 py-3 whitespace-nowrap">

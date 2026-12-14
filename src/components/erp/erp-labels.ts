@@ -57,7 +57,53 @@ export const DOC_TYPE_META: Record<
     accentHex: "#334155",
     badgeClass: "bg-slate-200 text-slate-800 border-slate-300",
   },
+  HO: {
+    code: "HO",
+    th: "ใบส่งมอบงาน",
+    en: "WORK HANDOVER CERTIFICATE",
+    accentHex: "#0E7490",
+    badgeClass: "bg-cyan-100 text-cyan-800 border-cyan-200",
+  },
+  WR: {
+    code: "WR",
+    th: "ใบรับประกันผลงาน",
+    en: "WORKMANSHIP WARRANTY CERTIFICATE",
+    accentHex: "#4338CA",
+    badgeClass: "bg-indigo-100 text-indigo-800 border-indigo-200",
+  },
 };
+
+export function isNonFinancialDocType(docType: string | null | undefined): boolean {
+  const code = String(docType ?? "").trim().toUpperCase();
+  return code === "HO" || code === "WR";
+}
+
+export const DEFAULT_HO_LABEL = "ส่งมอบงานครบถ้วนสมบูรณ์ (ผ่านการตรวจรับ)";
+export const DEFAULT_HO_TERMS =
+  "ผู้ว่าจ้างได้ตรวจสอบงานผลิตและติดตั้งกระจกอลูมิเนียมตามรายการข้างต้นเรียบร้อยแล้ว อยู่ในสภาพสมบูรณ์ ใช้งานได้ปกติทุกจุด (การเปิด-ปิด ล็อก ระบบกันน้ำซิลิโคน และความเรียบร้อยของงาน) และตกลงรับมอบงานไว้เรียบร้อยแล้ว";
+export const DEFAULT_HO_NOTES =
+  "กรุณาตรวจสอบความเรียบร้อยของกระจก อลูมิเนียม และอุปกรณ์ล็อกทุกบานก่อนลงนามรับมอบงาน";
+
+export const DEFAULT_WR_YEARS = 5;
+export const DEFAULT_WR_LABEL = "รับประกันผลงาน 5 ปี";
+export const DEFAULT_WR_TERMS =
+  "1. รับประกันงานติดตั้ง โครงสร้างอลูมิเนียม และอุปกรณ์ฮาร์ดแวร์มาตรฐาน ตามระยะเวลาที่ระบุในเอกสารฉบับนี้\n" +
+  "2. รับประกันการรั่วซึมของรอยต่อซิลิโคนและขอบวงกบจากการติดตั้งปกติ\n" +
+  "3. การรับประกันไม่ครอบคลุมความเสียหายจากอุบัติเหตุ การใช้งานผิดวิธี ภัยธรรมชาติ การดัดแปลงแก้ไขโดยบุคคลภายนอก หรือกระจกแตกหลังการส่งมอบงาน\n" +
+  "4. หากพบปัญหาจากการใช้งานปกติ บริษัทฯ ยินดีเข้าตรวจสอบและแก้ไขให้โดยไม่คิดค่าใช้จ่ายตามเงื่อนไขการรับประกัน";
+export const DEFAULT_WR_NOTES =
+  "กรณีต้องการแจ้งเคลมหรือสอบถามบริการหลังการขาย กรุณาแสดงใบรับประกันฉบับนี้หรือแจ้งเลขที่เอกสารพร้อมชื่อโครงการต่อทางบริษัทฯ";
+
+export function addYearsIsoDate(isoDate: string, years: number): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec((isoDate || "").trim());
+  if (!m) return "";
+  const y = Number(m[1]) + years;
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const maxDay = new Date(Date.UTC(y, month, 0)).getUTCDate();
+  const clampedDay = Math.min(day, maxDay);
+  return `${String(y).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(clampedDay).padStart(2, "0")}`;
+}
 
 export const DOC_STATUS_META: Record<string, { label: string; badgeClass: string }> = {
   DRAFT: { label: "ร่างเอกสาร", badgeClass: "bg-slate-100 text-slate-700" },

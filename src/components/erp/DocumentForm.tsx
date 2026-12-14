@@ -8,7 +8,18 @@ import { calculateDocumentTotals, formatMoney, VatMode } from "@/lib/erp-calc";
 import { lookupCompanyByTaxIdClient } from "@/lib/thai-tax-lookup";
 import { todayBangkokIso } from "@/lib/bangkok-date";
 import { normalizeWebImageUrl } from "@/lib/pattern-image-map";
-import { DOC_TYPE_META } from "@/components/erp/erp-labels";
+import {
+  DEFAULT_HO_LABEL,
+  DEFAULT_HO_NOTES,
+  DEFAULT_HO_TERMS,
+  DEFAULT_WR_LABEL,
+  DEFAULT_WR_NOTES,
+  DEFAULT_WR_TERMS,
+  DEFAULT_WR_YEARS,
+  DOC_TYPE_META,
+  addYearsIsoDate,
+  isNonFinancialDocType,
+} from "@/components/erp/erp-labels";
 import FlowTotalsCard from "@/components/erp/FlowTotalsCard";
 import { HardwareCatalogPickerModal, InventoryItemDto } from "@/components/erp/InventoryModals";
 
@@ -66,8 +77,17 @@ export default function DocumentForm({ editDocId }: { editDocId?: string }) {
   const [docType, setDocType] = useState(initialType);
   const [docNumberLabel, setDocNumberLabel] = useState("");
   const [issueDate, setIssueDate] = useState(() => todayBangkokIso());
-  const [dueDate, setDueDate] = useState("");
+  const [dueDate, setDueDate] = useState(() =>
+    initialType === "WR" ? addYearsIsoDate(todayBangkokIso(), DEFAULT_WR_YEARS) : ""
+  );
   const [referenceNo, setReferenceNo] = useState("");
+  const [installmentLabel, setInstallmentLabel] = useState(() =>
+    initialType === "HO"
+      ? DEFAULT_HO_LABEL
+      : initialType === "WR"
+      ? DEFAULT_WR_LABEL
+      : ""
+  );
   const [contactId, setContactId] = useState("");
   const [autoSaveContact, setAutoSaveContact] = useState(true);
   const [customerName, setCustomerName] = useState("");
@@ -76,15 +96,31 @@ export default function DocumentForm({ editDocId }: { editDocId?: string }) {
   const [customerAddress, setCustomerAddress] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
   const [projectName, setProjectName] = useState("");
-  const [vatMode, setVatMode] = useState<VatMode>("EXCLUDE_VAT");
-  const [vatRate, setVatRate] = useState(7);
+  const [vatMode, setVatMode] = useState<VatMode>(() =>
+    isNonFinancialDocType(initialType) ? "NO_VAT" : "EXCLUDE_VAT"
+  );
+  const [vatRate, setVatRate] = useState(() =>
+    isNonFinancialDocType(initialType) ? 0 : 7
+  );
   const [discountType, setDiscountType] = useState<"AMOUNT" | "PERCENT">("PERCENT");
   const [discountValue, setDiscountValue] = useState(0);
   const [whtEnabled, setWhtEnabled] = useState(false);
   const [whtRate, setWhtRate] = useState(3);
   const [showStamp, setShowStamp] = useState(true);
-  const [notes, setNotes] = useState(DEFAULT_QT_DOC_NOTE);
-  const [paymentTerms, setPaymentTerms] = useState(DEFAULT_QT_PAY_TERMS);
+  const [notes, setNotes] = useState(() =>
+    initialType === "HO"
+      ? DEFAULT_HO_NOTES
+      : initialType === "WR"
+      ? DEFAULT_WR_NOTES
+      : DEFAULT_QT_DOC_NOTE
+  );
+  const [paymentTerms, setPaymentTerms] = useState(() =>
+    initialType === "HO"
+      ? DEFAULT_HO_TERMS
+      : initialType === "WR"
+      ? DEFAULT_WR_TERMS
+      : DEFAULT_QT_PAY_TERMS
+  );
   const [items, setItems] = useState<LineItem[]>([
     { itemCode: "01", description: "", subText: "", imageUrl: "", quantity: 1, unit: "ชุด", unitPrice: 0, discount: 0 },
   ]);
@@ -152,7 +188,7 @@ export default function DocumentForm({ editDocId }: { editDocId?: string }) {
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         if (!active) return;
-        if (d?.company) {
+        if (d?.company && !isNonFinancialDocType(initialType)) {
           setVatMode((d.company.defaultVatMode as VatMode) || "EXCLUDE_VAT");
           setVatRate(d.company.defaultVatRate ?? 7);
           setWhtRate(d.company.defaultWhtRate ?? 3);
@@ -207,6 +243,7 @@ export default function DocumentForm({ editDocId }: { editDocId?: string }) {
           setDueDate(doc.dueDate || "");
         }
         setReferenceNo(doc.referenceNo || "");
+        setInstallmentLabel(doc.installmentLabel || "");
         setContactId(doc.contactId || "");
         setCustomerName(doc.customerName || "");
         setCustomerTaxId(doc.customerTaxId || "");
@@ -446,6 +483,7 @@ export default function DocumentForm({ editDocId }: { editDocId?: string }) {
           issueDate,
           dueDate,
           referenceNo,
+          installmentLabel,
           projectId: projectIdParam || null,
           contactId: resolvedContactId || null,
           customerName,
@@ -454,16 +492,18 @@ export default function DocumentForm({ editDocId }: { editDocId?: string }) {
           customerAddress,
           customerPhone,
           projectName,
-          vatMode,
-          vatRate,
+          vatMode: isNonFinancialDocType(docType) ? "NO_VAT" : vatMode,
+          vatRate: isNonFinancialDocType(docType) ? 0 : vatRate,
           discountType,
-          discountValue,
-          whtEnabled,
-          whtRate,
+          discountValue: isNonFinancialDocType(docType) ? 0 : discountValue,
+          whtEnabled: isNonFinancialDocType(docType) ? false : whtEnabled,
+          whtRate: isNonFinancialDocType(docType) ? 0 : whtRate,
           showStamp,
           notes,
           paymentTerms,
-          items: validItems,
+          items: isNonFinancialDocType(docType)
+            ? validItems.map((it) => ({ ...it, unitPrice: 0, discount: 0 }))
+            : validItems,
         }),
       });
       const d = await res.json().catch(() => ({}));
@@ -499,6 +539,45 @@ export default function DocumentForm({ editDocId }: { editDocId?: string }) {
   }
 
   const meta = DOC_TYPE_META[docType] ?? DOC_TYPE_META.QT;
+  const isHo = docType === "HO";
+  const isWr = docType === "WR";
+  const isNonFinancial = isNonFinancialDocType(docType);
+
+  function applyDocTypeChange(nextType: string) {
+    if ((docType === "PO") !== (nextType === "PO") && contactId) {
+      const selectedContact = contacts.find((c) => c.id === contactId);
+      if (!selectedContact || selectedContact.contactType !== "BOTH") {
+        setContactId("");
+      }
+    }
+    setDocType(nextType);
+    if (!isEdit) {
+      if (nextType === "HO") {
+        setVatMode("NO_VAT");
+        setVatRate(0);
+        setWhtEnabled(false);
+        setDueDate("");
+        setInstallmentLabel(DEFAULT_HO_LABEL);
+        setPaymentTerms(DEFAULT_HO_TERMS);
+        setNotes(DEFAULT_HO_NOTES);
+      } else if (nextType === "WR") {
+        setVatMode("NO_VAT");
+        setVatRate(0);
+        setWhtEnabled(false);
+        setDueDate(addYearsIsoDate(issueDate, DEFAULT_WR_YEARS));
+        setInstallmentLabel(DEFAULT_WR_LABEL);
+        setPaymentTerms(DEFAULT_WR_TERMS);
+        setNotes(DEFAULT_WR_NOTES);
+      } else if (isNonFinancialDocType(docType)) {
+        setVatMode("EXCLUDE_VAT");
+        setVatRate(7);
+        setDueDate("");
+        setInstallmentLabel("");
+        setPaymentTerms(DEFAULT_QT_PAY_TERMS);
+        setNotes(DEFAULT_QT_DOC_NOTE);
+      }
+    }
+  }
 
   return (
     <form onSubmit={handleSubmit} className="space-y-6">
@@ -520,7 +599,9 @@ export default function DocumentForm({ editDocId }: { editDocId?: string }) {
             </h1>
             <p className="text-xs text-slate-500">
               {isEdit
-                ? "แก้ไขรายละเอียดและรายการสินค้า — ระบบจะคำนวณ VAT / WHT / บาทไทยใหม่ให้อัตโนมัติ"
+                ? isNonFinancial
+                  ? "แก้ไขรายละเอียดรายการส่งมอบ / เงื่อนไขรับประกันและข้อมูลลูกค้า"
+                  : "แก้ไขรายละเอียดและรายการสินค้า — ระบบจะคำนวณ VAT / WHT / บาทไทยใหม่ให้อัตโนมัติ"
                 : `เลขที่เอกสารจะรันอัตโนมัติตามเดือน เช่น ${meta.code}2026120001`}
             </p>
           </div>
@@ -548,29 +629,24 @@ export default function DocumentForm({ editDocId }: { editDocId?: string }) {
           <select
             value={docType}
             disabled={isEdit}
-            onChange={(e) => {
-              const nextType = e.target.value;
-              if ((docType === "PO") !== (nextType === "PO") && contactId) {
-                const selectedContact = contacts.find((c) => c.id === contactId);
-                if (!selectedContact || selectedContact.contactType !== "BOTH") {
-                  setContactId("");
-                }
-              }
-              setDocType(nextType);
-            }}
+            onChange={(e) => applyDocTypeChange(e.target.value)}
             className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white font-semibold disabled:bg-slate-100"
           >
             <option value="QT">QT — ใบเสนอราคา</option>
             <option value="BL">BL — ใบวางบิล / ใบแจ้งหนี้</option>
             <option value="TIV">TIV — ใบกำกับภาษี / ใบส่งของ</option>
             <option value="RC">RC — ใบเสร็จรับเงิน</option>
+            <option value="HO">HO — ใบส่งมอบงาน</option>
+            <option value="WR">WR — ใบรับประกันผลงาน</option>
             <option value="CN">CN — ใบลดหนี้</option>
             <option value="DN">DN — ใบเพิ่มหนี้</option>
             <option value="PO">PO — ใบสั่งซื้อ</option>
           </select>
         </div>
         <div>
-          <label className="block text-xs font-semibold text-slate-600 mb-1">วันที่เอกสาร</label>
+          <label className="block text-xs font-semibold text-slate-600 mb-1">
+            {isHo ? "วันที่ส่งมอบงาน" : isWr ? "วันที่เริ่มรับประกัน" : "วันที่เอกสาร"}
+          </label>
           <input
             type="date"
             value={issueDate}
@@ -579,7 +655,32 @@ export default function DocumentForm({ editDocId }: { editDocId?: string }) {
           />
         </div>
         <div>
-          <label className="block text-xs font-semibold text-slate-600 mb-1">วันครบกำหนด / ยืนราคาถึง</label>
+          <div className="flex items-center justify-between gap-1 mb-1">
+            <label className="block text-xs font-semibold text-slate-600">
+              {isHo
+                ? "วันที่ตรวจรับ (ถ้ามี)"
+                : isWr
+                ? "วันสิ้นสุดการรับประกัน"
+                : "วันครบกำหนด / ยืนราคาถึง"}
+            </label>
+            {isWr && (
+              <div className="flex items-center gap-1">
+                {[1, 2, 3, 5].map((yr) => (
+                  <button
+                    key={yr}
+                    type="button"
+                    onClick={() => {
+                      setDueDate(addYearsIsoDate(issueDate, yr));
+                      setInstallmentLabel(`รับประกันผลงาน ${yr} ปี`);
+                    }}
+                    className="px-1.5 py-0.5 rounded bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-[10px] font-bold"
+                  >
+                    +{yr} ปี
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
           <input
             type="date"
             value={dueDate}
@@ -764,12 +865,22 @@ export default function DocumentForm({ editDocId }: { editDocId?: string }) {
             <thead className="bg-slate-50 border-b border-slate-200 text-xs font-bold text-slate-600">
               <tr>
                 <th className="px-3 py-2.5 w-20 text-left">รหัส</th>
-                <th className="px-3 py-2.5 text-left">รายละเอียด</th>
+                <th className="px-3 py-2.5 text-left">
+                  {isHo
+                    ? "รายการงานที่ส่งมอบ"
+                    : isWr
+                    ? "รายการผลงานที่รับประกัน"
+                    : "รายละเอียด"}
+                </th>
                 <th className="px-3 py-2.5 w-24 text-right">จำนวน</th>
                 <th className="px-3 py-2.5 w-24 text-left">หน่วย</th>
-                <th className="px-3 py-2.5 w-32 text-right">ราคา/หน่วย</th>
-                <th className="px-3 py-2.5 w-28 text-right">ส่วนลด</th>
-                <th className="px-3 py-2.5 w-32 text-right">รวมเงิน</th>
+                {!isNonFinancial && (
+                  <>
+                    <th className="px-3 py-2.5 w-32 text-right">ราคา/หน่วย</th>
+                    <th className="px-3 py-2.5 w-28 text-right">ส่วนลด</th>
+                    <th className="px-3 py-2.5 w-32 text-right">รวมเงิน</th>
+                  </>
+                )}
                 <th className="px-3 py-2.5 w-10"></th>
               </tr>
             </thead>
@@ -845,33 +956,37 @@ export default function DocumentForm({ editDocId }: { editDocId?: string }) {
                       className="w-full px-2 py-1.5 rounded-lg border border-slate-200 text-xs"
                     />
                   </td>
-                  <td className="p-2 align-top">
-                    <input
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      value={it.unitPrice}
-                      onChange={(e) =>
-                        updateItem(idx, { unitPrice: Math.max(0, Number(e.target.value) || 0) })
-                      }
-                      className="w-full px-2 py-1.5 rounded-lg border border-slate-200 text-right font-mono text-sm"
-                    />
-                  </td>
-                  <td className="p-2 align-top">
-                    <input
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      value={it.discount}
-                      onChange={(e) =>
-                        updateItem(idx, { discount: Math.max(0, Number(e.target.value) || 0) })
-                      }
-                      className="w-full px-2 py-1.5 rounded-lg border border-slate-200 text-right font-mono text-sm"
-                    />
-                  </td>
-                  <td className="p-2 align-top text-right font-sans tabular-nums font-semibold text-slate-800 pt-3">
-                    {formatMoney(calc.itemTotals[idx] ?? 0)}
-                  </td>
+                  {!isNonFinancial && (
+                    <>
+                      <td className="p-2 align-top">
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          value={it.unitPrice}
+                          onChange={(e) =>
+                            updateItem(idx, { unitPrice: Math.max(0, Number(e.target.value) || 0) })
+                          }
+                          className="w-full px-2 py-1.5 rounded-lg border border-slate-200 text-right font-mono text-sm"
+                        />
+                      </td>
+                      <td className="p-2 align-top">
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          value={it.discount}
+                          onChange={(e) =>
+                            updateItem(idx, { discount: Math.max(0, Number(e.target.value) || 0) })
+                          }
+                          className="w-full px-2 py-1.5 rounded-lg border border-slate-200 text-right font-mono text-sm"
+                        />
+                      </td>
+                      <td className="p-2 align-top text-right font-sans tabular-nums font-semibold text-slate-800 pt-3">
+                        {formatMoney(calc.itemTotals[idx] ?? 0)}
+                      </td>
+                    </>
+                  )}
                   <td className="p-2 align-top pt-2.5">
                     <button
                       type="button"
@@ -892,16 +1007,28 @@ export default function DocumentForm({ editDocId }: { editDocId?: string }) {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
           <div>
-            <label className="block text-xs font-semibold text-slate-600 mb-1">เงื่อนไขการชำระเงิน</label>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">
+              {isHo
+                ? "คำรับรองการตรวจรับและส่งมอบงาน"
+                : isWr
+                ? "ขอบเขตและเงื่อนไขการรับประกันผลงาน"
+                : "เงื่อนไขการชำระเงิน"}
+            </label>
             <textarea
-              rows={2}
+              rows={isNonFinancial ? 4 : 2}
               value={paymentTerms}
               onChange={(e) => setPaymentTerms(e.target.value)}
               className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
             />
           </div>
           <div>
-            <label className="block text-xs font-semibold text-slate-600 mb-1">หมายเหตุท้ายเอกสาร</label>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">
+              {isHo
+                ? "หมายเหตุการส่งมอบ / รายการแก้ไขเพิ่มเติม"
+                : isWr
+                ? "ช่องทางแจ้งเคลม / หมายเหตุท้ายใบรับประกัน"
+                : "หมายเหตุท้ายเอกสาร"}
+            </label>
             <textarea
               rows={2}
               value={notes}
@@ -911,6 +1038,44 @@ export default function DocumentForm({ editDocId }: { editDocId?: string }) {
           </div>
         </div>
 
+        {isNonFinancial ? (
+          <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4 h-fit">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">
+                {isHo ? "ข้อมูลการส่งมอบงาน" : "รายละเอียดการรับประกันผลงาน"}
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                เอกสารประเภทนี้จะไม่แสดงราคาเงิน/ภาษีมูลค่าเพิ่มบนหน้าพิมพ์ A4 และลิงก์แชร์ลูกค้า
+              </p>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                {isHo ? "งวดส่งมอบ / สถานะการตรวจรับ" : "หัวข้อระยะเวลารับประกัน"}
+              </label>
+              <input
+                value={installmentLabel}
+                onChange={(e) => setInstallmentLabel(e.target.value)}
+                placeholder={isHo ? DEFAULT_HO_LABEL : DEFAULT_WR_LABEL}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+              />
+            </div>
+            <label className="flex items-center gap-2.5 text-sm font-medium text-slate-700 cursor-pointer pt-1">
+              <input
+                type="checkbox"
+                checked={showStamp}
+                onChange={(e) => setShowStamp(e.target.checked)}
+                className="rounded border-slate-300"
+              />
+              แสดงตราประทับและลายเซ็นอิเล็กทรอนิกส์บนใบ A4 / PDF
+            </label>
+            <div className="rounded-xl bg-slate-50 border border-slate-200 px-4 py-3 flex items-center justify-between text-xs font-semibold text-slate-700">
+              <span>จำนวนรายการในเอกสาร</span>
+              <span className="text-slate-900 font-bold font-sans tabular-nums">
+                {items.filter((x) => x.description.trim()).length} รายการ
+              </span>
+            </div>
+          </div>
+        ) : (
         <FlowTotalsCard
           subtotal={calc.subtotal}
           discountType={discountType}
@@ -944,6 +1109,7 @@ export default function DocumentForm({ editDocId }: { editDocId?: string }) {
           }}
           onToggleShowStamp={setShowStamp}
         />
+        )}
       </div>
 
       {showHwPicker && (

@@ -30,7 +30,11 @@ import {
   VatMode,
 } from "@/lib/erp-calc";
 import { normalizeWebImageUrl } from "@/lib/pattern-image-map";
-import { DOC_STATUS_META, DOC_TYPE_META } from "@/components/erp/erp-labels";
+import {
+  DOC_STATUS_META,
+  DOC_TYPE_META,
+  isNonFinancialDocType,
+} from "@/components/erp/erp-labels";
 import FlowTotalsCard, { FlowTotalsSaveStatus } from "@/components/erp/FlowTotalsCard";
 import { todayBangkokIso } from "@/lib/bangkok-date";
 
@@ -809,8 +813,15 @@ export default function SalesDocDetailPage() {
 
   const tMeta = DOC_TYPE_META[doc.docType] ?? DOC_TYPE_META.QT;
   const sMeta = DOC_STATUS_META[doc.status] ?? DOC_STATUS_META.PENDING;
+  const isHo = doc.docType === "HO";
+  const isWr = doc.docType === "WR";
+  const isNonFinancial = isNonFinancialDocType(doc.docType);
+  const canIssueHandover =
+    ["QT", "BL", "INV", "TIV", "RC"].includes(doc.docType) && doc.status !== "CANCELLED";
+  const canIssueWarranty =
+    ["QT", "BL", "INV", "TIV", "RC", "HO"].includes(doc.docType) && doc.status !== "CANCELLED";
   const sumSplitPct = round2(installments.reduce((acc, x) => acc + (Number(x.percent) || 0), 0));
-  const hasLineDiscount = doc.items.some((it) => it.discount > 0);
+  const hasLineDiscount = !isNonFinancial && doc.items.some((it) => it.discount > 0);
   const hasItemImages = doc.items.some((it) => Boolean(normalizeWebImageUrl(it.imageUrl)));
   const supersededByDoc =
     doc.docType === "BL" || doc.docType === "INV"
@@ -1079,6 +1090,42 @@ export default function SalesDocDetailPage() {
             >
               <Banknote className="w-4 h-4" />
               บันทึกรับเงิน
+            </button>
+          )}
+
+          {isHo && doc.status === "PENDING" && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => updateStatus("COMPLETED")}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
+            >
+              <CheckCircle2 className="w-4 h-4" />
+              ยืนยันส่งมอบเรียบร้อย
+            </button>
+          )}
+
+          {canIssueHandover && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => convertSingle("HO")}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-cyan-700 hover:bg-cyan-800 text-white text-xs font-semibold"
+            >
+              <ArrowRightCircle className="w-4 h-4" />
+              ออกใบส่งมอบงาน (HO)
+            </button>
+          )}
+
+          {canIssueWarranty && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => convertSingle("WR")}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-semibold"
+            >
+              <ArrowRightCircle className="w-4 h-4" />
+              ออกใบรับประกัน (WR)
             </button>
           )}
 
@@ -1369,7 +1416,7 @@ export default function SalesDocDetailPage() {
                   <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold mr-1.5 ${rm.badgeClass}`}>
                     {r.docNumber}
                   </span>
-                  ฿{formatMoney(r.grandTotal)}
+                  {isNonFinancialDocType(r.docType) ? rm.th : `฿${formatMoney(r.grandTotal)}`}
                   {r.installmentLabel ? ` · ${r.installmentLabel}` : ""}
                 </Link>
               );
@@ -1394,11 +1441,13 @@ export default function SalesDocDetailPage() {
           </div>
           <div className="md:text-right space-y-1 text-xs text-slate-600">
             <p>
-              วันที่เอกสาร: <span className="font-semibold text-slate-900">{formatThaiDate(doc.issueDate)}</span>
+              {isHo ? "วันที่ส่งมอบงาน: " : isWr ? "วันที่เริ่มรับประกัน: " : "วันที่เอกสาร: "}
+              <span className="font-semibold text-slate-900">{formatThaiDate(doc.issueDate)}</span>
             </p>
             {doc.dueDate && (
               <p>
-                ครบกำหนด: <span className="font-semibold text-slate-900">{formatThaiDate(doc.dueDate)}</span>
+                {isHo ? "วันที่ตรวจรับ: " : isWr ? "วันสิ้นสุดการรับประกัน: " : "ครบกำหนด: "}
+                <span className="font-semibold text-slate-900">{formatThaiDate(doc.dueDate)}</span>
               </p>
             )}
             {doc.projectName && (
@@ -1420,11 +1469,21 @@ export default function SalesDocDetailPage() {
               <tr>
                 <th className="px-3 py-2.5 text-left w-12">#</th>
                 {hasItemImages && <th className="px-2 py-2.5 text-center w-[68px]">รูปแบบ</th>}
-                <th className="px-3 py-2.5 text-left">รายการ</th>
+                <th className="px-3 py-2.5 text-left">
+                  {isHo ? "รายการงานที่ส่งมอบ" : isWr ? "รายการผลงานที่รับประกัน" : "รายการ"}
+                </th>
                 <th className="px-3 py-2.5 text-right w-24">จำนวน</th>
-                <th className="px-3 py-2.5 text-right w-32">ราคา/หน่วย</th>
-                {hasLineDiscount && <th className="px-3 py-2.5 text-right w-28">ส่วนลด</th>}
-                <th className="px-3 py-2.5 text-right w-32">รวมเงิน</th>
+                {isNonFinancial ? (
+                  <th className="px-3 py-2.5 text-center w-36">
+                    {isHo ? "ผลการตรวจรับ" : "ความคุ้มครอง"}
+                  </th>
+                ) : (
+                  <>
+                    <th className="px-3 py-2.5 text-right w-32">ราคา/หน่วย</th>
+                    {hasLineDiscount && <th className="px-3 py-2.5 text-right w-28">ส่วนลด</th>}
+                    <th className="px-3 py-2.5 text-right w-32">รวมเงิน</th>
+                  </>
+                )}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -1464,17 +1523,31 @@ export default function SalesDocDetailPage() {
                     <td className="px-3 py-3 text-right align-top whitespace-nowrap font-sans tabular-nums">
                       {it.quantity} {it.unit}
                     </td>
-                    <td className="px-3 py-3 text-right align-top font-sans tabular-nums">
-                      {formatMoney(it.unitPrice)}
-                    </td>
-                    {hasLineDiscount && (
-                      <td className="px-3 py-3 text-right align-top font-sans tabular-nums text-red-600">
-                        {it.discount > 0 ? `-${formatMoney(it.discount)}` : "-"}
+                    {isNonFinancial ? (
+                      <td className="px-3 py-3 text-center align-top text-xs">
+                        {isHo ? (
+                          <span className="text-slate-600">☐ ผ่าน &nbsp; ☐ แก้ไข</span>
+                        ) : (
+                          <span className="inline-block px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-800 font-semibold border border-indigo-200">
+                            คุ้มครองตามเงื่อนไข
+                          </span>
+                        )}
                       </td>
+                    ) : (
+                      <>
+                        <td className="px-3 py-3 text-right align-top font-sans tabular-nums">
+                          {formatMoney(it.unitPrice)}
+                        </td>
+                        {hasLineDiscount && (
+                          <td className="px-3 py-3 text-right align-top font-sans tabular-nums text-red-600">
+                            {it.discount > 0 ? `-${formatMoney(it.discount)}` : "-"}
+                          </td>
+                        )}
+                        <td className="px-3 py-3 text-right align-top font-sans tabular-nums font-semibold">
+                          {formatMoney(it.lineTotal)}
+                        </td>
+                      </>
                     )}
-                    <td className="px-3 py-3 text-right align-top font-sans tabular-nums font-semibold">
-                      {formatMoney(it.lineTotal)}
-                    </td>
                   </tr>
                 );
               })}
@@ -1486,14 +1559,22 @@ export default function SalesDocDetailPage() {
           <div className="space-y-2 text-xs text-slate-600">
             {doc.paymentTerms && (
               <div>
-                <p className="font-bold text-slate-700">เงื่อนไขการชำระเงิน</p>
-                <p>{doc.paymentTerms}</p>
+                <p className="font-bold text-slate-700">
+                  {isHo
+                    ? "คำรับรองการตรวจรับและส่งมอบงาน"
+                    : isWr
+                    ? "ขอบเขตและเงื่อนไขการรับประกันผลงาน"
+                    : "เงื่อนไขการชำระเงิน"}
+                </p>
+                <p className="whitespace-pre-line leading-relaxed">{doc.paymentTerms}</p>
               </div>
             )}
             {doc.notes && (
               <div>
-                <p className="font-bold text-slate-700">หมายเหตุ</p>
-                <p>{doc.notes}</p>
+                <p className="font-bold text-slate-700">
+                  {isHo ? "หมายเหตุ / รายการแก้ไขเพิ่มเติม" : isWr ? "ช่องทางแจ้งเคลม / หมายเหตุ" : "หมายเหตุ"}
+                </p>
+                <p className="whitespace-pre-line leading-relaxed">{doc.notes}</p>
               </div>
             )}
             {doc.payments.length > 0 && (
@@ -1526,6 +1607,40 @@ export default function SalesDocDetailPage() {
             )}
           </div>
 
+          {isNonFinancial ? (
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3 h-fit text-xs">
+              <div className="flex items-center justify-between">
+                <span className="text-slate-600 font-semibold">ประเภทเอกสาร</span>
+                <span className={`px-2 py-0.5 rounded font-bold border ${tMeta.badgeClass}`}>
+                  {tMeta.th}
+                </span>
+              </div>
+              {doc.installmentLabel && (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-600 font-semibold">
+                    {isHo ? "สถานะการส่งมอบ" : "ระยะเวลารับประกัน"}
+                  </span>
+                  <span className="font-bold text-slate-900 text-right">{doc.installmentLabel}</span>
+                </div>
+              )}
+              <div className="flex items-center justify-between">
+                <span className="text-slate-600 font-semibold">จำนวนรายการทั้งหมด</span>
+                <span className="font-bold text-slate-900 font-sans tabular-nums">
+                  {doc.items.length} รายการ
+                </span>
+              </div>
+              <label className="flex items-center gap-2 pt-2 border-t border-slate-200 font-semibold text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  disabled={busy || doc.status === "CANCELLED"}
+                  checked={doc.showStamp !== false}
+                  onChange={(e) => applyTotalsChange({ showStamp: e.target.checked })}
+                  className="rounded border-slate-300"
+                />
+                แสดงตราประทับและลายเซ็นอิเล็กทรอนิกส์บนใบ A4
+              </label>
+            </div>
+          ) : (
           <FlowTotalsCard
             subtotal={doc.subtotal}
             discountType={doc.discountType || "AMOUNT"}
@@ -1564,6 +1679,7 @@ export default function SalesDocDetailPage() {
             onToggleShowStamp={(show) => applyTotalsChange({ showStamp: show })}
             className="bg-slate-50/40"
           />
+          )}
         </div>
       </div>
 

@@ -26,7 +26,19 @@ import {
   parseJsonBody,
 } from "@/lib/erp-api-helpers";
 
-const VALID_TARGETS = ["BL", "TIV", "RC", "CN", "DN"] as const;
+import {
+  DEFAULT_HO_LABEL,
+  DEFAULT_HO_NOTES,
+  DEFAULT_HO_TERMS,
+  DEFAULT_WR_LABEL,
+  DEFAULT_WR_NOTES,
+  DEFAULT_WR_TERMS,
+  DEFAULT_WR_YEARS,
+  addYearsIsoDate,
+  isNonFinancialDocType,
+} from "@/components/erp/erp-labels";
+
+const VALID_TARGETS = ["BL", "TIV", "RC", "CN", "DN", "HO", "WR"] as const;
 type ConvertTarget = (typeof VALID_TARGETS)[number];
 
 export async function POST(
@@ -49,7 +61,7 @@ export async function POST(
         !(VALID_TARGETS as readonly string[]).includes(body.targetType)
       ) {
         return NextResponse.json(
-          { error: "ประเภทเอกสารปลายทางไม่ถูกต้อง (รองรับ BL, TIV, RC, CN, DN)" },
+          { error: "ประเภทเอกสารปลายทางไม่ถูกต้อง (รองรับ BL, TIV, RC, CN, DN, HO, WR)" },
           { status: 400 }
         );
       }
@@ -284,10 +296,12 @@ export async function POST(
       }
 
       const ALLOWED_CONVERT_TARGETS: Record<string, ReadonlySet<string>> = {
-        QT: new Set(["BL", "TIV", "RC"]),
-        BL: new Set(["TIV", "RC"]),
-        INV: new Set(["TIV", "RC"]),
-        TIV: new Set(["RC", "CN", "DN"]),
+        QT: new Set(["BL", "TIV", "RC", "HO", "WR"]),
+        BL: new Set(["TIV", "RC", "HO", "WR"]),
+        INV: new Set(["TIV", "RC", "HO", "WR"]),
+        TIV: new Set(["RC", "CN", "DN", "HO", "WR"]),
+        RC: new Set(["HO", "WR"]),
+        HO: new Set(["WR"]),
       };
       const allowedTargets = ALLOWED_CONVERT_TARGETS[source.docType];
       if (!allowedTargets || !allowedTargets.has(targetType)) {
@@ -363,14 +377,45 @@ export async function POST(
       const rootQtId =
         source.rootQtId || (source.docType === "QT" ? source.id : source.parentDocId || source.id);
 
+      const nonFinancialTarget = isNonFinancialDocType(targetType);
       const docNumber = await nextDocNumber(targetType, issueDate, tx);
+      const customWarrantyYears =
+        targetType === "WR"
+          ? Math.max(1, Math.min(20, Math.round(parseFiniteNumber(body.warrantyYears, DEFAULT_WR_YEARS))))
+          : DEFAULT_WR_YEARS;
+      const resolvedDueDate =
+        targetType === "WR"
+          ? typeof body.dueDate === "string" && body.dueDate.trim()
+            ? body.dueDate.trim()
+            : addYearsIsoDate(issueDate, customWarrantyYears)
+          : targetType === "HO"
+          ? ""
+          : source.dueDate;
+      const resolvedInstallmentLabel =
+        targetType === "HO"
+          ? DEFAULT_HO_LABEL
+          : targetType === "WR"
+          ? `รับประกันผลงาน ${customWarrantyYears} ปี`
+          : source.installmentLabel;
+      const resolvedNotes =
+        targetType === "HO"
+          ? DEFAULT_HO_NOTES
+          : targetType === "WR"
+          ? DEFAULT_WR_NOTES
+          : source.notes;
+      const resolvedPaymentTerms =
+        targetType === "HO"
+          ? DEFAULT_HO_TERMS
+          : targetType === "WR"
+          ? DEFAULT_WR_TERMS
+          : source.paymentTerms;
       const created = await tx.erpDocument.create({
         data: {
           docType: targetType,
           docNumber,
-          status: targetType === "RC" ? "COMPLETED" : "PENDING",
+          status: targetType === "RC" || targetType === "WR" ? "COMPLETED" : "PENDING",
           issueDate,
-          dueDate: source.dueDate,
+          dueDate: resolvedDueDate,
           referenceNo: source.docNumber,
           parentDocId: source.id,
           rootQtId,
@@ -382,29 +427,29 @@ export async function POST(
           customerAddress: source.customerAddress,
           customerPhone: source.customerPhone,
           projectName: source.projectName,
-          installmentNo: source.installmentNo,
-          installmentTotal: source.installmentTotal,
-          installmentLabel: source.installmentLabel,
-          installmentPercent: source.installmentPercent,
-          vatMode: source.vatMode,
-          vatRate: source.vatRate,
-          discountType: source.discountType,
-          discountValue: source.discountValue,
-          discountAmount: source.discountAmount,
-          subtotal: source.subtotal,
-          afterDiscount: source.afterDiscount,
-          priceBeforeVat: source.priceBeforeVat,
-          vatAmount: source.vatAmount,
-          grandTotal: source.grandTotal,
-          whtEnabled: source.whtEnabled,
-          whtRate: source.whtRate,
-          whtAmount: source.whtAmount,
-          netPayable: source.netPayable,
+          installmentNo: nonFinancialTarget ? null : source.installmentNo,
+          installmentTotal: nonFinancialTarget ? null : source.installmentTotal,
+          installmentLabel: resolvedInstallmentLabel,
+          installmentPercent: nonFinancialTarget ? null : source.installmentPercent,
+          vatMode: nonFinancialTarget ? "NO_VAT" : source.vatMode,
+          vatRate: nonFinancialTarget ? 0 : source.vatRate,
+          discountType: nonFinancialTarget ? "AMOUNT" : source.discountType,
+          discountValue: nonFinancialTarget ? 0 : source.discountValue,
+          discountAmount: nonFinancialTarget ? 0 : source.discountAmount,
+          subtotal: nonFinancialTarget ? 0 : source.subtotal,
+          afterDiscount: nonFinancialTarget ? 0 : source.afterDiscount,
+          priceBeforeVat: nonFinancialTarget ? 0 : source.priceBeforeVat,
+          vatAmount: nonFinancialTarget ? 0 : source.vatAmount,
+          grandTotal: nonFinancialTarget ? 0 : source.grandTotal,
+          whtEnabled: nonFinancialTarget ? false : source.whtEnabled,
+          whtRate: nonFinancialTarget ? 0 : source.whtRate,
+          whtAmount: nonFinancialTarget ? 0 : source.whtAmount,
+          netPayable: nonFinancialTarget ? 0 : source.netPayable,
           paidAmount: targetType === "RC" ? source.grandTotal : 0,
-          bahtText: source.bahtText,
+          bahtText: nonFinancialTarget ? "" : source.bahtText,
           showStamp: source.showStamp,
-          notes: source.notes,
-          paymentTerms: source.paymentTerms,
+          notes: resolvedNotes,
+          paymentTerms: resolvedPaymentTerms,
           createdById: auth.user.id,
           items: {
             create: source.items.map((it, idx) => ({
@@ -415,19 +460,20 @@ export async function POST(
               imageUrl: normalizeWebImageUrl(it.imageUrl),
               quantity: it.quantity,
               unit: it.unit,
-              unitPrice: it.unitPrice,
-              discount: it.discount,
-              lineTotal: it.lineTotal,
+              unitPrice: nonFinancialTarget ? 0 : it.unitPrice,
+              discount: nonFinancialTarget ? 0 : it.discount,
+              lineTotal: nonFinancialTarget ? 0 : it.lineTotal,
             })),
           },
         },
         include: { items: true },
       });
 
-      // Never close source document when issuing Credit Note (CN) or Debit Note (DN)
+      // Never close/alter source billing document when issuing CN, DN, HO (Handover), or WR (Warranty)
       const shouldUpdateSource =
         targetType !== "CN" &&
         targetType !== "DN" &&
+        !nonFinancialTarget &&
         (source.docType === "QT" ||
           source.docType === "BL" ||
           source.docType === "INV" ||

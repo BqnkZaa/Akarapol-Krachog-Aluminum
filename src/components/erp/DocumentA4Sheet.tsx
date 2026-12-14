@@ -3,7 +3,7 @@
 import { formatMoney, formatThaiDate, round2 } from "@/lib/erp-calc";
 import { normalizeWebImageUrl } from "@/lib/pattern-image-map";
 import { formatCleanCustomerHeader } from "@/lib/thai-tax-lookup";
-import { DOC_TYPE_META } from "@/components/erp/erp-labels";
+import { DOC_TYPE_META, isNonFinancialDocType } from "@/components/erp/erp-labels";
 
 export interface PrintCompany {
   nameTh: string;
@@ -79,10 +79,14 @@ export default function DocumentA4Sheet({
   showStamp: boolean;
 }) {
   const meta = DOC_TYPE_META[doc.docType] ?? DOC_TYPE_META.QT;
+  const isHo = doc.docType === "HO";
+  const isWr = doc.docType === "WR";
+  const isNonFinancial = isNonFinancialDocType(doc.docType);
   const isOriginal = copyMode === "ORIGINAL";
   const isCancelled = doc.status === "CANCELLED";
-  const hasLineDiscount = doc.items.some((it) => it.discount > 0);
+  const hasLineDiscount = !isNonFinancial && doc.items.some((it) => it.discount > 0);
   const hasItemImages = doc.items.some((it) => Boolean(normalizeWebImageUrl(it.imageUrl)));
+  const totalUnitQty = round2(doc.items.reduce((acc, it) => acc + (Number(it.quantity) || 0), 0));
   const afterDiscount =
     doc.afterDiscount !== undefined
       ? doc.afterDiscount
@@ -177,13 +181,19 @@ export default function DocumentA4Sheet({
               <span className="font-bold font-mono">{doc.docNumber}</span>
             </div>
             <div className="flex justify-between">
-              <span className="text-slate-500 font-semibold">วันที่ / Date:</span>
+              <span className="text-slate-500 font-semibold">
+                {isHo ? "วันที่ส่งมอบ / Date:" : isWr ? "วันเริ่มรับประกัน:" : "วันที่ / Date:"}
+              </span>
               <span className="font-semibold">{formatThaiDate(doc.issueDate)}</span>
             </div>
             {doc.dueDate && (
               <div className="flex justify-between">
-                <span className="text-slate-500 font-semibold">ครบกำหนด / Due:</span>
-                <span>{formatThaiDate(doc.dueDate)}</span>
+                <span className="text-slate-500 font-semibold">
+                  {isHo ? "วันที่ตรวจรับ:" : isWr ? "วันหมดรับประกัน:" : "ครบกำหนด / Due:"}
+                </span>
+                <span className={isWr ? "font-bold text-indigo-800" : ""}>
+                  {formatThaiDate(doc.dueDate)}
+                </span>
               </div>
             )}
             {doc.referenceNo && (
@@ -206,6 +216,41 @@ export default function DocumentA4Sheet({
           </div>
         </div>
 
+        {/* Special Certificate Banner for Handover (HO) & Warranty (WR) */}
+        {isWr && (
+          <div className="rounded-xl border-2 border-indigo-200 bg-indigo-50/70 px-4 py-3 grid grid-cols-3 gap-3 text-[11.5px]">
+            <div>
+              <p className="text-[10px] font-bold text-indigo-600 uppercase">ระยะเวลารับประกัน / Period</p>
+              <p className="font-bold text-indigo-950 text-[13px] mt-0.5">
+                {doc.installmentLabel || "รับประกันผลงานตามเงื่อนไข"}
+              </p>
+            </div>
+            <div>
+              <p className="text-[10px] font-bold text-indigo-600 uppercase">วันเริ่มคุ้มครอง / Start Date</p>
+              <p className="font-bold text-slate-900 mt-0.5">{formatThaiDate(doc.issueDate)}</p>
+            </div>
+            <div>
+              <p className="text-[10px] font-bold text-indigo-600 uppercase">วันสิ้นสุดความคุ้มครอง / Expiry</p>
+              <p className="font-bold text-indigo-900 mt-0.5">
+                {doc.dueDate ? formatThaiDate(doc.dueDate) : "ตามเงื่อนไขในเอกสาร"}
+              </p>
+            </div>
+          </div>
+        )}
+        {isHo && (
+          <div className="rounded-xl border border-cyan-200 bg-cyan-50/70 px-4 py-2.5 flex items-center justify-between gap-3 text-[11.5px]">
+            <div>
+              <span className="text-cyan-800 font-bold">สถานะการส่งมอบ: </span>
+              <span className="font-semibold text-slate-900">
+                {doc.installmentLabel || "ส่งมอบงานครบถ้วนสมบูรณ์"}
+              </span>
+            </div>
+            <div className="font-bold text-cyan-900 whitespace-nowrap font-sans tabular-nums">
+              รวม {doc.items.length} รายการ ({totalUnitQty} หน่วย)
+            </div>
+          </div>
+        )}
+
         {/* Items Table */}
         <table className="w-full border-collapse">
           <thead>
@@ -214,13 +259,27 @@ export default function DocumentA4Sheet({
               {hasItemImages && (
                 <th className="py-2 px-1.5 text-center w-[68px] border border-slate-300">รูปแบบ</th>
               )}
-              <th className="py-2 px-2 text-left border border-slate-300">รายละเอียด / Description</th>
+              <th className="py-2 px-2 text-left border border-slate-300">
+                {isHo
+                  ? "รายการงานที่ส่งมอบ / Delivered Scope"
+                  : isWr
+                  ? "รายการผลงานและอุปกรณ์ที่รับประกัน / Covered Works"
+                  : "รายละเอียด / Description"}
+              </th>
               <th className="py-2 px-2 text-right w-20 border border-slate-300">จำนวน</th>
-              <th className="py-2 px-2 text-right w-26 border border-slate-300">ราคาต่อหน่วย</th>
-              {hasLineDiscount && (
-                <th className="py-2 px-2 text-right w-22 border border-slate-300">ส่วนลด</th>
+              {isNonFinancial ? (
+                <th className="py-2 px-2 text-center w-36 border border-slate-300">
+                  {isHo ? "ผลการตรวจรับ" : "ความคุ้มครอง"}
+                </th>
+              ) : (
+                <>
+                  <th className="py-2 px-2 text-right w-26 border border-slate-300">ราคาต่อหน่วย</th>
+                  {hasLineDiscount && (
+                    <th className="py-2 px-2 text-right w-22 border border-slate-300">ส่วนลด</th>
+                  )}
+                  <th className="py-2 px-2 text-right w-28 border border-slate-300">จำนวนเงิน (บาท)</th>
+                </>
               )}
-              <th className="py-2 px-2 text-right w-28 border border-slate-300">จำนวนเงิน (บาท)</th>
             </tr>
           </thead>
           <tbody>
@@ -265,24 +324,72 @@ export default function DocumentA4Sheet({
                   <td className="py-2 px-2 text-right border border-slate-200 align-top whitespace-nowrap font-sans tabular-nums">
                     {it.quantity} {it.unit}
                   </td>
-                  <td className="py-2 px-2 text-right border border-slate-200 align-top font-sans tabular-nums">
-                    {formatMoney(it.unitPrice)}
-                  </td>
-                  {hasLineDiscount && (
-                    <td className="py-2 px-2 text-right border border-slate-200 align-top font-sans tabular-nums text-red-700">
-                      {it.discount > 0 ? `-${formatMoney(it.discount)}` : "-"}
+                  {isNonFinancial ? (
+                    <td className="py-2 px-2 text-center border border-slate-200 align-top text-[10.5px]">
+                      {isHo ? (
+                        <span className="inline-flex items-center gap-2 text-slate-700 whitespace-nowrap">
+                          <span>☐ ผ่าน</span>
+                          <span>☐ แก้ไข</span>
+                        </span>
+                      ) : (
+                        <span className="inline-block px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 font-semibold border border-indigo-100">
+                          คุ้มครองตามเงื่อนไข
+                        </span>
+                      )}
                     </td>
+                  ) : (
+                    <>
+                      <td className="py-2 px-2 text-right border border-slate-200 align-top font-sans tabular-nums">
+                        {formatMoney(it.unitPrice)}
+                      </td>
+                      {hasLineDiscount && (
+                        <td className="py-2 px-2 text-right border border-slate-200 align-top font-sans tabular-nums text-red-700">
+                          {it.discount > 0 ? `-${formatMoney(it.discount)}` : "-"}
+                        </td>
+                      )}
+                      <td className="py-2 px-2 text-right border border-slate-200 align-top font-sans tabular-nums font-semibold">
+                        {formatMoney(it.lineTotal)}
+                      </td>
+                    </>
                   )}
-                  <td className="py-2 px-2 text-right border border-slate-200 align-top font-sans tabular-nums font-semibold">
-                    {formatMoney(it.lineTotal)}
-                  </td>
                 </tr>
               );
             })}
           </tbody>
         </table>
 
-        {/* Totals & Baht Text */}
+        {/* Totals (Financial) OR Official Handover/Warranty Terms Box (Non-Financial) */}
+        {isNonFinancial ? (
+          <div className="space-y-3 break-inside-avoid">
+            {doc.paymentTerms && (
+              <div
+                className={`rounded-xl border p-3.5 text-[11.5px] leading-relaxed ${
+                  isWr
+                    ? "border-indigo-200 bg-indigo-50/40"
+                    : "border-cyan-200 bg-cyan-50/40"
+                }`}
+              >
+                <p
+                  className="font-bold text-[12px] mb-1"
+                  style={{ color: meta.accentHex }}
+                >
+                  {isHo
+                    ? "คำรับรองการตรวจรับและส่งมอบงาน"
+                    : "ขอบเขตและเงื่อนไขการรับประกันผลงาน"}
+                </p>
+                <p className="whitespace-pre-line text-slate-800">{doc.paymentTerms}</p>
+              </div>
+            )}
+            {doc.notes && (
+              <div className="rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-[11px] text-slate-700">
+                <span className="font-bold text-slate-800">
+                  {isHo ? "หมายเหตุ / รายการแก้ไขเพิ่มเติม: " : "หมายเหตุ / การแจ้งเคลมบริการหลังการขาย: "}
+                </span>
+                <span className="whitespace-pre-line">{doc.notes}</span>
+              </div>
+            )}
+          </div>
+        ) : (
         <div className="grid grid-cols-12 gap-4 items-start break-inside-avoid">
           <div className="col-span-7 space-y-2">
             <div className="rounded-lg bg-slate-100 px-3 py-2 text-center font-bold text-[12px] text-slate-800 border border-slate-200">
@@ -363,12 +470,19 @@ export default function DocumentA4Sheet({
             </div>
           </div>
         </div>
+        )}
       </div>
 
       {/* Signature Footer */}
       <div className="pt-8 grid grid-cols-3 gap-6 text-center text-[11px] break-inside-avoid">
         <div className="flex flex-col justify-between">
-          <p className="font-semibold text-slate-700">ผู้รับสินค้า / ลูกค้าอนุมัติ</p>
+          <p className="font-semibold text-slate-700">
+            {isHo
+              ? "ผู้รับมอบงาน / ลูกค้าตรวจรับ"
+              : isWr
+              ? "ผู้รับใบรับประกัน / ลูกค้า"
+              : "ผู้รับสินค้า / ลูกค้าอนุมัติ"}
+          </p>
           <div className="h-16" />
           <div className="border-t border-slate-400 pt-1.5">
             <p>( .................................................... )</p>
@@ -376,7 +490,9 @@ export default function DocumentA4Sheet({
           </div>
         </div>
         <div className="flex flex-col justify-between">
-          <p className="font-semibold text-slate-700">ผู้จัดทำเอกสาร</p>
+          <p className="font-semibold text-slate-700">
+            {isHo ? "ผู้ส่งมอบงาน / หัวหน้าช่างติดตั้ง" : "ผู้จัดทำเอกสาร"}
+          </p>
           <div className="h-16" />
           <div className="border-t border-slate-400 pt-1.5">
             <p>( .................................................... )</p>

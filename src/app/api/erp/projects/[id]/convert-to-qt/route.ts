@@ -6,6 +6,17 @@ import { calculateDocumentTotals, parseFiniteNumber, round2 } from "@/lib/erp-ca
 import { nextDocNumber } from "@/lib/erp-sequence";
 import { normalizeWebImageUrl, resolveWebPatternImage } from "@/lib/pattern-image-map";
 import { mapPrismaErrorResponse, parseJsonBodyOptional } from "@/lib/erp-api-helpers";
+import {
+  DEFAULT_HO_LABEL,
+  DEFAULT_HO_NOTES,
+  DEFAULT_HO_TERMS,
+  DEFAULT_WR_LABEL,
+  DEFAULT_WR_NOTES,
+  DEFAULT_WR_TERMS,
+  DEFAULT_WR_YEARS,
+  addYearsIsoDate,
+  isNonFinancialDocType,
+} from "@/components/erp/erp-labels";
 
 const DEFAULT_QT_PAY_TERMS =
   "มัดจำ 50% เมื่อสั่งผลิต ชำระ 30% เมื่อติดตั้งโครงเสร็จ ชำระ 20% เมื่อติดตั้งเสร็จ";
@@ -39,11 +50,16 @@ export async function POST(
   const body = parsed.body;
 
   try {
+    const rawTarget =
+      typeof body.targetType === "string" ? body.targetType.trim().toUpperCase() : "QT";
+    const targetType: "QT" | "HO" | "WR" =
+      rawTarget === "HO" || rawTarget === "WR" ? rawTarget : "QT";
+    const nonFinancialTarget = isNonFinancialDocType(targetType);
     const mode = body.mode === "LUMP_SUM" ? "LUMP_SUM" : "ITEMIZED";
     const rawIssueDate = typeof body.issueDate === "string" ? body.issueDate.trim() : "";
     const issueDate = rawIssueDate || todayBangkokIso();
-    const vatMode = String(body.vatMode ?? "EXCLUDE_VAT");
-    const whtEnabled = Boolean(body.whtEnabled);
+    const vatMode = nonFinancialTarget ? "NO_VAT" : String(body.vatMode ?? "EXCLUDE_VAT");
+    const whtEnabled = nonFinancialTarget ? false : Boolean(body.whtEnabled);
     const showStamp = body.showStamp !== false;
 
     const project = await prisma.erpSyncProject.findFirst({
@@ -302,30 +318,40 @@ export async function POST(
     }
 
     const fallbackWhtRate = company?.defaultWhtRate ?? 3;
-    const whtRate = round2(
-      Math.min(15, Math.max(0, parseFiniteNumber(body.whtRate, fallbackWhtRate)))
-    );
+    const whtRate = nonFinancialTarget
+      ? 0
+      : round2(Math.min(15, Math.max(0, parseFiniteNumber(body.whtRate, fallbackWhtRate))));
+    const effectiveVatRate = nonFinancialTarget ? 0 : vatRate;
+    const effectiveLines = nonFinancialTarget
+      ? docLines.map((l) => ({ ...l, unitPrice: 0, discount: 0 }))
+      : docLines;
 
     const calc = calculateDocumentTotals({
-      items: docLines,
+      items: effectiveLines,
       vatMode,
-      vatRate,
+      vatRate: effectiveVatRate,
       discountType: "AMOUNT",
       discountValue: 0,
       whtEnabled,
       whtRate,
     });
 
+    const warrantyYears = Math.max(
+      1,
+      Math.min(20, Math.round(parseFiniteNumber(body.warrantyYears, DEFAULT_WR_YEARS)))
+    );
+
     const created = await prisma.$transaction(async (tx) => {
-      const docNumber = await nextDocNumber("QT", issueDate, tx);
+      const docNumber = await nextDocNumber(targetType, issueDate, tx);
 
       const doc = await tx.erpDocument.create({
         data: {
-          docType: "QT",
+          docType: targetType,
           docNumber,
-          status: "PENDING",
+          status: targetType === "WR" ? "COMPLETED" : "PENDING",
           issueDate,
-          dueDate: "",
+          dueDate:
+            targetType === "WR" ? addYearsIsoDate(issueDate, warrantyYears) : "",
           projectId: project.id,
           contactId: contact?.id ?? null,
           customerName: project.customerName.trim() || contact?.name || "ลูกค้าทั่วไป",
@@ -334,8 +360,14 @@ export async function POST(
           customerAddress: project.customerAddress.trim() || contact?.address || "",
           customerPhone: project.customerPhone.trim() || contact?.phone || "",
           projectName: project.name,
+          installmentLabel:
+            targetType === "HO"
+              ? DEFAULT_HO_LABEL
+              : targetType === "WR"
+              ? `รับประกันผลงาน ${warrantyYears} ปี`
+              : "",
           vatMode,
-          vatRate,
+          vatRate: effectiveVatRate,
           discountType: "AMOUNT",
           discountValue: 0,
           discountAmount: calc.discountAmount,
@@ -348,13 +380,23 @@ export async function POST(
           whtRate,
           whtAmount: calc.whtAmount,
           netPayable: calc.netPayable,
-          bahtText: calc.bahtText,
+          bahtText: nonFinancialTarget ? "" : calc.bahtText,
           showStamp,
-          notes: resolveDefaultDocNote(company?.defaultDocNote),
-          paymentTerms: resolveDefaultPayTerms(company?.defaultPayTerms),
+          notes:
+            targetType === "HO"
+              ? DEFAULT_HO_NOTES
+              : targetType === "WR"
+              ? DEFAULT_WR_NOTES
+              : resolveDefaultDocNote(company?.defaultDocNote),
+          paymentTerms:
+            targetType === "HO"
+              ? DEFAULT_HO_TERMS
+              : targetType === "WR"
+              ? DEFAULT_WR_TERMS
+              : resolveDefaultPayTerms(company?.defaultPayTerms),
           createdById: auth.user.id,
           items: {
-            create: docLines.map((l, idx) => ({
+            create: effectiveLines.map((l, idx) => ({
               sortOrder: idx,
               itemCode: l.itemCode,
               description: l.description,
@@ -364,27 +406,40 @@ export async function POST(
               unit: l.unit,
               unitPrice: l.unitPrice,
               discount: l.discount,
-              lineTotal: calc.itemTotals[idx] ?? 0,
+              lineTotal: nonFinancialTarget ? 0 : calc.itemTotals[idx] ?? 0,
             })),
           },
         },
         include: { items: true },
       });
 
-      await tx.erpSyncProject.update({
-        where: { id: project.id },
-        data: { status: "QUOTED" },
-      });
+      if (targetType === "QT") {
+        await tx.erpSyncProject.update({
+          where: { id: project.id },
+          data: { status: "QUOTED" },
+        });
+      }
 
       return doc;
     });
 
-    await logAudit(auth.user.id, "CONVERT_PROJECT_TO_QT", "DOCUMENT", created.id, {
-      projectId: project.id,
-      docNumber: created.docNumber,
-      whtEnabled,
-      whtRate,
-    });
+    await logAudit(
+      auth.user.id,
+      targetType === "HO"
+        ? "CONVERT_PROJECT_TO_HO"
+        : targetType === "WR"
+        ? "CONVERT_PROJECT_TO_WR"
+        : "CONVERT_PROJECT_TO_QT",
+      "DOCUMENT",
+      created.id,
+      {
+        projectId: project.id,
+        docType: targetType,
+        docNumber: created.docNumber,
+        whtEnabled,
+        whtRate,
+      }
+    );
 
     return NextResponse.json({ document: created }, { status: 201 });
   } catch (err) {

@@ -197,9 +197,41 @@ class ErpDocLineModel {
       );
 }
 
+bool isNonFinancialErpDocType(String docType) {
+  final c = docType.trim().toUpperCase();
+  return c == 'HO' || c == 'WR';
+}
+
+const String kDefaultHoLabel = 'ส่งมอบงานครบถ้วนสมบูรณ์ (ผ่านการตรวจรับ)';
+const String kDefaultHoTerms =
+    'ผู้ว่าจ้างได้ตรวจสอบงานผลิตและติดตั้งกระจกอลูมิเนียมตามรายการข้างต้นเรียบร้อยแล้ว อยู่ในสภาพสมบูรณ์ ใช้งานได้ปกติทุกจุด (การเปิด-ปิด ล็อก ระบบกันน้ำซิลิโคน และความเรียบร้อยของงาน) และตกลงรับมอบงานไว้เรียบร้อยแล้ว';
+const String kDefaultHoNotes =
+    'กรุณาตรวจสอบความเรียบร้อยของกระจก อลูมิเนียม และอุปกรณ์ล็อกทุกบานก่อนลงนามรับมอบงาน';
+
+const int kDefaultWrYears = 5;
+const String kDefaultWrLabel = 'รับประกันผลงาน 5 ปี';
+const String kDefaultWrTerms =
+    '1. รับประกันงานติดตั้ง โครงสร้างอลูมิเนียม และอุปกรณ์ฮาร์ดแวร์มาตรฐาน ตามระยะเวลาที่ระบุในเอกสารฉบับนี้\n'
+    '2. รับประกันการรั่วซึมของรอยต่อซิลิโคนและขอบวงกบจากการติดตั้งปกติ\n'
+    '3. การรับประกันไม่ครอบคลุมความเสียหายจากอุบัติเหตุ การใช้งานผิดวิธี ภัยธรรมชาติ การดัดแปลงแก้ไขโดยบุคคลภายนอก หรือกระจกแตกหลังการส่งมอบงาน\n'
+    '4. หากพบปัญหาจากการใช้งานปกติ บริษัทฯ ยินดีเข้าตรวจสอบและแก้ไขให้โดยไม่คิดค่าใช้จ่ายตามเงื่อนไขการรับประกัน';
+const String kDefaultWrNotes =
+    'กรณีต้องการแจ้งเคลมหรือสอบถามบริการหลังการขาย กรุณาแสดงใบรับประกันฉบับนี้หรือแจ้งเลขที่เอกสารพร้อมชื่อโครงการต่อทางบริษัทฯ';
+
+String addYearsToIsoDate(String isoDate, int years) {
+  final m = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$').firstMatch(isoDate.trim());
+  if (m == null) return '';
+  final y = int.parse(m.group(1)!) + years;
+  final month = int.parse(m.group(2)!);
+  final day = int.parse(m.group(3)!);
+  final maxDay = DateTime.utc(y, month + 1, 0).day;
+  final clampedDay = day > maxDay ? maxDay : day;
+  return '${y.toString().padLeft(4, '0')}-${month.toString().padLeft(2, '0')}-${clampedDay.toString().padLeft(2, '0')}';
+}
+
 class ErpDocumentModel {
   final String id;
-  final String docType; // QT | BL | TIV | RC | CN | DN | PO
+  final String docType; // QT | BL | TIV | RC | CN | DN | PO | HO | WR
   final String docNumber;
   final String status;
   final String issueDate;

@@ -20,6 +20,7 @@ import {
 } from "@/lib/erp-calc";
 import { getPriorMonthlySsoMap } from "@/lib/erp-payroll";
 import { syncParentQtStatus } from "@/lib/erp-doc-helpers";
+import { isNonFinancialDocType } from "@/components/erp/erp-labels";
 import { nextDocNumber, syncDocSequenceForward } from "@/lib/erp-sequence";
 import { normalizeWebImageUrl } from "@/lib/pattern-image-map";
 import {
@@ -632,27 +633,32 @@ export async function POST(request: Request) {
           resolveExistingContactId(d.contactId),
         ]);
 
+        const nonFinancial = isNonFinancialDocType(docType);
         const rawItems = Array.isArray(d.items)
           ? d.items.filter((it): it is JsonRecord => isPlainObject(it))
           : [];
-        const docVatRate = Math.max(0, parseFiniteNumber(d.vatRate, 7));
-        const docWhtRate = Math.max(0, parseFiniteNumber(d.whtRate, 3));
-        const docDiscountValue = Math.max(0, parseFiniteNumber(d.discountValue, 0));
+        const docVatMode = nonFinancial ? "NO_VAT" : String(d.vatMode ?? "EXCLUDE_VAT");
+        const docVatRate = nonFinancial ? 0 : Math.max(0, parseFiniteNumber(d.vatRate, 7));
+        const docWhtRate = nonFinancial ? 0 : Math.max(0, parseFiniteNumber(d.whtRate, 3));
+        const docDiscountValue = nonFinancial ? 0 : Math.max(0, parseFiniteNumber(d.discountValue, 0));
+        const docWhtEnabled = nonFinancial ? false : Boolean(d.whtEnabled);
         const calc = calculateDocumentTotals({
           items: rawItems.map((it) => ({
             quantity: Math.max(0, parseFiniteNumber(it.quantity, 0)),
-            unitPrice: Math.max(0, parseFiniteNumber(it.unitPrice, 0)),
-            discount: Math.max(0, parseFiniteNumber(it.discount, 0)),
+            unitPrice: nonFinancial ? 0 : Math.max(0, parseFiniteNumber(it.unitPrice, 0)),
+            discount: nonFinancial ? 0 : Math.max(0, parseFiniteNumber(it.discount, 0)),
           })),
-          vatMode: String(d.vatMode ?? "EXCLUDE_VAT"),
+          vatMode: docVatMode,
           vatRate: docVatRate,
           discountType: String(d.discountType ?? "AMOUNT"),
           discountValue: docDiscountValue,
-          whtEnabled: Boolean(d.whtEnabled),
+          whtEnabled: docWhtEnabled,
           whtRate: docWhtRate,
         });
 
-        const incomingPaid = round2(Math.max(0, parseFiniteNumber(d.paidAmount, 0)));
+        const incomingPaid = nonFinancial
+          ? 0
+          : round2(Math.max(0, parseFiniteNumber(d.paidAmount, 0)));
         const incomingDeletedAt = parseIsoOrNull(d.deletedAt);
         const ALLOWED_SYNC_DOC_STATUSES = new Set([
           "DRAFT",
@@ -812,7 +818,7 @@ export async function POST(request: Request) {
                   installmentTotal: parseOptionalPositiveInt(d.installmentTotal),
                   installmentLabel: String(d.installmentLabel ?? ""),
                   installmentPercent: parseOptionalNonNegativeFloat(d.installmentPercent),
-                  vatMode: String(d.vatMode ?? "EXCLUDE_VAT"),
+                  vatMode: docVatMode,
                   vatRate: docVatRate,
                   discountType: String(d.discountType ?? "AMOUNT"),
                   discountValue: docDiscountValue,
@@ -822,11 +828,11 @@ export async function POST(request: Request) {
                   priceBeforeVat: calc.priceBeforeVat,
                   vatAmount: calc.vatAmount,
                   grandTotal: calc.grandTotal,
-                  whtEnabled: Boolean(d.whtEnabled),
+                  whtEnabled: docWhtEnabled,
                   whtRate: docWhtRate,
                   whtAmount: calc.whtAmount,
                   netPayable: calc.netPayable,
-                  bahtText: calc.bahtText,
+                  bahtText: nonFinancial ? "" : calc.bahtText,
                   showStamp:
                     d.showStamp !== undefined
                       ? Boolean(d.showStamp)
@@ -858,9 +864,9 @@ export async function POST(request: Request) {
                       ),
                       quantity: Math.max(0, parseFiniteNumber(it.quantity, 0)),
                       unit: String(it.unit ?? "ชุด"),
-                      unitPrice: Math.max(0, parseFiniteNumber(it.unitPrice, 0)),
-                      discount: Math.max(0, parseFiniteNumber(it.discount, 0)),
-                      lineTotal: calc.itemTotals[idx] ?? 0,
+                      unitPrice: nonFinancial ? 0 : Math.max(0, parseFiniteNumber(it.unitPrice, 0)),
+                      discount: nonFinancial ? 0 : Math.max(0, parseFiniteNumber(it.discount, 0)),
+                      lineTotal: nonFinancial ? 0 : calc.itemTotals[idx] ?? 0,
                     })),
                   });
                 }
@@ -893,27 +899,29 @@ export async function POST(request: Request) {
                   selfDocType?: string;
                   fallbackParentDocId?: string | null;
                 } | null = null;
-                if (incomingDeletedAt === null && effectiveStatus !== "CANCELLED") {
-                  if (docType === "QT") {
-                    parentSyncRef = {
-                      rootQtId: id,
-                      parentDocId: null,
-                      selfDocId: id,
-                      selfDocType: "QT",
-                    };
-                  } else if (docType === "BL" || docType === "INV") {
-                    parentSyncRef = {
-                      rootQtId: resolvedRootQt,
-                      parentDocId: id,
-                      selfDocId: id,
-                      selfDocType: docType,
-                      fallbackParentDocId: resolvedParentDoc,
-                    };
-                  } else {
+                if (!nonFinancial) {
+                  if (incomingDeletedAt === null && effectiveStatus !== "CANCELLED") {
+                    if (docType === "QT") {
+                      parentSyncRef = {
+                        rootQtId: id,
+                        parentDocId: null,
+                        selfDocId: id,
+                        selfDocType: "QT",
+                      };
+                    } else if (docType === "BL" || docType === "INV") {
+                      parentSyncRef = {
+                        rootQtId: resolvedRootQt,
+                        parentDocId: id,
+                        selfDocId: id,
+                        selfDocType: docType,
+                        fallbackParentDocId: resolvedParentDoc,
+                      };
+                    } else {
+                      parentSyncRef = { rootQtId: resolvedRootQt, parentDocId: resolvedParentDoc };
+                    }
+                  } else if (docType !== "QT") {
                     parentSyncRef = { rootQtId: resolvedRootQt, parentDocId: resolvedParentDoc };
                   }
-                } else if (docType !== "QT") {
-                  parentSyncRef = { rootQtId: resolvedRootQt, parentDocId: resolvedParentDoc };
                 }
 
                 return {

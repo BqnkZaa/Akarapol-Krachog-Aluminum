@@ -22,6 +22,7 @@ import {
   round2,
 } from "@/lib/erp-calc";
 import { normalizeWebImageUrl, resolveWebPatternImage } from "@/lib/pattern-image-map";
+import { DOC_TYPE_META, isNonFinancialDocType } from "@/components/erp/erp-labels";
 
 interface ProjectDetail {
   id: string;
@@ -348,10 +349,12 @@ export default function ProjectPricingDetailPage() {
     }
   }
 
-  async function handleConvertToQt() {
+  async function handleConvertProject(targetType: "QT" | "HO" | "WR" = "QT") {
     if (!project || !canOffice || converting || saving) return;
-    const saved = await handleSave();
-    if (!saved) return;
+    if (targetType === "QT") {
+      const saved = await handleSave();
+      if (!saved) return;
+    }
     setConverting(true);
     setError("");
     try {
@@ -359,6 +362,7 @@ export default function ProjectPricingDetailPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          targetType,
           mode: qtMode,
           vatMode: project.vatEnabled ? "EXCLUDE_VAT" : "NO_VAT",
           whtEnabled,
@@ -369,7 +373,7 @@ export default function ProjectPricingDetailPage() {
       if (res.ok) {
         router.push(`/erp/sales/${d.document.id}`);
       } else {
-        setError(d.error || "แปลงเป็นใบเสนอราคาไม่สำเร็จ");
+        setError(d.error || "สร้างเอกสารจากโปรเจกต์ไม่สำเร็จ");
       }
     } catch {
       setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
@@ -425,11 +429,29 @@ export default function ProjectPricingDetailPage() {
               <button
                 type="button"
                 disabled={converting || saving}
-                onClick={handleConvertToQt}
+                onClick={() => void handleConvertProject("QT")}
                 className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold shadow-sm"
               >
                 <FileText className="w-4 h-4" />
-                {converting ? "กำลังสร้าง QT..." : "แปลงเป็นใบเสนอราคา (QT)"}
+                {converting ? "กำลังสร้างเอกสาร..." : "แปลงเป็นใบเสนอราคา (QT)"}
+              </button>
+              <button
+                type="button"
+                disabled={converting || saving}
+                onClick={() => void handleConvertProject("HO")}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-cyan-700 hover:bg-cyan-800 text-white text-sm font-semibold shadow-sm"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                ใบส่งมอบงาน (HO)
+              </button>
+              <button
+                type="button"
+                disabled={converting || saving}
+                onClick={() => void handleConvertProject("WR")}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-sm font-semibold shadow-sm"
+              >
+                <FileText className="w-4 h-4" />
+                ใบรับประกัน (WR)
               </button>
             </>
           )}
@@ -696,7 +718,10 @@ export default function ProjectPricingDetailPage() {
                   >
                     <FileText className="w-3.5 h-3.5 text-blue-600" />
                     <span className="font-sans tabular-nums">
-                      {doc.docNumber} · ฿{formatMoney(doc.grandTotal)}
+                      {doc.docNumber} ·{" "}
+                      {isNonFinancialDocType(doc.docType)
+                        ? (DOC_TYPE_META[doc.docType]?.th ?? doc.docType)
+                        : `฿${formatMoney(doc.grandTotal)}`}
                     </span>
                   </Link>
                 ))}

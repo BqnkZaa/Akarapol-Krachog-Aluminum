@@ -15,7 +15,7 @@ import DocumentA4Sheet, {
   PrintDoc,
 } from "@/components/erp/DocumentA4Sheet";
 import { copyTextReliable } from "@/components/erp/ShareToLineButtons";
-import { DOC_TYPE_META } from "@/components/erp/erp-labels";
+import { DOC_TYPE_META, isNonFinancialDocType } from "@/components/erp/erp-labels";
 import { formatMoney } from "@/lib/erp-calc";
 
 const A4_PX_WIDTH = 794; // 210mm @ 96 DPI
@@ -84,7 +84,9 @@ export default function SharedDocClient({
 
   async function handleShareLine() {
     const shareUrl = window.location.href;
-    const text = `${meta.th} ${doc.docNumber} — ${doc.customerName} (ยอดสุทธิ ฿${formatMoney(doc.grandTotal)})`;
+    const text = isNonFinancialDocType(doc.docType)
+      ? `${meta.th} ${doc.docNumber} — ${doc.customerName}${doc.projectName ? ` (${doc.projectName})` : ""}`
+      : `${meta.th} ${doc.docNumber} — ${doc.customerName} (ยอดสุทธิ ฿${formatMoney(doc.grandTotal)})`;
     if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
       try {
         await navigator.share({ title: text, text, url: shareUrl });

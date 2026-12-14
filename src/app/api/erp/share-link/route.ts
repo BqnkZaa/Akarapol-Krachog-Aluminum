@@ -2,7 +2,10 @@ import crypto from "crypto";
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { requireApiAuth } from "@/lib/auth";
-import { DOC_TYPE_META } from "@/components/erp/erp-labels";
+import {
+  DOC_TYPE_META,
+  isNonFinancialDocType,
+} from "@/components/erp/erp-labels";
 import { todayBangkokIso } from "@/lib/bangkok-date";
 import {
   calculateDocumentTotals,
@@ -27,7 +30,7 @@ import {
 
 export const dynamic = "force-dynamic";
 
-const ALLOWED_DOC_TYPES = new Set(["QT", "BL", "TIV", "RC", "CN", "DN", "PO"]);
+const ALLOWED_DOC_TYPES = new Set(["QT", "BL", "TIV", "RC", "CN", "DN", "PO", "HO", "WR"]);
 const ALLOWED_DOC_STATUSES = new Set([
   "DRAFT",
   "PENDING",
@@ -99,10 +102,11 @@ function buildDocShareResponse(
   const origin = resolveOrigin(request);
   const shareUrl = `${origin}/share/doc/${encodeURIComponent(doc.id)}?t=${token}`;
 
+  const nonFinancial = isNonFinancialDocType(doc.docType);
   const lines = [
     `${meta.th} ${doc.docNumber} — ${doc.customerName}`,
     ...(doc.projectName ? [`โครงการ: ${doc.projectName}`] : []),
-    `ยอดรวมสุทธิ: ฿${formatMoney(doc.grandTotal)}`,
+    ...(!nonFinancial ? [`ยอดรวมสุทธิ: ฿${formatMoney(doc.grandTotal)}`] : []),
     `จาก: ${companyName}`,
     `เปิดดูเอกสาร A4 / ดาวน์โหลด PDF: ${shareUrl}`,
   ];
