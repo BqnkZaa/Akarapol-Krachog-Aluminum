@@ -26,6 +26,7 @@ import {
 import {
   createDocShareToken,
   createInventoryShareToken,
+  createToolSlipShareToken,
 } from "@/lib/erp-share-token";
 
 export const dynamic = "force-dynamic";
@@ -150,6 +151,52 @@ export async function GET(request: Request) {
     });
   }
 
+  if (kind === "tool_slip") {
+    const auth = await requireApiAuth(request);
+    if (auth.error) return auth.error;
+
+    const slipNo = (url.searchParams.get("slipNo") || url.searchParams.get("id") || "").trim();
+    if (!slipNo) {
+      return NextResponse.json({ error: "กรุณาระบุเลขที่ใบเบิกเครื่องมือ" }, { status: 400 });
+    }
+    const rows = await prisma.erpToolCheckout.findMany({
+      where: {
+        deletedAt: null,
+        OR: [{ slipNo }, { checkoutNo: slipNo }],
+      },
+      include: { tool: { select: { name: true, unit: true } } },
+      orderBy: [{ checkoutNo: "asc" }],
+    });
+    if (rows.length === 0) {
+      return NextResponse.json({ error: "ไม่พบใบเบิกเครื่องมือนี้" }, { status: 404 });
+    }
+    const canonicalSlip = (rows[0].slipNo || rows[0].checkoutNo).trim();
+    const company = await prisma.erpCompanyProfile.findUnique({
+      where: { id: "default" },
+      select: { nameTh: true },
+    });
+    const companyName = company?.nameTh || "บริษัท อัครพลกระจกอลูมิเนียม จำกัด";
+    const token = createToolSlipShareToken(canonicalSlip);
+    const origin = resolveOrigin(request);
+    const shareUrl = `${origin}/share/tool-slip/${encodeURIComponent(canonicalSlip)}?t=${token}`;
+    const totalOut = rows.reduce((s, r) => s + r.qtyOut, 0);
+    const shareText = [
+      `ใบเบิก-คืนเครื่องมือช่าง ${canonicalSlip} — ผู้เบิก: ${rows[0].borrowerName}`,
+      ...(rows[0].projectName ? [`หน้างาน: ${rows[0].projectName}`] : []),
+      `จำนวน: ${rows.length} รายการ (รวม ${totalOut} ชิ้น)`,
+      `จาก: ${companyName}`,
+      `เปิดดูใบเบิก A4 / บันทึก PDF: ${shareUrl}`,
+    ].join("\n");
+
+    return NextResponse.json({
+      kind: "tool_slip",
+      slipNo: canonicalSlip,
+      token,
+      shareUrl,
+      shareText,
+    });
+  }
+
   // Default: sales / PO document share link (OWNER / OFFICE)
   const auth = await requireApiAuth(request, ["OWNER", "OFFICE"]);
   if (auth.error) return auth.error;
@@ -184,15 +231,61 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const auth = await requireApiAuth(request, ["OWNER", "OFFICE"]);
-  if (auth.error) return auth.error;
-
   const parsed = await parseJsonBody(request);
   if (parsed.error) return parsed.error;
   const body = parsed.body;
+  const kind = String(body.kind ?? "saved_quotation").trim();
+
+  if (kind === "tool_slip") {
+    const auth = await requireApiAuth(request);
+    if (auth.error) return auth.error;
+
+    const slipNo = String(body.slipNo ?? body.id ?? "").trim();
+    if (!slipNo) {
+      return NextResponse.json({ error: "กรุณาระบุเลขที่ใบเบิกเครื่องมือ" }, { status: 400 });
+    }
+    const rows = await prisma.erpToolCheckout.findMany({
+      where: {
+        deletedAt: null,
+        OR: [{ slipNo }, { checkoutNo: slipNo }],
+      },
+      include: { tool: { select: { name: true, unit: true } } },
+      orderBy: [{ checkoutNo: "asc" }],
+    });
+    if (rows.length === 0) {
+      return NextResponse.json({ error: "ไม่พบใบเบิกเครื่องมือนี้บนระบบกลาง กรุณากดซิงค์คลาวด์ก่อนแชร์" }, { status: 404 });
+    }
+    const canonicalSlip = (rows[0].slipNo || rows[0].checkoutNo).trim();
+    const company = await prisma.erpCompanyProfile.findUnique({
+      where: { id: "default" },
+      select: { nameTh: true },
+    });
+    const companyName = company?.nameTh || "บริษัท อัครพลกระจกอลูมิเนียม จำกัด";
+    const token = createToolSlipShareToken(canonicalSlip);
+    const origin = resolveOrigin(request);
+    const shareUrl = `${origin}/share/tool-slip/${encodeURIComponent(canonicalSlip)}?t=${token}`;
+    const totalOut = rows.reduce((s, r) => s + r.qtyOut, 0);
+    const shareText = [
+      `ใบเบิก-คืนเครื่องมือช่าง ${canonicalSlip} — ผู้เบิก: ${rows[0].borrowerName}`,
+      ...(rows[0].projectName ? [`หน้างาน: ${rows[0].projectName}`] : []),
+      `จำนวน: ${rows.length} รายการ (รวม ${totalOut} ชิ้น)`,
+      `จาก: ${companyName}`,
+      `เปิดดูใบเบิก A4 / บันทึก PDF: ${shareUrl}`,
+    ].join("\n");
+
+    return NextResponse.json({
+      kind: "tool_slip",
+      slipNo: canonicalSlip,
+      token,
+      shareUrl,
+      shareText,
+    });
+  }
+
+  const auth = await requireApiAuth(request, ["OWNER", "OFFICE"]);
+  if (auth.error) return auth.error;
 
   try {
-    const kind = String(body.kind ?? "saved_quotation").trim();
     const company = await prisma.erpCompanyProfile.findUnique({
       where: { id: "default" },
       select: { nameTh: true },

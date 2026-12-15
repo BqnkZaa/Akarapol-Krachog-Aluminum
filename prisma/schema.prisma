@@ -1043,32 +1043,39 @@ model ErpToolItem {
 }
 
 model ErpToolCheckout {
-  id              String    @id @default(cuid())
-  checkoutNo      String    @unique // e.g. "TL2026120001"
-  toolId          String
-  status          String    @default("OPEN") // OPEN | RETURNED
-  qtyOut          Float     @default(1)
-  qtyReturned     Float     @default(0)
-  damagedQty      Float     @default(0)
-  borrowerId      String?
-  borrowerName    String
-  projectId       String?
-  projectName     String    @default("")
-  checkoutDate    String    // YYYY-MM-DD
-  dueDate         String    @default("")
-  returnedDate    String    @default("")
-  returnCondition String    @default("GOOD") // GOOD | DAMAGED | LOST
-  checkedOutBy    String    @default("")
-  returnedBy      String    @default("")
-  note            String    @default("")
-  returnNote      String    @default("")
-  createdAt       DateTime  @default(now())
-  updatedAt       DateTime  @updatedAt
-  deletedAt       DateTime?
+  id                      String    @id @default(cuid())
+  checkoutNo              String    @unique // e.g. "TL2026120001" or "TL2026120001-01"
+  slipNo                  String    @default("") // Shared slip number for multi-item checkouts (e.g. "TL2026120001")
+  toolId                  String
+  status                  String    @default("OPEN") // OPEN | RETURNED
+  qtyOut                  Float     @default(1)
+  qtyReturned             Float     @default(0)
+  damagedQty              Float     @default(0)
+  borrowerId              String?
+  borrowerName            String
+  returnerName            String    @default("") // Person returning tools (defaults to borrowerName)
+  projectId               String?
+  projectName             String    @default("")
+  checkoutDate            String    // YYYY-MM-DD
+  dueDate                 String    @default("")
+  returnedDate            String    @default("")
+  returnCondition         String    @default("GOOD") // GOOD | DAMAGED | LOST
+  checkedOutBy            String    @default("")
+  returnedBy              String    @default("")
+  receiverSignature       String    @default("") // PNG data URL: ผู้เบิก / ผู้รับของ
+  issuerSignature         String    @default("") // PNG data URL: ผู้จ่ายเครื่องมือ
+  returnerSignature       String    @default("") // PNG data URL: ผู้คืนของ
+  returnReceiverSignature String    @default("") // PNG data URL: ผู้รับคืน / ผู้ตรวจรับ
+  note                    String    @default("")
+  returnNote              String    @default("")
+  createdAt               DateTime  @default(now())
+  updatedAt               DateTime  @updatedAt
+  deletedAt               DateTime?
 
   tool ErpToolItem @relation(fields: [toolId], references: [id], onDelete: Cascade)
 
   @@index([toolId])
+  @@index([slipNo])
   @@index([status])
   @@index([checkoutDate])
   @@index([updatedAt])

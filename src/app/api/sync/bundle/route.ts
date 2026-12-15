@@ -33,6 +33,7 @@ import {
   nextToolCheckoutNoTx,
   normalizeToolReturnCondition,
   recomputeToolCheckedOutQtyTx,
+  sanitizeToolSignatureDataUrl,
   syncToolCheckoutSeqForwardTx,
 } from "@/lib/erp-tools";
 import {
@@ -1915,6 +1916,7 @@ export async function POST(request: Request) {
       Array.isArray(mutations.toolCheckouts) &&
       mutations.toolCheckouts.length > 0
     ) {
+      const slipRekeyMap = new Map<string, string>();
       for (const raw of mutations.toolCheckouts) {
         if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
         const c = raw as JsonRecord;
@@ -1957,23 +1959,57 @@ export async function POST(request: Request) {
                 /^\d{4}-\d{2}-\d{2}$/.test(c.checkoutDate.trim())
                   ? c.checkoutDate.trim()
                   : todayBangkokIso();
+              const incomingSlipNo = String(c.slipNo ?? "").trim();
               let checkoutNo = String(c.checkoutNo ?? "").trim();
+              let slipNo = incomingSlipNo;
               let rekeyedFrom: string | null = null;
+
               if (existing) {
                 checkoutNo = existing.checkoutNo;
-              } else if (!checkoutNo || attempt > 0) {
-                if (checkoutNo) rekeyedFrom = checkoutNo;
-                checkoutNo = await nextToolCheckoutNoTx(tx, checkoutDate);
+                slipNo = existing.slipNo || incomingSlipNo || existing.checkoutNo;
               } else {
-                const conflict = await tx.erpToolCheckout.findUnique({
-                  where: { checkoutNo },
-                  select: { id: true },
-                });
-                if (conflict && conflict.id !== id) {
-                  rekeyedFrom = checkoutNo;
-                  checkoutNo = await nextToolCheckoutNoTx(tx, checkoutDate);
+                // If an earlier line of this offline multi-item slip was rekeyed, keep same slipNo!
+                if (incomingSlipNo && slipRekeyMap.has(incomingSlipNo)) {
+                  const mappedSlip = slipRekeyMap.get(incomingSlipNo)!;
+                  const lineSuffix = checkoutNo.startsWith(`${incomingSlipNo}-`)
+                    ? checkoutNo.slice(incomingSlipNo.length)
+                    : "";
+                  rekeyedFrom = checkoutNo || incomingSlipNo;
+                  slipNo = mappedSlip;
+                  checkoutNo = lineSuffix ? `${mappedSlip}${lineSuffix}` : mappedSlip;
+                }
+
+                if (!checkoutNo || attempt > 0) {
+                  if (checkoutNo) rekeyedFrom = checkoutNo;
+                  const freshNo = await nextToolCheckoutNoTx(tx, checkoutDate);
+                  checkoutNo = freshNo;
+                  slipNo = freshNo;
                 } else {
-                  await syncToolCheckoutSeqForwardTx(tx, checkoutNo);
+                  const conflict = await tx.erpToolCheckout.findUnique({
+                    where: { checkoutNo },
+                    select: { id: true },
+                  });
+                  if (conflict && conflict.id !== id) {
+                    rekeyedFrom = checkoutNo;
+                    const freshSlip = await nextToolCheckoutNoTx(tx, checkoutDate);
+                    if (incomingSlipNo && checkoutNo.startsWith(`${incomingSlipNo}-`)) {
+                      const suffix = checkoutNo.slice(incomingSlipNo.length);
+                      slipRekeyMap.set(incomingSlipNo, freshSlip);
+                      slipNo = freshSlip;
+                      checkoutNo = `${freshSlip}${suffix}`;
+                    } else {
+                      if (incomingSlipNo) slipRekeyMap.set(incomingSlipNo, freshSlip);
+                      slipNo = freshSlip;
+                      checkoutNo = freshSlip;
+                    }
+                  } else {
+                    const baseForSeq =
+                      (slipNo || checkoutNo).replace(/-\d+$/, "");
+                    await syncToolCheckoutSeqForwardTx(tx, baseForSeq);
+                  }
+                }
+                if (!slipNo) {
+                  slipNo = checkoutNo.replace(/-\d+$/, "") || checkoutNo;
                 }
               }
 
@@ -1996,11 +2032,23 @@ export async function POST(request: Request) {
                 ? parseIsoOrNull(c.deletedAt)
                 : existing?.deletedAt ?? null;
 
+              const incomingRecSig = sanitizeToolSignatureDataUrl(c.receiverSignature);
+              const incomingIssSig = sanitizeToolSignatureDataUrl(c.issuerSignature);
+              const incomingRetSig = sanitizeToolSignatureDataUrl(c.returnerSignature);
+              const incomingRetRecSig = sanitizeToolSignatureDataUrl(
+                c.returnReceiverSignature
+              );
+              const returnerName =
+                String(c.returnerName ?? "").trim() ||
+                existing?.returnerName ||
+                "";
+
               const saved = await tx.erpToolCheckout.upsert({
                 where: { id },
                 create: {
                   id,
                   checkoutNo,
+                  slipNo,
                   toolId,
                   status: isReturned ? "RETURNED" : "OPEN",
                   qtyOut,
@@ -2008,6 +2056,7 @@ export async function POST(request: Request) {
                   damagedQty: incomingDamaged,
                   borrowerId: c.borrowerId ? String(c.borrowerId) : null,
                   borrowerName,
+                  returnerName,
                   projectId: c.projectId ? String(c.projectId) : null,
                   projectName: String(c.projectName ?? "").trim(),
                   checkoutDate,
@@ -2017,17 +2066,23 @@ export async function POST(request: Request) {
                   checkedOutBy:
                     String(c.checkedOutBy ?? "").trim() || user.displayName,
                   returnedBy: String(c.returnedBy ?? "").trim(),
+                  receiverSignature: incomingRecSig,
+                  issuerSignature: incomingIssSig,
+                  returnerSignature: incomingRetSig,
+                  returnReceiverSignature: incomingRetRecSig,
                   note: String(c.note ?? "").trim(),
                   returnNote: String(c.returnNote ?? "").trim(),
                   deletedAt: incomingDeletedAt,
                 },
                 update: {
+                  slipNo,
                   status: isReturned ? "RETURNED" : "OPEN",
                   qtyOut,
                   qtyReturned: isReturned ? qtyOut : qtyReturned,
                   damagedQty: incomingDamaged,
                   borrowerId: c.borrowerId ? String(c.borrowerId) : null,
                   borrowerName,
+                  returnerName,
                   projectId: c.projectId ? String(c.projectId) : null,
                   projectName: String(c.projectName ?? "").trim(),
                   checkoutDate,
@@ -2035,6 +2090,22 @@ export async function POST(request: Request) {
                   returnedDate: String(c.returnedDate ?? "").trim(),
                   returnCondition,
                   returnedBy: String(c.returnedBy ?? "").trim(),
+                  receiverSignature:
+                    c.receiverSignature !== undefined
+                      ? incomingRecSig
+                      : existing?.receiverSignature ?? "",
+                  issuerSignature:
+                    c.issuerSignature !== undefined
+                      ? incomingIssSig
+                      : existing?.issuerSignature ?? "",
+                  returnerSignature:
+                    c.returnerSignature !== undefined
+                      ? incomingRetSig
+                      : existing?.returnerSignature ?? "",
+                  returnReceiverSignature:
+                    c.returnReceiverSignature !== undefined
+                      ? incomingRetRecSig
+                      : existing?.returnReceiverSignature ?? "",
                   note: String(c.note ?? "").trim(),
                   returnNote: String(c.returnNote ?? "").trim(),
                   deletedAt: incomingDeletedAt,

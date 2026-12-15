@@ -2644,6 +2644,49 @@ class CloudSyncService {
     }
   }
 
+  /// Syncs pending tool checkouts if needed and returns the public signed A4
+  /// share URL for a multi-tool checkout/return slip (`/share/tool-slip/[slipNo]?t=...`).
+  Future<CloudShareLinkResult> publishToolSlipShareLink(String slipNo) async {
+    try {
+      final db = AppDatabase.instance;
+      final access = await db.getCloudAccessState();
+      final session = access.session;
+      if (access.expired || session == null) {
+        return const CloudShareLinkResult(
+          ok: false,
+          message:
+              'กรุณาเข้าสู่ระบบที่เมนู "ซิงค์คลาวด์" ก่อนสร้างลิงก์แชร์ใบเบิกเครื่องมือ',
+        );
+      }
+
+      // Ensure pending local checkouts/signatures are uploaded first so the public page shows them
+      final pending = await db.listPendingToolCheckouts();
+      if (pending.any((c) => c.effectiveSlipNo == slipNo)) {
+        await syncNow();
+      }
+
+      final baseUrl = session.serverUrl.trim().replaceAll(RegExp(r'/+$'), '');
+      final uri = Uri.parse('$baseUrl/api/erp/share-link');
+      final resp = await transport.postJson(
+        uri,
+        <String, dynamic>{
+          'kind': 'tool_slip',
+          'slipNo': slipNo,
+        },
+        headers: <String, String>{
+          'Authorization': 'Bearer ${session.token}',
+        },
+      );
+      return _parseShareLinkHttpResponse(resp);
+    } catch (e) {
+      return const CloudShareLinkResult(
+        ok: false,
+        message:
+            'ไม่สามารถเชื่อมต่ออินเทอร์เน็ตเพื่อสร้างลิงก์แชร์ใบเบิกได้ กรุณาตรวจสอบสัญญาณเน็ตแล้วลองใหม่',
+      );
+    }
+  }
+
   CloudShareLinkResult _parseShareLinkHttpResponse(CloudHttpResponse resp) {
     Map<String, dynamic> decoded = const <String, dynamic>{};
     try {

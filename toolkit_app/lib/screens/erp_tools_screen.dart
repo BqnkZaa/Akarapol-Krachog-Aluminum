@@ -10,8 +10,10 @@ import '../data/app_database.dart';
 import '../engine/erp_calc.dart';
 import '../models/app_models.dart';
 import '../models/erp_models.dart';
+import '../pdf/erp_tool_slip_pdf.dart';
 import '../pdf/pdf_fonts.dart';
 import '../services/cloud_sync_service.dart';
+import '../widgets/signature_pad_widget.dart';
 import 'alupro_thumbnail_widgets.dart';
 import 'theme_tokens.dart';
 
@@ -472,10 +474,58 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
     return src.where((c) {
       final t = _toolById[c.toolId];
       final hay =
-          '${c.checkoutNo} ${c.borrowerName} ${c.projectName} ${t?.toolCode ?? ''} ${t?.name ?? ''} ${c.note} ${c.returnNote}'
+          '${c.effectiveSlipNo} ${c.checkoutNo} ${c.borrowerName} ${c.projectName} ${t?.toolCode ?? ''} ${t?.name ?? ''} ${c.note} ${c.returnNote}'
               .toLowerCase();
       return hay.contains(q);
     }).toList();
+  }
+
+  List<_ToolSlipGroup> _groupSlips(List<ErpToolCheckoutModel> rows) {
+    final map = <String, List<ErpToolCheckoutModel>>{};
+    for (final r in rows) {
+      map.putIfAbsent(r.effectiveSlipNo, () => []).add(r);
+    }
+    final groups = <_ToolSlipGroup>[];
+    for (final entry in map.entries) {
+      final sorted = [...entry.value]
+        ..sort((a, b) => a.checkoutNo.compareTo(b.checkoutNo));
+      String pick(Iterable<String> vals) =>
+          vals.firstWhere((v) => v.trim().isNotEmpty, orElse: () => '').trim();
+      double outSum = 0;
+      double retSum = 0;
+      double remSum = 0;
+      int openCount = 0;
+      for (final l in sorted) {
+        outSum = ErpCalc.round2(outSum + l.qtyOut);
+        retSum = ErpCalc.round2(retSum + l.qtyReturned);
+        remSum = ErpCalc.round2(remSum + l.openRemainingQty);
+        if (l.status.toUpperCase() == 'OPEN' && l.openRemainingQty > 0) {
+          openCount++;
+        }
+      }
+      groups.add(_ToolSlipGroup(
+        slipNo: entry.key,
+        lines: sorted,
+        borrowerName: pick(sorted.map((l) => l.borrowerName)),
+        returnerName: pick(sorted.map((l) => l.returnerName)),
+        projectName: pick(sorted.map((l) => l.projectName)),
+        checkoutDate: pick(sorted.map((l) => l.checkoutDate)),
+        dueDate: pick(sorted.map((l) => l.dueDate)),
+        returnedDate: pick(sorted.reversed.map((l) => l.returnedDate)),
+        checkedOutBy: pick(sorted.map((l) => l.checkedOutBy)),
+        returnedBy: pick(sorted.map((l) => l.returnedBy)),
+        receiverSignature: pick(sorted.map((l) => l.receiverSignature)),
+        issuerSignature: pick(sorted.map((l) => l.issuerSignature)),
+        returnerSignature: pick(sorted.map((l) => l.returnerSignature)),
+        returnReceiverSignature:
+            pick(sorted.map((l) => l.returnReceiverSignature)),
+        totalOut: outSum,
+        totalReturned: retSum,
+        totalRemaining: remSum,
+        openCount: openCount,
+      ));
+    }
+    return groups;
   }
 
   Future<void> _openToolMasterSheet({ErpToolItemModel? existing}) async {
@@ -488,27 +538,51 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
     );
     if (changed == true) {
       await _reload();
+      CloudSyncService.instance.syncNow();
     }
   }
 
-  Future<void> _openCheckoutSheet(ErpToolItemModel tool) async {
-    if (tool.availableQty <= 0) {
-      showToolkitSnackBar(context, 'เครื่องมือนี้ถูกเบิกใช้งานครบแล้ว ไม่มีเหลือพร้อมเบิก');
+  Future<void> _openCheckoutSheet([ErpToolItemModel? preselectTool]) async {
+    if (preselectTool != null && preselectTool.availableQty <= 0) {
+      showToolkitSnackBar(
+          context, 'เครื่องมือนี้ถูกเบิกใช้งานครบแล้ว ไม่มีเหลือพร้อมเบิก');
       return;
     }
-    final saved = await showModalBottomSheet<bool>(
+    final availTools = _tools.where((t) => t.availableQty > 0).toList();
+    if (availTools.isEmpty) {
+      showToolkitSnackBar(context, 'ยังไม่มีเครื่องมือที่พร้อมให้เบิกในคลัง');
+      return;
+    }
+    final createdSlipNo = await showModalBottomSheet<String?>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
       builder: (_) => _ToolCheckoutSheet(
-        tool: tool,
+        tools: availTools,
+        initialTool: preselectTool,
         employees: _employees,
         projects: _projects,
         actorName: _actorName,
       ),
     );
-    if (saved == true) {
+    if (createdSlipNo != null && createdSlipNo.trim().isNotEmpty) {
       await _reload();
+      CloudSyncService.instance.syncNow();
+      if (!mounted) return;
+      final group = _groupSlips(_checkouts)
+          .where((g) => g.slipNo == createdSlipNo)
+          .firstOrNull;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('ออกใบเบิก $createdSlipNo เรียบร้อยแล้ว'),
+          action: group != null
+              ? SnackBarAction(
+                  label: 'พิมพ์ PDF',
+                  onPressed: () => _printToolSlip(group),
+                )
+              : null,
+        ),
+      );
     }
   }
 
@@ -526,6 +600,92 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
     );
     if (saved == true) {
       await _reload();
+      CloudSyncService.instance.syncNow();
+    }
+  }
+
+  Future<void> _openReturnSlipSheet(_ToolSlipGroup group) async {
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => _ToolSlipReturnSheet(
+        group: group,
+        toolById: _toolById,
+        actorName: _actorName,
+      ),
+    );
+    if (saved == true) {
+      await _reload();
+      CloudSyncService.instance.syncNow();
+      if (mounted) {
+        showToolkitSnackBar(
+          context,
+          'บันทึกรับคืนใบเบิก ${group.slipNo} เรียบร้อยแล้ว',
+        );
+      }
+    }
+  }
+
+  Future<void> _openSignSlipSheet(_ToolSlipGroup group) async {
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => _ToolSlipSignatureSheet(
+        group: group,
+        actorName: _actorName,
+      ),
+    );
+    if (saved == true) {
+      await _reload();
+      CloudSyncService.instance.syncNow();
+      if (mounted) {
+        showToolkitSnackBar(
+          context,
+          'บันทึกลายเซ็นใบเบิก ${group.slipNo} เรียบร้อยแล้ว',
+        );
+      }
+    }
+  }
+
+  Future<void> _printToolSlip(_ToolSlipGroup group) async {
+    if (_printing) return;
+    setState(() => _printing = true);
+    try {
+      final shop = await AppDatabase.instance.getShopInfo();
+      final bytes = await buildToolCheckoutSlipPdf(
+        slipNo: group.slipNo,
+        lines: group.lines,
+        toolById: _toolById,
+        shop: shop,
+      );
+      await Printing.sharePdf(
+        bytes: bytes,
+        filename: 'ใบเบิกเครื่องมือ_${group.slipNo}.pdf',
+      );
+    } catch (e) {
+      if (mounted) {
+        showToolkitSnackBar(context, 'สร้าง PDF ใบเบิกไม่สำเร็จ: $e');
+      }
+    } finally {
+      if (mounted) setState(() => _printing = false);
+    }
+  }
+
+  Future<void> _shareToolSlipLink(String slipNo) async {
+    final res = await CloudSyncService.instance.publishToolSlipShareLink(slipNo);
+    if (!mounted) return;
+    if (res.ok && res.shareUrl.isNotEmpty) {
+      await Clipboard.setData(ClipboardData(text: res.shareUrl));
+      if (mounted) {
+        showToolkitSnackBar(
+          context,
+          'คัดลอกลิงก์ใบเบิก $slipNo เรียบร้อย! นำไปวางส่งใน LINE ได้เลย',
+        );
+      }
+    } else {
+      showToolkitSnackBar(context, res.message);
     }
   }
 
@@ -574,12 +734,19 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
       maintUnits += t.maintenanceQty;
     }
     final openChks = _openCheckouts;
+    final allSlips = _groupSlips(_checkouts);
+    final openSlips = allSlips.where((g) => g.openCount > 0).toList();
 
     return Scaffold(
       backgroundColor: ToolkitColors.bgScaffold,
       appBar: AppBar(
         title: const Text('สต๊อกเครื่องมือ & เบิกใช้'),
         actions: [
+          IconButton(
+            tooltip: 'ออกใบเบิกหลายรายการ',
+            onPressed: availUnits > 0 ? () => _openCheckoutSheet() : null,
+            icon: const Icon(Icons.playlist_add_check_rounded),
+          ),
           IconButton(
             tooltip: 'พิมพ์ใบเช็คเครื่องมือ PDF',
             onPressed: _printing ? null : _printReport,
@@ -606,8 +773,8 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
           indicatorColor: ToolkitColors.royalBlue,
           tabs: [
             Tab(text: 'เครื่องมือ (${_tools.length})'),
-            Tab(text: 'กำลังเบิกใช้ (${openChks.length})'),
-            Tab(text: 'ประวัติ (${_checkouts.length})'),
+            Tab(text: 'ใบเบิกค้าง (${openSlips.length})'),
+            Tab(text: 'ประวัติ (${allSlips.length})'),
           ],
         ),
       ),
@@ -623,7 +790,19 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
                 style: TextStyle(fontWeight: FontWeight.w700),
               ),
             )
-          : null,
+          : (availUnits > 0
+              ? FloatingActionButton.extended(
+                  key: const ValueKey('tools_btn_multi_checkout_fab'),
+                  backgroundColor: const Color(0xFFD97706),
+                  foregroundColor: Colors.white,
+                  onPressed: () => _openCheckoutSheet(),
+                  icon: const Icon(Icons.playlist_add_check_rounded),
+                  label: const Text(
+                    'ออกใบเบิกหลายรายการ',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                )
+              : null),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : Column(
@@ -671,6 +850,35 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
                         ),
                       ),
                       const SizedBox(height: 8),
+                      if (availUnits > 0) ...[
+                        SizedBox(
+                          width: double.infinity,
+                          child: FilledButton.icon(
+                            key: const ValueKey('tools_btn_multi_checkout'),
+                            style: FilledButton.styleFrom(
+                              backgroundColor: const Color(0xFFD97706),
+                              foregroundColor: Colors.white,
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 9,
+                              ),
+                            ),
+                            onPressed: () => _openCheckoutSheet(),
+                            icon: const Icon(Icons.playlist_add_check_rounded, size: 18),
+                            label: const Text(
+                              'ออกใบเบิกหลายรายการ + เซ็นรับของ',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                      ],
                       TextField(
                         key: const ValueKey('tools_search_field'),
                         controller: _searchCtrl,
@@ -1104,12 +1312,13 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
 
   Widget _buildActiveCheckoutsTab(List<ErpToolCheckoutModel> openChks) {
     final filtered = _filterCheckouts(openChks);
-    if (filtered.isEmpty) {
+    final slips = _groupSlips(filtered);
+    if (slips.isEmpty) {
       return const Center(
         child: Padding(
           padding: EdgeInsets.all(24),
           child: Text(
-            'ไม่มีเครื่องมือที่ค้างเบิกอยู่ในขณะนี้',
+            'ไม่มีใบเบิกเครื่องมือที่ค้างคืนอยู่ในขณะนี้',
             style: TextStyle(color: ToolkitColors.slateMuted, fontSize: 13.5),
           ),
         ),
@@ -1117,101 +1326,21 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
     }
     return ListView.separated(
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 84),
-      itemCount: filtered.length,
+      itemCount: slips.length,
       separatorBuilder: (_, _) => const SizedBox(height: 10),
-      itemBuilder: (_, idx) {
-        final c = filtered[idx];
-        final t = _toolById[c.toolId];
-        return Container(
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: ToolkitColors.cardBorder),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFEFF6FF),
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: Text(
-                      c.checkoutNo,
-                      style: const TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: Color(0xFF1D4ED8),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      t != null ? '${t.toolCode} · ${t.name}' : c.toolId,
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 13.5,
-                        color: ToolkitColors.slateDark,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              Text(
-                'ผู้เบิก: ${c.borrowerName}${c.projectName.isNotEmpty ? ' · หน้างาน: ${c.projectName}' : ''}',
-                style: const TextStyle(fontSize: 12.5, color: ToolkitColors.slateDark),
-              ),
-              Text(
-                'วันที่เบิก: ${c.checkoutDate} · ค้างคืน ${_fmtToolQty(c.openRemainingQty)} ${t?.unit ?? 'เครื่อง'}',
-                style: const TextStyle(fontSize: 12, color: ToolkitColors.slateMuted),
-              ),
-              if (c.note.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(top: 2),
-                  child: Text(
-                    'หมายเหตุ: ${c.note}',
-                    style: const TextStyle(fontSize: 12, color: ToolkitColors.slateMuted),
-                  ),
-                ),
-              const SizedBox(height: 10),
-              Align(
-                alignment: Alignment.centerRight,
-                child: FilledButton.icon(
-                  key: ValueKey('tool_active_return_${c.id}'),
-                  style: FilledButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    backgroundColor: const Color(0xFF059669),
-                    foregroundColor: Colors.white,
-                  ),
-                  onPressed: () => _openReturnSheet(c),
-                  icon: const Icon(Icons.assignment_return_outlined, size: 16),
-                  label: const Text(
-                    'รับคืนเครื่องมือ',
-                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        );
-      },
+      itemBuilder: (_, idx) => _buildSlipCard(slips[idx], showOnlyOpen: false),
     );
   }
 
   Widget _buildHistoryTab() {
     final filtered = _filterCheckouts(_checkouts);
-    if (filtered.isEmpty) {
+    final slips = _groupSlips(filtered);
+    if (slips.isEmpty) {
       return const Center(
         child: Padding(
           padding: EdgeInsets.all(24),
           child: Text(
-            'ยังไม่มีประวัติการเบิก-คืนเครื่องมือ',
+            'ยังไม่มีประวัติใบเบิก-คืนเครื่องมือ',
             style: TextStyle(color: ToolkitColors.slateMuted, fontSize: 13.5),
           ),
         ),
@@ -1219,77 +1348,274 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
     }
     return ListView.separated(
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 84),
-      itemCount: filtered.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 8),
-      itemBuilder: (_, idx) {
-        final c = filtered[idx];
-        final t = _toolById[c.toolId];
-        final isReturned = c.status == 'RETURNED';
-        return Container(
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: ToolkitColors.cardBorder),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+      itemCount: slips.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 10),
+      itemBuilder: (_, idx) => _buildSlipCard(slips[idx], showOnlyOpen: false),
+    );
+  }
+
+  Widget _buildSlipCard(_ToolSlipGroup g, {required bool showOnlyOpen}) {
+    final allDone = g.openCount == 0;
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: ToolkitColors.cardBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Wrap(
-                spacing: 6,
-                runSpacing: 4,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Text(
-                    c.checkoutNo,
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFEF3C7),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  g.slipNo,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF92400E),
+                  ),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: allDone
+                      ? const Color(0xFFECFDF5)
+                      : const Color(0xFFEFF6FF),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  allDone
+                      ? 'คืนครบแล้ว (${g.lines.length} รายการ)'
+                      : '${g.lines.length} รายการ · ค้าง ${_fmtToolQty(g.totalRemaining)} ชิ้น',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: allDone
+                        ? const Color(0xFF047857)
+                        : const Color(0xFF1D4ED8),
+                  ),
+                ),
+              ),
+              if (g.hasReceiverSig)
+                _sigBadge('✓ เซ็นรับ', const Color(0xFF047857), const Color(0xFFECFDF5)),
+              if (g.hasReturnerSig)
+                _sigBadge('✓ เซ็นคืน', const Color(0xFF0F766E), const Color(0xFFF0FDFA)),
+              if (g.hasReturnReceiverSig)
+                _sigBadge('✓ ผู้รับคืน', const Color(0xFF4338CA), const Color(0xFFEEF2FF)),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'ผู้เบิก: ${g.borrowerName}${g.projectName.isNotEmpty ? ' · หน้างาน: ${g.projectName}' : ''}',
+            style: const TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+              color: ToolkitColors.slateDark,
+            ),
+          ),
+          Text(
+            'วันที่เบิก: ${g.checkoutDate}${g.dueDate.isNotEmpty ? ' · กำหนดคืน: ${g.dueDate}' : ''}${g.returnedDate.isNotEmpty ? ' · คืน: ${g.returnedDate}' : ''}',
+            style: const TextStyle(fontSize: 11.5, color: ToolkitColors.slateMuted),
+          ),
+          const Divider(height: 16, color: ToolkitColors.cardBorder),
+          for (int i = 0; i < g.lines.length; i++)
+            () {
+              final c = g.lines[i];
+              if (showOnlyOpen && c.openRemainingQty <= 0) {
+                return const SizedBox.shrink();
+              }
+              final t = _toolById[c.toolId];
+              final unit = t?.unit ?? 'เครื่อง';
+              final lineDone =
+                  c.status.toUpperCase() == 'RETURNED' || c.openRemainingQty <= 0;
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '${i + 1}. ${t != null ? '${t.toolCode} · ${t.name}' : c.toolId} — เบิก ${_fmtToolQty(c.qtyOut)} / คืน ${_fmtToolQty(c.qtyReturned)} $unit',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: ToolkitColors.slateDark,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    if (!lineDone)
+                      TextButton(
+                        key: ValueKey('tool_active_return_${c.id}'),
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
+                          backgroundColor: const Color(0xFF059669),
+                          foregroundColor: Colors.white,
+                        ),
+                        onPressed: () => _openReturnSheet(c),
+                        child: const Text(
+                          'คืนชิ้นนี้',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      )
+                    else
+                      const Text(
+                        '✓ คืนครบ',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF047857),
+                        ),
+                      ),
+                  ],
+                ),
+              );
+            }(),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              OutlinedButton.icon(
+                key: ValueKey('tool_slip_pdf_${g.slipNo}'),
+                style: OutlinedButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                ),
+                onPressed: _printing ? null : () => _printToolSlip(g),
+                icon: const Icon(Icons.picture_as_pdf_outlined, size: 15),
+                label: const Text('PDF ใบเบิก', style: TextStyle(fontSize: 11.5)),
+              ),
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  foregroundColor: const Color(0xFF06C755),
+                  side: const BorderSide(color: Color(0xFF06C755)),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                ),
+                onPressed: () => _shareToolSlipLink(g.slipNo),
+                icon: const Icon(Icons.share_outlined, size: 15),
+                label: const Text('แชร์ LINE', style: TextStyle(fontSize: 11.5)),
+              ),
+              OutlinedButton.icon(
+                key: ValueKey('tool_slip_sign_${g.slipNo}'),
+                style: OutlinedButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  foregroundColor: const Color(0xFFB45309),
+                  side: const BorderSide(color: Color(0xFFF59E0B)),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                ),
+                onPressed: () => _openSignSlipSheet(g),
+                icon: const Icon(Icons.draw_outlined, size: 15),
+                label: const Text('เซ็นลายเซ็น', style: TextStyle(fontSize: 11.5)),
+              ),
+              if (!allDone)
+                FilledButton.icon(
+                  key: ValueKey('tool_slip_return_all_${g.slipNo}'),
+                  style: FilledButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    backgroundColor: const Color(0xFF059669),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  ),
+                  onPressed: () => _openReturnSlipSheet(g),
+                  icon: const Icon(Icons.assignment_return_outlined, size: 15),
+                  label: Text(
+                    'รับคืนทั้งใบ (${g.openCount})',
                     style: const TextStyle(
                       fontSize: 11.5,
                       fontWeight: FontWeight.w700,
-                      color: ToolkitColors.royalBlue,
                     ),
                   ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: isReturned
-                          ? const Color(0xFFECFDF5)
-                          : const Color(0xFFEFF6FF),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      isReturned
-                          ? 'คืนครบแล้ว (${c.returnedDate})'
-                          : 'กำลังเบิกใช้ (ค้าง ${_fmtToolQty(c.openRemainingQty)})',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: isReturned
-                            ? const Color(0xFF047857)
-                            : const Color(0xFF1D4ED8),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 4),
-              Text(
-                t != null ? '${t.toolCode} · ${t.name}' : c.toolId,
-                style: const TextStyle(
-                  fontWeight: FontWeight.w700,
-                  fontSize: 13.5,
-                  color: ToolkitColors.slateDark,
                 ),
-              ),
-              Text(
-                'ผู้เบิก: ${c.borrowerName}${c.projectName.isNotEmpty ? ' · ${c.projectName}' : ''} · เบิก ${_fmtToolQty(c.qtyOut)} / คืน ${_fmtToolQty(c.qtyReturned)} ${t?.unit ?? 'เครื่อง'}',
-                style: const TextStyle(fontSize: 12, color: ToolkitColors.slateMuted),
-              ),
             ],
           ),
-        );
-      },
+        ],
+      ),
     );
   }
+
+  Widget _sigBadge(String label, Color fg, Color bg) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 10.5,
+          fontWeight: FontWeight.w700,
+          color: fg,
+        ),
+      ),
+    );
+  }
+}
+
+class _ToolSlipGroup {
+  final String slipNo;
+  final List<ErpToolCheckoutModel> lines;
+  final String borrowerName;
+  final String returnerName;
+  final String projectName;
+  final String checkoutDate;
+  final String dueDate;
+  final String returnedDate;
+  final String checkedOutBy;
+  final String returnedBy;
+  final String receiverSignature;
+  final String issuerSignature;
+  final String returnerSignature;
+  final String returnReceiverSignature;
+  final double totalOut;
+  final double totalReturned;
+  final double totalRemaining;
+  final int openCount;
+
+  const _ToolSlipGroup({
+    required this.slipNo,
+    required this.lines,
+    required this.borrowerName,
+    required this.returnerName,
+    required this.projectName,
+    required this.checkoutDate,
+    required this.dueDate,
+    required this.returnedDate,
+    required this.checkedOutBy,
+    required this.returnedBy,
+    required this.receiverSignature,
+    required this.issuerSignature,
+    required this.returnerSignature,
+    required this.returnReceiverSignature,
+    required this.totalOut,
+    required this.totalReturned,
+    required this.totalRemaining,
+    required this.openCount,
+  });
+
+  bool get hasReceiverSig => receiverSignature.isNotEmpty;
+  bool get hasIssuerSig => issuerSignature.isNotEmpty;
+  bool get hasReturnerSig => returnerSignature.isNotEmpty;
+  bool get hasReturnReceiverSig => returnReceiverSignature.isNotEmpty;
 }
 
 class _ToolKpiChip extends StatelessWidget {
@@ -1706,13 +2032,15 @@ class _ToolMasterEditorSheetState extends State<_ToolMasterEditorSheet> {
 }
 
 class _ToolCheckoutSheet extends StatefulWidget {
-  final ErpToolItemModel tool;
+  final List<ErpToolItemModel> tools;
+  final ErpToolItemModel? initialTool;
   final List<ErpEmployeeModel> employees;
   final List<SavedProject> projects;
   final String actorName;
 
   const _ToolCheckoutSheet({
-    required this.tool,
+    required this.tools,
+    this.initialTool,
     required this.employees,
     required this.projects,
     required this.actorName,
@@ -1723,11 +2051,17 @@ class _ToolCheckoutSheet extends StatefulWidget {
 }
 
 class _ToolCheckoutSheetState extends State<_ToolCheckoutSheet> {
+  final TextEditingController _toolSearchCtrl = TextEditingController();
   final TextEditingController _borrowerCtrl = TextEditingController();
   final TextEditingController _projCtrl = TextEditingController();
-  final TextEditingController _qtyCtrl = TextEditingController(text: '1');
   late final TextEditingController _dateCtrl;
+  final TextEditingController _dueCtrl = TextEditingController();
+  late final TextEditingController _issuerCtrl;
   final TextEditingController _noteCtrl = TextEditingController();
+  final SignaturePadController _receiverSigCtrl = SignaturePadController();
+  final SignaturePadController _issuerSigCtrl = SignaturePadController();
+
+  final Map<String, double> _selectedQty = {};
   String? _borrowerId;
   String? _projectId;
   bool _saving = false;
@@ -1736,44 +2070,71 @@ class _ToolCheckoutSheetState extends State<_ToolCheckoutSheet> {
   void initState() {
     super.initState();
     _dateCtrl = TextEditingController(text: _todayIso());
+    _issuerCtrl = TextEditingController(text: widget.actorName);
+    if (widget.initialTool != null) {
+      _selectedQty[widget.initialTool!.id] = 1.0;
+    }
   }
 
   @override
   void dispose() {
+    _toolSearchCtrl.dispose();
     _borrowerCtrl.dispose();
     _projCtrl.dispose();
-    _qtyCtrl.dispose();
     _dateCtrl.dispose();
+    _dueCtrl.dispose();
+    _issuerCtrl.dispose();
     _noteCtrl.dispose();
+    _receiverSigCtrl.dispose();
+    _issuerSigCtrl.dispose();
     super.dispose();
+  }
+
+  List<ErpToolItemModel> get _filteredTools {
+    final q = _toolSearchCtrl.text.trim().toLowerCase();
+    if (q.isEmpty) return widget.tools;
+    return widget.tools
+        .where((t) => '${t.toolCode} ${t.name} ${t.category} ${t.brandModel}'
+            .toLowerCase()
+            .contains(q))
+        .toList();
   }
 
   Future<void> _submit() async {
     if (_saving) return;
+    final picked = _selectedQty.entries
+        .where((e) => e.value > 0)
+        .map((e) => (toolId: e.key, qtyOut: e.value))
+        .toList();
+    if (picked.isEmpty) {
+      showToolkitSnackBar(context, 'กรุณาเลือกเครื่องมืออย่างน้อย 1 รายการ');
+      return;
+    }
     final borrower = _borrowerCtrl.text.trim();
     if (borrower.isEmpty) {
       showToolkitSnackBar(context, 'กรุณาระบุชื่อช่างหรือผู้เบิกเครื่องมือ');
       return;
     }
-    final qty = double.tryParse(_qtyCtrl.text.trim().replaceAll(',', '')) ?? 0;
-    if (qty <= 0) {
-      showToolkitSnackBar(context, 'กรุณาระบุจำนวนที่ต้องการเบิกมากกว่า 0');
-      return;
-    }
     setState(() => _saving = true);
     try {
-      await AppDatabase.instance.recordLocalToolCheckout(
-        toolId: widget.tool.id,
-        qtyOut: qty,
+      final recSig = await _receiverSigCtrl.exportDataUrl();
+      final issSig = await _issuerSigCtrl.exportDataUrl();
+      final res = await AppDatabase.instance.recordLocalMultiToolCheckout(
+        items: picked,
         borrowerId: _borrowerId,
         borrowerName: borrower,
         projectId: _projectId,
         projectName: _projCtrl.text.trim(),
         checkoutDate: _dateCtrl.text.trim(),
-        checkedOutBy: widget.actorName,
+        dueDate: _dueCtrl.text.trim(),
+        checkedOutBy: _issuerCtrl.text.trim().isNotEmpty
+            ? _issuerCtrl.text.trim()
+            : widget.actorName,
+        receiverSignature: recSig,
+        issuerSignature: issSig,
         note: _noteCtrl.text.trim(),
       );
-      if (mounted) Navigator.pop(context, true);
+      if (mounted) Navigator.pop(context, res.slipNo);
     } catch (e) {
       if (mounted) showToolkitSnackBar(context, '$e');
     } finally {
@@ -1784,22 +2145,26 @@ class _ToolCheckoutSheetState extends State<_ToolCheckoutSheet> {
   @override
   Widget build(BuildContext context) {
     final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+    final filtered = _filteredTools;
+    final selectedCount = _selectedQty.values.where((v) => v > 0).length;
+    final totalUnits = _selectedQty.values.fold(0.0, (a, b) => a + b);
+
     return Padding(
       padding: EdgeInsets.only(bottom: bottomInset),
       child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 22),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
-                Expanded(
+                const Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text(
-                        'เบิกเครื่องมือไปใช้งาน',
+                      Text(
+                        'ออกใบเบิกเครื่องมือ (เลือกได้หลายรายการ)',
                         style: TextStyle(
                           fontSize: 16,
                           fontWeight: FontWeight.w800,
@@ -1807,8 +2172,8 @@ class _ToolCheckoutSheetState extends State<_ToolCheckoutSheet> {
                         ),
                       ),
                       Text(
-                        '${widget.tool.toolCode} · ${widget.tool.name} (พร้อมเบิก ${_fmtToolQty(widget.tool.availableQty)} ${widget.tool.unit})',
-                        style: const TextStyle(
+                        'ติ๊กเลือกเครื่องมือหลายอย่างรวมในใบเดียว พร้อมเซ็นรับของบนจอ',
+                        style: TextStyle(
                           fontSize: 12,
                           color: ToolkitColors.slateMuted,
                         ),
@@ -1817,15 +2182,197 @@ class _ToolCheckoutSheetState extends State<_ToolCheckoutSheet> {
                   ),
                 ),
                 IconButton(
-                  onPressed: () => Navigator.pop(context, false),
+                  onPressed: () => Navigator.pop(context, null),
                   icon: const Icon(Icons.close_rounded),
                 ),
               ],
             ),
             const SizedBox(height: 10),
+
+            // Multi-tool selector
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF8FAFC),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: ToolkitColors.cardBorder),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      const Text(
+                        '1. เลือกเครื่องมือที่ต้องการเบิก *',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: ToolkitColors.slateDark,
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFEF3C7),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          'เลือก $selectedCount รายการ (${_fmtToolQty(totalUnits)} ชิ้น)',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF92400E),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (widget.tools.length > 4) ...[
+                    const SizedBox(height: 6),
+                    TextField(
+                      controller: _toolSearchCtrl,
+                      onChanged: (_) => setState(() {}),
+                      decoration: const InputDecoration(
+                        hintText: 'ค้นหาชื่อหรือรหัสเครื่องมือ...',
+                        prefixIcon: Icon(Icons.search_rounded, size: 18),
+                        isDense: true,
+                        filled: true,
+                        fillColor: Colors.white,
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 6),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 200),
+                    child: ListView.separated(
+                      shrinkWrap: true,
+                      itemCount: filtered.length,
+                      separatorBuilder: (_, _) => const Divider(height: 1),
+                      itemBuilder: (_, idx) {
+                        final t = filtered[idx];
+                        final qty = _selectedQty[t.id] ?? 0;
+                        final picked = qty > 0;
+                        return InkWell(
+                          key: ValueKey('tool_pick_${t.id}'),
+                          onTap: () => setState(() {
+                            if (picked) {
+                              _selectedQty.remove(t.id);
+                            } else {
+                              _selectedQty[t.id] = 1.0;
+                            }
+                          }),
+                          child: Container(
+                            color: picked
+                                ? const Color(0xFFFFFBEB)
+                                : Colors.white,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 6,
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  picked
+                                      ? Icons.check_box_rounded
+                                      : Icons.check_box_outline_blank_rounded,
+                                  size: 20,
+                                  color: picked
+                                      ? const Color(0xFFD97706)
+                                      : ToolkitColors.slateMuted,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        '${t.toolCode} · ${t.name}',
+                                        style: const TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: ToolkitColors.slateDark,
+                                        ),
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                      Text(
+                                        'พร้อมเบิก ${_fmtToolQty(t.availableQty)} ${t.unit}',
+                                        style: const TextStyle(
+                                          fontSize: 11,
+                                          color: ToolkitColors.slateMuted,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                if (picked) ...[
+                                  IconButton(
+                                    visualDensity: VisualDensity.compact,
+                                    padding: EdgeInsets.zero,
+                                    constraints: const BoxConstraints(
+                                      minWidth: 28,
+                                      minHeight: 28,
+                                    ),
+                                    onPressed: () => setState(() {
+                                      final next = qty - 1;
+                                      if (next <= 0) {
+                                        _selectedQty.remove(t.id);
+                                      } else {
+                                        _selectedQty[t.id] = next;
+                                      }
+                                    }),
+                                    icon: const Icon(
+                                      Icons.remove_circle_outline,
+                                      size: 20,
+                                    ),
+                                  ),
+                                  Text(
+                                    _fmtToolQty(qty),
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                  IconButton(
+                                    visualDensity: VisualDensity.compact,
+                                    padding: EdgeInsets.zero,
+                                    constraints: const BoxConstraints(
+                                      minWidth: 28,
+                                      minHeight: 28,
+                                    ),
+                                    onPressed: qty < t.availableQty
+                                        ? () => setState(() {
+                                              _selectedQty[t.id] =
+                                                  (qty + 1).clamp(1, t.availableQty);
+                                            })
+                                        : null,
+                                    icon: const Icon(
+                                      Icons.add_circle_outline,
+                                      size: 20,
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
+
             if (widget.employees.isNotEmpty) ...[
               const Text(
-                'เลือกชื่อช่างด่วน:',
+                '2. เลือกชื่อช่างผู้เบิกด่วน:',
                 style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
               ),
               const SizedBox(height: 6),
@@ -1905,19 +2452,6 @@ class _ToolCheckoutSheetState extends State<_ToolCheckoutSheet> {
               children: [
                 Expanded(
                   child: TextField(
-                    key: const ValueKey('tool_chk_qty'),
-                    controller: _qtyCtrl,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    decoration: InputDecoration(
-                      labelText: 'จำนวนที่เบิก (${widget.tool.unit})',
-                      isDense: true,
-                      border: const OutlineInputBorder(),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: TextField(
                     controller: _dateCtrl,
                     decoration: const InputDecoration(
                       labelText: 'วันที่เบิก (YYYY-MM-DD)',
@@ -1926,32 +2460,80 @@ class _ToolCheckoutSheetState extends State<_ToolCheckoutSheet> {
                     ),
                   ),
                 ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextField(
+                    controller: _dueCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'กำหนดคืน (ถ้ามี)',
+                      hintText: 'YYYY-MM-DD',
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ),
               ],
             ),
             const SizedBox(height: 10),
-            TextField(
-              controller: _noteCtrl,
-              decoration: const InputDecoration(
-                labelText: 'หมายเหตุ',
-                hintText: 'เช่น เบิกพร้อมแบต 2 ก้อน',
-                isDense: true,
-                border: OutlineInputBorder(),
-              ),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _issuerCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'ชื่อผู้จ่ายเครื่องมือ',
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextField(
+                    controller: _noteCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'หมายเหตุตอนเบิก',
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+
+            // Digital signatures at checkout
+            SignaturePadWidget(
+              key: const ValueKey('tool_chk_sig_receiver'),
+              label: 'ลายเซ็นผู้เบิก / ผู้รับของ',
+              sublabel: _borrowerCtrl.text.trim(),
+              controller: _receiverSigCtrl,
+              height: 105,
+            ),
+            const SizedBox(height: 10),
+            SignaturePadWidget(
+              key: const ValueKey('tool_chk_sig_issuer'),
+              label: 'ลายเซ็นผู้จ่ายเครื่องมือ',
+              sublabel: _issuerCtrl.text.trim(),
+              controller: _issuerSigCtrl,
+              height: 95,
             ),
             const SizedBox(height: 14),
             SizedBox(
               width: double.infinity,
               child: FilledButton.icon(
                 key: const ValueKey('tool_chk_btn_confirm'),
-                onPressed: _saving ? null : _submit,
+                onPressed: (_saving || selectedCount == 0) ? null : _submit,
                 style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xFF4F46E5),
+                  backgroundColor: const Color(0xFFD97706),
                   foregroundColor: Colors.white,
                   padding: const EdgeInsets.symmetric(vertical: 12),
                 ),
                 icon: const Icon(Icons.check_circle_outline_rounded, size: 18),
                 label: Text(
-                  _saving ? 'กำลังบันทึก...' : 'ยืนยันเบิกเครื่องมือ',
+                  _saving
+                      ? 'กำลังออกใบเบิก...'
+                      : 'ยืนยันออกใบเบิก ($selectedCount รายการ)',
                   style: const TextStyle(fontWeight: FontWeight.w700),
                 ),
               ),
@@ -1981,7 +2563,11 @@ class _ToolReturnSheet extends StatefulWidget {
 class _ToolReturnSheetState extends State<_ToolReturnSheet> {
   late final TextEditingController _qtyCtrl;
   late final TextEditingController _dateCtrl;
+  late final TextEditingController _returnerCtrl;
+  late final TextEditingController _returnedByCtrl;
   final TextEditingController _noteCtrl = TextEditingController();
+  late final SignaturePadController _returnerSigCtrl;
+  late final SignaturePadController _returnReceiverSigCtrl;
   String _condition = 'GOOD';
   bool _saving = false;
 
@@ -1992,13 +2578,33 @@ class _ToolReturnSheetState extends State<_ToolReturnSheet> {
       text: _fmtToolQty(widget.checkout.openRemainingQty),
     );
     _dateCtrl = TextEditingController(text: _todayIso());
+    _returnerCtrl = TextEditingController(
+      text: widget.checkout.returnerName.isNotEmpty
+          ? widget.checkout.returnerName
+          : widget.checkout.borrowerName,
+    );
+    _returnedByCtrl = TextEditingController(
+      text: widget.checkout.returnedBy.isNotEmpty
+          ? widget.checkout.returnedBy
+          : widget.actorName,
+    );
+    _returnerSigCtrl = SignaturePadController(
+      initialDataUrl: widget.checkout.returnerSignature,
+    );
+    _returnReceiverSigCtrl = SignaturePadController(
+      initialDataUrl: widget.checkout.returnReceiverSignature,
+    );
   }
 
   @override
   void dispose() {
     _qtyCtrl.dispose();
     _dateCtrl.dispose();
+    _returnerCtrl.dispose();
+    _returnedByCtrl.dispose();
     _noteCtrl.dispose();
+    _returnerSigCtrl.dispose();
+    _returnReceiverSigCtrl.dispose();
     super.dispose();
   }
 
@@ -2011,12 +2617,19 @@ class _ToolReturnSheetState extends State<_ToolReturnSheet> {
     }
     setState(() => _saving = true);
     try {
+      final retSig = await _returnerSigCtrl.exportDataUrl();
+      final recRetSig = await _returnReceiverSigCtrl.exportDataUrl();
       await AppDatabase.instance.recordLocalToolReturn(
         checkoutId: widget.checkout.id,
         returnQty: qty,
         returnCondition: _condition,
         returnedDate: _dateCtrl.text.trim(),
-        returnedBy: widget.actorName,
+        returnerName: _returnerCtrl.text.trim(),
+        returnedBy: _returnedByCtrl.text.trim().isNotEmpty
+            ? _returnedByCtrl.text.trim()
+            : widget.actorName,
+        returnerSignature: retSig,
+        returnReceiverSignature: recRetSig,
         returnNote: _noteCtrl.text.trim(),
       );
       if (mounted) Navigator.pop(context, true);
@@ -2034,7 +2647,7 @@ class _ToolReturnSheetState extends State<_ToolReturnSheet> {
     return Padding(
       padding: EdgeInsets.only(bottom: bottomInset),
       child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 22),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -2054,7 +2667,7 @@ class _ToolReturnSheetState extends State<_ToolReturnSheet> {
                         ),
                       ),
                       Text(
-                        '${widget.checkout.checkoutNo} · ผู้เบิก: ${widget.checkout.borrowerName}',
+                        '${widget.checkout.effectiveSlipNo} · ${widget.tool?.name ?? widget.checkout.toolId}',
                         style: const TextStyle(
                           fontSize: 12,
                           color: ToolkitColors.slateMuted,
@@ -2076,7 +2689,8 @@ class _ToolReturnSheetState extends State<_ToolReturnSheet> {
                   child: TextField(
                     key: const ValueKey('tool_ret_qty'),
                     controller: _qtyCtrl,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
                     decoration: InputDecoration(
                       labelText:
                           'จำนวนที่คืน (ค้าง ${_fmtToolQty(widget.checkout.openRemainingQty)} $unit)',
@@ -2091,6 +2705,32 @@ class _ToolReturnSheetState extends State<_ToolReturnSheet> {
                     controller: _dateCtrl,
                     decoration: const InputDecoration(
                       labelText: 'วันที่คืน',
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _returnerCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'ชื่อผู้คืนของ',
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextField(
+                    controller: _returnedByCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'ชื่อผู้รับคืน / ผู้ตรวจรับ',
                       isDense: true,
                       border: OutlineInputBorder(),
                     ),
@@ -2134,6 +2774,22 @@ class _ToolReturnSheetState extends State<_ToolReturnSheet> {
                 border: OutlineInputBorder(),
               ),
             ),
+            const SizedBox(height: 12),
+            SignaturePadWidget(
+              key: const ValueKey('tool_ret_sig_returner'),
+              label: 'ลายเซ็นผู้คืนของ',
+              sublabel: _returnerCtrl.text.trim(),
+              controller: _returnerSigCtrl,
+              height: 100,
+            ),
+            const SizedBox(height: 10),
+            SignaturePadWidget(
+              key: const ValueKey('tool_ret_sig_receiver'),
+              label: 'ลายเซ็นผู้รับคืน / ผู้ตรวจรับ',
+              sublabel: _returnedByCtrl.text.trim(),
+              controller: _returnReceiverSigCtrl,
+              height: 100,
+            ),
             const SizedBox(height: 14),
             SizedBox(
               width: double.infinity,
@@ -2148,6 +2804,499 @@ class _ToolReturnSheetState extends State<_ToolReturnSheet> {
                 icon: const Icon(Icons.assignment_returned_outlined, size: 18),
                 label: Text(
                   _saving ? 'กำลังบันทึก...' : 'ยืนยันรับคืนเครื่องมือ',
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ToolSlipReturnSheet extends StatefulWidget {
+  final _ToolSlipGroup group;
+  final Map<String, ErpToolItemModel> toolById;
+  final String actorName;
+
+  const _ToolSlipReturnSheet({
+    required this.group,
+    required this.toolById,
+    required this.actorName,
+  });
+
+  @override
+  State<_ToolSlipReturnSheet> createState() => _ToolSlipReturnSheetState();
+}
+
+class _ToolSlipReturnSheetState extends State<_ToolSlipReturnSheet> {
+  late final TextEditingController _dateCtrl;
+  late final TextEditingController _returnerCtrl;
+  late final TextEditingController _returnedByCtrl;
+  final TextEditingController _noteCtrl = TextEditingController();
+  late final SignaturePadController _returnerSigCtrl;
+  late final SignaturePadController _returnReceiverSigCtrl;
+  final Map<String, double> _qtyById = {};
+  final Map<String, String> _condById = {};
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _dateCtrl = TextEditingController(text: _todayIso());
+    _returnerCtrl = TextEditingController(
+      text: widget.group.returnerName.isNotEmpty
+          ? widget.group.returnerName
+          : widget.group.borrowerName,
+    );
+    _returnedByCtrl = TextEditingController(
+      text: widget.group.returnedBy.isNotEmpty
+          ? widget.group.returnedBy
+          : widget.actorName,
+    );
+    _returnerSigCtrl = SignaturePadController(
+      initialDataUrl: widget.group.returnerSignature,
+    );
+    _returnReceiverSigCtrl = SignaturePadController(
+      initialDataUrl: widget.group.returnReceiverSignature,
+    );
+    for (final l in widget.group.lines) {
+      if (l.openRemainingQty > 0) {
+        _qtyById[l.id] = l.openRemainingQty;
+        _condById[l.id] = 'GOOD';
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _dateCtrl.dispose();
+    _returnerCtrl.dispose();
+    _returnedByCtrl.dispose();
+    _noteCtrl.dispose();
+    _returnerSigCtrl.dispose();
+    _returnReceiverSigCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_saving) return;
+    final items = _qtyById.entries
+        .where((e) => e.value > 0)
+        .map((e) => (
+              checkoutId: e.key,
+              returnQty: e.value,
+              returnCondition: _condById[e.key] ?? 'GOOD',
+            ))
+        .toList();
+    if (items.isEmpty) {
+      showToolkitSnackBar(context, 'กรุณาระบุจำนวนคืนอย่างน้อย 1 รายการ');
+      return;
+    }
+    setState(() => _saving = true);
+    try {
+      final retSig = await _returnerSigCtrl.exportDataUrl();
+      final recRetSig = await _returnReceiverSigCtrl.exportDataUrl();
+      await AppDatabase.instance.recordLocalToolSlipReturn(
+        slipNo: widget.group.slipNo,
+        items: items,
+        returnedDate: _dateCtrl.text.trim(),
+        returnerName: _returnerCtrl.text.trim(),
+        returnedBy: _returnedByCtrl.text.trim().isNotEmpty
+            ? _returnedByCtrl.text.trim()
+            : widget.actorName,
+        returnerSignature: retSig,
+        returnReceiverSignature: recRetSig,
+        returnNote: _noteCtrl.text.trim(),
+      );
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (mounted) showToolkitSnackBar(context, '$e');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+    final openLines =
+        widget.group.lines.where((l) => l.openRemainingQty > 0).toList();
+    return Padding(
+      padding: EdgeInsets.only(bottom: bottomInset),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 22),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'รับคืนเครื่องมือทั้งใบ · ${widget.group.slipNo}',
+                        style: const TextStyle(
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w800,
+                          color: ToolkitColors.slateDark,
+                        ),
+                      ),
+                      Text(
+                        'ผู้เบิก: ${widget.group.borrowerName} (${openLines.length} รายการค้างคืน)',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: ToolkitColors.slateMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  onPressed: () => Navigator.pop(context, false),
+                  icon: const Icon(Icons.close_rounded),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Container(
+              decoration: BoxDecoration(
+                border: Border.all(color: ToolkitColors.cardBorder),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Column(
+                children: [
+                  for (final l in openLines)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  widget.toolById[l.toolId]?.name ?? l.toolId,
+                                  style: const TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                Text(
+                                  'คืน ${_fmtToolQty(_qtyById[l.id] ?? 0)} / ${_fmtToolQty(l.openRemainingQty)} ${widget.toolById[l.toolId]?.unit ?? 'ชิ้น'}',
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    color: ToolkitColors.slateMuted,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          DropdownButton<String>(
+                            value: _condById[l.id] ?? 'GOOD',
+                            isDense: true,
+                            items: const [
+                              DropdownMenuItem(value: 'GOOD', child: Text('ปกติ')),
+                              DropdownMenuItem(value: 'DAMAGED', child: Text('ชำรุด')),
+                              DropdownMenuItem(value: 'LOST', child: Text('สูญหาย')),
+                            ],
+                            onChanged: (v) {
+                              if (v == null) return;
+                              setState(() => _condById[l.id] = v);
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _returnerCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'ชื่อผู้คืนของ',
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextField(
+                    controller: _returnedByCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'ชื่อผู้รับคืน / ผู้ตรวจรับ',
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _dateCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'วันที่คืน (YYYY-MM-DD)',
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextField(
+                    controller: _noteCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'หมายเหตุตอนคืน',
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            SignaturePadWidget(
+              key: const ValueKey('tool_slip_ret_sig_returner'),
+              label: 'ลายเซ็นผู้คืนของ',
+              sublabel: _returnerCtrl.text.trim(),
+              controller: _returnerSigCtrl,
+              height: 100,
+            ),
+            const SizedBox(height: 10),
+            SignaturePadWidget(
+              key: const ValueKey('tool_slip_ret_sig_receiver'),
+              label: 'ลายเซ็นผู้รับคืน / ผู้ตรวจรับ',
+              sublabel: _returnedByCtrl.text.trim(),
+              controller: _returnReceiverSigCtrl,
+              height: 100,
+            ),
+            const SizedBox(height: 14),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                key: const ValueKey('tool_slip_ret_btn_confirm'),
+                onPressed: _saving ? null : _submit,
+                style: FilledButton.styleFrom(
+                  backgroundColor: const Color(0xFF059669),
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                ),
+                icon: const Icon(Icons.assignment_returned_outlined, size: 18),
+                label: Text(
+                  _saving ? 'กำลังบันทึก...' : 'ยืนยันรับคืนครบทั้งใบ',
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ToolSlipSignatureSheet extends StatefulWidget {
+  final _ToolSlipGroup group;
+  final String actorName;
+
+  const _ToolSlipSignatureSheet({
+    required this.group,
+    required this.actorName,
+  });
+
+  @override
+  State<_ToolSlipSignatureSheet> createState() =>
+      _ToolSlipSignatureSheetState();
+}
+
+class _ToolSlipSignatureSheetState extends State<_ToolSlipSignatureSheet> {
+  late final SignaturePadController _recSigCtrl;
+  late final SignaturePadController _issSigCtrl;
+  late final SignaturePadController _retSigCtrl;
+  late final SignaturePadController _retRecSigCtrl;
+  late final TextEditingController _returnerCtrl;
+  late final TextEditingController _returnedByCtrl;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _recSigCtrl =
+        SignaturePadController(initialDataUrl: widget.group.receiverSignature);
+    _issSigCtrl =
+        SignaturePadController(initialDataUrl: widget.group.issuerSignature);
+    _retSigCtrl =
+        SignaturePadController(initialDataUrl: widget.group.returnerSignature);
+    _retRecSigCtrl = SignaturePadController(
+      initialDataUrl: widget.group.returnReceiverSignature,
+    );
+    _returnerCtrl = TextEditingController(
+      text: widget.group.returnerName.isNotEmpty
+          ? widget.group.returnerName
+          : widget.group.borrowerName,
+    );
+    _returnedByCtrl = TextEditingController(
+      text: widget.group.returnedBy.isNotEmpty
+          ? widget.group.returnedBy
+          : widget.actorName,
+    );
+  }
+
+  @override
+  void dispose() {
+    _recSigCtrl.dispose();
+    _issSigCtrl.dispose();
+    _retSigCtrl.dispose();
+    _retRecSigCtrl.dispose();
+    _returnerCtrl.dispose();
+    _returnedByCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    try {
+      await AppDatabase.instance.updateLocalToolSlipSignatures(
+        slipNo: widget.group.slipNo,
+        receiverSignature: await _recSigCtrl.exportDataUrl(),
+        issuerSignature: await _issSigCtrl.exportDataUrl(),
+        returnerSignature: await _retSigCtrl.exportDataUrl(),
+        returnReceiverSignature: await _retRecSigCtrl.exportDataUrl(),
+        returnerName: _returnerCtrl.text.trim(),
+        returnedBy: _returnedByCtrl.text.trim(),
+      );
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (mounted) showToolkitSnackBar(context, '$e');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+    return Padding(
+      padding: EdgeInsets.only(bottom: bottomInset),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 22),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'ลงนามลายเซ็นบนใบเบิก · ${widget.group.slipNo}',
+                        style: const TextStyle(
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w800,
+                          color: ToolkitColors.slateDark,
+                        ),
+                      ),
+                      const Text(
+                        'ลายเซ็นจะแสดงลงบนไฟล์ PDF ใบเบิก-คืนเครื่องมือให้อัตโนมัติ',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: ToolkitColors.slateMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  onPressed: () => Navigator.pop(context, false),
+                  icon: const Icon(Icons.close_rounded),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            SignaturePadWidget(
+              label: '1. ลายเซ็นผู้เบิก / ผู้รับของ',
+              sublabel: widget.group.borrowerName,
+              controller: _recSigCtrl,
+              height: 95,
+            ),
+            const SizedBox(height: 10),
+            SignaturePadWidget(
+              label: '2. ลายเซ็นผู้จ่ายเครื่องมือ',
+              sublabel: widget.group.checkedOutBy,
+              controller: _issSigCtrl,
+              height: 95,
+            ),
+            const SizedBox(height: 10),
+            SignaturePadWidget(
+              label: '3. ลายเซ็นผู้คืนของ',
+              sublabel: _returnerCtrl.text.trim(),
+              controller: _retSigCtrl,
+              height: 95,
+            ),
+            const SizedBox(height: 10),
+            SignaturePadWidget(
+              label: '4. ลายเซ็นผู้รับคืน / ผู้ตรวจรับ',
+              sublabel: _returnedByCtrl.text.trim(),
+              controller: _retRecSigCtrl,
+              height: 95,
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _returnerCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'ชื่อผู้คืนของ',
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextField(
+                    controller: _returnedByCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'ชื่อผู้รับคืน',
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                onPressed: _saving ? null : _save,
+                style: FilledButton.styleFrom(
+                  backgroundColor: const Color(0xFFD97706),
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                ),
+                icon: const Icon(Icons.save_outlined, size: 18),
+                label: Text(
+                  _saving ? 'กำลังบันทึก...' : 'บันทึกลายเซ็นทั้งหมด',
                   style: const TextStyle(fontWeight: FontWeight.w700),
                 ),
               ),

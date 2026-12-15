@@ -55,3 +55,17 @@ export function verifyInventoryShareToken(token: string | null | undefined): boo
   const expected = createInventoryShareToken();
   return safeEqualHex(expected, token);
 }
+
+export function createToolSlipShareToken(slipNo: string): string {
+  return signPayload(`erp-tool-slip::${String(slipNo).trim()}`);
+}
+
+export function verifyToolSlipShareToken(
+  slipNo: string,
+  token: string | null | undefined
+): boolean {
+  const cleanSlip = String(slipNo || "").trim();
+  if (!cleanSlip || !token) return false;
+  const expected = createToolSlipShareToken(cleanSlip);
+  return safeEqualHex(expected, token);
+}

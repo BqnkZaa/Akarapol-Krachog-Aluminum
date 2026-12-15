@@ -42,9 +42,9 @@ const DIRECT_APK_URL =
 const FAST_DIRECT_APK_URL =
   "https://akarapol-krachog-aluminum.vercel.app/downloads/akkaraphon-toolkit-arm64.apk";
 const MIRROR_APK_URL =
-  "https://github.com/BqnkZaa/Akarapol-Krachog-Aluminum/releases/download/v0.3.28/akkaraphon-toolkit.apk";
+  "https://github.com/BqnkZaa/Akarapol-Krachog-Aluminum/releases/download/v0.3.29/akkaraphon-toolkit.apk";
 const FAST_MIRROR_APK_URL =
-  "https://github.com/BqnkZaa/Akarapol-Krachog-Aluminum/releases/download/v0.3.28/akkaraphon-toolkit-arm64.apk";
+  "https://github.com/BqnkZaa/Akarapol-Krachog-Aluminum/releases/download/v0.3.29/akkaraphon-toolkit-arm64.apk";
 
 async function loadApkMeta(): Promise<ApkMeta> {
   const metaPath = path.join(
@@ -60,7 +60,7 @@ async function loadApkMeta(): Promise<ApkMeta> {
     return {
       appName: "อัครพลกระจกอลูมิเนียม",
       packageId: "com.akkaraphon.toolkit",
-      version: "0.3.28 (Online ERP + Handover, Warranty & Payroll Delete)",
+      version: "0.3.29 (Multi-Tool Checkout Slip & 4-Party Digital Signatures)",
       fileName: "akkaraphon-toolkit.apk",
       sizeMb: "30.00",
       sha256: "-",

@@ -4679,12 +4679,14 @@ class AppDatabase {
       whereArgs: ['$prefix%'],
     );
     int maxSeq = 0;
-    final tailDigits = RegExp(r'(\d+)$');
+    final headDigits = RegExp(r'^(\d+)');
     for (final r in rows) {
       final numStr = (r['checkout_no'] as String?) ?? '';
       if (!numStr.startsWith(prefix)) continue;
-      final tail = numStr.substring(prefix.length);
-      final dm = tailDigits.firstMatch(tail);
+      final base = numStr.replaceFirst(RegExp(r'-\d+$'), '');
+      if (!base.startsWith(prefix)) continue;
+      final tail = base.substring(prefix.length);
+      final dm = headDigits.firstMatch(tail);
       if (dm != null) {
         final parsed = int.tryParse(dm.group(1)!) ?? 0;
         if (parsed > maxSeq) maxSeq = parsed;
@@ -4742,15 +4744,53 @@ class AppDatabase {
     String? checkoutDate,
     String dueDate = '',
     String checkedOutBy = '',
+    String receiverSignature = '',
+    String issuerSignature = '',
+    String note = '',
+  }) async {
+    final res = await recordLocalMultiToolCheckout(
+      items: [(toolId: toolId, qtyOut: qtyOut)],
+      borrowerId: borrowerId,
+      borrowerName: borrowerName,
+      projectId: projectId,
+      projectName: projectName,
+      checkoutDate: checkoutDate,
+      dueDate: dueDate,
+      checkedOutBy: checkedOutBy,
+      receiverSignature: receiverSignature,
+      issuerSignature: issuerSignature,
+      note: note,
+    );
+    return (tool: res.tools.first, checkout: res.checkouts.first);
+  }
+
+  Future<({String slipNo, List<ErpToolItemModel> tools, List<ErpToolCheckoutModel> checkouts})>
+      recordLocalMultiToolCheckout({
+    required List<({String toolId, double qtyOut})> items,
+    String? borrowerId,
+    required String borrowerName,
+    String? projectId,
+    String projectName = '',
+    String? checkoutDate,
+    String dueDate = '',
+    String checkedOutBy = '',
+    String receiverSignature = '',
+    String issuerSignature = '',
     String note = '',
   }) async {
     final cleanBorrower = borrowerName.trim();
     if (cleanBorrower.isEmpty) {
       throw ArgumentError('กรุณาระบุชื่อช่างหรือผู้เบิกเครื่องมือ');
     }
-    final cleanQty = _roundStock2(qtyOut);
-    if (cleanQty <= 0) {
-      throw ArgumentError('จำนวนเครื่องมือที่เบิกต้องมากกว่า 0');
+    final mergedMap = <String, double>{};
+    for (final it in items) {
+      final tid = it.toolId.trim();
+      final q = _roundStock2(it.qtyOut);
+      if (tid.isEmpty || q <= 0) continue;
+      mergedMap[tid] = _roundStock2((mergedMap[tid] ?? 0.0) + q);
+    }
+    if (mergedMap.isEmpty) {
+      throw ArgumentError('กรุณาเลือกเครื่องมืออย่างน้อย 1 รายการ (จำนวนมากกว่า 0)');
     }
     final dateStr = (checkoutDate != null &&
             RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(checkoutDate.trim()))
@@ -4759,58 +4799,208 @@ class AppDatabase {
 
     final db = await database;
     return db.transaction((txn) async {
-      final toolRows = await txn.query(
-        'erp_tool_items',
-        where: 'id = ? AND deleted_at IS NULL',
-        whereArgs: [toolId],
-        limit: 1,
-      );
-      if (toolRows.isEmpty) {
-        throw StateError('ไม่พบรายการเครื่องมือในคลัง');
-      }
-      final tool = ErpToolItemModel.fromDbMap(toolRows.first);
-      if (cleanQty > tool.availableQty + 1e-6) {
-        throw StateError(
-          'เครื่องมือ "${tool.name}" พร้อมเบิกเพียง ${tool.availableQty} ${tool.unit}',
+      final entries = mergedMap.entries.toList();
+      final toolsById = <String, ErpToolItemModel>{};
+      for (final e in entries) {
+        final toolRows = await txn.query(
+          'erp_tool_items',
+          where: 'id = ? AND deleted_at IS NULL',
+          whereArgs: [e.key],
+          limit: 1,
         );
+        if (toolRows.isEmpty) {
+          throw StateError('ไม่พบรายการเครื่องมือในคลัง');
+        }
+        final tool = ErpToolItemModel.fromDbMap(toolRows.first);
+        if (e.value > tool.availableQty + 1e-6) {
+          throw StateError(
+            'เครื่องมือ "${tool.name}" พร้อมเบิกเพียง ${tool.availableQty} ${tool.unit}',
+          );
+        }
+        toolsById[e.key] = tool;
       }
 
       final nowIso = DateTime.now().toUtc().toIso8601String();
-      final chkNo = await _nextLocalToolCheckoutNoInExec(txn, dateStr);
-      final chk = ErpToolCheckoutModel(
-        id: _generateCloudId('tlc'),
-        checkoutNo: chkNo,
-        toolId: tool.id,
-        status: 'OPEN',
-        qtyOut: cleanQty,
-        qtyReturned: 0.0,
-        damagedQty: 0.0,
-        borrowerId:
-            (borrowerId != null && borrowerId.trim().isNotEmpty) ? borrowerId.trim() : null,
-        borrowerName: cleanBorrower,
-        projectId:
-            (projectId != null && projectId.trim().isNotEmpty) ? projectId.trim() : null,
-        projectName: projectName.trim(),
-        checkoutDate: dateStr,
-        dueDate: dueDate.trim(),
-        returnedDate: '',
-        returnCondition: 'GOOD',
-        checkedOutBy: checkedOutBy.trim(),
-        returnedBy: '',
-        note: note.trim(),
-        returnNote: '',
-        createdAt: nowIso,
+      final slipNo = await _nextLocalToolCheckoutNoInExec(txn, dateStr);
+      final createdCheckouts = <ErpToolCheckoutModel>[];
+      final updatedTools = <ErpToolItemModel>[];
+
+      for (int i = 0; i < entries.length; i++) {
+        final e = entries[i];
+        final lineNo = entries.length == 1
+            ? slipNo
+            : '$slipNo-${(i + 1).toString().padLeft(2, '0')}';
+        final chk = ErpToolCheckoutModel(
+          id: _generateCloudId('tlc'),
+          checkoutNo: lineNo,
+          slipNo: slipNo,
+          toolId: e.key,
+          status: 'OPEN',
+          qtyOut: e.value,
+          qtyReturned: 0.0,
+          damagedQty: 0.0,
+          borrowerId:
+              (borrowerId != null && borrowerId.trim().isNotEmpty) ? borrowerId.trim() : null,
+          borrowerName: cleanBorrower,
+          returnerName: '',
+          projectId:
+              (projectId != null && projectId.trim().isNotEmpty) ? projectId.trim() : null,
+          projectName: projectName.trim(),
+          checkoutDate: dateStr,
+          dueDate: dueDate.trim(),
+          returnedDate: '',
+          returnCondition: 'GOOD',
+          checkedOutBy: checkedOutBy.trim(),
+          returnedBy: '',
+          receiverSignature: receiverSignature.trim(),
+          issuerSignature: issuerSignature.trim(),
+          returnerSignature: '',
+          returnReceiverSignature: '',
+          note: note.trim(),
+          returnNote: '',
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          syncStatus: 'pending',
+        );
+        await txn.insert(
+          'erp_tool_checkouts',
+          chk.toDbMap(),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+        createdCheckouts.add(chk);
+        final updatedTool = await _recomputeToolCheckedOutInExec(txn, e.key);
+        updatedTools.add(updatedTool);
+      }
+
+      return (slipNo: slipNo, tools: updatedTools, checkouts: createdCheckouts);
+    });
+  }
+
+  Future<({ErpToolItemModel tool, ErpToolCheckoutModel checkout})>
+      _recordLocalToolReturnInExec(
+    DatabaseExecutor txn, {
+    required String checkoutId,
+    double? returnQty,
+    String returnCondition = 'GOOD',
+    required String dateStr,
+    String returnerName = '',
+    String returnedBy = '',
+    String returnerSignature = '',
+    String returnReceiverSignature = '',
+    String returnNote = '',
+  }) async {
+    final cond = returnCondition.trim().toUpperCase();
+    final safeCond = (cond == 'DAMAGED' || cond == 'LOST') ? cond : 'GOOD';
+    final chkRows = await txn.query(
+      'erp_tool_checkouts',
+      where: 'id = ? AND deleted_at IS NULL',
+      whereArgs: [checkoutId],
+      limit: 1,
+    );
+    if (chkRows.isEmpty) {
+      throw StateError('ไม่พบรายการเบิกเครื่องมือนี้');
+    }
+    final existing = ErpToolCheckoutModel.fromDbMap(chkRows.first);
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    final cleanReturner = returnerName.trim().isNotEmpty
+        ? returnerName.trim()
+        : (existing.returnerName.trim().isNotEmpty
+            ? existing.returnerName
+            : existing.borrowerName);
+    final cleanReturnedBy = returnedBy.trim().isNotEmpty
+        ? returnedBy.trim()
+        : existing.returnedBy;
+    final cleanRetSig = returnerSignature.trim().isNotEmpty
+        ? returnerSignature.trim()
+        : existing.returnerSignature;
+    final cleanRecRetSig = returnReceiverSignature.trim().isNotEmpty
+        ? returnReceiverSignature.trim()
+        : existing.returnReceiverSignature;
+
+    final remaining = existing.openRemainingQty;
+    if (remaining <= 0) {
+      final stamped = existing.copyWith(
+        returnerName: cleanReturner,
+        returnedBy: cleanReturnedBy,
+        returnerSignature: cleanRetSig,
+        returnReceiverSignature: cleanRecRetSig,
         updatedAt: nowIso,
         syncStatus: 'pending',
       );
       await txn.insert(
         'erp_tool_checkouts',
-        chk.toDbMap(),
+        stamped.toDbMap(),
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
-      final updatedTool = await _recomputeToolCheckedOutInExec(txn, tool.id);
-      return (tool: updatedTool, checkout: chk);
-    });
+      final tool = await _recomputeToolCheckedOutInExec(txn, existing.toolId);
+      return (tool: tool, checkout: stamped);
+    }
+    final reqQty = (returnQty != null && returnQty.isFinite)
+        ? _roundStock2(returnQty)
+        : remaining;
+    if (reqQty <= 0) {
+      throw ArgumentError('กรุณาระบุจำนวนเครื่องมือที่คืนมากกว่า 0');
+    }
+    final actualReturn = _roundStock2(min(remaining, reqQty));
+    final nextReturned = _roundStock2(existing.qtyReturned + actualReturn);
+    final isFullyReturned = nextReturned >= existing.qtyOut - 1e-6;
+    final addedDamaged =
+        (safeCond == 'DAMAGED' || safeCond == 'LOST') ? actualReturn : 0.0;
+
+    final updatedChk = existing.copyWith(
+      qtyReturned: isFullyReturned ? existing.qtyOut : nextReturned,
+      damagedQty: _roundStock2(existing.damagedQty + addedDamaged),
+      status: isFullyReturned ? 'RETURNED' : 'OPEN',
+      returnedDate: dateStr,
+      returnCondition: safeCond,
+      returnerName: cleanReturner,
+      returnedBy: cleanReturnedBy,
+      returnerSignature: cleanRetSig,
+      returnReceiverSignature: cleanRecRetSig,
+      returnNote: returnNote.trim().isNotEmpty
+          ? returnNote.trim()
+          : existing.returnNote,
+      updatedAt: nowIso,
+      syncStatus: 'pending',
+    );
+    await txn.insert(
+      'erp_tool_checkouts',
+      updatedChk.toDbMap(),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+
+    if (addedDamaged > 0) {
+      final tRows = await txn.query(
+        'erp_tool_items',
+        where: 'id = ?',
+        whereArgs: [existing.toolId],
+        limit: 1,
+      );
+      if (tRows.isNotEmpty) {
+        final curTool = ErpToolItemModel.fromDbMap(tRows.first);
+        final mutatedTool = safeCond == 'LOST'
+            ? curTool.copyWith(
+                totalQty: _roundStock2(max(0.0, curTool.totalQty - addedDamaged)),
+                updatedAt: nowIso,
+                syncStatus: 'pending',
+              )
+            : curTool.copyWith(
+                maintenanceQty:
+                    _roundStock2(curTool.maintenanceQty + addedDamaged),
+                updatedAt: nowIso,
+                syncStatus: 'pending',
+              );
+        await txn.insert(
+          'erp_tool_items',
+          mutatedTool.toDbMap(),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+    }
+
+    final updatedTool =
+        await _recomputeToolCheckedOutInExec(txn, existing.toolId);
+    return (tool: updatedTool, checkout: updatedChk);
   }
 
   Future<({ErpToolItemModel tool, ErpToolCheckoutModel checkout})>
@@ -4819,100 +5009,144 @@ class AppDatabase {
     double? returnQty,
     String returnCondition = 'GOOD', // GOOD | DAMAGED | LOST
     String? returnedDate,
+    String returnerName = '',
     String returnedBy = '',
+    String returnerSignature = '',
+    String returnReceiverSignature = '',
     String returnNote = '',
   }) async {
-    final cond = returnCondition.trim().toUpperCase();
-    final safeCond =
-        (cond == 'DAMAGED' || cond == 'LOST') ? cond : 'GOOD';
     final dateStr = (returnedDate != null &&
             RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(returnedDate.trim()))
         ? returnedDate.trim()
         : _todayLocalIsoDate();
+    final db = await database;
+    return db.transaction(
+      (txn) => _recordLocalToolReturnInExec(
+        txn,
+        checkoutId: checkoutId,
+        returnQty: returnQty,
+        returnCondition: returnCondition,
+        dateStr: dateStr,
+        returnerName: returnerName,
+        returnedBy: returnedBy,
+        returnerSignature: returnerSignature,
+        returnReceiverSignature: returnReceiverSignature,
+        returnNote: returnNote,
+      ),
+    );
+  }
 
+  Future<List<ErpToolCheckoutModel>> recordLocalToolSlipReturn({
+    required String slipNo,
+    required List<({String checkoutId, double returnQty, String returnCondition})>
+        items,
+    String? returnedDate,
+    String returnerName = '',
+    String returnedBy = '',
+    String returnerSignature = '',
+    String returnReceiverSignature = '',
+    String returnNote = '',
+  }) async {
+    final dateStr = (returnedDate != null &&
+            RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(returnedDate.trim()))
+        ? returnedDate.trim()
+        : _todayLocalIsoDate();
     final db = await database;
     return db.transaction((txn) async {
-      final chkRows = await txn.query(
-        'erp_tool_checkouts',
-        where: 'id = ? AND deleted_at IS NULL',
-        whereArgs: [checkoutId],
-        limit: 1,
-      );
-      if (chkRows.isEmpty) {
-        throw StateError('ไม่พบรายการเบิกเครื่องมือนี้');
-      }
-      final existing = ErpToolCheckoutModel.fromDbMap(chkRows.first);
-      final remaining = existing.openRemainingQty;
-      if (remaining <= 0) {
-        final tool = await _recomputeToolCheckedOutInExec(txn, existing.toolId);
-        return (tool: tool, checkout: existing);
-      }
-      final reqQty = (returnQty != null && returnQty.isFinite)
-          ? _roundStock2(returnQty)
-          : remaining;
-      if (reqQty <= 0) {
-        throw ArgumentError('กรุณาระบุจำนวนเครื่องมือที่คืนมากกว่า 0');
-      }
-      final actualReturn = _roundStock2(min(remaining, reqQty));
-      final nextReturned = _roundStock2(existing.qtyReturned + actualReturn);
-      final isFullyReturned = nextReturned >= existing.qtyOut - 1e-6;
-      final addedDamaged =
-          (safeCond == 'DAMAGED' || safeCond == 'LOST') ? actualReturn : 0.0;
-      final nowIso = DateTime.now().toUtc().toIso8601String();
-
-      final updatedChk = existing.copyWith(
-        qtyReturned: isFullyReturned ? existing.qtyOut : nextReturned,
-        damagedQty: _roundStock2(existing.damagedQty + addedDamaged),
-        status: isFullyReturned ? 'RETURNED' : 'OPEN',
-        returnedDate: dateStr,
-        returnCondition: safeCond,
-        returnedBy: returnedBy.trim().isNotEmpty
-            ? returnedBy.trim()
-            : existing.returnedBy,
-        returnNote: returnNote.trim().isNotEmpty
-            ? returnNote.trim()
-            : existing.returnNote,
-        updatedAt: nowIso,
-        syncStatus: 'pending',
-      );
-      await txn.insert(
-        'erp_tool_checkouts',
-        updatedChk.toDbMap(),
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
-
-      if (addedDamaged > 0) {
-        final tRows = await txn.query(
-          'erp_tool_items',
-          where: 'id = ?',
-          whereArgs: [existing.toolId],
-          limit: 1,
+      final results = <ErpToolCheckoutModel>[];
+      for (final it in items) {
+        if (it.returnQty <= 0) continue;
+        final r = await _recordLocalToolReturnInExec(
+          txn,
+          checkoutId: it.checkoutId,
+          returnQty: it.returnQty,
+          returnCondition: it.returnCondition,
+          dateStr: dateStr,
+          returnerName: returnerName,
+          returnedBy: returnedBy,
+          returnerSignature: returnerSignature,
+          returnReceiverSignature: returnReceiverSignature,
+          returnNote: returnNote,
         );
-        if (tRows.isNotEmpty) {
-          final curTool = ErpToolItemModel.fromDbMap(tRows.first);
-          final mutatedTool = safeCond == 'LOST'
-              ? curTool.copyWith(
-                  totalQty: _roundStock2(max(0.0, curTool.totalQty - addedDamaged)),
-                  updatedAt: nowIso,
-                  syncStatus: 'pending',
-                )
-              : curTool.copyWith(
-                  maintenanceQty:
-                      _roundStock2(curTool.maintenanceQty + addedDamaged),
-                  updatedAt: nowIso,
-                  syncStatus: 'pending',
-                );
+        results.add(r.checkout);
+      }
+      // Stamp return signatures across any sibling rows of the same slip
+      if (returnerSignature.trim().isNotEmpty ||
+          returnReceiverSignature.trim().isNotEmpty) {
+        final allRows = await txn.query(
+          'erp_tool_checkouts',
+          where: 'deleted_at IS NULL',
+        );
+        final nowIso = DateTime.now().toUtc().toIso8601String();
+        for (final row in allRows) {
+          final m = ErpToolCheckoutModel.fromDbMap(row);
+          if (m.effectiveSlipNo != slipNo) continue;
+          final updated = m.copyWith(
+            returnerName: returnerName.trim().isNotEmpty
+                ? returnerName.trim()
+                : m.returnerName,
+            returnedBy:
+                returnedBy.trim().isNotEmpty ? returnedBy.trim() : m.returnedBy,
+            returnerSignature: returnerSignature.trim().isNotEmpty
+                ? returnerSignature.trim()
+                : m.returnerSignature,
+            returnReceiverSignature: returnReceiverSignature.trim().isNotEmpty
+                ? returnReceiverSignature.trim()
+                : m.returnReceiverSignature,
+            updatedAt: nowIso,
+            syncStatus: 'pending',
+          );
           await txn.insert(
-            'erp_tool_items',
-            mutatedTool.toDbMap(),
+            'erp_tool_checkouts',
+            updated.toDbMap(),
             conflictAlgorithm: ConflictAlgorithm.replace,
           );
         }
       }
+      return results;
+    });
+  }
 
-      final updatedTool =
-          await _recomputeToolCheckedOutInExec(txn, existing.toolId);
-      return (tool: updatedTool, checkout: updatedChk);
+  Future<void> updateLocalToolSlipSignatures({
+    required String slipNo,
+    String? receiverSignature,
+    String? issuerSignature,
+    String? returnerSignature,
+    String? returnReceiverSignature,
+    String? returnerName,
+    String? returnedBy,
+  }) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      final allRows = await txn.query(
+        'erp_tool_checkouts',
+        where: 'deleted_at IS NULL',
+      );
+      final nowIso = DateTime.now().toUtc().toIso8601String();
+      for (final row in allRows) {
+        final m = ErpToolCheckoutModel.fromDbMap(row);
+        if (m.effectiveSlipNo != slipNo) continue;
+        final updated = m.copyWith(
+          receiverSignature: receiverSignature ?? m.receiverSignature,
+          issuerSignature: issuerSignature ?? m.issuerSignature,
+          returnerSignature: returnerSignature ?? m.returnerSignature,
+          returnReceiverSignature:
+              returnReceiverSignature ?? m.returnReceiverSignature,
+          returnerName: (returnerName != null && returnerName.trim().isNotEmpty)
+              ? returnerName.trim()
+              : m.returnerName,
+          returnedBy: (returnedBy != null && returnedBy.trim().isNotEmpty)
+              ? returnedBy.trim()
+              : m.returnedBy,
+          updatedAt: nowIso,
+          syncStatus: 'pending',
+        );
+        await txn.insert(
+          'erp_tool_checkouts',
+          updated.toDbMap(),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
     });
   }
 

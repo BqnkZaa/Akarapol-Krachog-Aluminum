@@ -1748,6 +1748,7 @@ class ErpToolItemModel {
 class ErpToolCheckoutModel {
   final String id;
   final String checkoutNo;
+  final String slipNo;
   final String toolId;
   final String status; // OPEN | RETURNED
   final double qtyOut;
@@ -1755,6 +1756,7 @@ class ErpToolCheckoutModel {
   final double damagedQty;
   final String? borrowerId;
   final String borrowerName;
+  final String returnerName;
   final String? projectId;
   final String projectName;
   final String checkoutDate; // YYYY-MM-DD
@@ -1763,6 +1765,10 @@ class ErpToolCheckoutModel {
   final String returnCondition; // GOOD | DAMAGED | LOST
   final String checkedOutBy;
   final String returnedBy;
+  final String receiverSignature;
+  final String issuerSignature;
+  final String returnerSignature;
+  final String returnReceiverSignature;
   final String note;
   final String returnNote;
   final String createdAt;
@@ -1773,6 +1779,7 @@ class ErpToolCheckoutModel {
   const ErpToolCheckoutModel({
     required this.id,
     required this.checkoutNo,
+    this.slipNo = '',
     required this.toolId,
     this.status = 'OPEN',
     this.qtyOut = 1.0,
@@ -1780,6 +1787,7 @@ class ErpToolCheckoutModel {
     this.damagedQty = 0.0,
     this.borrowerId,
     required this.borrowerName,
+    this.returnerName = '',
     this.projectId,
     this.projectName = '',
     required this.checkoutDate,
@@ -1788,6 +1796,10 @@ class ErpToolCheckoutModel {
     this.returnCondition = 'GOOD',
     this.checkedOutBy = '',
     this.returnedBy = '',
+    this.receiverSignature = '',
+    this.issuerSignature = '',
+    this.returnerSignature = '',
+    this.returnReceiverSignature = '',
     this.note = '',
     this.returnNote = '',
     required this.createdAt,
@@ -1795,6 +1807,9 @@ class ErpToolCheckoutModel {
     this.deletedAt,
     this.syncStatus = 'pending',
   });
+
+  String get effectiveSlipNo =>
+      slipNo.trim().isNotEmpty ? slipNo.trim() : checkoutNo;
 
   double get openRemainingQty {
     if (status.toUpperCase() == 'RETURNED') return 0.0;
@@ -1806,6 +1821,7 @@ class ErpToolCheckoutModel {
   ErpToolCheckoutModel copyWith({
     String? id,
     String? checkoutNo,
+    String? slipNo,
     String? toolId,
     String? status,
     double? qtyOut,
@@ -1813,6 +1829,7 @@ class ErpToolCheckoutModel {
     double? damagedQty,
     String? borrowerId,
     String? borrowerName,
+    String? returnerName,
     String? projectId,
     String? projectName,
     String? checkoutDate,
@@ -1821,6 +1838,10 @@ class ErpToolCheckoutModel {
     String? returnCondition,
     String? checkedOutBy,
     String? returnedBy,
+    String? receiverSignature,
+    String? issuerSignature,
+    String? returnerSignature,
+    String? returnReceiverSignature,
     String? note,
     String? returnNote,
     String? createdAt,
@@ -1832,6 +1853,7 @@ class ErpToolCheckoutModel {
       ErpToolCheckoutModel(
         id: id ?? this.id,
         checkoutNo: checkoutNo ?? this.checkoutNo,
+        slipNo: slipNo ?? this.slipNo,
         toolId: toolId ?? this.toolId,
         status: status ?? this.status,
         qtyOut: qtyOut ?? this.qtyOut,
@@ -1839,6 +1861,7 @@ class ErpToolCheckoutModel {
         damagedQty: damagedQty ?? this.damagedQty,
         borrowerId: borrowerId ?? this.borrowerId,
         borrowerName: borrowerName ?? this.borrowerName,
+        returnerName: returnerName ?? this.returnerName,
         projectId: projectId ?? this.projectId,
         projectName: projectName ?? this.projectName,
         checkoutDate: checkoutDate ?? this.checkoutDate,
@@ -1847,6 +1870,11 @@ class ErpToolCheckoutModel {
         returnCondition: returnCondition ?? this.returnCondition,
         checkedOutBy: checkedOutBy ?? this.checkedOutBy,
         returnedBy: returnedBy ?? this.returnedBy,
+        receiverSignature: receiverSignature ?? this.receiverSignature,
+        issuerSignature: issuerSignature ?? this.issuerSignature,
+        returnerSignature: returnerSignature ?? this.returnerSignature,
+        returnReceiverSignature:
+            returnReceiverSignature ?? this.returnReceiverSignature,
         note: note ?? this.note,
         returnNote: returnNote ?? this.returnNote,
         createdAt: createdAt ?? this.createdAt,
@@ -1858,6 +1886,7 @@ class ErpToolCheckoutModel {
   Map<String, dynamic> toCloudJson() => {
         'id': id,
         'checkoutNo': checkoutNo,
+        'slipNo': effectiveSlipNo,
         'toolId': toolId,
         'status': status,
         'qtyOut': qtyOut,
@@ -1865,6 +1894,7 @@ class ErpToolCheckoutModel {
         'damagedQty': damagedQty,
         'borrowerId': borrowerId,
         'borrowerName': borrowerName,
+        'returnerName': returnerName,
         'projectId': projectId,
         'projectName': projectName,
         'checkoutDate': checkoutDate,
@@ -1873,6 +1903,10 @@ class ErpToolCheckoutModel {
         'returnCondition': returnCondition,
         'checkedOutBy': checkedOutBy,
         'returnedBy': returnedBy,
+        'receiverSignature': receiverSignature,
+        'issuerSignature': issuerSignature,
+        'returnerSignature': returnerSignature,
+        'returnReceiverSignature': returnReceiverSignature,
         'note': note,
         'returnNote': returnNote,
         'createdAt': createdAt,
@@ -1883,35 +1917,44 @@ class ErpToolCheckoutModel {
   factory ErpToolCheckoutModel.fromCloudJson(
     Map<String, dynamic> j, {
     String syncStatus = 'synced',
-  }) =>
-      ErpToolCheckoutModel(
-        id: j['id'] as String,
-        checkoutNo: j['checkoutNo'] as String? ?? '',
-        toolId: j['toolId'] as String? ?? '',
-        status: (j['status'] as String? ?? 'OPEN').trim().toUpperCase(),
-        qtyOut: (j['qtyOut'] as num?)?.toDouble() ?? 1.0,
-        qtyReturned: (j['qtyReturned'] as num?)?.toDouble() ?? 0.0,
-        damagedQty: (j['damagedQty'] as num?)?.toDouble() ?? 0.0,
-        borrowerId: j['borrowerId'] as String?,
-        borrowerName: j['borrowerName'] as String? ?? '',
-        projectId: j['projectId'] as String?,
-        projectName: j['projectName'] as String? ?? '',
-        checkoutDate: j['checkoutDate'] as String? ?? '',
-        dueDate: j['dueDate'] as String? ?? '',
-        returnedDate: j['returnedDate'] as String? ?? '',
-        returnCondition:
-            (j['returnCondition'] as String? ?? 'GOOD').trim().toUpperCase(),
-        checkedOutBy: j['checkedOutBy'] as String? ?? '',
-        returnedBy: j['returnedBy'] as String? ?? '',
-        note: j['note'] as String? ?? '',
-        returnNote: j['returnNote'] as String? ?? '',
-        createdAt:
-            j['createdAt'] as String? ?? DateTime.now().toUtc().toIso8601String(),
-        updatedAt:
-            j['updatedAt'] as String? ?? DateTime.now().toUtc().toIso8601String(),
-        deletedAt: j['deletedAt'] as String?,
-        syncStatus: syncStatus,
-      );
+  }) {
+    final checkoutNo = j['checkoutNo'] as String? ?? '';
+    final rawSlip = (j['slipNo'] as String? ?? '').trim();
+    return ErpToolCheckoutModel(
+      id: j['id'] as String,
+      checkoutNo: checkoutNo,
+      slipNo: rawSlip.isNotEmpty ? rawSlip : checkoutNo,
+      toolId: j['toolId'] as String? ?? '',
+      status: (j['status'] as String? ?? 'OPEN').trim().toUpperCase(),
+      qtyOut: (j['qtyOut'] as num?)?.toDouble() ?? 1.0,
+      qtyReturned: (j['qtyReturned'] as num?)?.toDouble() ?? 0.0,
+      damagedQty: (j['damagedQty'] as num?)?.toDouble() ?? 0.0,
+      borrowerId: j['borrowerId'] as String?,
+      borrowerName: j['borrowerName'] as String? ?? '',
+      returnerName: j['returnerName'] as String? ?? '',
+      projectId: j['projectId'] as String?,
+      projectName: j['projectName'] as String? ?? '',
+      checkoutDate: j['checkoutDate'] as String? ?? '',
+      dueDate: j['dueDate'] as String? ?? '',
+      returnedDate: j['returnedDate'] as String? ?? '',
+      returnCondition:
+          (j['returnCondition'] as String? ?? 'GOOD').trim().toUpperCase(),
+      checkedOutBy: j['checkedOutBy'] as String? ?? '',
+      returnedBy: j['returnedBy'] as String? ?? '',
+      receiverSignature: j['receiverSignature'] as String? ?? '',
+      issuerSignature: j['issuerSignature'] as String? ?? '',
+      returnerSignature: j['returnerSignature'] as String? ?? '',
+      returnReceiverSignature: j['returnReceiverSignature'] as String? ?? '',
+      note: j['note'] as String? ?? '',
+      returnNote: j['returnNote'] as String? ?? '',
+      createdAt:
+          j['createdAt'] as String? ?? DateTime.now().toUtc().toIso8601String(),
+      updatedAt:
+          j['updatedAt'] as String? ?? DateTime.now().toUtc().toIso8601String(),
+      deletedAt: j['deletedAt'] as String?,
+      syncStatus: syncStatus,
+    );
+  }
 
   Map<String, dynamic> toDbMap() => {
         'id': id,

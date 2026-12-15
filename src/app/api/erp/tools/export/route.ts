@@ -41,7 +41,8 @@ export async function GET(request: Request) {
 
     const lines: string[] = [
       [
-        "เลขที่ใบเบิก",
+        "เลขที่ใบเบิก (ชุด)",
+        "เลขที่รายการ",
         "วันที่เบิก",
         "รหัสเครื่องมือ",
         "ชื่อเครื่องมือ",
@@ -55,6 +56,7 @@ export async function GET(request: Request) {
         "วันที่คืน",
         "สภาพตอนคืน",
         "ผู้บันทึกเบิก",
+        "ผู้คืนของ",
         "ผู้รับคืน",
         "หมายเหตุ",
       ]
@@ -72,6 +74,7 @@ export async function GET(request: Request) {
           : "ปกติ";
       lines.push(
         [
+          r.slipNo || r.checkoutNo,
           r.checkoutNo,
           r.checkoutDate,
           r.tool?.toolCode ?? "",
@@ -86,6 +89,7 @@ export async function GET(request: Request) {
           r.returnedDate,
           r.returnedDate ? condTh : "",
           r.checkedOutBy,
+          r.returnerName || (r.returnedDate ? r.borrowerName : ""),
           r.returnedBy,
           [r.note, r.returnNote].filter(Boolean).join(" | "),
         ]

@@ -1,12 +1,12 @@
 {
-    "appName":  "อัครพลกระจกอลูมิเนียม",
-    "packageId":  "com.akkaraphon.toolkit",
-    "version":  "0.3.28 (Online ERP + Handover, Warranty \u0026 Payroll Delete)",
-    "fileName":  "akkaraphon-toolkit.apk",
-    "sizeMb":  "29.92",
-    "sha256":  "ef0ee5461613e96a2f491725ea9eb6d1a5cf54032ca9f5d0d7de3504753cd174",
-    "fastFileName":  "akkaraphon-toolkit-arm64.apk",
-    "fastSizeMb":  "21.36",
-    "fastSha256":  "c88a3ecc6944b1f33772fd2d34058e012efb7984f8d9ea41bf144a277bff4a47",
-    "updatedAt":  "14/12/2026 23:19 น."
+  "appName": "อัครพลกระจกอลูมิเนียม",
+  "packageId": "com.akkaraphon.toolkit",
+  "version": "0.3.29 (Multi-Tool Checkout Slip & 4-Party Digital Signatures)",
+  "fileName": "akkaraphon-toolkit.apk",
+  "sizeMb": "39.00",
+  "sha256": "4903d0ef223f358addb5ca21f6f6de9aaac9c79ef5852e0ef1ec540a3d69484a",
+  "fastFileName": "akkaraphon-toolkit-arm64.apk",
+  "fastSizeMb": "21.40",
+  "fastSha256": "39e246d69879abc46013c4227d6ac7221a74a9d05f3e014d49187120533da116",
+  "updatedAt": "16/12/2026 00:12 น."
 }
