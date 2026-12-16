@@ -1295,7 +1295,19 @@ export default function ErpToolsPage() {
                       className="px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs hover:bg-slate-50/60"
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
-                        <span className="text-slate-400 font-mono w-5">{idx + 1}.</span>
+                        <span className="text-slate-400 font-mono w-5 shrink-0">{idx + 1}.</span>
+                        <div className="w-9 h-9 rounded-lg border border-slate-200 bg-slate-50 shrink-0 overflow-hidden flex items-center justify-center">
+                          {c.tool?.imageUrl ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={c.tool.imageUrl}
+                              alt={c.tool.name || "เครื่องมือ"}
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <Wrench className="w-4 h-4 text-slate-400" />
+                          )}
+                        </div>
                         <div className="min-w-0">
                           <span className="font-bold text-slate-900">
                             {c.tool?.toolCode} · {c.tool?.name ?? "เครื่องมือ"}
@@ -1437,9 +1449,21 @@ export default function ErpToolsPage() {
                         key={c.id}
                         className="px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
                       >
-                        <div className="flex items-center gap-2">
-                          <span className="text-slate-400 font-mono w-5">{idx + 1}.</span>
-                          <span className="font-semibold text-slate-900">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="text-slate-400 font-mono w-5 shrink-0">{idx + 1}.</span>
+                          <div className="w-8 h-8 rounded-lg border border-slate-200 bg-slate-50 shrink-0 overflow-hidden flex items-center justify-center">
+                            {c.tool?.imageUrl ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img
+                                src={c.tool.imageUrl}
+                                alt={c.tool.name || "เครื่องมือ"}
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <Wrench className="w-3.5 h-3.5 text-slate-400" />
+                            )}
+                          </div>
+                          <span className="font-semibold text-slate-900 truncate">
                             {c.tool?.toolCode} · {c.tool?.name ?? "-"}
                           </span>
                         </div>
@@ -1752,7 +1776,7 @@ export default function ErpToolsPage() {
                     className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
                   />
                 </div>
-                <div className="max-h-48 overflow-y-auto divide-y divide-slate-100 rounded-lg border border-slate-200 bg-white">
+                <div className="max-h-64 overflow-y-auto divide-y divide-slate-100 rounded-lg border border-slate-200 bg-white">
                   {availableToolsForCheckout.length === 0 ? (
                     <p className="p-4 text-center text-xs text-slate-400">
                       ไม่พบเครื่องมือที่พร้อมเบิกใช้งาน
@@ -1782,12 +1806,25 @@ export default function ErpToolsPage() {
                             >
                               {isPicked && <Check className="w-3 h-3" />}
                             </span>
+                            <div className="w-10 h-10 rounded-lg border border-slate-200 bg-slate-50 shrink-0 overflow-hidden flex items-center justify-center">
+                              {t.imageUrl ? (
+                                // eslint-disable-next-line @next/next/no-img-element
+                                <img
+                                  src={t.imageUrl}
+                                  alt={t.name}
+                                  className="w-full h-full object-cover"
+                                />
+                              ) : (
+                                <Wrench className="w-4 h-4 text-slate-400" />
+                              )}
+                            </div>
                             <div className="min-w-0">
                               <p className="font-bold text-slate-900 truncate">
                                 {t.toolCode} · {t.name}
                               </p>
-                              <p className="text-[11px] text-slate-500">
+                              <p className="text-[11px] text-slate-500 truncate">
                                 {t.category} · พร้อมเบิก {fmtQty(t.availableQty)} {t.unit}
+                                {t.brandModel ? ` · ${t.brandModel}` : ""}
                               </p>
                             </div>
                           </button>
@@ -2001,13 +2038,27 @@ export default function ErpToolsPage() {
       {returnModal && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-xl w-full max-h-[92vh] overflow-y-auto p-6 space-y-4 shadow-xl">
-            <div className="flex items-center justify-between">
-              <div>
-                <h2 className="text-lg font-bold text-slate-900">รับคืนเครื่องมือเข้าคลัง</h2>
-                <p className="text-xs text-slate-500">
-                  {returnModal.slipNo || returnModal.checkoutNo} · {returnModal.tool?.name} (ผู้เบิก:{" "}
-                  {returnModal.borrowerName})
-                </p>
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-11 h-11 rounded-xl border border-slate-200 bg-slate-50 shrink-0 overflow-hidden flex items-center justify-center">
+                  {returnModal.tool?.imageUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={returnModal.tool.imageUrl}
+                      alt={returnModal.tool.name || "เครื่องมือ"}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <Wrench className="w-5 h-5 text-slate-400" />
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <h2 className="text-lg font-bold text-slate-900">รับคืนเครื่องมือเข้าคลัง</h2>
+                  <p className="text-xs text-slate-500 truncate">
+                    {returnModal.slipNo || returnModal.checkoutNo} · {returnModal.tool?.name} (ผู้เบิก:{" "}
+                    {returnModal.borrowerName})
+                  </p>
+                </div>
               </div>
               <button
                 type="button"
@@ -2193,13 +2244,27 @@ export default function ErpToolsPage() {
                         key={l.id}
                         className="p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs bg-white"
                       >
-                        <div className="min-w-0">
-                          <p className="font-bold text-slate-900">
-                            {l.tool?.toolCode} · {l.tool?.name}
-                          </p>
-                          <p className="text-slate-500">
-                            ค้างคืน {fmtQty(l.remainingQty)} {l.tool?.unit ?? "เครื่อง"}
-                          </p>
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="w-10 h-10 rounded-lg border border-slate-200 bg-slate-50 shrink-0 overflow-hidden flex items-center justify-center">
+                            {l.tool?.imageUrl ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img
+                                src={l.tool.imageUrl}
+                                alt={l.tool.name || "เครื่องมือ"}
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <Wrench className="w-4 h-4 text-slate-400" />
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <p className="font-bold text-slate-900 truncate">
+                              {l.tool?.toolCode} · {l.tool?.name}
+                            </p>
+                            <p className="text-slate-500">
+                              ค้างคืน {fmtQty(l.remainingQty)} {l.tool?.unit ?? "เครื่อง"}
+                            </p>
+                          </div>
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
                           <input

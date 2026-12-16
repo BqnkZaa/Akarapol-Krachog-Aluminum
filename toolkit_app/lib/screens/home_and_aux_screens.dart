@@ -57,21 +57,24 @@ class HomeScreen extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
                             Text(
-                              'Toolkit',
+                              'AP app aluminum profile',
                               style: TextStyle(
-                                fontSize: 20,
+                                fontSize: 18,
                                 fontWeight: FontWeight.w700,
+                                height: 1.15,
                                 color: ToolkitColors.slateDark,
                               ),
                             ),
-                            SizedBox(width: 8),
-                            Flexible(child: _VipChip()),
+                            _VipChip(),
                           ],
                         ),
-                        SizedBox(height: 1),
+                        SizedBox(height: 2),
                         Text(
                           'เครื่องมือช่างกระจกและอลูมิเนียม',
                           style: TextStyle(
@@ -82,6 +85,7 @@ class HomeScreen extends StatelessWidget {
                       ],
                     ),
                   ),
+                  const SizedBox(width: 8),
                   ValueListenableBuilder<CloudSyncState>(
                     valueListenable: CloudSyncService.instance.state,
                     builder: (context, syncSt, _) => InkWell(

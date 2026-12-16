@@ -1,12 +1,12 @@
 {
   "appName": "อัครพลกระจกอลูมิเนียม",
   "packageId": "com.akkaraphon.toolkit",
-  "version": "0.3.29 (Multi-Tool Checkout Slip & 4-Party Digital Signatures)",
+  "version": "0.3.30 (Tool Checkout Photos & AP app aluminum profile)",
   "fileName": "akkaraphon-toolkit.apk",
-  "sizeMb": "39.00",
-  "sha256": "4903d0ef223f358addb5ca21f6f6de9aaac9c79ef5852e0ef1ec540a3d69484a",
+  "sizeMb": "30.01",
+  "sha256": "ccde20aac96987225fd7218d7a9456616745d2370a851558cd5621ded17d488f",
   "fastFileName": "akkaraphon-toolkit-arm64.apk",
   "fastSizeMb": "21.40",
-  "fastSha256": "39e246d69879abc46013c4227d6ac7221a74a9d05f3e014d49187120533da116",
-  "updatedAt": "16/12/2026 00:12 น."
+  "fastSha256": "184fb769f32c9fc9c8fe8149829b531721426a9a8c81879386ffbf8b055a9e27",
+  "updatedAt": "16/12/2026 14:24 น."
 }

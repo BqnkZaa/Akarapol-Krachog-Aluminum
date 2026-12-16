@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
@@ -60,6 +61,30 @@ pw.MemoryImage? _sigImage(String dataUrl) {
   }
 }
 
+Future<pw.MemoryImage?> _loadToolThumbImage(String rawUrl) async {
+  final raw = rawUrl.trim();
+  if (raw.isEmpty) return null;
+  try {
+    if (raw.startsWith('data:image/')) {
+      final commaIdx = raw.indexOf(',');
+      if (commaIdx < 0) return null;
+      final bytes = base64Decode(raw.substring(commaIdx + 1).trim());
+      if (bytes.isEmpty) return null;
+      return pw.MemoryImage(bytes);
+    }
+    if (raw.startsWith('assets/') || raw.startsWith('/assets/')) {
+      final assetPath = raw.startsWith('/') ? raw.substring(1) : raw;
+      final bd = await rootBundle.load(assetPath);
+      final bytes = bd.buffer.asUint8List();
+      if (bytes.isEmpty) return null;
+      return pw.MemoryImage(bytes);
+    }
+  } catch (_) {
+    return null;
+  }
+  return null;
+}
+
 /// Builds a corporate A4 Tool Checkout & Return Slip PDF combining multiple
 /// tools under one `slipNo` with 4 signature blocks (Receive, Issuer, Returner,
 /// and Return Receiver).
@@ -75,6 +100,12 @@ Future<Uint8List> buildToolCheckoutSlipPdf({
   final doc = pw.Document();
 
   final sorted = [...lines]..sort((a, b) => a.checkoutNo.compareTo(b.checkoutNo));
+  final toolThumbs = <String, pw.MemoryImage?>{};
+  for (final l in sorted) {
+    if (!toolThumbs.containsKey(l.toolId)) {
+      toolThumbs[l.toolId] = await _loadToolThumbImage(toolById[l.toolId]?.imageUrl ?? '');
+    }
+  }
   final borrowerName = _pickFirstNonEmpty(sorted.map((l) => l.borrowerName));
   final projectName = _pickFirstNonEmpty(sorted.map((l) => l.projectName));
   final checkoutDate = _pickFirstNonEmpty(sorted.map((l) => l.checkoutDate));
@@ -440,20 +471,23 @@ Future<Uint8List> buildToolCheckoutSlipPdf({
         // Items Table
         pw.Table(
           border: pw.TableBorder.all(color: borderColor, width: 0.6),
+          defaultVerticalAlignment: pw.TableCellVerticalAlignment.middle,
           columnWidths: const {
-            0: pw.FixedColumnWidth(24),
-            1: pw.FlexColumnWidth(3.4),
-            2: pw.FixedColumnWidth(50),
-            3: pw.FixedColumnWidth(44),
-            4: pw.FixedColumnWidth(44),
-            5: pw.FixedColumnWidth(62),
-            6: pw.FixedColumnWidth(76),
+            0: pw.FixedColumnWidth(22),
+            1: pw.FixedColumnWidth(36),
+            2: pw.FlexColumnWidth(3.2),
+            3: pw.FixedColumnWidth(48),
+            4: pw.FixedColumnWidth(42),
+            5: pw.FixedColumnWidth(42),
+            6: pw.FixedColumnWidth(58),
+            7: pw.FixedColumnWidth(72),
           },
           children: [
             pw.TableRow(
               decoration: const pw.BoxDecoration(color: amberBrand),
               children: [
                 _th(fonts, '#', align: pw.TextAlign.center),
+                _th(fonts, 'รูป', align: pw.TextAlign.center),
                 _th(fonts, 'รหัส / รายการเครื่องมือช่าง'),
                 _th(fonts, 'เบิก', align: pw.TextAlign.center),
                 _th(fonts, 'คืนแล้ว', align: pw.TextAlign.center),
@@ -466,6 +500,7 @@ Future<Uint8List> buildToolCheckoutSlipPdf({
               () {
                 final l = sorted[i];
                 final tool = toolById[l.toolId];
+                final thumb = toolThumbs[l.toolId];
                 final unit = tool?.unit ?? 'ชิ้น';
                 final rem = l.openRemainingQty;
                 final done = l.status.toUpperCase() == 'RETURNED' || rem <= 1e-6;
@@ -477,6 +512,33 @@ Future<Uint8List> buildToolCheckoutSlipPdf({
                 return pw.TableRow(
                   children: [
                     _td(fonts, '${i + 1}', align: pw.TextAlign.center),
+                    pw.Padding(
+                      padding: const pw.EdgeInsets.all(3),
+                      child: pw.Center(
+                        child: thumb != null
+                            ? pw.Container(
+                                width: 28,
+                                height: 28,
+                                decoration: pw.BoxDecoration(
+                                  border: pw.Border.all(color: borderColor, width: 0.5),
+                                  borderRadius: pw.BorderRadius.circular(4),
+                                ),
+                                child: pw.ClipRRect(
+                                  horizontalRadius: 3.5,
+                                  verticalRadius: 3.5,
+                                  child: pw.Image(thumb, fit: pw.BoxFit.cover),
+                                ),
+                              )
+                            : pw.Text(
+                                '-',
+                                style: pw.TextStyle(
+                                  font: fonts.regular,
+                                  fontSize: 8,
+                                  color: slateMuted,
+                                ),
+                              ),
+                      ),
+                    ),
                     pw.Padding(
                       padding: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 5),
                       child: pw.Column(

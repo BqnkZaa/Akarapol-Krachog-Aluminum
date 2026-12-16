@@ -282,21 +282,41 @@ Future<Uint8List> buildToolStockReportPdf({
 
 Widget _buildToolThumbnail(ErpToolItemModel item, {double size = 48}) {
   final raw = item.imageUrl.trim();
+  final iconSize = (size * 0.48).clamp(15.0, 24.0);
+  final radius = size <= 38 ? 8.0 : 10.0;
   Widget inner;
   if (raw.startsWith('data:image/')) {
     try {
       final commaIdx = raw.indexOf(',');
       final bytes = base64Decode(commaIdx >= 0 ? raw.substring(commaIdx + 1) : raw);
-      inner = Image.memory(bytes, fit: BoxFit.cover, width: size, height: size);
+      inner = Image.memory(
+        bytes,
+        fit: BoxFit.cover,
+        width: size,
+        height: size,
+        errorBuilder: (_, _, _) => Icon(
+          Icons.handyman_rounded,
+          color: ToolkitColors.slateMuted,
+          size: iconSize,
+        ),
+      );
     } catch (_) {
-      inner = const Icon(Icons.handyman_rounded, color: ToolkitColors.slateMuted, size: 22);
+      inner = Icon(
+        Icons.handyman_rounded,
+        color: ToolkitColors.slateMuted,
+        size: iconSize,
+      );
     }
   } else if (raw.isNotEmpty && raw.startsWith('assets/')) {
     inner = Image.asset(raw, fit: BoxFit.cover, width: size, height: size);
   } else if (raw.isNotEmpty && raw.startsWith('/assets/')) {
     inner = Image.asset(raw.substring(1), fit: BoxFit.cover, width: size, height: size);
   } else {
-    inner = const Icon(Icons.handyman_rounded, color: Color(0xFF4F46E5), size: 22);
+    inner = Icon(
+      Icons.handyman_rounded,
+      color: const Color(0xFF4F46E5),
+      size: iconSize,
+    );
   }
 
   return Container(
@@ -305,10 +325,30 @@ Widget _buildToolThumbnail(ErpToolItemModel item, {double size = 48}) {
     clipBehavior: Clip.antiAlias,
     decoration: BoxDecoration(
       color: const Color(0xFFEEF2FF),
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(radius),
       border: Border.all(color: ToolkitColors.cardBorder),
     ),
     child: inner,
+  );
+}
+
+Widget _buildNullableToolThumbnail(ErpToolItemModel? item, {double size = 36}) {
+  if (item != null) return _buildToolThumbnail(item, size: size);
+  final iconSize = (size * 0.48).clamp(15.0, 22.0);
+  final radius = size <= 38 ? 8.0 : 10.0;
+  return Container(
+    width: size,
+    height: size,
+    decoration: BoxDecoration(
+      color: const Color(0xFFEEF2FF),
+      borderRadius: BorderRadius.circular(radius),
+      border: Border.all(color: ToolkitColors.cardBorder),
+    ),
+    child: Icon(
+      Icons.handyman_rounded,
+      color: const Color(0xFF4F46E5),
+      size: iconSize,
+    ),
   );
 }
 
@@ -1444,6 +1484,11 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
+                    KeyedSubtree(
+                      key: ValueKey('tool_slip_line_thumb_${c.id}'),
+                      child: _buildNullableToolThumbnail(t, size: 34),
+                    ),
+                    const SizedBox(width: 8),
                     Expanded(
                       child: Text(
                         '${i + 1}. ${t != null ? '${t.toolCode} · ${t.name}' : c.toolId} — เบิก ${_fmtToolQty(c.qtyOut)} / คืน ${_fmtToolQty(c.qtyReturned)} $unit',
@@ -2250,7 +2295,7 @@ class _ToolCheckoutSheetState extends State<_ToolCheckoutSheet> {
                   ],
                   const SizedBox(height: 6),
                   ConstrainedBox(
-                    constraints: const BoxConstraints(maxHeight: 200),
+                    constraints: const BoxConstraints(maxHeight: 260),
                     child: ListView.separated(
                       shrinkWrap: true,
                       itemCount: filtered.length,
@@ -2288,6 +2333,11 @@ class _ToolCheckoutSheetState extends State<_ToolCheckoutSheet> {
                                       : ToolkitColors.slateMuted,
                                 ),
                                 const SizedBox(width: 8),
+                                KeyedSubtree(
+                                  key: ValueKey('tool_pick_thumb_${t.id}'),
+                                  child: _buildToolThumbnail(t, size: 42),
+                                ),
+                                const SizedBox(width: 8),
                                 Expanded(
                                   child: Column(
                                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -2302,7 +2352,12 @@ class _ToolCheckoutSheetState extends State<_ToolCheckoutSheet> {
                                         overflow: TextOverflow.ellipsis,
                                       ),
                                       Text(
-                                        'พร้อมเบิก ${_fmtToolQty(t.availableQty)} ${t.unit}',
+                                        [
+                                          'พร้อมเบิก ${_fmtToolQty(t.availableQty)} ${t.unit}',
+                                          if (t.brandModel.isNotEmpty) t.brandModel,
+                                        ].join(' · '),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
                                         style: const TextStyle(
                                           fontSize: 11,
                                           color: ToolkitColors.slateMuted,
@@ -2654,6 +2709,8 @@ class _ToolReturnSheetState extends State<_ToolReturnSheet> {
           children: [
             Row(
               children: [
+                _buildNullableToolThumbnail(widget.tool, size: 42),
+                const SizedBox(width: 10),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -2970,50 +3027,64 @@ class _ToolSlipReturnSheetState extends State<_ToolSlipReturnSheet> {
               child: Column(
                 children: [
                   for (final l in openLines)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 8,
-                      ),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  widget.toolById[l.toolId]?.name ?? l.toolId,
-                                  style: const TextStyle(
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                                Text(
-                                  'คืน ${_fmtToolQty(_qtyById[l.id] ?? 0)} / ${_fmtToolQty(l.openRemainingQty)} ${widget.toolById[l.toolId]?.unit ?? 'ชิ้น'}',
-                                  style: const TextStyle(
-                                    fontSize: 11,
-                                    color: ToolkitColors.slateMuted,
-                                  ),
-                                ),
-                              ],
+                    () {
+                      final t = widget.toolById[l.toolId];
+                      final label = t != null
+                          ? (t.toolCode.isNotEmpty ? '${t.toolCode} · ${t.name}' : t.name)
+                          : l.toolId;
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 8,
+                        ),
+                        child: Row(
+                          children: [
+                            KeyedSubtree(
+                              key: ValueKey('tool_slip_ret_thumb_${l.id}'),
+                              child: _buildNullableToolThumbnail(t, size: 38),
                             ),
-                          ),
-                          DropdownButton<String>(
-                            value: _condById[l.id] ?? 'GOOD',
-                            isDense: true,
-                            items: const [
-                              DropdownMenuItem(value: 'GOOD', child: Text('ปกติ')),
-                              DropdownMenuItem(value: 'DAMAGED', child: Text('ชำรุด')),
-                              DropdownMenuItem(value: 'LOST', child: Text('สูญหาย')),
-                            ],
-                            onChanged: (v) {
-                              if (v == null) return;
-                              setState(() => _condById[l.id] = v);
-                            },
-                          ),
-                        ],
-                      ),
-                    ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    label,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  Text(
+                                    'คืน ${_fmtToolQty(_qtyById[l.id] ?? 0)} / ${_fmtToolQty(l.openRemainingQty)} ${t?.unit ?? 'ชิ้น'}',
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      color: ToolkitColors.slateMuted,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            DropdownButton<String>(
+                              value: _condById[l.id] ?? 'GOOD',
+                              isDense: true,
+                              items: const [
+                                DropdownMenuItem(value: 'GOOD', child: Text('ปกติ')),
+                                DropdownMenuItem(value: 'DAMAGED', child: Text('ชำรุด')),
+                                DropdownMenuItem(value: 'LOST', child: Text('สูญหาย')),
+                              ],
+                              onChanged: (v) {
+                                if (v == null) return;
+                                setState(() => _condById[l.id] = v);
+                              },
+                            ),
+                          ],
+                        ),
+                      );
+                    }(),
                 ],
               ),
             ),
