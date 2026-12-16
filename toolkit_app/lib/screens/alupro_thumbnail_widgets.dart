@@ -722,14 +722,14 @@ Future<void> showAlumetColorChartDialog(
 Future<String?> Function(ImageSource source)?
     debugHardwarePhotoPickerOverride;
 
-/// Encodes raw raster bytes into a bounded 360x360 white-backed JPEG data URI
-/// (`data:image/jpeg;base64,...`) suitable for SQLite + 2-way Cloud Sync.
+/// Encodes raw raster bytes into a bounded 320x320 white-backed JPEG data URI
+/// (`data:image/jpeg;base64,...`) suitable for SQLite + fast 2-way Cloud Sync.
 String encodeHardwarePhotoBytesToDataUri(Uint8List rawBytes) {
   final decoded = img.decodeImage(rawBytes);
   if (decoded == null) {
     throw const FormatException('ไม่สามารถอ่านไฟล์รูปภาพนี้ได้');
   }
-  const int maxSide = 360;
+  const int maxSide = 320;
   img.Image working = decoded;
   if (working.width > maxSide || working.height > maxSide) {
     if (working.width >= working.height) {
@@ -749,10 +749,10 @@ String encodeHardwarePhotoBytesToDataUri(Uint8List rawBytes) {
   final whiteCanvas = img.Image(width: working.width, height: working.height);
   img.fill(whiteCanvas, color: img.ColorRgb8(255, 255, 255));
   img.compositeImage(whiteCanvas, working);
-  final jpgBytes = img.encodeJpg(whiteCanvas, quality: 82);
+  final jpgBytes = img.encodeJpg(whiteCanvas, quality: 75);
   final dataUri = 'data:image/jpeg;base64,${base64Encode(jpgBytes)}';
-  if (dataUri.length > 440000) {
-    final smallerJpg = img.encodeJpg(whiteCanvas, quality: 65);
+  if (dataUri.length > 140000) {
+    final smallerJpg = img.encodeJpg(whiteCanvas, quality: 58);
     return 'data:image/jpeg;base64,${base64Encode(smallerJpg)}';
   }
   return dataUri;

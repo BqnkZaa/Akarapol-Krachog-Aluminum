@@ -371,6 +371,7 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
   bool _loading = true;
   bool _syncing = false;
   bool _printing = false;
+  int _pendingToolCount = 0;
   String _categoryFilter = 'ทั้งหมด';
 
   List<ErpToolItemModel> _tools = const [];
@@ -394,7 +395,18 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
     _tabCtrl = TabController(length: 3, vsync: this);
     _lastSyncState = CloudSyncService.instance.state.value;
     CloudSyncService.instance.state.addListener(_onSyncChanged);
-    _reload();
+    _initLoadAndAutoSync();
+  }
+
+  Future<void> _initLoadAndAutoSync() async {
+    await _reload();
+    if (!mounted) return;
+    if (_session != null && !_sessionExpired && !_sessionFailed) {
+      // Automatically pull latest tools/checkouts from other devices on open
+      CloudSyncService.instance.syncIfStale(
+        minInterval: const Duration(seconds: 5),
+      );
+    }
   }
 
   @override
@@ -433,6 +445,9 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
         db.listErpToolCheckouts(limit: 400),
         db.listErpEmployees(),
         db.listProjects(),
+        db.countPendingToolSyncItems(
+          includeMaster: sess?.canAccessOffice ?? false,
+        ),
       ]);
       final allTools = res[0] as List<ErpToolItemModel>;
       final activeTools = allTools.where((t) => t.deletedAt == null).toList();
@@ -440,6 +455,7 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
       final chks = res[1] as List<ErpToolCheckoutModel>;
       final emps = res[2] as List<ErpEmployeeModel>;
       final projs = res[3] as List<SavedProject>;
+      final pendingTools = (res[4] as int?) ?? 0;
       if (!mounted) return;
       setState(() {
         _session = sess;
@@ -451,6 +467,7 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
         _checkouts = chks;
         _employees = emps.where((e) => e.isActive).toList();
         _projects = projs;
+        _pendingToolCount = pendingTools;
         _loading = false;
       });
     } catch (_) {
@@ -465,14 +482,42 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
     }
   }
 
-  Future<void> _syncNow() async {
+  Future<void> _syncNow({bool forceFullPull = false}) async {
     if (_syncing) return;
     setState(() => _syncing = true);
+    if (forceFullPull || _tools.isEmpty) {
+      await AppDatabase.instance.saveLastSyncedAt(null);
+    }
     final res = await CloudSyncService.instance.syncNow();
     await _reload();
     if (!mounted) return;
     setState(() => _syncing = false);
     showToolkitSnackBar(context, res.message);
+  }
+
+  Future<void> _forceUploadAllTools() async {
+    if (_syncing || !_canEditMaster) return;
+    setState(() => _syncing = true);
+    try {
+      final marked =
+          await AppDatabase.instance.markAllActiveLocalToolsPendingForReupload();
+      await AppDatabase.instance.saveLastSyncedAt(null);
+      final res = await CloudSyncService.instance.syncNow();
+      await _reload();
+      if (!mounted) return;
+      showToolkitSnackBar(
+        context,
+        res.ok
+            ? 'ส่งเครื่องมือในเครื่องขึ้นคลาวด์ครบ $marked รายการแล้ว — เครื่องอื่นเปิดแอปจะเห็นทันที'
+            : res.message,
+      );
+    } finally {
+      if (mounted) setState(() => _syncing = false);
+    }
+  }
+
+  void _triggerBackgroundSync() {
+    CloudSyncService.instance.syncNow();
   }
 
   List<ErpToolCheckoutModel> get _openCheckouts => _checkouts
@@ -578,7 +623,7 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
     );
     if (changed == true) {
       await _reload();
-      CloudSyncService.instance.syncNow();
+      _triggerBackgroundSync();
     }
   }
 
@@ -607,7 +652,7 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
     );
     if (createdSlipNo != null && createdSlipNo.trim().isNotEmpty) {
       await _reload();
-      CloudSyncService.instance.syncNow();
+      _triggerBackgroundSync();
       if (!mounted) return;
       final group = _groupSlips(_checkouts)
           .where((g) => g.slipNo == createdSlipNo)
@@ -640,7 +685,7 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
     );
     if (saved == true) {
       await _reload();
-      CloudSyncService.instance.syncNow();
+      _triggerBackgroundSync();
     }
   }
 
@@ -657,7 +702,7 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
     );
     if (saved == true) {
       await _reload();
-      CloudSyncService.instance.syncNow();
+      _triggerBackgroundSync();
       if (mounted) {
         showToolkitSnackBar(
           context,
@@ -679,7 +724,7 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
     );
     if (saved == true) {
       await _reload();
-      CloudSyncService.instance.syncNow();
+      _triggerBackgroundSync();
       if (mounted) {
         showToolkitSnackBar(
           context,
@@ -793,14 +838,56 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
             icon: const Icon(Icons.picture_as_pdf_outlined),
           ),
           IconButton(
-            tooltip: 'คัดลอก CSV',
-            onPressed: _copyCsv,
-            icon: const Icon(Icons.table_view_outlined),
-          ),
-          IconButton(
             tooltip: 'ซิงค์คลาวด์',
-            onPressed: _syncing ? null : _syncNow,
+            onPressed: _syncing ? null : () => _syncNow(),
             icon: const Icon(Icons.sync_rounded),
+          ),
+          PopupMenuButton<String>(
+            key: const ValueKey('tools_sync_menu'),
+            tooltip: 'ตัวเลือกซิงค์และส่งออก',
+            onSelected: (val) {
+              if (val == 'upload_all') {
+                _forceUploadAllTools();
+              } else if (val == 'full_pull') {
+                _syncNow(forceFullPull: true);
+              } else if (val == 'copy_csv') {
+                _copyCsv();
+              }
+            },
+            itemBuilder: (_) => [
+              if (_canEditMaster)
+                PopupMenuItem(
+                  value: 'upload_all',
+                  child: Row(
+                    children: [
+                      const Icon(Icons.cloud_upload_outlined, size: 18),
+                      const SizedBox(width: 8),
+                      Text('ส่งเครื่องมือทั้งหมดขึ้นคลาวด์ (${_tools.length})'),
+                    ],
+                  ),
+                ),
+              if (_session != null && !_sessionExpired && !_sessionFailed)
+                const PopupMenuItem(
+                  value: 'full_pull',
+                  child: Row(
+                    children: [
+                      Icon(Icons.cloud_download_outlined, size: 18),
+                      SizedBox(width: 8),
+                      Text('ดึงข้อมูลเครื่องมือจากคลาวด์ใหม่ทั้งหมด'),
+                    ],
+                  ),
+                ),
+              const PopupMenuItem(
+                value: 'copy_csv',
+                child: Row(
+                  children: [
+                    Icon(Icons.table_view_outlined, size: 18),
+                    SizedBox(width: 8),
+                    Text('คัดลอกตาราง CSV'),
+                  ],
+                ),
+              ),
+            ],
           ),
         ],
         bottom: TabBar(
@@ -847,6 +934,183 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
           ? const Center(child: CircularProgressIndicator())
           : Column(
               children: [
+                // Cloud Sync Status Strip
+                ValueListenableBuilder<CloudSyncState>(
+                  valueListenable: CloudSyncService.instance.state,
+                  builder: (context, syncSt, _) {
+                    final isBusy = _syncing || syncSt.syncing;
+                    if (!syncSt.loggedIn && !isBusy) {
+                      return Container(
+                        width: double.infinity,
+                        color: const Color(0xFFF1F5F9),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
+                        child: const Row(
+                          children: [
+                            Icon(
+                              Icons.cloud_off_rounded,
+                              size: 15,
+                              color: ToolkitColors.slateMuted,
+                            ),
+                            SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                'โหมดออฟไลน์ · เข้าสู่ระบบคลาวด์หน้าแรกเพื่อซิงค์ข้อมูลเครื่องมือข้ามเครื่อง',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: ToolkitColors.slateMuted,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    }
+                    if (isBusy) {
+                      return Container(
+                        width: double.infinity,
+                        color: const Color(0xFFEFF6FF),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(
+                              Icons.sync_rounded,
+                              size: 16,
+                              color: Color(0xFF1D4ED8),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                syncSt.progressMessage ??
+                                    'กำลังซิงค์ข้อมูลเครื่องมือกับคลาวด์...',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: Color(0xFF1D4ED8),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    }
+                    if (_pendingToolCount > 0) {
+                      return Container(
+                        key: const ValueKey('tools_pending_sync_banner'),
+                        width: double.infinity,
+                        color: const Color(0xFFFFFBEB),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 5,
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(
+                              Icons.cloud_upload_outlined,
+                              size: 16,
+                              color: Color(0xFFB45309),
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                'มีเครื่องมือ/ใบเบิกรอส่งขึ้นคลาวด์ $_pendingToolCount รายการ',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF92400E),
+                                ),
+                              ),
+                            ),
+                            TextButton(
+                              key: const ValueKey('tools_btn_sync_pending'),
+                              style: TextButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 2,
+                                ),
+                                backgroundColor: const Color(0xFFD97706),
+                                foregroundColor: Colors.white,
+                              ),
+                              onPressed: () => _syncNow(),
+                              child: const Text(
+                                'ส่งขึ้นคลาวด์',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    }
+                    if (syncSt.lastError != null &&
+                        syncSt.lastError!.trim().isNotEmpty) {
+                      return Container(
+                        key: const ValueKey('tools_error_sync_banner'),
+                        width: double.infinity,
+                        color: const Color(0xFFFEF2F2),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 5,
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(
+                              Icons.error_outline_rounded,
+                              size: 16,
+                              color: Color(0xFFDC2626),
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                syncSt.lastError!,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: Color(0xFF991B1B),
+                                ),
+                              ),
+                            ),
+                            TextButton(
+                              style: TextButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 2,
+                                ),
+                                foregroundColor: const Color(0xFFDC2626),
+                              ),
+                              onPressed: () => _syncNow(),
+                              child: const Text(
+                                'ลองใหม่',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    }
+                    return const SizedBox.shrink();
+                  },
+                ),
                 // Summary Strip + Search Bar
                 Container(
                   color: Colors.white,
@@ -1292,6 +1556,7 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
                               toolId: t.id,
                             );
                             await _reload();
+                            _triggerBackgroundSync();
                             if (mounted) {
                               showToolkitSnackBar(
                                 context,

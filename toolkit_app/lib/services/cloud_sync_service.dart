@@ -27,7 +27,7 @@ abstract class CloudHttpTransport {
 
 class DartIoCloudTransport implements CloudHttpTransport {
   final Duration timeout;
-  DartIoCloudTransport({this.timeout = const Duration(seconds: 45)});
+  DartIoCloudTransport({this.timeout = const Duration(seconds: 60)});
 
   @override
   Future<CloudHttpResponse> postJson(
@@ -255,6 +255,8 @@ class CloudSyncService {
   final ValueNotifier<CloudSyncState> state = ValueNotifier(const CloudSyncState());
   Future<CloudSyncResult>? _inFlightSync;
   bool _syncInFlight = false;
+  bool _syncAgainRequested = false;
+  DateTime? _lastAutoSyncAt;
   int _authTransitionDepth = 0;
   bool get _authTransitioning => _authTransitionDepth > 0;
   int _sessionGeneration = 0;
@@ -292,6 +294,9 @@ class CloudSyncService {
 
   static Set<String>? _parseConfirmedStockTxnIds(Map<String, dynamic> decoded) =>
       _parseConfirmedIdSet(decoded, 'appliedStockTxnIds');
+
+  static Set<String>? _parseConfirmedToolItemIds(Map<String, dynamic> decoded) =>
+      _parseConfirmedIdSet(decoded, 'appliedToolItemIds');
 
   static Set<String>? _parseConfirmedToolCheckoutIds(Map<String, dynamic> decoded) =>
       _parseConfirmedIdSet(decoded, 'appliedToolCheckoutIds');
@@ -555,6 +560,8 @@ class CloudSyncService {
       final loginGen = ++_sessionGeneration;
       _inFlightSync = null;
       _syncInFlight = false;
+      _syncAgainRequested = false;
+      _lastAutoSyncAt = null;
       try {
         CloudSession? prevSession;
         bool prevCorrupted = false;
@@ -591,6 +598,7 @@ class CloudSyncService {
       } finally {
         _authTransitionDepth--;
       }
+      _lastAutoSyncAt = DateTime.now();
       await refreshStateFromLocal(clearError: true);
       return syncNow();
     } catch (e) {
@@ -608,6 +616,8 @@ class CloudSyncService {
     _sessionGeneration++;
     _inFlightSync = null;
     _syncInFlight = false;
+    _syncAgainRequested = false;
+    _lastAutoSyncAt = null;
     CloudSession? session;
     try {
       try {
@@ -648,20 +658,51 @@ class CloudSyncService {
       return Future.value(_abortedSyncResult);
     }
     final active = _inFlightSync;
-    if (active != null) return active;
+    if (active != null) {
+      _syncAgainRequested = true;
+      return active;
+    }
     late final Future<CloudSyncResult> future;
     _syncInFlight = true;
+    _syncAgainRequested = false;
     future = _runSyncWithCleanup(() => future);
     _inFlightSync = future;
     return future;
+  }
+
+  /// Triggers a non-blocking background sync when logged in and the last
+  /// automatic sync is older than [minInterval] (used on app resume and when
+  /// opening cross-device screens like Tool Stock).
+  Future<CloudSyncResult?> syncIfStale({
+    Duration minInterval = const Duration(seconds: 15),
+  }) async {
+    if (_authTransitioning || _syncInFlight) return null;
+    if (!state.value.loggedIn) return null;
+    final last = _lastAutoSyncAt;
+    if (last != null && DateTime.now().difference(last) < minInterval) {
+      return null;
+    }
+    _lastAutoSyncAt = DateTime.now();
+    return syncNow();
   }
 
   Future<CloudSyncResult> _runSyncWithCleanup(
     Future<CloudSyncResult> Function() selfRef,
   ) async {
     try {
-      return await _performSyncNow();
+      var lastResult = await _performSyncNow();
+      int followUpPass = 0;
+      while (_syncAgainRequested &&
+          !_authTransitioning &&
+          lastResult.ok &&
+          followUpPass < 3) {
+        _syncAgainRequested = false;
+        followUpPass++;
+        lastResult = await _performSyncNow();
+      }
+      return lastResult;
     } finally {
+      _syncAgainRequested = false;
       if (identical(_inFlightSync, selfRef())) {
         _inFlightSync = null;
         _syncInFlight = false;
@@ -911,6 +952,7 @@ class CloudSyncService {
     Set<String>? confirmedProjectIds,
     Set<String>? confirmedStockTxnIds,
     Set<String>? rejectedStockTxnIds,
+    Set<String>? confirmedToolItemIds,
     Set<String>? confirmedToolCheckoutIds,
     Set<String>? rejectedToolCheckoutIds,
     Map<String, Set<String>>? skipForceDeltaIds,
@@ -1003,6 +1045,10 @@ class CloudSyncService {
       }
       final skipTools = skipBucket('toolItems');
       for (final tl in chunk.toolItems) {
+        if (confirmedToolItemIds != null &&
+            !confirmedToolItemIds.contains(tl.id)) {
+          continue;
+        }
         if (skipTools.contains(tl.id)) continue;
         await db.markErpRowSyncedIfUnchanged('erp_tool_items', tl.id, tl.updatedAt);
       }
@@ -2202,6 +2248,7 @@ class CloudSyncService {
             confirmedStockTxnIds: _parseConfirmedStockTxnIds(chunkDecoded),
             rejectedStockTxnIds:
                 _parseConfirmedIdSet(chunkDecoded, 'rejectedStockTxnIds'),
+            confirmedToolItemIds: _parseConfirmedToolItemIds(chunkDecoded),
             confirmedToolCheckoutIds: _parseConfirmedToolCheckoutIds(chunkDecoded),
             rejectedToolCheckoutIds:
                 _parseConfirmedIdSet(chunkDecoded, 'rejectedToolCheckoutIds'),
@@ -2228,8 +2275,9 @@ class CloudSyncService {
         }
       }
 
-      // ─── PHASE 2: PAGINATED DELTA PULL (hasMore / pullCursor / snapshotAt) ───
+      // ─── PHASE 2: PAGINATED DELTA PULL (hasMore / pullCursor / toolPullCursor / snapshotAt) ───
       String? pullCursor;
+      String? toolPullCursor;
       String? snapshotAt;
       String? firstServerTime;
       int pulled = 0;
@@ -2253,7 +2301,9 @@ class CloudSyncService {
             canViewPayroll: activeSession.canViewPayroll,
             lastSyncedAt: prev.lastSyncedAt,
             pendingCount: curPending,
-            progressMessage: 'กำลังดึงข้อมูลโปรเจกต์หน้า $page...',
+            progressMessage: (toolPullCursor != null && pullCursor == null)
+                ? 'กำลังดึงข้อมูลเครื่องมือหน้า $page...'
+                : 'กำลังดึงข้อมูลโปรเจกต์หน้า $page...',
             syncRevision: ++_syncRevision,
           );
         } else if (!useFastSingleRoundtrip && pushChunks.isNotEmpty) {
@@ -2275,13 +2325,16 @@ class CloudSyncService {
 
         final pullPayload = <String, dynamic>{
           'since': effectiveSince,
+          'supportsToolPagination': true,
           if (pullCursor != null && pullCursor.isNotEmpty) 'pullCursor': pullCursor,
+          if (toolPullCursor != null && toolPullCursor.isNotEmpty)
+            'toolPullCursor': toolPullCursor,
           if (snapshotAt != null && snapshotAt.isNotEmpty) 'snapshotAt': snapshotAt,
           if (appliedProjectIds.isNotEmpty)
             'excludeProjectIds': appliedProjectIds.toList(),
           if (page == 1 && rejectedProjectIds.isNotEmpty)
             'rejectedProjectIds': rejectedProjectIds.toList(),
-          if (page == 1 && forceDeltaIds.isNotEmpty)
+          if ((page == 1 || toolPullCursor != null) && forceDeltaIds.isNotEmpty)
             'forceDeltaIds': forceDeltaIds.map((k, v) => MapEntry(k, v.toList())),
           'mutations': page == 1
               ? (useFastSingleRoundtrip
@@ -2347,6 +2400,7 @@ class CloudSyncService {
               confirmedStockTxnIds: _parseConfirmedStockTxnIds(decoded),
               rejectedStockTxnIds:
                   _parseConfirmedIdSet(decoded, 'rejectedStockTxnIds'),
+              confirmedToolItemIds: _parseConfirmedToolItemIds(decoded),
               confirmedToolCheckoutIds: _parseConfirmedToolCheckoutIds(decoded),
               rejectedToolCheckoutIds:
                   _parseConfirmedIdSet(decoded, 'rejectedToolCheckoutIds'),
@@ -2371,6 +2425,7 @@ class CloudSyncService {
             restartedPullAfterPermChange = true;
             effectiveSince = null;
             pullCursor = null;
+            toolPullCursor = null;
             snapshotAt = null;
             firstServerTime = null;
             page = 0;
@@ -2410,16 +2465,21 @@ class CloudSyncService {
         if (_sessionGeneration != syncGen) return _abortedSyncResult;
 
         final nextCursor = decoded['nextCursor'] as String?;
+        final nextToolCursor = decoded['nextToolCursor'] as String?;
         final serverHasMore = decoded['hasMore'] == true;
-        final more = serverHasMore &&
-            nextCursor != null &&
+        final hasProjectNext = nextCursor != null &&
             nextCursor.isNotEmpty &&
             nextCursor != pullCursor;
+        final hasToolNext = nextToolCursor != null &&
+            nextToolCursor.isNotEmpty &&
+            nextToolCursor != toolPullCursor;
+        final more = serverHasMore && (hasProjectNext || hasToolNext);
         if (serverHasMore && !more) {
           pullTruncated = true;
         }
         hasMore = more;
-        pullCursor = nextCursor;
+        pullCursor = hasProjectNext ? nextCursor : null;
+        toolPullCursor = hasToolNext ? nextToolCursor : null;
       }
 
       if (hasMore) {
@@ -2462,6 +2522,7 @@ class CloudSyncService {
           pulledCount: pulled,
         );
       }
+      _lastAutoSyncAt = DateTime.now();
       await refreshStateFromLocal(clearError: true);
 
       final pushedTotal = projMutations.length +
@@ -2503,6 +2564,15 @@ class CloudSyncService {
         return _abortedSyncResult;
       }
       if (_sessionGeneration != syncGen) return _abortedSyncResult;
+      final errStr = e.toString();
+      final isNetworkErr = e is SocketException ||
+          e is HttpException ||
+          errStr.contains('TimeoutException') ||
+          errStr.contains('Failed host lookup') ||
+          errStr.contains('Connection');
+      final friendlyMsg = isNetworkErr
+          ? 'เชื่อมต่อคลาวด์ไม่สำเร็จ (เน็ตช้าหรือออฟไลน์) — ข้อมูลเก็บในเครื่องแล้ว กรุณากดซิงค์ใหม่เมื่อออนไลน์'
+          : 'ซิงค์คลาวด์ไม่สำเร็จ: $errStr';
       state.value = CloudSyncState(
         loggedIn: true,
         syncing: false,
@@ -2511,12 +2581,12 @@ class CloudSyncService {
         canViewPayroll: activeSession.canViewPayroll,
         lastSyncedAt: lastSynced,
         pendingCount: pending,
-        lastError: 'ออฟไลน์ ($e)',
+        lastError: friendlyMsg,
         syncRevision: ++_syncRevision,
       );
-      return const CloudSyncResult(
+      return CloudSyncResult(
         ok: false,
-        message: 'ไม่มีสัญญาณอินเทอร์เน็ต — ข้อมูลเก็บในเครื่องเรียบร้อย จะซิงค์เมื่อออนไลน์',
+        message: friendlyMsg,
       );
     }
   }

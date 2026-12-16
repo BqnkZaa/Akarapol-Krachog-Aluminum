@@ -28,8 +28,35 @@ Future<void> main() async {
   runApp(const AkkaraphonToolkitApp());
 }
 
-class AkkaraphonToolkitApp extends StatelessWidget {
+class AkkaraphonToolkitApp extends StatefulWidget {
   const AkkaraphonToolkitApp({super.key});
+
+  @override
+  State<AkkaraphonToolkitApp> createState() => _AkkaraphonToolkitAppState();
+}
+
+class _AkkaraphonToolkitAppState extends State<AkkaraphonToolkitApp>
+    with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      CloudSyncService.instance.syncIfStale(
+        minInterval: const Duration(seconds: 15),
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {

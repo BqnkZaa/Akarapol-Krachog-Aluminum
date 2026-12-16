@@ -4624,6 +4624,67 @@ class AppDatabase {
     return updated;
   }
 
+  /// Counts pending local shop tool items + tool checkouts waiting to upload.
+  Future<int> countPendingToolSyncItems({bool includeMaster = true}) async {
+    final db = await database;
+    int total = 0;
+    if (includeMaster) {
+      final tRes = await db.rawQuery(
+        "SELECT COUNT(*) AS c FROM erp_tool_items WHERE sync_status != 'synced'",
+      );
+      total += (tRes.first['c'] as int?) ?? 0;
+    }
+    final cRes = await db.rawQuery(
+      "SELECT COUNT(*) AS c FROM erp_tool_checkouts WHERE sync_status != 'synced'",
+    );
+    total += (cRes.first['c'] as int?) ?? 0;
+    return total;
+  }
+
+  /// Recovery helper (v0.3.31): marks all non-deleted local tool items (and
+  /// checkouts) as `'pending'` with a fresh UTC `updatedAt` so any tools that
+  /// stayed local-only on a device are guaranteed to upload on the next sync.
+  Future<int> markAllActiveLocalToolsPendingForReupload() async {
+    final db = await database;
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    int marked = 0;
+    await db.transaction((txn) async {
+      final toolRows = await txn.query(
+        'erp_tool_items',
+        where: 'deleted_at IS NULL',
+      );
+      for (final row in toolRows) {
+        final item = ErpToolItemModel.fromDbMap(row).copyWith(
+          updatedAt: nowIso,
+          syncStatus: 'pending',
+        );
+        await txn.insert(
+          'erp_tool_items',
+          item.toDbMap(),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+        marked++;
+      }
+      final chkRows = await txn.query(
+        'erp_tool_checkouts',
+        where: 'deleted_at IS NULL',
+      );
+      for (final row in chkRows) {
+        final chk = ErpToolCheckoutModel.fromDbMap(row).copyWith(
+          updatedAt: nowIso,
+          syncStatus: 'pending',
+        );
+        await txn.insert(
+          'erp_tool_checkouts',
+          chk.toDbMap(),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+        marked++;
+      }
+    });
+    return marked;
+  }
+
   Future<List<ErpToolCheckoutModel>> listErpToolCheckouts({
     String? toolId,
     String? status,

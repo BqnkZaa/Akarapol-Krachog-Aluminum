@@ -67,10 +67,12 @@ function parseStringIdList(raw: unknown): string[] {
 }
 
 const MAX_GZIP_DECOMPRESSED_BYTES = 30 * 1024 * 1024;
-const MAX_PROJECT_PAGE_BYTES = 1_200_000;
+const MAX_PROJECT_PAGE_BYTES = 700_000;
+const MAX_TOOL_PAGE_BYTES = 850_000;
 
 type JsonRecord = Record<string, unknown>;
 type SyncProjectRow = Awaited<ReturnType<typeof prisma.erpSyncProject.findMany>>[number];
+type SyncToolItemRow = Awaited<ReturnType<typeof prisma.erpToolItem.findMany>>[number];
 
 function isPlainObject(val: unknown): val is JsonRecord {
   return Boolean(val) && typeof val === "object" && !Array.isArray(val);
@@ -173,6 +175,25 @@ function paginateProjects(rawProjects: SyncProjectRow[], canOffice: boolean) {
   return { pageProjects, hasMore, nextCursor };
 }
 
+function paginateToolItems(rawTools: SyncToolItemRow[]) {
+  const pageToolItems: SyncToolItemRow[] = [];
+  let pageBytes = 0;
+  for (const tool of rawTools) {
+    const toolBytes = Buffer.byteLength(JSON.stringify(tool), "utf8");
+    if (pageToolItems.length > 0 && pageBytes + toolBytes > MAX_TOOL_PAGE_BYTES) {
+      break;
+    }
+    pageToolItems.push(tool);
+    pageBytes += toolBytes;
+  }
+  const hasMoreTools = pageToolItems.length < rawTools.length;
+  const nextToolCursor =
+    hasMoreTools && pageToolItems.length > 0
+      ? pageToolItems[pageToolItems.length - 1].id
+      : null;
+  return { pageToolItems, hasMoreTools, nextToolCursor };
+}
+
 function parseIsoOrNull(val: unknown): Date | null {
   if (!val || typeof val !== "string") return null;
   const d = new Date(val);
@@ -225,6 +246,7 @@ export async function POST(request: Request) {
     const rejectedProjectIds: string[] = [];
     const appliedStockTxnIds: string[] = [];
     const rejectedStockTxnIds: string[] = [];
+    const appliedToolItemIds: string[] = [];
     const appliedToolCheckoutIds: string[] = [];
     const rejectedToolCheckoutIds: string[] = [];
     const rekeyedNumbers: Record<string, string> = {};
@@ -1828,11 +1850,13 @@ export async function POST(request: Request) {
         if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
         const it = raw as JsonRecord;
         const id = String(it.id ?? "").trim();
-        const incomingCode = String(it.toolCode ?? "")
+        if (!id) continue;
+        const cleanedCode = String(it.toolCode ?? "")
           .trim()
           .toUpperCase()
           .replace(/[^A-Z0-9\-_]/g, "");
-        if (!id || !incomingCode) continue;
+        const incomingCode =
+          cleanedCode || `TOOL-${id.replace(/[^A-Za-z0-9]/g, "").slice(-6).toUpperCase() || "ITEM"}`;
 
         let toolOutcome: { skipped: boolean; lwwStale: boolean } | null = null;
         for (let attempt = 0; attempt < 3; attempt++) {
@@ -1898,8 +1922,14 @@ export async function POST(request: Request) {
           }
         }
 
-        if (!toolOutcome || toolOutcome.skipped) {
-          if (toolOutcome?.lwwStale && !touchedToolItemIds.includes(id)) {
+        if (!toolOutcome) {
+          continue;
+        }
+        if (!appliedToolItemIds.includes(id)) {
+          appliedToolItemIds.push(id);
+        }
+        if (toolOutcome.skipped) {
+          if (toolOutcome.lwwStale && !touchedToolItemIds.includes(id)) {
             touchedToolItemIds.push(id);
           }
           continue;
@@ -2208,6 +2238,7 @@ export async function POST(request: Request) {
         rejectedProjectIds,
         appliedStockTxnIds,
         rejectedStockTxnIds,
+        appliedToolItemIds,
         appliedToolCheckoutIds,
         rejectedToolCheckoutIds,
         forceDeltaIds: pushForceDeltaIds,
@@ -2216,9 +2247,16 @@ export async function POST(request: Request) {
     }
 
     // ─── PULL DELTA (Byte-Budgeted Keyset-Paginated) ──────────
+    const supportsToolPagination = body.supportsToolPagination === true;
     const pullCursor =
       typeof body.pullCursor === "string" && body.pullCursor.trim().length > 0
         ? body.pullCursor.trim()
+        : null;
+    const toolPullCursor =
+      supportsToolPagination &&
+      typeof body.toolPullCursor === "string" &&
+      body.toolPullCursor.trim().length > 0
+        ? body.toolPullCursor.trim()
         : null;
     const snapshotDate = parseIsoOrNull(body.snapshotAt) ?? new Date();
     const snapshotIso = snapshotDate.toISOString();
@@ -2242,6 +2280,14 @@ export async function POST(request: Request) {
       ])
     );
 
+    const reqForceDelta: JsonRecord =
+      body.forceDeltaIds && typeof body.forceDeltaIds === "object" && !Array.isArray(body.forceDeltaIds)
+        ? (body.forceDeltaIds as JsonRecord)
+        : {};
+    const mergeForceIds = (local: string[], key: string) =>
+      Array.from(new Set([...local, ...parseStringIdList(reqForceDelta[key])]));
+    const forceToolIds = mergeForceIds(touchedToolItemIds, "toolItems");
+
     const updatedFilter = sinceDate ? { updatedAt: { gt: sinceDate } } : {};
     const projectUpdatedAtFilter = sinceDate
       ? { gt: sinceDate, lte: snapshotDate }
@@ -2258,20 +2304,52 @@ export async function POST(request: Request) {
       ...(Object.keys(projectIdFilter).length > 0 ? { id: projectIdFilter } : {}),
     };
 
-    // Page 2+: pull remaining projects only; skip non-project queries and return company: null
-    if (pullCursor !== null) {
-      const rawProjects = await prisma.erpSyncProject.findMany({
-        where: projectWhere,
-        orderBy: { id: "asc" },
-      });
-      const { pageProjects, hasMore, nextCursor } = paginateProjects(rawProjects, canOffice);
+    const toolPaginatedBaseWhere =
+      sinceDate && forceToolIds.length > 0
+        ? { OR: [{ updatedAt: projectUpdatedAtFilter }, { id: { in: forceToolIds } }] }
+        : { updatedAt: projectUpdatedAtFilter };
+
+    // Page 2+: pull remaining projects and/or toolItems only; skip other entities and return company: null
+    if (pullCursor !== null || toolPullCursor !== null) {
+      const [rawProjects, rawTools] = await Promise.all([
+        pullCursor !== null
+          ? prisma.erpSyncProject.findMany({
+              where: projectWhere,
+              orderBy: { id: "asc" },
+            })
+          : Promise.resolve([] as SyncProjectRow[]),
+        toolPullCursor !== null
+          ? prisma.erpToolItem.findMany({
+              where: {
+                AND: [toolPaginatedBaseWhere, { id: { gt: toolPullCursor } }],
+              },
+              orderBy: { id: "asc" },
+            })
+          : Promise.resolve([] as SyncToolItemRow[]),
+      ]);
+      const {
+        pageProjects,
+        hasMore: hasMoreProjects,
+        nextCursor,
+      } = pullCursor !== null
+        ? paginateProjects(rawProjects, canOffice)
+        : { pageProjects: [] as SyncProjectRow[], hasMore: false, nextCursor: null };
+      const {
+        pageToolItems,
+        hasMoreTools,
+        nextToolCursor,
+      } = toolPullCursor !== null
+        ? paginateToolItems(rawTools)
+        : { pageToolItems: [] as SyncToolItemRow[], hasMoreTools: false, nextToolCursor: null };
 
       return NextResponse.json({
         ok: true,
         serverTime: snapshotIso,
         snapshotAt: snapshotIso,
-        hasMore,
+        hasMore: hasMoreProjects || hasMoreTools,
         nextCursor,
+        hasMoreTools,
+        nextToolCursor,
         user,
         company: null,
         appliedCounts,
@@ -2279,6 +2357,7 @@ export async function POST(request: Request) {
         rejectedProjectIds,
         appliedStockTxnIds,
         rejectedStockTxnIds,
+        appliedToolItemIds,
         appliedToolCheckoutIds,
         rejectedToolCheckoutIds,
         rekeyedNumbers,
@@ -2295,21 +2374,14 @@ export async function POST(request: Request) {
           whtCerts: [],
           inventoryItems: [],
           stockTransactions: [],
-          toolItems: [],
+          toolItems: pageToolItems,
           toolCheckouts: [],
         },
       });
     }
 
-    // Page 1: pull non-project entities + first byte-budgeted page of projects
+    // Page 1: pull non-project entities + first byte-budgeted page of projects & toolItems
     await ensureHardwareInventorySeeded();
-
-    const reqForceDelta: JsonRecord =
-      body.forceDeltaIds && typeof body.forceDeltaIds === "object" && !Array.isArray(body.forceDeltaIds)
-        ? (body.forceDeltaIds as JsonRecord)
-        : {};
-    const mergeForceIds = (local: string[], key: string) =>
-      Array.from(new Set([...local, ...parseStringIdList(reqForceDelta[key])]));
 
     const forceFormulaIds = mergeForceIds(staleFormulaIds, "formulaOverrides");
     const forceSystemIds = mergeForceIds(staleSystemIds, "customSystems");
@@ -2325,7 +2397,6 @@ export async function POST(request: Request) {
     const forceRunIds = mergeForceIds(rekeyedRunIds, "payrollRuns");
     const forceInvIds = mergeForceIds(touchedInventoryItemIds, "inventoryItems");
     const forceStkIds = mergeForceIds(rekeyedStkIds, "stockTransactions");
-    const forceToolIds = mergeForceIds(touchedToolItemIds, "toolItems");
     const forceToolChkIds = mergeForceIds(rekeyedToolCheckoutIds, "toolCheckouts");
 
     const formulaWhere =
@@ -2400,8 +2471,10 @@ export async function POST(request: Request) {
         take: sinceDate ? 1000 : 300,
       }),
       prisma.erpToolItem.findMany({
-        where: toolWhere,
-        orderBy: [{ category: "asc" }, { toolCode: "asc" }],
+        where: supportsToolPagination ? toolPaginatedBaseWhere : toolWhere,
+        orderBy: supportsToolPagination
+          ? { id: "asc" }
+          : [{ category: "asc" }, { toolCode: "asc" }],
       }),
       prisma.erpToolCheckout.findMany({
         where: toolChkWhere,
@@ -2417,7 +2490,18 @@ export async function POST(request: Request) {
       ? rawStockTransactions
       : rawStockTransactions.map((t) => ({ ...t, unitCost: 0 }));
 
-    const { pageProjects, hasMore, nextCursor } = paginateProjects(rawProjects, canOffice);
+    const { pageProjects, hasMore: hasMoreProjects, nextCursor } = paginateProjects(
+      rawProjects,
+      canOffice
+    );
+    const {
+      pageToolItems,
+      hasMoreTools,
+      nextToolCursor,
+    } = supportsToolPagination
+      ? paginateToolItems(toolItems)
+      : { pageToolItems: toolItems, hasMoreTools: false, nextToolCursor: null };
+    const hasMore = hasMoreProjects || hasMoreTools;
     if (rawRejectedProjects.length > 0) {
       const existingPageIds = new Set(pageProjects.map((p) => p.id));
       for (const rp of rawRejectedProjects) {
@@ -2499,6 +2583,8 @@ export async function POST(request: Request) {
       snapshotAt: snapshotIso,
       hasMore,
       nextCursor,
+      hasMoreTools,
+      nextToolCursor,
       user,
       company: sanitizeCompanyForRole(company, user.role),
       appliedCounts,
@@ -2506,6 +2592,7 @@ export async function POST(request: Request) {
       rejectedProjectIds,
       appliedStockTxnIds,
       rejectedStockTxnIds,
+      appliedToolItemIds,
       appliedToolCheckoutIds,
       rejectedToolCheckoutIds,
       forceDeltaIds: pageForceDeltaIds,
@@ -2523,7 +2610,7 @@ export async function POST(request: Request) {
         whtCerts,
         inventoryItems,
         stockTransactions,
-        toolItems,
+        toolItems: pageToolItems,
         toolCheckouts,
       },
     });
