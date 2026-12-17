@@ -280,15 +280,44 @@ Future<Uint8List> buildToolStockReportPdf({
   return doc.save();
 }
 
-Widget _buildToolThumbnail(ErpToolItemModel item, {double size = 48}) {
+void _openToolPhotoZoom(BuildContext context, ErpToolItemModel item) {
+  final raw = item.imageUrl.trim();
+  if (raw.isEmpty) return;
+  final code = item.toolCode.trim();
+  final name = item.name.trim();
+  final title = code.isNotEmpty && name.isNotEmpty
+      ? '$code · $name'
+      : (name.isNotEmpty ? name : (code.isNotEmpty ? code : 'รูปเครื่องมือช่าง'));
+  final subParts = <String>[
+    if (item.category.trim().isNotEmpty) item.category.trim(),
+    if (item.brandModel.trim().isNotEmpty) item.brandModel.trim(),
+    if (item.location.trim().isNotEmpty) 'เก็บที่: ${item.location.trim()}',
+  ];
+  showAluproImageZoomDialog(
+    context,
+    assetPath: raw,
+    title: title,
+    subtitle: subParts.isNotEmpty ? subParts.join(' · ') : null,
+  );
+}
+
+Widget _buildToolThumbnail(
+  ErpToolItemModel item, {
+  double size = 48,
+  BuildContext? zoomContext,
+  bool showZoomBadge = true,
+  Key? zoomTapKey,
+}) {
   final raw = item.imageUrl.trim();
   final iconSize = (size * 0.48).clamp(15.0, 24.0);
   final radius = size <= 38 ? 8.0 : 10.0;
+  bool hasPhoto = false;
   Widget inner;
   if (raw.startsWith('data:image/')) {
     try {
       final commaIdx = raw.indexOf(',');
       final bytes = base64Decode(commaIdx >= 0 ? raw.substring(commaIdx + 1) : raw);
+      hasPhoto = bytes.isNotEmpty;
       inner = Image.memory(
         bytes,
         fit: BoxFit.cover,
@@ -308,8 +337,10 @@ Widget _buildToolThumbnail(ErpToolItemModel item, {double size = 48}) {
       );
     }
   } else if (raw.isNotEmpty && raw.startsWith('assets/')) {
+    hasPhoto = true;
     inner = Image.asset(raw, fit: BoxFit.cover, width: size, height: size);
   } else if (raw.isNotEmpty && raw.startsWith('/assets/')) {
+    hasPhoto = true;
     inner = Image.asset(raw.substring(1), fit: BoxFit.cover, width: size, height: size);
   } else {
     inner = Icon(
@@ -319,7 +350,7 @@ Widget _buildToolThumbnail(ErpToolItemModel item, {double size = 48}) {
     );
   }
 
-  return Container(
+  final box = Container(
     width: size,
     height: size,
     clipBehavior: Clip.antiAlias,
@@ -328,12 +359,62 @@ Widget _buildToolThumbnail(ErpToolItemModel item, {double size = 48}) {
       borderRadius: BorderRadius.circular(radius),
       border: Border.all(color: ToolkitColors.cardBorder),
     ),
-    child: inner,
+    child: hasPhoto && zoomContext != null && showZoomBadge
+        ? Stack(
+            fit: StackFit.expand,
+            children: [
+              inner,
+              Positioned(
+                right: 2,
+                bottom: 2,
+                child: Container(
+                  padding: const EdgeInsets.all(2),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.56),
+                    borderRadius: BorderRadius.circular(5),
+                  ),
+                  child: Icon(
+                    Icons.zoom_in_rounded,
+                    size: size <= 38 ? 10 : 12,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+            ],
+          )
+        : inner,
   );
+
+  if (hasPhoto && zoomContext != null) {
+    return GestureDetector(
+      key: zoomTapKey,
+      behavior: HitTestBehavior.opaque,
+      onTap: () => _openToolPhotoZoom(zoomContext, item),
+      child: Tooltip(
+        message: 'แตะเพื่อซูมดูรูปเครื่องมือ',
+        child: box,
+      ),
+    );
+  }
+  return box;
 }
 
-Widget _buildNullableToolThumbnail(ErpToolItemModel? item, {double size = 36}) {
-  if (item != null) return _buildToolThumbnail(item, size: size);
+Widget _buildNullableToolThumbnail(
+  ErpToolItemModel? item, {
+  double size = 36,
+  BuildContext? zoomContext,
+  bool showZoomBadge = true,
+  Key? zoomTapKey,
+}) {
+  if (item != null) {
+    return _buildToolThumbnail(
+      item,
+      size: size,
+      zoomContext: zoomContext,
+      showZoomBadge: showZoomBadge,
+      zoomTapKey: zoomTapKey,
+    );
+  }
   final iconSize = (size * 0.48).clamp(15.0, 22.0);
   final radius = size <= 38 ? 8.0 : 10.0;
   return Container(
@@ -402,10 +483,16 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
     await _reload();
     if (!mounted) return;
     if (_session != null && !_sessionExpired && !_sessionFailed) {
-      // Automatically pull latest tools/checkouts from other devices on open
-      CloudSyncService.instance.syncIfStale(
-        minInterval: const Duration(seconds: 5),
-      );
+      // Automatically pull latest tools/checkouts from other devices on open.
+      // When local tool list is empty (e.g. second device / phone), force a full
+      // pull without re-uploading cached catalog prices (v0.3.32).
+      if (_tools.isEmpty) {
+        CloudSyncService.instance.syncNow(forceFullPull: true);
+      } else {
+        CloudSyncService.instance.syncIfStale(
+          minInterval: const Duration(seconds: 5),
+        );
+      }
     }
   }
 
@@ -485,10 +572,9 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
   Future<void> _syncNow({bool forceFullPull = false}) async {
     if (_syncing) return;
     setState(() => _syncing = true);
-    if (forceFullPull || _tools.isEmpty) {
-      await AppDatabase.instance.saveLastSyncedAt(null);
-    }
-    final res = await CloudSyncService.instance.syncNow();
+    final res = await CloudSyncService.instance.syncNow(
+      forceFullPull: forceFullPull || _tools.isEmpty,
+    );
     await _reload();
     if (!mounted) return;
     setState(() => _syncing = false);
@@ -501,8 +587,7 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
     try {
       final marked =
           await AppDatabase.instance.markAllActiveLocalToolsPendingForReupload();
-      await AppDatabase.instance.saveLastSyncedAt(null);
-      final res = await CloudSyncService.instance.syncNow();
+      final res = await CloudSyncService.instance.syncNow(forceFullPull: true);
       await _reload();
       if (!mounted) return;
       showToolkitSnackBar(
@@ -641,6 +726,7 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
     final createdSlipNo = await showModalBottomSheet<String?>(
       context: context,
       isScrollControlled: true,
+      enableDrag: false,
       useSafeArea: true,
       builder: (_) => _ToolCheckoutSheet(
         tools: availTools,
@@ -676,6 +762,7 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
     final saved = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
+      enableDrag: false,
       useSafeArea: true,
       builder: (_) => _ToolReturnSheet(
         checkout: checkout,
@@ -693,6 +780,7 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
     final saved = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
+      enableDrag: false,
       useSafeArea: true,
       builder: (_) => _ToolSlipReturnSheet(
         group: group,
@@ -716,6 +804,7 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
     final saved = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
+      enableDrag: false,
       useSafeArea: true,
       builder: (_) => _ToolSlipSignatureSheet(
         group: group,
@@ -1004,32 +1093,58 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
                       );
                     }
                     if (_pendingToolCount > 0) {
+                      final hasErr = syncSt.lastError != null &&
+                          syncSt.lastError!.trim().isNotEmpty;
                       return Container(
                         key: const ValueKey('tools_pending_sync_banner'),
                         width: double.infinity,
-                        color: const Color(0xFFFFFBEB),
+                        color: hasErr
+                            ? const Color(0xFFFEF2F2)
+                            : const Color(0xFFFFFBEB),
                         padding: const EdgeInsets.symmetric(
                           horizontal: 12,
                           vertical: 5,
                         ),
                         child: Row(
                           children: [
-                            const Icon(
-                              Icons.cloud_upload_outlined,
+                            Icon(
+                              hasErr
+                                  ? Icons.cloud_off_rounded
+                                  : Icons.cloud_upload_outlined,
                               size: 16,
-                              color: Color(0xFFB45309),
+                              color: hasErr
+                                  ? const Color(0xFFDC2626)
+                                  : const Color(0xFFB45309),
                             ),
                             const SizedBox(width: 6),
                             Expanded(
-                              child: Text(
-                                'มีเครื่องมือ/ใบเบิกรอส่งขึ้นคลาวด์ $_pendingToolCount รายการ',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: Color(0xFF92400E),
-                                ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    'มีเครื่องมือ/ใบเบิกรอส่งขึ้นคลาวด์ $_pendingToolCount รายการ',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: hasErr
+                                          ? const Color(0xFF991B1B)
+                                          : const Color(0xFF92400E),
+                                    ),
+                                  ),
+                                  if (hasErr)
+                                    Text(
+                                      syncSt.lastError!,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 10.5,
+                                        color: Color(0xFFB91C1C),
+                                      ),
+                                    ),
+                                ],
                               ),
                             ),
                             TextButton(
@@ -1040,13 +1155,15 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
                                   horizontal: 8,
                                   vertical: 2,
                                 ),
-                                backgroundColor: const Color(0xFFD97706),
+                                backgroundColor: hasErr
+                                    ? const Color(0xFFDC2626)
+                                    : const Color(0xFFD97706),
                                 foregroundColor: Colors.white,
                               ),
                               onPressed: () => _syncNow(),
-                              child: const Text(
-                                'ส่งขึ้นคลาวด์',
-                                style: TextStyle(
+                              child: Text(
+                                hasErr ? 'ลองส่งใหม่' : 'ส่งขึ้นคลาวด์',
+                                style: const TextStyle(
                                   fontSize: 11,
                                   fontWeight: FontWeight.w700,
                                 ),
@@ -1356,7 +1473,12 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  _buildToolThumbnail(t, size: 46),
+                  _buildToolThumbnail(
+                    t,
+                    size: 46,
+                    zoomContext: context,
+                    zoomTapKey: ValueKey('tool_list_thumb_zoom_${t.id}'),
+                  ),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Column(
@@ -1751,7 +1873,11 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
                   children: [
                     KeyedSubtree(
                       key: ValueKey('tool_slip_line_thumb_${c.id}'),
-                      child: _buildNullableToolThumbnail(t, size: 34),
+                      child: _buildNullableToolThumbnail(
+                        t,
+                        size: 34,
+                        zoomContext: context,
+                      ),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
@@ -2141,12 +2267,16 @@ class _ToolMasterEditorSheetState extends State<_ToolMasterEditorSheet> {
                 _buildToolThumbnail(
                   ErpToolItemModel(
                     id: 'preview',
-                    toolCode: '',
-                    name: '',
+                    toolCode: _codeCtrl.text.trim(),
+                    name: _nameCtrl.text.trim(),
+                    category: _catCtrl.text.trim(),
+                    brandModel: _brandCtrl.text.trim(),
+                    location: _locCtrl.text.trim(),
                     imageUrl: _imageUrl,
                     updatedAt: '',
                   ),
                   size: 60,
+                  zoomContext: context,
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -2569,117 +2699,139 @@ class _ToolCheckoutSheetState extends State<_ToolCheckoutSheet> {
                         final t = filtered[idx];
                         final qty = _selectedQty[t.id] ?? 0;
                         final picked = qty > 0;
-                        return InkWell(
-                          key: ValueKey('tool_pick_${t.id}'),
-                          onTap: () => setState(() {
-                            if (picked) {
-                              _selectedQty.remove(t.id);
-                            } else {
-                              _selectedQty[t.id] = 1.0;
-                            }
-                          }),
-                          child: Container(
-                            color: picked
-                                ? const Color(0xFFFFFBEB)
-                                : Colors.white,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 6,
-                            ),
-                            child: Row(
-                              children: [
-                                Icon(
-                                  picked
-                                      ? Icons.check_box_rounded
-                                      : Icons.check_box_outline_blank_rounded,
-                                  size: 20,
-                                  color: picked
-                                      ? const Color(0xFFD97706)
-                                      : ToolkitColors.slateMuted,
+                        void toggleTool() => setState(() {
+                              if (picked) {
+                                _selectedQty.remove(t.id);
+                              } else {
+                                _selectedQty[t.id] = 1.0;
+                              }
+                            });
+                        return Container(
+                          color: picked
+                              ? const Color(0xFFFFFBEB)
+                              : Colors.white,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 6,
+                          ),
+                          child: Row(
+                            children: [
+                              InkWell(
+                                onTap: toggleTool,
+                                borderRadius: BorderRadius.circular(6),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 2,
+                                    vertical: 8,
+                                  ),
+                                  child: Icon(
+                                    picked
+                                        ? Icons.check_box_rounded
+                                        : Icons.check_box_outline_blank_rounded,
+                                    size: 20,
+                                    color: picked
+                                        ? const Color(0xFFD97706)
+                                        : ToolkitColors.slateMuted,
+                                  ),
                                 ),
-                                const SizedBox(width: 8),
-                                KeyedSubtree(
-                                  key: ValueKey('tool_pick_thumb_${t.id}'),
-                                  child: _buildToolThumbnail(t, size: 42),
+                              ),
+                              const SizedBox(width: 6),
+                              KeyedSubtree(
+                                key: ValueKey('tool_pick_thumb_${t.id}'),
+                                child: _buildToolThumbnail(
+                                  t,
+                                  size: 42,
+                                  zoomContext: context,
+                                  zoomTapKey: ValueKey('tool_pick_thumb_zoom_${t.id}'),
                                 ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        '${t.toolCode} · ${t.name}',
-                                        style: const TextStyle(
-                                          fontSize: 12.5,
-                                          fontWeight: FontWeight.w700,
-                                          color: ToolkitColors.slateDark,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: InkWell(
+                                  key: ValueKey('tool_pick_${t.id}'),
+                                  onTap: toggleTool,
+                                  borderRadius: BorderRadius.circular(8),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 4,
+                                    ),
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          '${t.toolCode} · ${t.name}',
+                                          style: const TextStyle(
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: ToolkitColors.slateDark,
+                                          ),
+                                          overflow: TextOverflow.ellipsis,
                                         ),
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                      Text(
-                                        [
-                                          'พร้อมเบิก ${_fmtToolQty(t.availableQty)} ${t.unit}',
-                                          if (t.brandModel.isNotEmpty) t.brandModel,
-                                        ].join(' · '),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          fontSize: 11,
-                                          color: ToolkitColors.slateMuted,
+                                        Text(
+                                          [
+                                            'พร้อมเบิก ${_fmtToolQty(t.availableQty)} ${t.unit}',
+                                            if (t.brandModel.isNotEmpty) t.brandModel,
+                                          ].join(' · '),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 11,
+                                            color: ToolkitColors.slateMuted,
+                                          ),
                                         ),
-                                      ),
-                                    ],
+                                      ],
+                                    ),
                                   ),
                                 ),
-                                if (picked) ...[
-                                  IconButton(
-                                    visualDensity: VisualDensity.compact,
-                                    padding: EdgeInsets.zero,
-                                    constraints: const BoxConstraints(
-                                      minWidth: 28,
-                                      minHeight: 28,
-                                    ),
-                                    onPressed: () => setState(() {
-                                      final next = qty - 1;
-                                      if (next <= 0) {
-                                        _selectedQty.remove(t.id);
-                                      } else {
-                                        _selectedQty[t.id] = next;
-                                      }
-                                    }),
-                                    icon: const Icon(
-                                      Icons.remove_circle_outline,
-                                      size: 20,
-                                    ),
+                              ),
+                              if (picked) ...[
+                                IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  padding: EdgeInsets.zero,
+                                  constraints: const BoxConstraints(
+                                    minWidth: 28,
+                                    minHeight: 28,
                                   ),
-                                  Text(
-                                    _fmtToolQty(qty),
-                                    style: const TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w800,
-                                    ),
+                                  onPressed: () => setState(() {
+                                    final next = qty - 1;
+                                    if (next <= 0) {
+                                      _selectedQty.remove(t.id);
+                                    } else {
+                                      _selectedQty[t.id] = next;
+                                    }
+                                  }),
+                                  icon: const Icon(
+                                    Icons.remove_circle_outline,
+                                    size: 20,
                                   ),
-                                  IconButton(
-                                    visualDensity: VisualDensity.compact,
-                                    padding: EdgeInsets.zero,
-                                    constraints: const BoxConstraints(
-                                      minWidth: 28,
-                                      minHeight: 28,
-                                    ),
-                                    onPressed: qty < t.availableQty
-                                        ? () => setState(() {
-                                              _selectedQty[t.id] =
-                                                  (qty + 1).clamp(1, t.availableQty);
-                                            })
-                                        : null,
-                                    icon: const Icon(
-                                      Icons.add_circle_outline,
-                                      size: 20,
-                                    ),
+                                ),
+                                Text(
+                                  _fmtToolQty(qty),
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w800,
                                   ),
-                                ],
+                                ),
+                                IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  padding: EdgeInsets.zero,
+                                  constraints: const BoxConstraints(
+                                    minWidth: 28,
+                                    minHeight: 28,
+                                  ),
+                                  onPressed: qty < t.availableQty
+                                      ? () => setState(() {
+                                            _selectedQty[t.id] =
+                                                (qty + 1).clamp(1, t.availableQty);
+                                          })
+                                      : null,
+                                  icon: const Icon(
+                                    Icons.add_circle_outline,
+                                    size: 20,
+                                  ),
+                                ),
                               ],
-                            ),
+                            ],
                           ),
                         );
                       },
@@ -2974,7 +3126,11 @@ class _ToolReturnSheetState extends State<_ToolReturnSheet> {
           children: [
             Row(
               children: [
-                _buildNullableToolThumbnail(widget.tool, size: 42),
+                _buildNullableToolThumbnail(
+                  widget.tool,
+                  size: 42,
+                  zoomContext: context,
+                ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Column(
@@ -3306,7 +3462,11 @@ class _ToolSlipReturnSheetState extends State<_ToolSlipReturnSheet> {
                           children: [
                             KeyedSubtree(
                               key: ValueKey('tool_slip_ret_thumb_${l.id}'),
-                              child: _buildNullableToolThumbnail(t, size: 38),
+                              child: _buildNullableToolThumbnail(
+                                t,
+                                size: 38,
+                                zoomContext: context,
+                              ),
                             ),
                             const SizedBox(width: 10),
                             Expanded(

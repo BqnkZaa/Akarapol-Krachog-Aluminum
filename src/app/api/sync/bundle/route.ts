@@ -45,6 +45,7 @@ import {
 } from "@/lib/erp-api-helpers";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 function isPrismaUniqueConflict(err: unknown): boolean {
   return (
@@ -421,128 +422,231 @@ export async function POST(request: Request) {
     }
 
     // 2. Formula Overrides / Custom Systems / Price Overrides (OWNER & OFFICE push)
-    if (canOffice && Array.isArray(mutations.formulaOverrides)) {
+    // Batch-prefetch existing timestamps in 1 query per entity type so large initial
+    // pushes never hit serverless timeouts (even on legacy APKs pushing 700+ cached rows).
+    if (canOffice && Array.isArray(mutations.formulaOverrides) && mutations.formulaOverrides.length > 0) {
+      const validFormulas: Array<{ f: JsonRecord; patternId: string }> = [];
       for (const raw of mutations.formulaOverrides) {
         if (!isPlainObject(raw)) continue;
-        const f = raw;
-        const patternId = String(f.patternId ?? "").trim();
+        const patternId = String(raw.patternId ?? "").trim();
         if (!patternId) continue;
-        const existing = await prisma.erpFormulaOverride.findUnique({ where: { patternId }, select: { updatedAt: true } });
-        if (!isIncomingNewer(f.updatedAt, existing?.updatedAt ?? null)) {
-          if (existing && !staleFormulaIds.includes(patternId)) staleFormulaIds.push(patternId);
-          continue;
-        }
-
-        await prisma.erpFormulaOverride.upsert({
-          where: { patternId },
-          create: {
-            patternId,
-            formulaJson: typeof f.formulaJson === "string" ? f.formulaJson : JSON.stringify(f.formulaJson ?? {}),
-            updatedById: user.id,
-            deletedAt: parseIsoOrNull(f.deletedAt),
-          },
-          update: {
-            formulaJson: typeof f.formulaJson === "string" ? f.formulaJson : JSON.stringify(f.formulaJson ?? {}),
-            updatedById: user.id,
-            deletedAt: parseIsoOrNull(f.deletedAt),
-          },
+        validFormulas.push({ f: raw, patternId });
+      }
+      if (validFormulas.length > 0) {
+        const existingRows = await prisma.erpFormulaOverride.findMany({
+          where: { patternId: { in: Array.from(new Set(validFormulas.map((x) => x.patternId))) } },
+          select: { patternId: true, updatedAt: true, formulaJson: true, deletedAt: true },
         });
-        appliedCounts.formulaOverrides++;
+        const existingMap = new Map(existingRows.map((r) => [r.patternId, r]));
+        const toUpsert: Array<{
+          patternId: string;
+          formulaJson: string;
+          deletedAt: Date | null;
+        }> = [];
+        for (const { f, patternId } of validFormulas) {
+          const existing = existingMap.get(patternId) ?? null;
+          if (!isIncomingNewer(f.updatedAt, existing?.updatedAt ?? null)) {
+            if (existing && !staleFormulaIds.includes(patternId)) {
+              staleFormulaIds.push(patternId);
+            }
+            continue;
+          }
+          const nextFormulaJson =
+            typeof f.formulaJson === "string"
+              ? f.formulaJson
+              : JSON.stringify(f.formulaJson ?? {});
+          const nextDeletedAt = parseIsoOrNull(f.deletedAt);
+          if (
+            existing &&
+            existing.formulaJson === nextFormulaJson &&
+            Boolean(existing.deletedAt) === Boolean(nextDeletedAt)
+          ) {
+            continue;
+          }
+          toUpsert.push({
+            patternId,
+            formulaJson: nextFormulaJson,
+            deletedAt: nextDeletedAt,
+          });
+        }
+        for (let i = 0; i < toUpsert.length; i += 20) {
+          const batch = toUpsert.slice(i, i + 20);
+          await prisma.$transaction(
+            batch.map((item) =>
+              prisma.erpFormulaOverride.upsert({
+                where: { patternId: item.patternId },
+                create: {
+                  patternId: item.patternId,
+                  formulaJson: item.formulaJson,
+                  updatedById: user.id,
+                  deletedAt: item.deletedAt,
+                },
+                update: {
+                  formulaJson: item.formulaJson,
+                  updatedById: user.id,
+                  deletedAt: item.deletedAt,
+                },
+              })
+            )
+          );
+          appliedCounts.formulaOverrides += batch.length;
+        }
       }
     }
 
-    if (canOffice && Array.isArray(mutations.customSystems)) {
+    if (canOffice && Array.isArray(mutations.customSystems) && mutations.customSystems.length > 0) {
+      const validSystems: Array<{ s: JsonRecord; id: string }> = [];
       for (const raw of mutations.customSystems) {
         if (!isPlainObject(raw)) continue;
-        const s = raw;
-        const id = String(s.id ?? "").trim();
+        const id = String(raw.id ?? "").trim();
         if (!id) continue;
-        const existing = await prisma.erpCustomSystem.findUnique({ where: { id }, select: { updatedAt: true } });
-        if (!isIncomingNewer(s.updatedAt, existing?.updatedAt ?? null)) {
-          if (existing && !staleSystemIds.includes(id)) staleSystemIds.push(id);
-          continue;
-        }
-
-        const profileImagesJsonValue =
-          s.profileImagesJson !== undefined
-            ? typeof s.profileImagesJson === "string"
-              ? s.profileImagesJson
-              : JSON.stringify(s.profileImagesJson ?? {})
-            : undefined;
-        const baseData = {
-          categoryId:
-            typeof s.categoryId === "string" && s.categoryId.trim() && s.categoryId.trim() !== "custom"
-              ? s.categoryId.trim()
-              : "cat2_pattana",
-          brandId: String(s.brandId ?? "custom"),
-          brandTitle: String(s.brandTitle ?? "Custom"),
-          priceBrandKey: String(s.priceBrandKey ?? "CUSTOM"),
-          systemTitle: String(s.systemTitle ?? "ระบบกำหนดเอง"),
-          patternTitle: String(s.patternTitle ?? "รูปแบบกำหนดเอง"),
-          patternSubtitle: String(s.patternSubtitle ?? ""),
-          tableMode: String(s.tableMode ?? "standardMultiRow"),
-          auxType: String(s.auxType ?? "none"),
-          auxLabel: s.auxLabel ? String(s.auxLabel) : null,
-          formulaJson: typeof s.formulaJson === "string" ? s.formulaJson : JSON.stringify(s.formulaJson ?? {}),
-          enabled: s.enabled !== false,
-          updatedById: user.id,
-          deletedAt: parseIsoOrNull(s.deletedAt),
-        };
-        await prisma.erpCustomSystem.upsert({
-          where: { id },
-          create: {
-            id,
-            ...baseData,
-            brandLogoPath: s.brandLogoPath ? String(s.brandLogoPath) : null,
-            patternImagePath: s.patternImagePath ? String(s.patternImagePath) : null,
-            profileImagesJson: profileImagesJsonValue ?? "{}",
-          },
-          update: {
-            ...baseData,
-            ...(s.brandLogoPath !== undefined && {
-              brandLogoPath: s.brandLogoPath ? String(s.brandLogoPath) : null,
-            }),
-            ...(s.patternImagePath !== undefined && {
-              patternImagePath: s.patternImagePath ? String(s.patternImagePath) : null,
-            }),
-            ...(profileImagesJsonValue !== undefined && {
-              profileImagesJson: profileImagesJsonValue,
-            }),
-          },
+        validSystems.push({ s: raw, id });
+      }
+      if (validSystems.length > 0) {
+        const existingRows = await prisma.erpCustomSystem.findMany({
+          where: { id: { in: Array.from(new Set(validSystems.map((x) => x.id))) } },
+          select: { id: true, updatedAt: true },
         });
-        appliedCounts.customSystems++;
+        const existingMap = new Map(existingRows.map((r) => [r.id, r.updatedAt]));
+        const ops = [];
+        for (const { s, id } of validSystems) {
+          const existingUpd = existingMap.get(id) ?? null;
+          if (!isIncomingNewer(s.updatedAt, existingUpd)) {
+            if (existingUpd && !staleSystemIds.includes(id)) {
+              staleSystemIds.push(id);
+            }
+            continue;
+          }
+          const profileImagesJsonValue =
+            s.profileImagesJson !== undefined
+              ? typeof s.profileImagesJson === "string"
+                ? s.profileImagesJson
+                : JSON.stringify(s.profileImagesJson ?? {})
+              : undefined;
+          const baseData = {
+            categoryId:
+              typeof s.categoryId === "string" && s.categoryId.trim() && s.categoryId.trim() !== "custom"
+                ? s.categoryId.trim()
+                : "cat2_pattana",
+            brandId: String(s.brandId ?? "custom"),
+            brandTitle: String(s.brandTitle ?? "Custom"),
+            priceBrandKey: String(s.priceBrandKey ?? "CUSTOM"),
+            systemTitle: String(s.systemTitle ?? "ระบบกำหนดเอง"),
+            patternTitle: String(s.patternTitle ?? "รูปแบบกำหนดเอง"),
+            patternSubtitle: String(s.patternSubtitle ?? ""),
+            tableMode: String(s.tableMode ?? "standardMultiRow"),
+            auxType: String(s.auxType ?? "none"),
+            auxLabel: s.auxLabel ? String(s.auxLabel) : null,
+            formulaJson: typeof s.formulaJson === "string" ? s.formulaJson : JSON.stringify(s.formulaJson ?? {}),
+            enabled: s.enabled !== false,
+            updatedById: user.id,
+            deletedAt: parseIsoOrNull(s.deletedAt),
+          };
+          ops.push(
+            prisma.erpCustomSystem.upsert({
+              where: { id },
+              create: {
+                id,
+                ...baseData,
+                brandLogoPath: s.brandLogoPath ? String(s.brandLogoPath) : null,
+                patternImagePath: s.patternImagePath ? String(s.patternImagePath) : null,
+                profileImagesJson: profileImagesJsonValue ?? "{}",
+              },
+              update: {
+                ...baseData,
+                ...(s.brandLogoPath !== undefined && {
+                  brandLogoPath: s.brandLogoPath ? String(s.brandLogoPath) : null,
+                }),
+                ...(s.patternImagePath !== undefined && {
+                  patternImagePath: s.patternImagePath ? String(s.patternImagePath) : null,
+                }),
+                ...(profileImagesJsonValue !== undefined && {
+                  profileImagesJson: profileImagesJsonValue,
+                }),
+              },
+            })
+          );
+        }
+        for (let i = 0; i < ops.length; i += 15) {
+          const batch = ops.slice(i, i + 15);
+          await prisma.$transaction(batch);
+          appliedCounts.customSystems += batch.length;
+        }
       }
     }
 
-    if (canOffice && Array.isArray(mutations.priceOverrides)) {
+    if (canOffice && Array.isArray(mutations.priceOverrides) && mutations.priceOverrides.length > 0) {
+      const validPrices: Array<{ p: JsonRecord; key: string }> = [];
       for (const raw of mutations.priceOverrides) {
         if (!isPlainObject(raw)) continue;
-        const p = raw;
-        const key = String(p.key ?? "").trim();
+        const key = String(raw.key ?? "").trim();
         if (!key) continue;
-        const existing = await prisma.erpPriceOverride.findUnique({ where: { key }, select: { updatedAt: true } });
-        if (!isIncomingNewer(p.updatedAt, existing?.updatedAt ?? null)) {
-          if (existing && !stalePriceKeys.includes(key)) stalePriceKeys.push(key);
-          continue;
-        }
-
-        await prisma.erpPriceOverride.upsert({
-          where: { key },
-          create: {
+        validPrices.push({ p: raw, key });
+      }
+      if (validPrices.length > 0) {
+        const existingRows = await prisma.erpPriceOverride.findMany({
+          where: { key: { in: Array.from(new Set(validPrices.map((x) => x.key))) } },
+          select: { key: true, updatedAt: true, payloadJson: true, deletedAt: true },
+        });
+        const existingMap = new Map(existingRows.map((r) => [r.key, r]));
+        const toUpsert: Array<{
+          key: string;
+          kind: string;
+          payloadJson: string;
+          deletedAt: Date | null;
+        }> = [];
+        for (const { p, key } of validPrices) {
+          const existing = existingMap.get(key) ?? null;
+          if (!isIncomingNewer(p.updatedAt, existing?.updatedAt ?? null)) {
+            if (existing && !stalePriceKeys.includes(key)) {
+              stalePriceKeys.push(key);
+            }
+            continue;
+          }
+          const nextPayloadJson =
+            typeof p.payloadJson === "string"
+              ? p.payloadJson
+              : JSON.stringify(p.payloadJson ?? {});
+          const nextDeletedAt = parseIsoOrNull(p.deletedAt);
+          // Skip no-op re-uploads when payload & deletion state are identical
+          if (
+            existing &&
+            existing.payloadJson === nextPayloadJson &&
+            Boolean(existing.deletedAt) === Boolean(nextDeletedAt)
+          ) {
+            continue;
+          }
+          toUpsert.push({
             key,
             kind: String(p.kind ?? "PROFILE"),
-            payloadJson: typeof p.payloadJson === "string" ? p.payloadJson : JSON.stringify(p.payloadJson ?? {}),
-            updatedById: user.id,
-            deletedAt: parseIsoOrNull(p.deletedAt),
-          },
-          update: {
-            kind: String(p.kind ?? "PROFILE"),
-            payloadJson: typeof p.payloadJson === "string" ? p.payloadJson : JSON.stringify(p.payloadJson ?? {}),
-            updatedById: user.id,
-            deletedAt: parseIsoOrNull(p.deletedAt),
-          },
-        });
-        appliedCounts.priceOverrides++;
+            payloadJson: nextPayloadJson,
+            deletedAt: nextDeletedAt,
+          });
+        }
+        for (let i = 0; i < toUpsert.length; i += 40) {
+          const batch = toUpsert.slice(i, i + 40);
+          await prisma.$transaction(
+            batch.map((item) =>
+              prisma.erpPriceOverride.upsert({
+                where: { key: item.key },
+                create: {
+                  key: item.key,
+                  kind: item.kind,
+                  payloadJson: item.payloadJson,
+                  updatedById: user.id,
+                  deletedAt: item.deletedAt,
+                },
+                update: {
+                  kind: item.kind,
+                  payloadJson: item.payloadJson,
+                  updatedById: user.id,
+                  deletedAt: item.deletedAt,
+                },
+              })
+            )
+          );
+          appliedCounts.priceOverrides += batch.length;
+        }
       }
     }
 
@@ -1911,9 +2015,11 @@ export async function POST(request: Request) {
                 create: { id, ...metaData, checkedOutQty: 0 },
                 update: metaData,
               });
-              await recomputeToolCheckedOutQtyTx(tx, id);
+              if (existing) {
+                await recomputeToolCheckedOutQtyTx(tx, id);
+              }
               return { skipped: false, lwwStale: false };
-            });
+            }, { maxWait: 10000, timeout: 15000 });
             break;
           } catch (tErr) {
             if (isPrismaUniqueConflict(tErr) && attempt < 2) continue;
@@ -2172,7 +2278,7 @@ export async function POST(request: Request) {
                 checkout: saved,
                 rekeyedFrom,
               };
-            });
+            }, { maxWait: 10000, timeout: 15000 });
 
             if (chkRes.notFound) {
               if (!rejectedToolCheckoutIds.includes(id)) {

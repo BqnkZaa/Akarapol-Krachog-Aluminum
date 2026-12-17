@@ -3184,9 +3184,11 @@ class _ProjectPricingScreenState extends State<ProjectPricingScreen> {
           final qtyPanelMaxH = (constraints.maxHeight * 0.35).clamp(0.0, 200.0);
           return Column(
             children: [
-              // Quick Quantity Adjuster Bar before Quotation (hidden while keyboard is open to avoid landscape overflow)
-              if (_workingProject.items.isNotEmpty && !kbOpen)
-                Container(
+              // Quick Quantity Adjuster Bar before Quotation (keep fixed slot so
+              // Expanded(PricingWorkspaceWidget) NEVER remounts/loses focus when keyboard opens)
+              (_workingProject.items.isNotEmpty && !kbOpen)
+                  ? Container(
+                  key: const ValueKey('proj_pricing_qty_bar'),
                   width: double.infinity,
                   decoration: const BoxDecoration(
                     color: Colors.white,
@@ -3316,9 +3318,12 @@ class _ProjectPricingScreenState extends State<ProjectPricingScreen> {
                     ),
                 ],
               ),
-            ),
+            )
+                  : const SizedBox.shrink(key: ValueKey('proj_pricing_qty_hidden')),
           Expanded(
+            key: const ValueKey('proj_pricing_workspace_expanded'),
             child: PricingWorkspaceWidget(
+              key: ValueKey('proj_pricing_workspace_${_workingProject.id ?? 'local'}'),
               barGroups: _packedGroups,
               glasses: _projectGlasses,
               openingAreaSqM: _projectOpeningAreaSqM,
@@ -3358,8 +3363,9 @@ class _ProjectPricingScreenState extends State<ProjectPricingScreen> {
               },
             ),
           ),
-          if (!kbOpen)
-            Container(
+          (!kbOpen)
+              ? Container(
+            key: const ValueKey('proj_pricing_cta_bar'),
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
             decoration: const BoxDecoration(
               color: Colors.white,
@@ -3393,7 +3399,8 @@ class _ProjectPricingScreenState extends State<ProjectPricingScreen> {
                 ),
               ),
             ),
-          ),
+          )
+              : const SizedBox.shrink(key: ValueKey('proj_pricing_cta_hidden')),
         ],
       );
         },

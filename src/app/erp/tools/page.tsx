@@ -1071,7 +1071,11 @@ export default function ErpToolsPage() {
                         <img
                           src={t.imageUrl}
                           alt={t.name}
-                          className="w-full h-full object-cover"
+                          data-zoomable="true"
+                          data-zoom-title={`${t.toolCode} · ${t.name}`}
+                          data-zoom-subtitle={[t.category, t.brandModel, t.location ? `เก็บที่: ${t.location}` : ""].filter(Boolean).join(" · ")}
+                          title="คลิกเพื่อซูมดูรูปเครื่องมือ"
+                          className="w-full h-full object-cover cursor-zoom-in hover:scale-105 transition-transform"
                         />
                       ) : (
                         <Wrench className="w-6 h-6 text-slate-400" />
@@ -1812,7 +1816,11 @@ export default function ErpToolsPage() {
                                 <img
                                   src={t.imageUrl}
                                   alt={t.name}
-                                  className="w-full h-full object-cover"
+                                  data-zoomable="true"
+                                  data-zoom-title={`${t.toolCode} · ${t.name}`}
+                                  data-zoom-subtitle={[t.category, t.brandModel, t.location ? `เก็บที่: ${t.location}` : ""].filter(Boolean).join(" · ")}
+                                  title="คลิกเพื่อซูมดูรูปเครื่องมือ"
+                                  className="w-full h-full object-cover cursor-zoom-in hover:scale-105 transition-transform"
                                 />
                               ) : (
                                 <Wrench className="w-4 h-4 text-slate-400" />
@@ -2251,7 +2259,11 @@ export default function ErpToolsPage() {
                               <img
                                 src={l.tool.imageUrl}
                                 alt={l.tool.name || "เครื่องมือ"}
-                                className="w-full h-full object-cover"
+                                data-zoomable="true"
+                                data-zoom-title={l.tool.toolCode ? `${l.tool.toolCode} · ${l.tool.name}` : l.tool.name || "รูปเครื่องมือ"}
+                                data-zoom-subtitle={l.tool.category || ""}
+                                title="คลิกเพื่อซูมดูรูปเครื่องมือ"
+                                className="w-full h-full object-cover cursor-zoom-in hover:scale-105 transition-transform"
                               />
                             ) : (
                               <Wrench className="w-4 h-4 text-slate-400" />

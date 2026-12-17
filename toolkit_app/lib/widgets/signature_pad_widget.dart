@@ -1,8 +1,55 @@
 import 'dart:convert';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import '../screens/theme_tokens.dart';
+
+/// Eager single-pointer gesture recognizer that claims the gesture arena
+/// IMMEDIATELY on pointer down so parent ScrollViews / BottomSheets NEVER
+/// steal vertical or diagonal S-Pen / finger signature strokes.
+class _EagerSignatureGestureRecognizer extends OneSequenceGestureRecognizer {
+  ValueChanged<Offset>? onStart;
+  ValueChanged<Offset>? onUpdate;
+  VoidCallback? onEnd;
+  int? _activePointer;
+
+  _EagerSignatureGestureRecognizer({super.debugOwner});
+
+  @override
+  bool isPointerAllowed(PointerDownEvent event) {
+    if (_activePointer != null) return false;
+    return super.isPointerAllowed(event);
+  }
+
+  @override
+  void addAllowedPointer(PointerDownEvent event) {
+    _activePointer = event.pointer;
+    startTrackingPointer(event.pointer, event.transform);
+    resolve(GestureDisposition.accepted);
+    onStart?.call(event.localPosition);
+  }
+
+  @override
+  void handleEvent(PointerEvent event) {
+    if (event.pointer != _activePointer) return;
+    if (event is PointerMoveEvent) {
+      onUpdate?.call(event.localPosition);
+    } else if (event is PointerUpEvent || event is PointerCancelEvent) {
+      stopTrackingPointer(event.pointer);
+      _activePointer = null;
+      onEnd?.call();
+    }
+  }
+
+  @override
+  void didStopTrackingLastPointer(int pointer) {
+    _activePointer = null;
+  }
+
+  @override
+  String get debugDescription => 'eagerSignature';
+}
 
 /// Controller for [SignaturePadWidget] that tracks finger/stylus strokes and
 /// exports them as a compact transparent PNG data URL (`data:image/png;base64,...`).
@@ -46,6 +93,49 @@ class SignaturePadController extends ChangeNotifier {
     _strokes.clear();
     _clearedInitial = true;
     _initialDataUrl = '';
+    notifyListeners();
+  }
+
+  /// Synchronously copies strokes (proportionally scaled to the target canvas)
+  /// or imported PNG data URL from another [SignaturePadController], e.g. when
+  /// moving between inline and full-screen signing dialogs without raster blur.
+  void copyFrom(SignaturePadController other) {
+    _strokes.clear();
+    if (other._strokes.isNotEmpty) {
+      final srcW = other._lastCanvasSize.width > 1 ? other._lastCanvasSize.width : 360.0;
+      final srcH = other._lastCanvasSize.height > 1 ? other._lastCanvasSize.height : 130.0;
+      final dstW = _lastCanvasSize.width > 1 ? _lastCanvasSize.width : 360.0;
+      final dstH = _lastCanvasSize.height > 1 ? _lastCanvasSize.height : 130.0;
+      final sx = dstW / srcW;
+      final sy = dstH / srcH;
+      for (final stroke in other._strokes) {
+        _strokes.add(
+          stroke.map((p) => Offset(p.dx * sx, p.dy * sy)).toList(),
+        );
+      }
+      _clearedInitial = true;
+      _initialDataUrl = '';
+    } else if (other.initialDataUrl.isNotEmpty) {
+      _clearedInitial = false;
+      _initialDataUrl = other.initialDataUrl;
+    } else {
+      _clearedInitial = true;
+      _initialDataUrl = '';
+    }
+    notifyListeners();
+  }
+
+  /// Replaces the pad content with an exported PNG data URL.
+  void setImportedDataUrl(String dataUrl) {
+    final trimmed = dataUrl.trim();
+    _strokes.clear();
+    if (trimmed.isEmpty) {
+      _clearedInitial = true;
+      _initialDataUrl = '';
+    } else {
+      _clearedInitial = false;
+      _initialDataUrl = trimmed;
+    }
     notifyListeners();
   }
 
@@ -118,6 +208,7 @@ class SignaturePadWidget extends StatelessWidget {
   final String? sublabel;
   final SignaturePadController controller;
   final double height;
+  final bool showExpandButton;
 
   const SignaturePadWidget({
     super.key,
@@ -125,7 +216,103 @@ class SignaturePadWidget extends StatelessWidget {
     this.sublabel,
     required this.controller,
     this.height = 115,
+    this.showExpandButton = true,
   });
+
+  Future<void> _openExpandedSignDialog(BuildContext context) async {
+    final modalCtrl = SignaturePadController(
+      initialDataUrl: controller.initialDataUrl,
+    );
+    final media = MediaQuery.sizeOf(context);
+    final padH = (media.height * 0.42).clamp(200.0, 320.0);
+    final estPadW = (media.width - 64).clamp(260.0, 648.0);
+    modalCtrl.setCanvasSize(Size(estPadW, padH));
+    if (controller.hasDrawing) {
+      modalCtrl.copyFrom(controller);
+    }
+    final applied = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) {
+        return Dialog(
+          key: const ValueKey('signature_expanded_dialog'),
+          insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 680),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.draw_rounded, size: 18, color: Color(0xFFB45309)),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          sublabel != null && sublabel!.trim().isNotEmpty
+                              ? '$label ($sublabel)'
+                              : label,
+                          style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w800,
+                            color: ToolkitColors.slateDark,
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () => Navigator.pop(ctx, false),
+                        icon: const Icon(Icons.close_rounded),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  SignaturePadWidget(
+                    key: const ValueKey('signature_expanded_pad'),
+                    label: 'เซ็นลายเซ็นในกรอบใหญ่ (หน้าจอไม่เลื่อนตาม)',
+                    controller: modalCtrl,
+                    height: padH,
+                    showExpandButton: false,
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      OutlinedButton(
+                        onPressed: () => Navigator.pop(ctx, false),
+                        child: const Text('ยกเลิก'),
+                      ),
+                      const Spacer(),
+                      FilledButton.icon(
+                        key: const ValueKey('signature_expanded_btn_done'),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: const Color(0xFF059669),
+                          foregroundColor: Colors.white,
+                        ),
+                        onPressed: () => Navigator.pop(ctx, true),
+                        icon: const Icon(Icons.check_rounded, size: 18),
+                        label: const Text(
+                          'ใช้ลายเซ็นนี้',
+                          style: TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+    if (applied == true) {
+      controller.copyFrom(modalCtrl);
+    }
+    modalCtrl.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -155,6 +342,17 @@ class SignaturePadWidget extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
+                if (showExpandButton)
+                  TextButton.icon(
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      foregroundColor: ToolkitColors.royalBlue,
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    ),
+                    onPressed: () => _openExpandedSignDialog(context),
+                    icon: const Icon(Icons.open_in_full_rounded, size: 13),
+                    label: const Text('ขยายเซ็น', style: TextStyle(fontSize: 11.5)),
+                  ),
                 if (controller.hasAnySignature)
                   TextButton.icon(
                     style: TextButton.styleFrom(
@@ -186,15 +384,30 @@ class SignaturePadWidget extends StatelessWidget {
                 borderRadius: BorderRadius.circular(10),
                 child: LayoutBuilder(
                   builder: (ctx, constraints) {
-                    controller.setCanvasSize(
-                      Size(constraints.maxWidth, constraints.maxHeight),
-                    );
-                    return GestureDetector(
+                    final maxW = constraints.maxWidth;
+                    final maxH = constraints.maxHeight;
+                    controller.setCanvasSize(Size(maxW, maxH));
+                    Offset clampPos(Offset p) => Offset(
+                          p.dx.clamp(0.0, maxW > 0 ? maxW : 360.0),
+                          p.dy.clamp(0.0, maxH > 0 ? maxH : 130.0),
+                        );
+                    return RawGestureDetector(
                       behavior: HitTestBehavior.opaque,
-                      onPanDown: (details) =>
-                          controller.startStroke(details.localPosition),
-                      onPanUpdate: (details) =>
-                          controller.appendPoint(details.localPosition),
+                      gestures: <Type, GestureRecognizerFactory>{
+                        _EagerSignatureGestureRecognizer:
+                            GestureRecognizerFactoryWithHandlers<
+                                _EagerSignatureGestureRecognizer>(
+                          () => _EagerSignatureGestureRecognizer(
+                            debugOwner: this,
+                          ),
+                          (_EagerSignatureGestureRecognizer instance) {
+                            instance.onStart =
+                                (pos) => controller.startStroke(clampPos(pos));
+                            instance.onUpdate =
+                                (pos) => controller.appendPoint(clampPos(pos));
+                          },
+                        ),
+                      },
                       child: Stack(
                         fit: StackFit.expand,
                         children: [

@@ -1058,9 +1058,10 @@ class AppDatabase {
 
   Future<List<Map<String, dynamic>>> listFormulaOverridesForSync({
     String? sinceIso,
+    bool dirtyOnly = false,
   }) async {
     final dirtyIds = await _getDirtyFormulaIds();
-    final fullPush = sinceIso == null || sinceIso.isEmpty;
+    final fullPush = !dirtyOnly && (sinceIso == null || sinceIso.isEmpty);
     final all = await getAllFormulaOverrides();
     final out = <Map<String, dynamic>>[];
     final seen = <String>{};
@@ -1607,11 +1608,14 @@ class AppDatabase {
     _cachedMaterialRates?[override.rateKey] = override;
   }
 
-  Future<List<Map<String, dynamic>>> listPriceOverridesForSync({String? sinceIso}) async {
+  Future<List<Map<String, dynamic>>> listPriceOverridesForSync({
+    String? sinceIso,
+    bool dirtyOnly = false,
+  }) async {
     final db = await database;
     final out = <Map<String, dynamic>>[];
     final dirtyKeys = await _getDirtyPriceKeys();
-    final fullPush = sinceIso == null || sinceIso.isEmpty;
+    final fullPush = !dirtyOnly && (sinceIso == null || sinceIso.isEmpty);
     final seenDirty = <String>{};
 
     final profRows = await db.query('custom_prices');
@@ -2274,9 +2278,10 @@ class AppDatabase {
 
   Future<List<Map<String, dynamic>>> listCustomSystemsForSync({
     String? sinceIso,
+    bool dirtyOnly = false,
   }) async {
     final dirtyIds = await _getDirtyCustomSystemIds();
-    final fullPush = sinceIso == null || sinceIso.isEmpty;
+    final fullPush = !dirtyOnly && (sinceIso == null || sinceIso.isEmpty);
     final all = await listCustomProfileSystems();
     final out = <Map<String, dynamic>>[];
     final seen = <String>{};

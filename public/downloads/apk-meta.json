@@ -1,12 +1,12 @@
 {
-  "appName": "อัครพลกระจกอลูมิเนียม",
-  "packageId": "com.akkaraphon.toolkit",
-  "version": "0.3.31 (Auto Cross-Device Tool Sync & Photo Pagination)",
-  "fileName": "akkaraphon-toolkit.apk",
-  "sizeMb": "30.01",
-  "sha256": "54f9e9e7637078f19f4db926707379f8ff2080bd4b28e55bb4bc0cc3acfe8248",
-  "fastFileName": "akkaraphon-toolkit-arm64.apk",
-  "fastSizeMb": "21.40",
-  "fastSha256": "cf2d0156e1e5ee1a506617286e61c0485d5651fcbaffd80f19004b7c28a670b2",
-  "updatedAt": "16/12/2026 20:00 น."
+    "appName":  "อัครพลกระจกอลูมิเนียม",
+    "packageId":  "com.akkaraphon.toolkit",
+    "version":  "0.3.32 (Fast Cloud Sync, Pricing Keyboard Fix, Tool Photo Zoom \u0026 Locked Signature Pad)",
+    "fileName":  "akkaraphon-toolkit.apk",
+    "sizeMb":  "31.59",
+    "sha256":  "456a96e00f37372a7f46a4f2072b0a1b35345ead2f7da0c837de78257a09fcf7",
+    "fastFileName":  "akkaraphon-toolkit-arm64.apk",
+    "fastSizeMb":  "22.15",
+    "fastSha256":  "14e5b465a8c6ffe805c1ab9ad267ae08ad4f17303dd9aa85d96fb74bf98e7bcc",
+    "updatedAt":  "2026-12-17T02:07:05Z"
 }

@@ -2390,11 +2390,20 @@ class _ErpInventoryScreenState extends State<ErpInventoryScreen>
                 )
               : Column(
                   children: [
-                    if (MediaQuery.of(context).viewInsets.bottom <= 0) ...[
-                      _buildKpiBar(),
-                      _buildQuickActionBar(),
-                    ],
+                    MediaQuery.viewInsetsOf(context).bottom <= 0
+                        ? Column(
+                            key: const ValueKey('inv_top_bars'),
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              _buildKpiBar(),
+                              _buildQuickActionBar(),
+                            ],
+                          )
+                        : const SizedBox.shrink(
+                            key: ValueKey('inv_top_bars_hidden'),
+                          ),
                     Expanded(
+                      key: const ValueKey('inv_tab_bar_view_expanded'),
                       child: TabBarView(
                         controller: _tabCtrl,
                         children: [

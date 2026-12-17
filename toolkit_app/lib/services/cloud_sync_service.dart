@@ -217,6 +217,23 @@ class _PushChunk {
       toolItems.isEmpty &&
       toolCheckouts.isEmpty;
 
+  int get totalMutationCount =>
+      projMutations.length +
+      formulaOverrides.length +
+      customSystems.length +
+      priceOverrides.length +
+      (companyProfileDiscounts != null ? 1 : 0) +
+      contacts.length +
+      documents.length +
+      employees.length +
+      payrollRuns.length +
+      expenses.length +
+      whtCerts.length +
+      inventoryItems.length +
+      stockTransactions.length +
+      toolItems.length +
+      toolCheckouts.length;
+
   Map<String, dynamic> toMutationsMap() => {
         'projects': projMutations,
         'formulaOverrides': formulaOverrides,
@@ -247,6 +264,12 @@ class CloudSyncService {
 
   static const int maxPushChunkBytes = 600000;
   static const int maxProjectsPerChunk = 3;
+  static const int maxToolItemsPerChunk = 8;
+  static const int maxToolCheckoutsPerChunk = 20;
+  static const int maxFormulaOverridesPerChunk = 20;
+  static const int maxCustomSystemsPerChunk = 15;
+  static const int maxPriceOverridesPerChunk = 50;
+  static const int maxOtherItemsPerChunk = 40;
   static const int maxPullPages = 100;
   static const int _chunkEnvelopeOverheadBytes = 512;
   static const Duration logoutRemoteTimeout = Duration(seconds: 3);
@@ -256,6 +279,7 @@ class CloudSyncService {
   Future<CloudSyncResult>? _inFlightSync;
   bool _syncInFlight = false;
   bool _syncAgainRequested = false;
+  bool _syncAgainForceFullPull = false;
   DateTime? _lastAutoSyncAt;
   int _authTransitionDepth = 0;
   bool get _authTransitioning => _authTransitionDepth > 0;
@@ -653,19 +677,24 @@ class CloudSyncService {
     }
   }
 
-  Future<CloudSyncResult> syncNow() {
+  Future<CloudSyncResult> syncNow({bool forceFullPull = false}) {
     if (_authTransitioning) {
       return Future.value(_abortedSyncResult);
     }
     final active = _inFlightSync;
     if (active != null) {
       _syncAgainRequested = true;
+      if (forceFullPull) _syncAgainForceFullPull = true;
       return active;
     }
     late final Future<CloudSyncResult> future;
     _syncInFlight = true;
     _syncAgainRequested = false;
-    future = _runSyncWithCleanup(() => future);
+    _syncAgainForceFullPull = false;
+    future = _runSyncWithCleanup(
+      () => future,
+      forceFullPull: forceFullPull,
+    );
     _inFlightSync = future;
     return future;
   }
@@ -675,34 +704,41 @@ class CloudSyncService {
   /// opening cross-device screens like Tool Stock).
   Future<CloudSyncResult?> syncIfStale({
     Duration minInterval = const Duration(seconds: 15),
+    bool forceFullPull = false,
   }) async {
     if (_authTransitioning || _syncInFlight) return null;
     if (!state.value.loggedIn) return null;
     final last = _lastAutoSyncAt;
-    if (last != null && DateTime.now().difference(last) < minInterval) {
+    if (!forceFullPull &&
+        last != null &&
+        DateTime.now().difference(last) < minInterval) {
       return null;
     }
     _lastAutoSyncAt = DateTime.now();
-    return syncNow();
+    return syncNow(forceFullPull: forceFullPull);
   }
 
   Future<CloudSyncResult> _runSyncWithCleanup(
-    Future<CloudSyncResult> Function() selfRef,
-  ) async {
+    Future<CloudSyncResult> Function() selfRef, {
+    bool forceFullPull = false,
+  }) async {
     try {
-      var lastResult = await _performSyncNow();
+      var lastResult = await _performSyncNow(forceFullPull: forceFullPull);
       int followUpPass = 0;
       while (_syncAgainRequested &&
           !_authTransitioning &&
           lastResult.ok &&
           followUpPass < 3) {
+        final nextFullPull = _syncAgainForceFullPull;
         _syncAgainRequested = false;
+        _syncAgainForceFullPull = false;
         followUpPass++;
-        lastResult = await _performSyncNow();
+        lastResult = await _performSyncNow(forceFullPull: nextFullPull);
       }
       return lastResult;
     } finally {
       _syncAgainRequested = false;
+      _syncAgainForceFullPull = false;
       if (identical(_inFlightSync, selfRef())) {
         _inFlightSync = null;
         _syncInFlight = false;
@@ -747,9 +783,27 @@ class CloudSyncService {
         pendingToolCheckouts.isNotEmpty;
     if (!hasAny) return const [];
 
-    // Fast path check: if projects <= maxProjectsPerChunk and full payload <= maxPushChunkBytes,
-    // keep everything in 1 single combined chunk for a single-roundtrip push+pull.
-    if (projMutations.length <= maxProjectsPerChunk) {
+    // Fast path check: only keep everything in 1 single combined chunk when BOTH
+    // byte size AND mutation count are small (prevents 100+ small rows or 20+ tools
+    // from stalling a single HTTP roundtrip).
+    final totalOtherCount = formulaOverrides.length +
+        customSystems.length +
+        priceOverrides.length +
+        (companyProfileDiscounts != null ? 1 : 0) +
+        pendingContacts.length +
+        pendingDocs.length +
+        pendingEmps.length +
+        pendingPayrollRuns.length +
+        pendingExps.length +
+        pendingWhts.length +
+        pendingInventoryItems.length +
+        pendingStockTxns.length +
+        pendingToolItems.length +
+        pendingToolCheckouts.length;
+    if (projMutations.length <= maxProjectsPerChunk &&
+        pendingToolItems.length <= maxToolItemsPerChunk &&
+        pendingToolCheckouts.length <= maxToolCheckoutsPerChunk &&
+        totalOtherCount <= 12) {
       final combined = _PushChunk(
         pendingProjects: pendingProjects,
         projMutations: projMutations,
@@ -857,6 +911,7 @@ class CloudSyncService {
         (curDiscounts != null
             ? utf8.encode(jsonEncode(curDiscounts)).length + 32
             : 0);
+    var otherItemCount = curDiscounts != null ? 1 : 0;
 
     bool otherHasData() =>
         curFormulas.isNotEmpty ||
@@ -910,26 +965,78 @@ class CloudSyncService {
       curToolItems = <ErpToolItemModel>[];
       curToolCheckouts = <ErpToolCheckoutModel>[];
       otherBytes = _chunkEnvelopeOverheadBytes;
+      otherItemCount = 0;
     }
 
     void addWithBudget<T>(
       List<T> source,
       Object? Function(T item) toJsonObj,
-      void Function(T item) appendToCurrent,
-    ) {
+      void Function(T item) appendToCurrent, {
+      int maxBucketPerChunk = maxOtherItemsPerChunk,
+      int Function()? currentBucketCount,
+      bool isolateChunk = false,
+    }) {
+      if (source.isEmpty) return;
+      if (isolateChunk && otherHasData()) {
+        flushOtherChunk();
+      }
       for (final item in source) {
         final itemBytes = utf8.encode(jsonEncode(toJsonObj(item))).length + 2;
-        if (otherHasData() && otherBytes + itemBytes > maxPushChunkBytes) {
+        final bucketLen = currentBucketCount != null ? currentBucketCount() : 0;
+        if (otherHasData() &&
+            (otherBytes + itemBytes > maxPushChunkBytes ||
+                otherItemCount >= maxOtherItemsPerChunk ||
+                bucketLen >= maxBucketPerChunk)) {
           flushOtherChunk();
         }
         appendToCurrent(item);
         otherBytes += itemBytes;
+        otherItemCount++;
+      }
+      if (isolateChunk && otherHasData()) {
+        flushOtherChunk();
       }
     }
 
-    addWithBudget(formulaOverrides, (e) => e, (e) => curFormulas.add(e));
-    addWithBudget(customSystems, (e) => e, (e) => curCustomSys.add(e));
-    addWithBudget(priceOverrides, (e) => e, (e) => curPrices.add(e));
+    // Prioritize Shop Tool Items & Checkouts in dedicated small chunks right after
+    // projects so cross-device tool sync is fast and never blocked by bulk price/formula lists.
+    addWithBudget(
+      pendingToolItems,
+      (e) => e.toCloudJson(),
+      (e) => curToolItems.add(e),
+      maxBucketPerChunk: maxToolItemsPerChunk,
+      currentBucketCount: () => curToolItems.length,
+      isolateChunk: true,
+    );
+    addWithBudget(
+      pendingToolCheckouts,
+      (e) => e.toCloudJson(),
+      (e) => curToolCheckouts.add(e),
+      maxBucketPerChunk: maxToolCheckoutsPerChunk,
+      currentBucketCount: () => curToolCheckouts.length,
+      isolateChunk: true,
+    );
+    addWithBudget(
+      formulaOverrides,
+      (e) => e,
+      (e) => curFormulas.add(e),
+      maxBucketPerChunk: maxFormulaOverridesPerChunk,
+      currentBucketCount: () => curFormulas.length,
+    );
+    addWithBudget(
+      customSystems,
+      (e) => e,
+      (e) => curCustomSys.add(e),
+      maxBucketPerChunk: maxCustomSystemsPerChunk,
+      currentBucketCount: () => curCustomSys.length,
+    );
+    addWithBudget(
+      priceOverrides,
+      (e) => e,
+      (e) => curPrices.add(e),
+      maxBucketPerChunk: maxPriceOverridesPerChunk,
+      currentBucketCount: () => curPrices.length,
+    );
     addWithBudget(pendingContacts, (e) => e.toCloudJson(), (e) => curContacts.add(e));
     addWithBudget(pendingEmps, (e) => e.toCloudJson(), (e) => curEmps.add(e));
     addWithBudget(pendingDocs, (e) => e.toCloudJson(), (e) => curDocs.add(e));
@@ -938,8 +1045,6 @@ class CloudSyncService {
     addWithBudget(pendingWhts, (e) => e.toCloudJson(), (e) => curWhts.add(e));
     addWithBudget(pendingInventoryItems, (e) => e.toCloudJson(), (e) => curInvItems.add(e));
     addWithBudget(pendingStockTxns, (e) => e.toCloudJson(), (e) => curStockTxns.add(e));
-    addWithBudget(pendingToolItems, (e) => e.toCloudJson(), (e) => curToolItems.add(e));
-    addWithBudget(pendingToolCheckouts, (e) => e.toCloudJson(), (e) => curToolCheckouts.add(e));
     flushOtherChunk();
 
     return chunks;
@@ -1676,7 +1781,7 @@ class CloudSyncService {
     return pulled;
   }
 
-  Future<CloudSyncResult> _performSyncNow() async {
+  Future<CloudSyncResult> _performSyncNow({bool forceFullPull = false}) async {
     final int syncGen = _sessionGeneration;
     final DateTime syncStartedAt = DateTime.now().toUtc();
     CloudSession? session;
@@ -1729,7 +1834,7 @@ class CloudSyncService {
 
     try {
       final db = AppDatabase.instance;
-      final since = await db.getLastSyncedAt();
+      final since = forceFullPull ? null : await db.getLastSyncedAt();
       final pendingProjects = await db.listPendingProjectRawRows();
       final pendingContacts = session.canAccessOffice
           ? (await db.listErpContacts(includeDeleted: true))
@@ -2011,15 +2116,17 @@ class CloudSyncService {
         });
       }
 
-      // Include ONLY dirty/tombstoned formula overrides, custom systems, price overrides & dealer discounts on push if office/owner
+      // Include ONLY genuinely dirty/tombstoned formula overrides, custom systems,
+      // and price overrides so resetting `since` / `forceFullPull` NEVER re-uploads
+      // hundreds of already-synced cached catalog rows (v0.3.32 timeout fix).
       final formulaMutations = session.canAccessOffice
-          ? await db.listFormulaOverridesForSync(sinceIso: since)
+          ? await db.listFormulaOverridesForSync(sinceIso: since, dirtyOnly: true)
           : <Map<String, dynamic>>[];
       final customSystemMutations = session.canAccessOffice
-          ? await db.listCustomSystemsForSync(sinceIso: since)
+          ? await db.listCustomSystemsForSync(sinceIso: since, dirtyOnly: true)
           : <Map<String, dynamic>>[];
       final priceOverridesPush = session.canAccessOffice
-          ? await db.listPriceOverridesForSync(sinceIso: since)
+          ? await db.listPriceOverridesForSync(sinceIso: since, dirtyOnly: true)
           : <Map<String, dynamic>>[];
       final companyDiscountsPush =
           (session.canAccessOffice && await db.isCompanyDiscountsDirty())
@@ -2165,7 +2272,8 @@ class CloudSyncService {
 
       // Fast single-roundtrip path when <= 1 small chunk (keeps 1 HTTP call for everyday syncs)
       bool useFastSingleRoundtrip = pushChunks.length == 1 &&
-          pushChunks.first.estimatedBytes <= maxPushChunkBytes;
+          pushChunks.first.estimatedBytes <= maxPushChunkBytes &&
+          pushChunks.first.totalMutationCount <= 12;
 
       // ─── PHASE 1: CHUNKED PUSH (`pushOnly: true` + immediate SQLite checkpoint) ───
       bool phase1PermChanged = false;
@@ -2565,14 +2673,17 @@ class CloudSyncService {
       }
       if (_sessionGeneration != syncGen) return _abortedSyncResult;
       final errStr = e.toString();
+      final isTimeoutErr = errStr.contains('TimeoutException');
       final isNetworkErr = e is SocketException ||
           e is HttpException ||
-          errStr.contains('TimeoutException') ||
+          isTimeoutErr ||
           errStr.contains('Failed host lookup') ||
           errStr.contains('Connection');
-      final friendlyMsg = isNetworkErr
-          ? 'เชื่อมต่อคลาวด์ไม่สำเร็จ (เน็ตช้าหรือออฟไลน์) — ข้อมูลเก็บในเครื่องแล้ว กรุณากดซิงค์ใหม่เมื่อออนไลน์'
-          : 'ซิงค์คลาวด์ไม่สำเร็จ: $errStr';
+      final friendlyMsg = isTimeoutErr
+          ? 'เชื่อมต่อคลาวด์ช้าเกินกำหนด (หมดเวลารอ) — ข้อมูลเก็บในเครื่องแล้ว กรุณากดซิงค์ใหม่อีกครั้ง'
+          : (isNetworkErr
+              ? 'เชื่อมต่อคลาวด์ไม่สำเร็จ (เน็ตช้าหรือออฟไลน์) — ข้อมูลเก็บในเครื่องแล้ว กรุณากดซิงค์ใหม่เมื่อออนไลน์'
+              : 'ซิงค์คลาวด์ไม่สำเร็จ: $errStr');
       state.value = CloudSyncState(
         loggedIn: true,
         syncing: false,
