@@ -86,6 +86,7 @@ export default function DocumentA4Sheet({
   const isCancelled = doc.status === "CANCELLED";
   const hasLineDiscount = !isNonFinancial && doc.items.some((it) => it.discount > 0);
   const hasItemImages = doc.items.some((it) => Boolean(normalizeWebImageUrl(it.imageUrl)));
+  const isCompactPrint = doc.items.length >= 6;
   const totalUnitQty = round2(doc.items.reduce((acc, it) => acc + (Number(it.quantity) || 0), 0));
   const afterDiscount =
     doc.afterDiscount !== undefined
@@ -100,15 +101,21 @@ export default function DocumentA4Sheet({
   });
 
   return (
-    <div className="a4-sheet relative bg-white text-slate-900 w-[210mm] min-h-[297mm] print:w-auto print:min-h-[275mm] mx-auto p-[12mm] print:p-0 shadow-lg print:shadow-none print:m-0 flex flex-col justify-between text-[12px] leading-snug">
+    <div
+      className={`a4-sheet relative bg-white text-slate-900 w-[210mm] min-h-[297mm] print:w-auto ${
+        isCompactPrint ? "print:min-h-0" : "print:min-h-[256mm]"
+      } mx-auto p-[12mm] print:p-0 shadow-lg print:shadow-none print:m-0 flex flex-col justify-between text-[12px] leading-snug ${
+        isCompactPrint ? "print:text-[11px] print:leading-tight" : ""
+      }`}
+    >
       {isCancelled && (
         <div className="mb-3 rounded-lg border border-red-300 bg-red-50 px-3 py-1.5 text-center text-xs font-bold text-red-700">
           เอกสารฉบับนี้ถูกยกเลิกแล้ว (CANCELLED)
         </div>
       )}
-      <div className="space-y-4">
+      <div className={isCompactPrint ? "space-y-4 print:space-y-2.5" : "space-y-4 print:space-y-3"}>
         {/* Top Brand + Doc Title Banner */}
-        <div className="flex items-start justify-between gap-4 pb-3 border-b-2" style={{ borderColor: meta.accentHex }}>
+        <div className={`flex items-start justify-between gap-4 pb-3 ${isCompactPrint ? "print:pb-2" : ""} border-b-2`} style={{ borderColor: meta.accentHex }}>
           <div className="flex items-start gap-3">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
@@ -144,8 +151,8 @@ export default function DocumentA4Sheet({
         </div>
 
         {/* Customer & Metadata Grid (FlowAccount-Style Proportions) */}
-        <div className="grid grid-cols-12 gap-4">
-          <div className="col-span-7 rounded-lg border border-slate-200 p-3.5 space-y-1">
+        <div className={`grid grid-cols-12 gap-4 ${isCompactPrint ? "print:gap-2.5" : ""}`}>
+          <div className={`col-span-7 rounded-lg border border-slate-200 p-3.5 ${isCompactPrint ? "print:p-2.5 print:space-y-0.5" : ""} space-y-1`}>
             <p
               className="text-[11px] font-bold"
               style={{ color: meta.accentHex }}
@@ -175,7 +182,7 @@ export default function DocumentA4Sheet({
             )}
           </div>
 
-          <div className="col-span-5 rounded-lg border border-slate-200 p-3 space-y-1 text-[11px]">
+          <div className={`col-span-5 rounded-lg border border-slate-200 p-3 ${isCompactPrint ? "print:p-2.5 print:space-y-0.5" : ""} space-y-1 text-[11px]`}>
             <div className="flex justify-between">
               <span className="text-slate-500 font-semibold">เลขที่ / No.:</span>
               <span className="font-bold font-mono">{doc.docNumber}</span>
@@ -287,16 +294,16 @@ export default function DocumentA4Sheet({
               const imgSrc = normalizeWebImageUrl(it.imageUrl);
               return (
                 <tr key={it.id} className={`break-inside-avoid ${idx % 2 === 1 ? "bg-slate-50/70" : ""}`}>
-                  <td className="py-2 px-2 text-center border border-slate-200 align-top">
+                  <td className={`py-2 px-2 ${isCompactPrint ? "print:py-1 print:px-1.5" : ""} text-center border border-slate-200 align-top`}>
                     {idx + 1}
                   </td>
                   {hasItemImages && (
-                    <td className="py-1.5 px-1.5 text-center border border-slate-200 align-top">
+                    <td className={`py-1.5 px-1.5 ${isCompactPrint ? "print:py-1 print:px-1" : ""} text-center border border-slate-200 align-top`}>
                       {imgSrc ? (
                         <div
                           data-zoomable-wrap="true"
                           title="คลิกเพื่อขยายดูรูปใหญ่"
-                          className="w-[56px] h-[56px] mx-auto rounded-md border border-slate-200 hover:border-blue-400 bg-white p-1 flex items-center justify-center overflow-hidden cursor-zoom-in transition-colors"
+                          className={`w-[56px] h-[56px] ${isCompactPrint ? "print:w-[40px] print:h-[40px] print:p-0.5" : ""} mx-auto rounded-md border border-slate-200 hover:border-blue-400 bg-white p-1 flex items-center justify-center overflow-hidden cursor-zoom-in transition-colors`}
                         >
                           {/* eslint-disable-next-line @next/next/no-img-element */}
                           <img
@@ -313,19 +320,19 @@ export default function DocumentA4Sheet({
                       )}
                     </td>
                   )}
-                  <td className="py-2 px-2 border border-slate-200 align-top">
+                  <td className={`py-2 px-2 ${isCompactPrint ? "print:py-1 print:px-1.5" : ""} border border-slate-200 align-top`}>
                     <p className="font-semibold text-slate-900">{it.description}</p>
                     {it.subText && (
-                      <p className="text-[10.5px] text-slate-600 mt-0.5 whitespace-pre-line leading-snug">
+                      <p className={`text-[10.5px] ${isCompactPrint ? "print:text-[9.5px] print:leading-tight" : ""} text-slate-600 mt-0.5 whitespace-pre-line leading-snug`}>
                         {it.subText}
                       </p>
                     )}
                   </td>
-                  <td className="py-2 px-2 text-right border border-slate-200 align-top whitespace-nowrap font-sans tabular-nums">
+                  <td className={`py-2 px-2 ${isCompactPrint ? "print:py-1 print:px-1.5" : ""} text-right border border-slate-200 align-top whitespace-nowrap font-sans tabular-nums`}>
                     {it.quantity} {it.unit}
                   </td>
                   {isNonFinancial ? (
-                    <td className="py-2 px-2 text-center border border-slate-200 align-top text-[10.5px]">
+                    <td className={`py-2 px-2 ${isCompactPrint ? "print:py-1 print:px-1.5" : ""} text-center border border-slate-200 align-top text-[10.5px]`}>
                       {isHo ? (
                         <span className="inline-flex items-center gap-2 text-slate-700 whitespace-nowrap">
                           <span>☐ ผ่าน</span>
@@ -339,15 +346,15 @@ export default function DocumentA4Sheet({
                     </td>
                   ) : (
                     <>
-                      <td className="py-2 px-2 text-right border border-slate-200 align-top font-sans tabular-nums">
+                      <td className={`py-2 px-2 ${isCompactPrint ? "print:py-1 print:px-1.5" : ""} text-right border border-slate-200 align-top font-sans tabular-nums`}>
                         {formatMoney(it.unitPrice)}
                       </td>
                       {hasLineDiscount && (
-                        <td className="py-2 px-2 text-right border border-slate-200 align-top font-sans tabular-nums text-red-700">
+                        <td className={`py-2 px-2 ${isCompactPrint ? "print:py-1 print:px-1.5" : ""} text-right border border-slate-200 align-top font-sans tabular-nums text-red-700`}>
                           {it.discount > 0 ? `-${formatMoney(it.discount)}` : "-"}
                         </td>
                       )}
-                      <td className="py-2 px-2 text-right border border-slate-200 align-top font-sans tabular-nums font-semibold">
+                      <td className={`py-2 px-2 ${isCompactPrint ? "print:py-1 print:px-1.5" : ""} text-right border border-slate-200 align-top font-sans tabular-nums font-semibold`}>
                         {formatMoney(it.lineTotal)}
                       </td>
                     </>
@@ -474,7 +481,7 @@ export default function DocumentA4Sheet({
       </div>
 
       {/* Signature Footer */}
-      <div className="pt-8 grid grid-cols-3 gap-6 text-center text-[11px] break-inside-avoid">
+      <div className={`pt-8 ${isCompactPrint ? "print:pt-3" : "print:pt-5"} grid grid-cols-3 gap-6 text-center text-[11px] break-inside-avoid`}>
         <div className="flex flex-col justify-between">
           <p className="font-semibold text-slate-700">
             {isHo
@@ -483,7 +490,7 @@ export default function DocumentA4Sheet({
               ? "ผู้รับใบรับประกัน / ลูกค้า"
               : "ผู้รับสินค้า / ลูกค้าอนุมัติ"}
           </p>
-          <div className="h-16" />
+          <div className={isCompactPrint ? "h-16 print:h-11" : "h-16 print:h-14"} />
           <div className="border-t border-slate-400 pt-1.5">
             <p>( .................................................... )</p>
             <p className="text-[10px] text-slate-500 mt-0.5">วันที่ ........ / ........ / ............</p>
@@ -493,7 +500,7 @@ export default function DocumentA4Sheet({
           <p className="font-semibold text-slate-700">
             {isHo ? "ผู้ส่งมอบงาน / หัวหน้าช่างติดตั้ง" : "ผู้จัดทำเอกสาร"}
           </p>
-          <div className="h-16" />
+          <div className={isCompactPrint ? "h-16 print:h-11" : "h-16 print:h-14"} />
           <div className="border-t border-slate-400 pt-1.5">
             <p>( .................................................... )</p>
             <p className="text-[10px] text-slate-500 mt-0.5">วันที่ {formatThaiDate(doc.issueDate)}</p>
@@ -501,14 +508,14 @@ export default function DocumentA4Sheet({
         </div>
         <div className="flex flex-col justify-between relative">
           <p className="font-semibold text-slate-700">ผู้มีอำนาจลงนาม / {company.nameTh}</p>
-          <div className="h-16 flex items-center justify-center gap-1.5 py-1">
+          <div className={`${isCompactPrint ? "h-16 print:h-11" : "h-16 print:h-14"} flex items-center justify-center gap-1.5 py-1`}>
             {showStamp && company.signatureUrl && (
               /* eslint-disable-next-line @next/next/no-img-element */
               <img
                 src={company.signatureUrl}
                 alt="ลายเซ็นอิเล็กทรอนิกส์"
                 data-no-zoom="true"
-                className="max-h-14 max-w-[125px] object-contain pointer-events-none"
+                className={`${isCompactPrint ? "max-h-14 print:max-h-10" : "max-h-14"} max-w-[125px] object-contain pointer-events-none`}
               />
             )}
             {showStamp && company.stampUrl && (
@@ -517,7 +524,7 @@ export default function DocumentA4Sheet({
                 src={company.stampUrl}
                 alt="ตราประทับบริษัท"
                 data-no-zoom="true"
-                className={`w-16 h-16 object-contain opacity-90 pointer-events-none ${
+                className={`${isCompactPrint ? "w-16 h-16 print:w-12 print:h-12" : "w-16 h-16 print:w-14 print:h-14"} object-contain opacity-90 pointer-events-none ${
                   company.signatureUrl ? "-ml-3" : ""
                 }`}
               />

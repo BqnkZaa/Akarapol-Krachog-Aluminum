@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { ArrowLeft, Check, Copy, Printer, Share2 } from "lucide-react";
+import { ArrowLeft, Check, Copy, Minimize2, Printer, Share2 } from "lucide-react";
 import type { PrintCompany } from "@/components/erp/DocumentA4Sheet";
 import ToolSlipA4Sheet, {
   type ToolSlipLineDto,
@@ -35,8 +35,26 @@ export default function ToolSlipPrintPage() {
   const [lines, setLines] = useState<ToolSlipLineDto[]>([]);
   const [company, setCompany] = useState<PrintCompany>(FALLBACK_COMPANY);
   const [mode, setMode] = useState<"ORIGINAL" | "COPY" | "BOTH">("ORIGINAL");
+  const [fitOnePage, setFitOnePage] = useState(false);
+  const [printZoom, setPrintZoom] = useState(1);
   const [sharing, setSharing] = useState(false);
   const [copied, setCopied] = useState(false);
+  const sheetsRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!fitOnePage) {
+      setPrintZoom(1);
+      return;
+    }
+    const raf = window.requestAnimationFrame(() => {
+      const sheet = sheetsRef.current?.querySelector(".a4-sheet") as HTMLElement | null;
+      if (!sheet) return;
+      const measuredPx = sheet.scrollHeight;
+      const nextZoom = measuredPx > 980 ? Math.max(0.55, Number((980 / measuredPx).toFixed(3))) : 1;
+      setPrintZoom(nextZoom);
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [fitOnePage, lines, mode]);
 
   useEffect(() => {
     if (!slipNoParam) return;
@@ -145,12 +163,21 @@ export default function ToolSlipPrintPage() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-200 py-4 sm:py-6 print:bg-white print:py-0">
+    <div className="min-h-screen bg-slate-200 py-4 sm:py-6 print:min-h-0 print:bg-white print:py-0">
       <style>{`
         @media print {
-          @page { size: A4; margin: 10mm; }
-          .a4-sheet { page-break-after: always; }
-          .a4-sheet:last-child { page-break-after: auto; }
+          @page { size: A4 portrait; margin: 8mm 10mm; }
+          ${
+            mode === "BOTH"
+              ? `.a4-sheet { break-after: page; page-break-after: always; }
+                 .a4-sheet:last-of-type { break-after: auto; page-break-after: auto; }`
+              : `.a4-sheet { break-after: auto; page-break-after: auto; }`
+          }
+          ${
+            fitOnePage
+              ? `.a4-sheet { zoom: ${printZoom}; min-height: 0 !important; }`
+              : ""
+          }
         }
       `}</style>
 
@@ -187,6 +214,20 @@ export default function ToolSlipPrintPage() {
                 {m === "ORIGINAL" ? "ต้นฉบับ" : m === "COPY" ? "สำเนา" : "2 หน้า"}
               </button>
             ))}
+
+            <button
+              type="button"
+              onClick={() => setFitOnePage((v) => !v)}
+              title="ย่อสเกลตอนสั่งพิมพ์ให้พอดี 1 หน้ากระดาษ A4"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
+                fitOnePage
+                  ? "bg-amber-500/20 border-amber-400/70 text-amber-200 hover:bg-amber-500/30"
+                  : "bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700"
+              }`}
+            >
+              <Minimize2 className="w-3.5 h-3.5" />
+              ย่อพอดี 1 หน้า{fitOnePage && printZoom < 1 ? ` (${Math.round(printZoom * 100)}%)` : ""}
+            </button>
 
             <button
               type="button"
@@ -229,7 +270,7 @@ export default function ToolSlipPrintPage() {
         </div>
       </div>
 
-      <div className="space-y-6 print:space-y-0 px-2 sm:px-0 print:px-0">
+      <div ref={sheetsRef} className="space-y-6 print:space-y-0 px-2 sm:px-0 print:px-0">
         {(mode === "ORIGINAL" || mode === "BOTH") && (
           <ToolSlipA4Sheet
             company={company}

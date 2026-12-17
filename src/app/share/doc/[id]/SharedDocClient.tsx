@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Check,
   Copy,
@@ -40,6 +40,9 @@ export default function SharedDocClient({
   company: PrintCompany;
 }) {
   const [mode, setMode] = useState<"ORIGINAL" | "COPY" | "BOTH">("ORIGINAL");
+  const [fitOnePage, setFitOnePage] = useState(false);
+  const [printZoom, setPrintZoom] = useState(1);
+  const sheetsRef = useRef<HTMLDivElement | null>(null);
   const [copied, setCopied] = useState(false);
   const [fitMobile, setFitMobile] = useState(true);
   const [mobileScale, setMobileScale] = useState(1);
@@ -108,16 +111,40 @@ export default function SharedDocClient({
     window.print();
   }
 
+  useEffect(() => {
+    if (!fitOnePage) {
+      setPrintZoom(1);
+      return;
+    }
+    const raf = window.requestAnimationFrame(() => {
+      const sheet = sheetsRef.current?.querySelector(".a4-sheet") as HTMLElement | null;
+      if (!sheet) return;
+      const measuredPx = sheet.scrollHeight;
+      const nextZoom = measuredPx > 980 ? Math.max(0.55, Number((980 / measuredPx).toFixed(3))) : 1;
+      setPrintZoom(nextZoom);
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [fitOnePage, doc, mode]);
+
   const effectiveZoom = isNarrowScreen && fitMobile ? mobileScale : 1;
 
   return (
-    <div className="min-h-screen bg-slate-200 py-3 sm:py-6 print:bg-white print:py-0">
+    <div className="min-h-screen bg-slate-200 py-3 sm:py-6 print:min-h-0 print:bg-white print:py-0">
       <style>{`
         @media print {
-          @page { size: A4; margin: 10mm; }
-          .a4-sheet { page-break-after: always; }
-          .a4-sheet:last-child { page-break-after: auto; }
+          @page { size: A4 portrait; margin: 8mm 10mm; }
+          ${
+            mode === "BOTH"
+              ? `.a4-sheet { break-after: page; page-break-after: always; }
+                 .a4-sheet:last-of-type { break-after: auto; page-break-after: auto; }`
+              : `.a4-sheet { break-after: auto; page-break-after: auto; }`
+          }
           .a4-zoom-stage { zoom: 1 !important; }
+          ${
+            fitOnePage
+              ? `.a4-sheet { zoom: ${printZoom}; min-height: 0 !important; }`
+              : ""
+          }
         }
       `}</style>
 
@@ -166,6 +193,20 @@ export default function SharedDocClient({
                 )}
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={() => setFitOnePage((v) => !v)}
+              title="ย่อสเกลตอนสั่งพิมพ์ให้พอดี 1 หน้ากระดาษ A4"
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
+                fitOnePage
+                  ? "bg-amber-500/20 border-amber-400/70 text-amber-200 hover:bg-amber-500/30"
+                  : "bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700"
+              }`}
+            >
+              <Minimize2 className="w-3.5 h-3.5" />
+              พอดี 1 หน้า
+            </button>
 
             <button
               type="button"
@@ -228,6 +269,7 @@ export default function SharedDocClient({
       {/* Auto-Fit on Mobile + Exact 210mm A4 on Desktop & Print */}
       <div className="overflow-x-auto px-2 sm:px-4 print:overflow-visible print:px-0">
         <div
+          ref={sheetsRef}
           className="a4-zoom-stage space-y-6 print:space-y-0 mx-auto w-fit print:w-auto"
           style={effectiveZoom < 1 ? { zoom: effectiveZoom } : undefined}
         >

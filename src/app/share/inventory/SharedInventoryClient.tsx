@@ -116,10 +116,10 @@ export default function SharedInventoryClient({
   }
 
   return (
-    <div className="min-h-screen bg-slate-100 py-4 sm:py-6 print:bg-white print:py-0">
+    <div className="min-h-screen bg-slate-100 py-4 sm:py-6 print:min-h-0 print:bg-white print:py-0">
       <style>{`
         @media print {
-          @page { size: A4; margin: 10mm; }
+          @page { size: A4 portrait; margin: 8mm 10mm; }
         }
       `}</style>
 

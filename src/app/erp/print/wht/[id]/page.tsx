@@ -100,7 +100,7 @@ function Wht50TawiSheet({
   ];
 
   return (
-    <div className="wht-sheet bg-white text-slate-900 w-[210mm] min-h-[297mm] print:w-auto print:min-h-[275mm] mx-auto p-[12mm] print:p-0 shadow-lg print:shadow-none print:m-0 text-[11.5px] leading-snug space-y-3">
+    <div className="wht-sheet bg-white text-slate-900 w-[210mm] min-h-[297mm] print:w-auto print:min-h-[256mm] mx-auto p-[12mm] print:p-0 shadow-lg print:shadow-none print:m-0 text-[11.5px] leading-snug space-y-3">
       <div className="flex items-start justify-between border-b-2 border-slate-900 pb-2">
         <div className="text-[10.5px]">
           <p className="font-bold text-slate-900">
@@ -347,12 +347,16 @@ export default function PrintWht50TawiPage() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-200 py-6 print:bg-white print:py-0">
+    <div className="min-h-screen bg-slate-200 py-6 print:min-h-0 print:bg-white print:py-0">
       <style>{`
         @media print {
-          @page { size: A4; margin: 10mm; }
-          .wht-sheet { page-break-after: always; }
-          .wht-sheet:last-child { page-break-after: auto; }
+          @page { size: A4 portrait; margin: 8mm 10mm; }
+          ${
+            printMode === "BOTH"
+              ? `.wht-sheet { break-after: page; page-break-after: always; }
+                 .wht-sheet:last-of-type { break-after: auto; page-break-after: auto; }`
+              : `.wht-sheet { break-after: auto; page-break-after: auto; }`
+          }
         }
       `}</style>
 

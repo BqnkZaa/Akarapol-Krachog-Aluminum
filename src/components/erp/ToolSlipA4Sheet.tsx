@@ -124,10 +124,17 @@ export default function ToolSlipA4Sheet({
 
   const logoSrc = company.logoUrl || "/downloads/app-logo-3d.png";
   const stampSrc = company.stampUrl || "/downloads/app-logo-3d.png";
+  const isCompactPrint = lines.length >= 7;
 
   return (
     <>
-      <div className="a4-sheet bg-white text-slate-900 w-[210mm] min-h-[297mm] mx-auto px-[12mm] py-[10mm] shadow-lg print:shadow-none print:w-auto print:min-h-[277mm] print:p-0 flex flex-col justify-between box-border text-[12px] leading-[1.45]">
+      <div
+        className={`a4-sheet bg-white text-slate-900 w-[210mm] min-h-[297mm] mx-auto px-[12mm] py-[10mm] shadow-lg print:shadow-none print:w-auto ${
+          isCompactPrint ? "print:min-h-0" : "print:min-h-[256mm]"
+        } print:p-0 flex flex-col justify-between box-border text-[12px] leading-[1.45] ${
+          isCompactPrint ? "print:text-[11px] print:leading-snug" : ""
+        }`}
+      >
         <div>
           {/* Top Corporate Header */}
           <div className="flex items-start justify-between gap-4 pb-3 border-b-2 border-[#B45309]">
@@ -298,16 +305,16 @@ export default function ToolSlipA4Sheet({
                   const imgUrl = line.tool?.imageUrl || "";
                   const rowReturned = line.status === "RETURNED" || rem <= 1e-6;
                   return (
-                    <tr key={line.id} className="align-middle">
-                      <td className="py-2 px-2 text-center text-slate-600 font-semibold">
+                    <tr key={line.id} className="align-middle break-inside-avoid">
+                      <td className={`py-2 px-2 ${isCompactPrint ? "print:py-1" : ""} text-center text-slate-600 font-semibold`}>
                         {idx + 1}
                       </td>
-                      <td className="py-1.5 px-1.5 text-center">
+                      <td className={`py-1.5 px-1.5 ${isCompactPrint ? "print:py-1" : ""} text-center`}>
                         {imgUrl ? (
                           <button
                             type="button"
                             onClick={() => setZoomImg({ src: imgUrl, title: toolName })}
-                            className="w-9 h-9 mx-auto rounded-md border border-slate-200 bg-white overflow-hidden flex items-center justify-center print:pointer-events-none cursor-zoom-in"
+                            className={`w-9 h-9 ${isCompactPrint ? "print:w-7 print:h-7" : ""} mx-auto rounded-md border border-slate-200 bg-white overflow-hidden flex items-center justify-center print:pointer-events-none cursor-zoom-in`}
                             title="คลิกเพื่อขยายดูรูป"
                           >
                             {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -318,12 +325,12 @@ export default function ToolSlipA4Sheet({
                             />
                           </button>
                         ) : (
-                          <div className="w-9 h-9 mx-auto rounded-md border border-dashed border-slate-200 bg-slate-50 flex items-center justify-center text-[9px] text-slate-400">
+                          <div className={`w-9 h-9 ${isCompactPrint ? "print:w-7 print:h-7" : ""} mx-auto rounded-md border border-dashed border-slate-200 bg-slate-50 flex items-center justify-center text-[9px] text-slate-400`}>
                             —
                           </div>
                         )}
                       </td>
-                      <td className="py-2 px-2.5">
+                      <td className={`py-2 px-2.5 ${isCompactPrint ? "print:py-1" : ""}`}>
                         <div className="font-bold text-slate-900 leading-snug">
                           {toolName}
                         </div>
@@ -333,18 +340,18 @@ export default function ToolSlipA4Sheet({
                             .join(" · ")}
                         </div>
                       </td>
-                      <td className="py-2 px-2 text-center font-bold text-slate-900 whitespace-nowrap">
+                      <td className={`py-2 px-2 ${isCompactPrint ? "print:py-1" : ""} text-center font-bold text-slate-900 whitespace-nowrap`}>
                         {fmtQty(line.qtyOut)} {unit}
                       </td>
-                      <td className="py-2 px-2 text-center font-semibold text-emerald-700 whitespace-nowrap">
+                      <td className={`py-2 px-2 ${isCompactPrint ? "print:py-1" : ""} text-center font-semibold text-emerald-700 whitespace-nowrap`}>
                         {fmtQty(line.qtyReturned)}
                       </td>
-                      <td className="py-2 px-2 text-center font-bold whitespace-nowrap">
+                      <td className={`py-2 px-2 ${isCompactPrint ? "print:py-1" : ""} text-center font-bold whitespace-nowrap`}>
                         <span className={rem > 0 ? "text-amber-700" : "text-slate-400"}>
                           {fmtQty(rem)}
                         </span>
                       </td>
-                      <td className="py-2 px-2 text-center text-[10.5px]">
+                      <td className={`py-2 px-2 ${isCompactPrint ? "print:py-1" : ""} text-center text-[10.5px]`}>
                         <span
                           className={
                             line.returnCondition === "DAMAGED"
@@ -357,7 +364,7 @@ export default function ToolSlipA4Sheet({
                           {conditionLabel(line.returnCondition, line.returnedDate)}
                         </span>
                       </td>
-                      <td className="py-2 px-2 text-center text-[10.5px] text-slate-700 whitespace-nowrap">
+                      <td className={`py-2 px-2 ${isCompactPrint ? "print:py-1" : ""} text-center text-[10.5px] text-slate-700 whitespace-nowrap`}>
                         {rowReturned ? (
                           <span className="font-bold text-emerald-700">☑ รับ · ☑ คืนครบ</span>
                         ) : (
@@ -391,10 +398,10 @@ export default function ToolSlipA4Sheet({
         </div>
 
         {/* 4-Party Signature Block: 2 Checkout + 2 Return */}
-        <div className="mt-5 pt-3 border-t border-slate-200">
+        <div className={`mt-5 pt-3 ${isCompactPrint ? "print:mt-2.5 print:pt-2" : "print:mt-3 print:pt-2"} border-t border-slate-200 break-inside-avoid`}>
           <div className="grid grid-cols-2 gap-3">
             {/* Section 1: Checkout */}
-            <div className="rounded-xl border border-amber-200/90 bg-amber-50/30 p-3">
+            <div className={`rounded-xl border border-amber-200/90 bg-amber-50/30 p-3 ${isCompactPrint ? "print:p-2" : ""}`}>
               <p className="text-[10.5px] font-extrabold text-amber-900 mb-2 text-center">
                 ส่วนที่ 1 : ตอนเบิกเครื่องมือ (รับของ)
               </p>
@@ -402,7 +409,7 @@ export default function ToolSlipA4Sheet({
                 {/* 1. Receiver (ผู้เบิก / ผู้รับของ) */}
                 <div className="flex flex-col justify-between">
                   <p className="text-[11px] font-bold text-slate-800">ผู้เบิก / ผู้รับของ</p>
-                  <div className="h-[58px] flex items-end justify-center pb-1">
+                  <div className={`${isCompactPrint ? "h-[58px] print:h-[46px]" : "h-[58px]"} flex items-end justify-center pb-1`}>
                     {receiverSig ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
@@ -423,7 +430,7 @@ export default function ToolSlipA4Sheet({
                 {/* 2. Issuer (ผู้จ่ายเครื่องมือ) */}
                 <div className="flex flex-col justify-between">
                   <p className="text-[11px] font-bold text-slate-800">ผู้จ่ายเครื่องมือ</p>
-                  <div className="h-[58px] flex items-end justify-center pb-1">
+                  <div className={`${isCompactPrint ? "h-[58px] print:h-[46px]" : "h-[58px]"} flex items-end justify-center pb-1`}>
                     {issuerSig ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
@@ -444,7 +451,7 @@ export default function ToolSlipA4Sheet({
             </div>
 
             {/* Section 2: Return */}
-            <div className="rounded-xl border border-emerald-200/90 bg-emerald-50/30 p-3">
+            <div className={`rounded-xl border border-emerald-200/90 bg-emerald-50/30 p-3 ${isCompactPrint ? "print:p-2" : ""}`}>
               <p className="text-[10.5px] font-extrabold text-emerald-900 mb-2 text-center">
                 ส่วนที่ 2 : ตอนนำเครื่องมือมาคืน (คืนของ / ผู้รับคืน)
               </p>
@@ -452,7 +459,7 @@ export default function ToolSlipA4Sheet({
                 {/* 3. Returner (ผู้คืนของ) */}
                 <div className="flex flex-col justify-between">
                   <p className="text-[11px] font-bold text-slate-800">ผู้คืนของ</p>
-                  <div className="h-[58px] flex items-end justify-center pb-1">
+                  <div className={`${isCompactPrint ? "h-[58px] print:h-[46px]" : "h-[58px]"} flex items-end justify-center pb-1`}>
                     {returnerSig ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
@@ -473,7 +480,7 @@ export default function ToolSlipA4Sheet({
                 {/* 4. Return Receiver (ผู้รับคืน / ผู้ตรวจรับ) */}
                 <div className="flex flex-col justify-between">
                   <p className="text-[11px] font-bold text-slate-800">ผู้รับคืน / ผู้ตรวจรับ</p>
-                  <div className="h-[58px] flex items-end justify-center pb-1 relative">
+                  <div className={`${isCompactPrint ? "h-[58px] print:h-[46px]" : "h-[58px]"} flex items-end justify-center pb-1 relative`}>
                     {returnReceiverSig ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
