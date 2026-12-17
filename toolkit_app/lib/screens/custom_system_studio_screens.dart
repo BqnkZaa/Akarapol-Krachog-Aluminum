@@ -1414,6 +1414,35 @@ List<MaterialRateItem> _studioHardwareCatalogRates() =>
             h.code == 'GEN-SIL-01')
         .toList();
 
+String? _computeCutBrandOverride(String? candidateBrand, String parentBrand) {
+  final cand = (candidateBrand ?? '').trim();
+  if (cand.isEmpty) return null;
+  final parentUp = parentBrand.trim().toUpperCase();
+  if (parentUp.isNotEmpty && cand.toUpperCase() == parentUp) return null;
+  return cand;
+}
+
+String? _resolveCutBrandOverride({
+  required String code,
+  String? explicitBrand,
+  required String parentBrand,
+  required Map<String, CustomPriceOverride> overrides,
+}) {
+  final cleanCode = code.trim();
+  final exp = _computeCutBrandOverride(explicitBrand, parentBrand);
+  if (cleanCode.isEmpty) return exp;
+  final resolved = PricingEngine.resolveCatalogBrandForCode(
+    code: cleanCode,
+    preferredBrand: exp ?? parentBrand,
+    catalog: SeedRepository.instance.allCatalogPrices,
+    overrides: overrides,
+  );
+  if (resolved != null && resolved.trim().isNotEmpty) {
+    return _computeCutBrandOverride(resolved, parentBrand);
+  }
+  return exp;
+}
+
 class _EditableCutRow {
   String section;
   final TextEditingController codeCtrl;
@@ -1426,6 +1455,7 @@ class _EditableCutRow {
   final TextEditingController initPriceCtrl;
   bool userEditedInitPrice = false;
   bool showQtyFormula;
+  String? brandOverride;
   String? imagePath;
   String? imageUrl;
 
@@ -1439,6 +1469,7 @@ class _EditableCutRow {
     int stockMm = 6400,
     this.angle = '90° / 90°',
     String initPrice = '',
+    this.brandOverride,
     this.imagePath,
     this.imageUrl,
   })  : codeCtrl = TextEditingController(text: code),
@@ -2111,6 +2142,7 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
             qtyFormula: c.qtyFormula,
             stockMm: c.stockMm,
             angle: c.angle,
+            brandOverride: c.brandOverride,
             imagePath: init.profileImagePaths[c.code],
             imageUrl: c.imageUrl,
           ),
@@ -2380,6 +2412,14 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
             : c.formulaCtrl.text.trim();
 
         final qtyFormula = c.qtyFormulaCtrl.text.trim();
+        final resolvedBrandOv = _resolveCutBrandOverride(
+          code: code,
+          explicitBrand: c.brandOverride,
+          parentBrand: rawBrandKey,
+          overrides: _priceOverrides,
+        );
+        final effectiveRowBrand =
+            (resolvedBrandOv ?? rawBrandKey).trim().toUpperCase();
         cutSpecs.add(
           CutPieceSpec(
             section: c.section,
@@ -2390,6 +2430,7 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
             qtyText: qtyFormula.isNotEmpty ? '$qtyFormula ชิ้น' : '$qty ชิ้น',
             angle: c.angle,
             formula: formula,
+            brandOverride: resolvedBrandOv,
             qtyFormula: qtyFormula.isNotEmpty ? qtyFormula : null,
             imageUrl: c.imageUrl,
           ),
@@ -2402,7 +2443,7 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
         final initPrice = double.tryParse(c.initPriceCtrl.text.trim());
         final existsInCatalog = SeedRepository.instance.allCatalogPrices.any(
           (s) =>
-              s.brand.trim().toUpperCase() == rawBrandKey &&
+              s.brand.trim().toUpperCase() == effectiveRowBrand &&
               s.code.trim().toUpperCase() == code.toUpperCase(),
         );
         if (initPrice != null &&
@@ -2418,8 +2459,8 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
           ]) {
             priceBatch.add(
               CustomPriceOverride(
-                skuKey: '$rawBrandKey|$code|1.2 มม.|$col',
-                brand: rawBrandKey,
+                skuKey: '$effectiveRowBrand|$code|1.2 มม.|$col',
+                brand: effectiveRowBrand,
                 code: code,
                 name: name,
                 thickness: '1.2 มม.',
@@ -2603,6 +2644,7 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
             formula: 'W',
             qty: 2,
             stockMm: opt.stockMm,
+            brandOverride: _computeCutBrandOverride(opt.brand, prefBrand),
           ),
         );
       }
@@ -2668,7 +2710,14 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
           }
           _cuts.clear();
         }
+        final targetBrand = _categoryId == 'cat1_market'
+            ? 'MARKET'
+            : _priceBrandKeyCtrl.text.trim();
         for (final c in tbl.cuts) {
+          final srcBrand =
+              (c.brandOverride != null && c.brandOverride!.trim().isNotEmpty)
+                  ? c.brandOverride!.trim()
+                  : res.template.priceBrandKey.trim();
           _cuts.add(
             _EditableCutRow(
               section: c.section,
@@ -2679,6 +2728,7 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
               qtyFormula: c.qtyFormula,
               stockMm: c.stockMm,
               angle: c.angle,
+              brandOverride: _computeCutBrandOverride(srcBrand, targetBrand),
               imageUrl: c.imageUrl,
             ),
           );
@@ -3627,6 +3677,10 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
     final prefBrand = _categoryId == 'cat1_market'
         ? 'MARKET'
         : _priceBrandKeyCtrl.text.trim();
+    final effectiveRowBrand =
+        (row.brandOverride != null && row.brandOverride!.trim().isNotEmpty)
+            ? row.brandOverride!.trim()
+            : prefBrand;
     final profImg = (row.imagePath != null && row.imagePath!.trim().isNotEmpty)
         ? row.imagePath!.trim()
         : (row.imageUrl != null && row.imageUrl!.trim().isNotEmpty)
@@ -3634,7 +3688,7 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
             : AluproImageRegistry.instance.resolveProfileAsset(
                 code: codeClean,
                 name: nameClean,
-                brandKey: prefBrand,
+                brandKey: effectiveRowBrand,
               );
 
     return Column(
@@ -3651,7 +3705,7 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
                 height: 34,
                 zoomTitle:
                     codeClean.isNotEmpty ? '$codeClean — $nameClean' : nameClean,
-                zoomSubtitle: prefBrand,
+                zoomSubtitle: effectiveRowBrand,
                 showZoomBadge: true,
               ),
               const SizedBox(width: 8),
@@ -3671,6 +3725,28 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
                 ),
               ),
             ),
+            if (row.brandOverride != null &&
+                row.brandOverride!.trim().isNotEmpty &&
+                row.brandOverride!.trim().toUpperCase() !=
+                    prefBrand.trim().toUpperCase()) ...[
+              const SizedBox(width: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFECFDF5),
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: const Color(0xFF6EE7B7)),
+                ),
+                child: Text(
+                  row.brandOverride!.trim(),
+                  style: const TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF047857),
+                  ),
+                ),
+              ),
+            ],
             const SizedBox(width: 8),
             Expanded(
               child: Text(
@@ -3720,9 +3796,18 @@ class _CustomSystemEditorScreenState extends State<CustomSystemEditorScreen> {
           onProfilePicked: (opt) {
             setState(() {
               row.stockMmCtrl.text = opt.stockMm.toString();
+              row.brandOverride =
+                  _computeCutBrandOverride(opt.brand, prefBrand);
             });
           },
-          onTextChanged: () => setState(() {}),
+          onTextChanged: () => setState(() {
+            row.brandOverride = _resolveCutBrandOverride(
+              code: row.codeCtrl.text.trim(),
+              explicitBrand: null,
+              parentBrand: prefBrand,
+              overrides: _priceOverrides,
+            );
+          }),
         ),
         const SizedBox(height: 8),
         TextField(
@@ -4475,6 +4560,8 @@ class _FormulaOverrideEditorScreenState
               formula: 'W',
               qty: 1,
               stockMm: picked.stockMm,
+              brandOverride:
+                  _computeCutBrandOverride(picked.brand, widget.priceBrandKey),
             ),
           );
         }
@@ -4545,6 +4632,7 @@ class _FormulaOverrideEditorScreenState
           qtyFormula: c.qtyFormula,
           stockMm: c.stockMm,
           angle: c.angle,
+          brandOverride: c.brandOverride,
           imageUrl: c.imageUrl,
         ),
       );
@@ -4636,10 +4724,17 @@ class _FormulaOverrideEditorScreenState
       final rawStock = int.tryParse(c.stockMmCtrl.text.trim());
       final stockMm = rawStock == 0 ? 0 : (rawStock ?? 6400).clamp(500, 12000);
       final qtyFormula = c.qtyFormulaCtrl.text.trim();
+      final effectiveCode = code.isEmpty ? name : code;
+      final resolvedBrandOv = _resolveCutBrandOverride(
+        code: effectiveCode,
+        explicitBrand: c.brandOverride,
+        parentBrand: widget.priceBrandKey,
+        overrides: _priceOverrides,
+      );
       cutSpecs.add(
         CutPieceSpec(
           section: c.section,
-          code: code.isEmpty ? name : code,
+          code: effectiveCode,
           name: name.isEmpty ? code : name,
           stockMm: stockMm,
           qty: qty,
@@ -4648,6 +4743,7 @@ class _FormulaOverrideEditorScreenState
           formula: c.formulaCtrl.text.trim().isEmpty
               ? 'วัดตามจริง'
               : c.formulaCtrl.text.trim(),
+          brandOverride: resolvedBrandOv,
           qtyFormula: qtyFormula.isNotEmpty ? qtyFormula : null,
           imageUrl: c.imageUrl,
         ),
@@ -4818,6 +4914,10 @@ class _FormulaOverrideEditorScreenState
           _cuts.clear();
         }
         for (final c in tbl.cuts) {
+          final srcBrand =
+              (c.brandOverride != null && c.brandOverride!.trim().isNotEmpty)
+                  ? c.brandOverride!.trim()
+                  : res.template.priceBrandKey.trim();
           _cuts.add(
             _EditableCutRow(
               section: c.section,
@@ -4828,6 +4928,8 @@ class _FormulaOverrideEditorScreenState
               qtyFormula: c.qtyFormula,
               stockMm: c.stockMm,
               angle: c.angle,
+              brandOverride:
+                  _computeCutBrandOverride(srcBrand, widget.priceBrandKey),
               imageUrl: c.imageUrl,
             ),
           );
@@ -5277,12 +5379,16 @@ class _FormulaOverrideEditorScreenState
             : 'ตรวจสอบสูตร');
     final codeClean = row.codeCtrl.text.trim();
     final nameClean = row.nameCtrl.text.trim();
+    final effectiveRowBrand =
+        (row.brandOverride != null && row.brandOverride!.trim().isNotEmpty)
+            ? row.brandOverride!.trim()
+            : widget.priceBrandKey;
     final profImg = (row.imageUrl != null && row.imageUrl!.trim().isNotEmpty)
         ? row.imageUrl!.trim()
         : AluproImageRegistry.instance.resolveProfileAsset(
             code: codeClean,
             name: nameClean,
-            brandKey: widget.priceBrandKey,
+            brandKey: effectiveRowBrand,
           );
     return Column(
       key: ObjectKey(row),
@@ -5298,7 +5404,7 @@ class _FormulaOverrideEditorScreenState
                 height: 34,
                 zoomTitle:
                     codeClean.isNotEmpty ? '$codeClean — $nameClean' : nameClean,
-                zoomSubtitle: widget.brandTitle,
+                zoomSubtitle: effectiveRowBrand,
                 showZoomBadge: true,
               ),
               const SizedBox(width: 8),
@@ -5311,6 +5417,28 @@ class _FormulaOverrideEditorScreenState
                 color: ToolkitColors.royalBlue,
               ),
             ),
+            if (row.brandOverride != null &&
+                row.brandOverride!.trim().isNotEmpty &&
+                row.brandOverride!.trim().toUpperCase() !=
+                    widget.priceBrandKey.trim().toUpperCase()) ...[
+              const SizedBox(width: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFECFDF5),
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: const Color(0xFF6EE7B7)),
+                ),
+                child: Text(
+                  row.brandOverride!.trim(),
+                  style: const TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF047857),
+                  ),
+                ),
+              ),
+            ],
             const Spacer(),
             Text(
               preview,
@@ -5348,9 +5476,18 @@ class _FormulaOverrideEditorScreenState
           onProfilePicked: (opt) {
             setState(() {
               row.stockMmCtrl.text = opt.stockMm.toString();
+              row.brandOverride =
+                  _computeCutBrandOverride(opt.brand, widget.priceBrandKey);
             });
           },
-          onTextChanged: () => setState(() {}),
+          onTextChanged: () => setState(() {
+            row.brandOverride = _resolveCutBrandOverride(
+              code: row.codeCtrl.text.trim(),
+              explicitBrand: null,
+              parentBrand: widget.priceBrandKey,
+              overrides: _priceOverrides,
+            );
+          }),
         ),
         const SizedBox(height: 6),
         Row(

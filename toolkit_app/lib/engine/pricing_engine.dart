@@ -6,10 +6,12 @@ import 'bin_packer.dart';
 class _ProfileCatalogIndex {
   final Map<String, OrmPriceSku> merged;
   final Map<String, List<OrmPriceSku>> inStockByBrandAndCode;
+  final Map<String, Map<String, List<OrmPriceSku>>> inStockByCodeAndBrand;
 
   const _ProfileCatalogIndex({
     required this.merged,
     required this.inStockByBrandAndCode,
+    required this.inStockByCodeAndBrand,
   });
 }
 
@@ -540,16 +542,22 @@ class PricingEngine {
 
     final merged = _buildMergedProfileCatalog(catalog, overrides);
     final byBrandAndCode = <String, List<OrmPriceSku>>{};
+    final byCodeAndBrand = <String, Map<String, List<OrmPriceSku>>>{};
     for (final s in merged.values) {
       if (!s.inStock) continue;
-      final key =
-          '${s.brand.trim().toUpperCase()}|${s.code.trim().toUpperCase()}';
+      final brandUp = s.brand.trim().toUpperCase();
+      final codeUp = s.code.trim().toUpperCase();
+      final key = '$brandUp|$codeUp';
       (byBrandAndCode[key] ??= <OrmPriceSku>[]).add(s);
+      ((byCodeAndBrand[codeUp] ??= <String, List<OrmPriceSku>>{})[brandUp] ??=
+              <OrmPriceSku>[])
+          .add(s);
     }
 
     final built = _ProfileCatalogIndex(
       merged: UnmodifiableMapView<String, OrmPriceSku>(merged),
       inStockByBrandAndCode: byBrandAndCode,
+      inStockByCodeAndBrand: byCodeAndBrand,
     );
     _cachedProfileCatalogRef = catalog;
     _cachedProfileCatalogLen = catalog.length;
@@ -1476,7 +1484,93 @@ class PricingEngine {
     return double.tryParse(m.group(1)!);
   }
 
-  /// 4-Step Auto-Matcher:
+  static const List<String> _crossBrandFallbackPriority = [
+    'ALUMET',
+    'MARKET',
+    'ALUFRAME',
+    'ORM',
+    'SCHIMMER',
+    'SMART_PLUS',
+    'FUJI',
+    'UAI',
+  ];
+
+  /// Resolves in-stock SKUs for `(targetBrandUpper, candCodeUpper)`.
+  /// 1) Strictly returns exact `targetBrandUpper|candCodeUpper` when present.
+  /// 2) When `targetBrandUpper` has NO catalog entries for `candCodeUpper`
+  ///    (e.g. a `MARKET` or `VVP` formula that includes `ALUMET` profiles like
+  ///    `iS-0101` / `SS-X206` / `SC-X101` / `010009`), automatically falls back
+  ///    to the owning catalog brand for that code.
+  static List<OrmPriceSku>? _resolveSkusForCode(
+    _ProfileCatalogIndex idx,
+    String targetBrandUpper,
+    String candCodeUpper, {
+    String? preferredColor,
+  }) {
+    final exact = idx.inStockByBrandAndCode['$targetBrandUpper|$candCodeUpper'];
+    if (exact != null && exact.isNotEmpty) return exact;
+
+    final byBrand = idx.inStockByCodeAndBrand[candCodeUpper];
+    if (byBrand == null || byBrand.isEmpty) return null;
+    if (byBrand.length == 1) return byBrand.values.first;
+
+    final prefCol = preferredColor?.trim() ?? '';
+    final prefFam = prefCol.isNotEmpty ? colorFamily(prefCol) : 'other';
+
+    int brandRank(String b) {
+      final i = _crossBrandFallbackPriority.indexOf(b);
+      return i >= 0 ? i : 1000;
+    }
+
+    final brands = byBrand.keys.toList()
+      ..sort((a, b) {
+        final listA = byBrand[a]!;
+        final listB = byBrand[b]!;
+        final aCustom = listA.any((s) => s.customPrice != null) ? 1 : 0;
+        final bCustom = listB.any((s) => s.customPrice != null) ? 1 : 0;
+        if (aCustom != bCustom) return bCustom.compareTo(aCustom);
+
+        if (prefCol.isNotEmpty) {
+          final aExactCol = listA.any((s) => s.color == prefCol) ? 1 : 0;
+          final bExactCol = listB.any((s) => s.color == prefCol) ? 1 : 0;
+          if (aExactCol != bExactCol) return bExactCol.compareTo(aExactCol);
+          if (prefFam != 'other') {
+            final aFamCol =
+                listA.any((s) => colorFamily(s.color) == prefFam) ? 1 : 0;
+            final bFamCol =
+                listB.any((s) => colorFamily(s.color) == prefFam) ? 1 : 0;
+            if (aFamCol != bFamCol) return bFamCol.compareTo(aFamCol);
+          }
+        }
+
+        final rCmp = brandRank(a).compareTo(brandRank(b));
+        return rCmp != 0 ? rCmp : a.compareTo(b);
+      });
+
+    return byBrand[brands.first];
+  }
+
+  /// Resolves the canonical catalog brand owning [code] (preferring [preferredBrand]
+  /// when present, otherwise falling back across brands in [catalog] + [overrides]).
+  static String? resolveCatalogBrandForCode({
+    required String code,
+    String? preferredBrand,
+    required List<OrmPriceSku> catalog,
+    Map<String, CustomPriceOverride> overrides = const {},
+  }) {
+    final idx = _getProfileCatalogIndex(catalog, overrides);
+    final prefUp = (preferredBrand ?? '').trim().toUpperCase();
+    for (final cand in expandCandidateCodes(code)) {
+      final skus = _resolveSkusForCode(idx, prefUp, cand.trim().toUpperCase());
+      if (skus != null && skus.isNotEmpty) {
+        return skus.first.brand;
+      }
+    }
+    return null;
+  }
+
+  /// 4-Step Auto-Matcher (with automatic cross-brand code fallback when
+  /// [brand] has no entry for [code] in catalog):
   /// 1. Exact `(brand, code, selectedThickness, selectedColor)`
   /// 2. Wildcard thickness `(brand, code, 'ไม่ระบุความหนา', selectedColor)`
   /// 3. Single-manufactured-thickness fallback `(brand, code, *, selectedColor)`
@@ -1499,8 +1593,12 @@ class PricingEngine {
 
     for (final candCode in candidateCodes) {
       final candCodeUpper = candCode.trim().toUpperCase();
-      final brandCodeSkus =
-          idx.inStockByBrandAndCode['$targetBrand|$candCodeUpper'];
+      final brandCodeSkus = _resolveSkusForCode(
+        idx,
+        targetBrand,
+        candCodeUpper,
+        preferredColor: selectedColor,
+      );
       if (brandCodeSkus == null || brandCodeSkus.isEmpty) continue;
 
       // Exact color match first; fallback to same color family for multi-brand projects;
@@ -1932,7 +2030,12 @@ class PricingEngine {
           expandCandidateCodes(grp.code).map((c) => c.trim().toUpperCase()).toSet();
       final grpColors = <String>{};
       for (final candUpper in candCodes) {
-        final skus = idx.inStockByBrandAndCode['$grpBrandUpper|$candUpper'];
+        final skus = _resolveSkusForCode(
+          idx,
+          grpBrandUpper,
+          candUpper,
+          preferredColor: preferredColor,
+        );
         if (skus == null) continue;
         for (final s in skus) {
           grpColors.add(s.color);
@@ -1978,7 +2081,12 @@ class PricingEngine {
       final candCodes =
           expandCandidateCodes(grp.code).map((c) => c.trim().toUpperCase()).toSet();
       for (final candUpper in candCodes) {
-        final skus = idx.inStockByBrandAndCode['$grpBrandUpper|$candUpper'];
+        final skus = _resolveSkusForCode(
+          idx,
+          grpBrandUpper,
+          candUpper,
+          preferredColor: activeColor,
+        );
         if (skus == null) continue;
         for (final s in skus) {
           if (s.color == activeColor ||
@@ -2128,7 +2236,12 @@ class PricingEngine {
       matched++;
       aluSum = round2(aluSum + cost);
 
-      final codeHint = sku.code != grp.code.trim() ? '${sku.code} · ' : '';
+      final isCrossBrand =
+          sku.brand.trim().toUpperCase() != grp.brand.trim().toUpperCase();
+      final brandHint = isCrossBrand ? '${sku.brand} · ' : '';
+      final codeHint = sku.code.trim().toUpperCase() != grp.code.trim().toUpperCase()
+          ? '${sku.code} · '
+          : '';
       final priceOrigin = sku.customPrice != null
           ? ' · ราคาแก้เอง'
           : (sku.isEstimated ? ' · ราคาประมาณการ' : '');
@@ -2141,7 +2254,7 @@ class PricingEngine {
           group: grp,
           matchedSku: sku,
           matchNote:
-              '$codeHint${sku.thickness} · ${sku.color}$priceOrigin$discountNote',
+              '$brandHint$codeHint${sku.thickness} · ${sku.color}$priceOrigin$discountNote',
           unitPricePerBar: barPrice,
           lineCost: cost,
           effectiveThickness: effThick,

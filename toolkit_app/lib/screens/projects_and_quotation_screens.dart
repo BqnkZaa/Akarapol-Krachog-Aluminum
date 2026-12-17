@@ -5909,8 +5909,20 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
       );
     }
 
-    final hasAlumetInProject = _workingProject.items
-        .any((it) => it.priceBrandKey.toUpperCase() == 'ALUMET');
+    final hasAlumetInProject = _workingProject.items.any(
+      (it) =>
+          it.priceBrandKey.toUpperCase() == 'ALUMET' ||
+          it.evaluatedSets.any(
+            (s) => s.cuts.any(
+              (c) =>
+                  c.brandOverride?.trim().toUpperCase() == 'ALUMET' ||
+                  AluproImageRegistry.instance.inferBrandForProfileCode(
+                        c.code,
+                      ) ==
+                      'ALUMET',
+            ),
+          ),
+    );
 
     return _card(
       title: 'สเปกโปรไฟล์ ความหนา และประเภทกระจก (แสดงในช่องรายการ)',

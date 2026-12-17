@@ -1,12 +1,12 @@
 {
     "appName":  "อัครพลกระจกอลูมิเนียม",
     "packageId":  "com.akkaraphon.toolkit",
-    "version":  "0.3.32 (Fast Cloud Sync, Pricing Keyboard Fix, Tool Photo Zoom \u0026 Locked Signature Pad)",
+    "version":  "0.3.33 (Auto Cross-Brand Pricing, Dealer Discounts \u0026 Profile CAD Images)",
     "fileName":  "akkaraphon-toolkit.apk",
-    "sizeMb":  "31.59",
-    "sha256":  "456a96e00f37372a7f46a4f2072b0a1b35345ead2f7da0c837de78257a09fcf7",
+    "sizeMb":  "31.60",
+    "sha256":  "cc49341302f25115162e78d05755c9461cb0d31f4c3d032822c0435de75c1cf1",
     "fastFileName":  "akkaraphon-toolkit-arm64.apk",
     "fastSizeMb":  "22.15",
-    "fastSha256":  "14e5b465a8c6ffe805c1ab9ad267ae08ad4f17303dd9aa85d96fb74bf98e7bcc",
-    "updatedAt":  "2026-12-17T02:07:05Z"
+    "fastSha256":  "7eadd0af27c06ee025bd804bf0c4950383343631a525c45ce500d6f6f072a61d",
+    "updatedAt":  "2026-12-17T04:48:29Z"
 }

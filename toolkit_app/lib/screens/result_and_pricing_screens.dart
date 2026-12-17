@@ -3074,13 +3074,22 @@ class _PricingWorkspaceWidgetState extends State<PricingWorkspaceWidget>
     }
   }
 
-  Widget? _buildDealerDiscountPill() {
+  Widget? _buildDealerDiscountPill(PricingSummary summary) {
     if (widget.barGroups.isEmpty) return null;
     final brandsInJob = <String>[];
-    for (final g in widget.barGroups) {
-      final b = g.brand.trim().toUpperCase();
-      if (b.isNotEmpty && !brandsInJob.contains(b)) {
-        brandsInJob.add(b);
+    if (summary.lines.isNotEmpty) {
+      for (final ln in summary.lines) {
+        final b = (ln.matchedSku?.brand ?? ln.group.brand).trim().toUpperCase();
+        if (b.isNotEmpty && !brandsInJob.contains(b)) {
+          brandsInJob.add(b);
+        }
+      }
+    } else {
+      for (final g in widget.barGroups) {
+        final b = g.brand.trim().toUpperCase();
+        if (b.isNotEmpty && !brandsInJob.contains(b)) {
+          brandsInJob.add(b);
+        }
       }
     }
     final activeLabels = <String>[];
@@ -3458,9 +3467,15 @@ class _PricingWorkspaceWidgetState extends State<PricingWorkspaceWidget>
                                   child: AlumetColorLabelRow(
                                     colorName: c,
                                     showSwatch: widget.barGroups.any(
-                                      (g) =>
-                                          g.brand.toUpperCase() == 'ALUMET',
-                                    ),
+                                          (g) =>
+                                              g.brand.toUpperCase() == 'ALUMET',
+                                        ) ||
+                                        summary.lines.any(
+                                          (l) =>
+                                              l.matchedSku?.brand
+                                                  .toUpperCase() ==
+                                              'ALUMET',
+                                        ),
                                     style: const TextStyle(fontSize: 13),
                                   ),
                                 ))
@@ -3481,7 +3496,7 @@ class _PricingWorkspaceWidgetState extends State<PricingWorkspaceWidget>
                     ),
                   ],
                 ),
-              ?_buildDealerDiscountPill(),
+              ?_buildDealerDiscountPill(summary),
               Align(
                 alignment: Alignment.centerRight,
                 child: TextButton.icon(
@@ -4320,7 +4335,7 @@ class _PricingWorkspaceWidgetState extends State<PricingWorkspaceWidget>
                     AluproImageRegistry.instance.resolveProfileAsset(
                   code: g.code,
                   name: g.combinedNames,
-                  brandKey: g.brand,
+                  brandKey: ln.matchedSku?.brand ?? g.brand,
                 );
                 return InkWell(
                   borderRadius: BorderRadius.circular(10),
@@ -7199,10 +7214,12 @@ class _InlineProfilePriceDialogState extends State<_InlineProfilePriceDialog> {
   Widget _buildDialog(BuildContext context) {
     final grp = widget.line.group;
     final sku = widget.line.matchedSku;
+    final effectiveBrand =
+        (sku != null && sku.brand.trim().isNotEmpty) ? sku.brand.trim() : grp.brand;
     return PopScope(
       canPop: !_saving,
       child: AlertDialog(
-      title: Text('${grp.brand} · ${grp.code}'),
+      title: Text('$effectiveBrand · ${grp.code}'),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -7311,8 +7328,8 @@ class _InlineProfilePriceDialogState extends State<_InlineProfilePriceDialog> {
                     final batch = <CustomPriceOverride>[
                       CustomPriceOverride(
                         skuKey:
-                            '${grp.brand}|${widget.targetCode}|${widget.targetThick}|${widget.targetColor}',
-                        brand: grp.brand,
+                            '$effectiveBrand|${widget.targetCode}|${widget.targetThick}|${widget.targetColor}',
+                        brand: effectiveBrand,
                         code: widget.targetCode,
                         name: grp.combinedNames,
                         thickness: widget.targetThick,
@@ -7332,16 +7349,17 @@ class _InlineProfilePriceDialogState extends State<_InlineProfilePriceDialog> {
                         final exists = merged.values.any(
                           (s) =>
                               s.brand.toUpperCase() ==
-                                  grp.brand.toUpperCase() &&
-                              s.code == widget.targetCode &&
+                                  effectiveBrand.toUpperCase() &&
+                              s.code.trim().toUpperCase() ==
+                                  widget.targetCode.trim().toUpperCase() &&
                               s.color == col,
                         );
                         if (!exists) {
                           batch.add(
                             CustomPriceOverride(
                               skuKey:
-                                  '${grp.brand}|${widget.targetCode}|${widget.targetThick}|$col',
-                              brand: grp.brand,
+                                  '$effectiveBrand|${widget.targetCode}|${widget.targetThick}|$col',
+                              brand: effectiveBrand,
                               code: widget.targetCode,
                               name: grp.combinedNames,
                               thickness: widget.targetThick,

@@ -415,6 +415,29 @@ class AluproImageRegistry {
     '010013', '020143', '3095', '3545', '3546',
   };
 
+  static const List<String> _knownProfileBrands = [
+    'ALUMET',
+    'MARKET',
+    'ORM',
+    'SCHIMMER',
+    'SMART_PLUS',
+    'UAI',
+    'FUJI',
+    'ALUFRAME',
+  ];
+
+  /// Infers the owning official brand for a distinct catalog profile [code]
+  /// (e.g. `IS-0101` / `SS-X206` / `SC-X101` / `010009` -> `'ALUMET'`,
+  /// `804-01` -> `'ORM'`, `F7982` -> `'FUJI'`), or `null` when unknown.
+  String? inferBrandForProfileCode(String code) {
+    final clean = code.trim();
+    if (clean.isEmpty) return null;
+    for (final b in _knownProfileBrands) {
+      if (_codeMatchesBrand(clean, b)) return b;
+    }
+    return null;
+  }
+
   bool _codeMatchesBrand(String cleanCode, String? brandKey) {
     final upper = cleanCode.toUpperCase();
     if (upper.startsWith('MS-')) return true;
@@ -730,8 +753,11 @@ class AluproImageRegistry {
     return resolveDefaultPatternAsset(patternId);
   }
 
-  /// Resolves ONLY exact 1:1 verified profile CAD cross-sections for the matching brand,
-  /// plus any user-uploaded custom profile cross-section for that brand+code.
+  /// Resolves verified 1:1 profile CAD cross-sections for [code] + [brandKey],
+  /// with automatic cross-brand fallback when a distinct catalog profile code
+  /// (e.g. ALUMET `IS-0101` / `SS-X206` / `SC-X101` / `010009`) is used inside
+  /// another brand's formula (e.g. `MARKET` or `VVP`), plus any user-uploaded
+  /// custom profile cross-section for that brand+code.
   String? resolveProfileAsset({
     required String code,
     String name = '',
@@ -739,17 +765,25 @@ class AluproImageRegistry {
   }) {
     final clean = code.trim();
     if (clean.isEmpty) return null;
+    final upper = clean.toUpperCase();
 
     if (brandKey != null && brandKey.isNotEmpty) {
       final bUpper = brandKey.trim().toUpperCase();
       final userImg = _userProfileImages['$bUpper|$clean'] ??
-          _userProfileImages['$bUpper|${clean.toUpperCase()}'];
+          _userProfileImages['$bUpper|$upper'];
       if (userImg != null) return _toAsset(userImg);
     }
 
-    if (!_codeMatchesBrand(clean, brandKey)) return null;
+    final inferredBrand = inferBrandForProfileCode(clean);
+    if (inferredBrand != null) {
+      final userImg = _userProfileImages['$inferredBrand|$clean'] ??
+          _userProfileImages['$inferredBrand|$upper'];
+      if (userImg != null) return _toAsset(userImg);
+    }
 
-    final upper = clean.toUpperCase();
+    final matchesRequested = _codeMatchesBrand(clean, brandKey);
+    if (!matchesRequested && inferredBrand == null) return null;
+
     final custom =
         _customProfileOverrides[clean] ?? _customProfileOverrides[upper];
     if (custom != null) return _toAsset(custom);

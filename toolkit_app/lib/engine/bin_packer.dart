@@ -42,8 +42,12 @@ class BinPacker {
   static OrmPriceSku? _cachedFirstSku;
   static OrmPriceSku? _cachedLastSku;
   static Map<String, Set<String>> _cachedThicksByBrandCode = const {};
+  static Map<String, Set<String>> _cachedThicksByCode = const {};
 
-  static Map<String, Set<String>> _getCatalogThicksByBrandCode(
+  static ({
+    Map<String, Set<String>> byBrandCode,
+    Map<String, Set<String>> byCode,
+  }) _getCatalogThicksIndex(
     List<OrmPriceSku> catalog,
   ) {
     final first = catalog.isNotEmpty ? catalog.first : null;
@@ -52,22 +56,29 @@ class BinPacker {
         catalog.length == _cachedCatalogLen &&
         identical(first, _cachedFirstSku) &&
         identical(last, _cachedLastSku)) {
-      return _cachedThicksByBrandCode;
+      return (
+        byBrandCode: _cachedThicksByBrandCode,
+        byCode: _cachedThicksByCode,
+      );
     }
-    final built = <String, Set<String>>{};
+    final byBrandCode = <String, Set<String>>{};
+    final byCode = <String, Set<String>>{};
     for (final s in catalog) {
       if (!s.inStock) continue;
       final t = s.thickness.trim();
       if (t.isEmpty) continue;
-      final k = '${s.brand.trim().toUpperCase()}|${s.code.trim()}';
-      (built[k] ??= <String>{}).add(t);
+      final codeUp = s.code.trim().toUpperCase();
+      final k = '${s.brand.trim().toUpperCase()}|$codeUp';
+      (byBrandCode[k] ??= <String>{}).add(t);
+      (byCode[codeUp] ??= <String>{}).add(t);
     }
     _cachedCatalogRef = catalog;
     _cachedCatalogLen = catalog.length;
     _cachedFirstSku = first;
     _cachedLastSku = last;
-    _cachedThicksByBrandCode = built;
-    return built;
+    _cachedThicksByBrandCode = byBrandCode;
+    _cachedThicksByCode = byCode;
+    return (byBrandCode: byBrandCode, byCode: byCode);
   }
 
   static String _effectiveBrand(EvaluatedCutItem cut, String fallbackBrand) {
@@ -219,10 +230,10 @@ class BinPacker {
   }) {
     final buckets = <String, _GroupBucket>{};
 
-    final Map<String, Set<String>> catalogThicksByBrandCode =
+    final thickIdx =
         (separateByItemMaterialSpec && catalog != null && catalog.isNotEmpty)
-            ? _getCatalogThicksByBrandCode(catalog)
-            : const <String, Set<String>>{};
+            ? _getCatalogThicksIndex(catalog)
+            : null;
 
     String? resolveBucketThickness(
       String effBrand,
@@ -230,10 +241,12 @@ class BinPacker {
       String? itemThick,
     ) {
       if (!separateByItemMaterialSpec) return null;
-      if (catalogThicksByBrandCode.isNotEmpty) {
+      if (thickIdx != null) {
         final upBrand = effBrand.trim().toUpperCase();
         for (final cand in _expandCandidateCodes(cutCode)) {
-          final thicks = catalogThicksByBrandCode['$upBrand|$cand'];
+          final candUp = cand.trim().toUpperCase();
+          final thicks = thickIdx.byBrandCode['$upBrand|$candUp'] ??
+              thickIdx.byCode[candUp];
           if (thicks != null && thicks.isNotEmpty) {
             // Single manufactured thickness in catalog -> normalize so items
             // sharing the exact same physical bar stock pack together!
