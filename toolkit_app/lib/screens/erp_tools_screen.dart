@@ -493,6 +493,14 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
           minInterval: const Duration(seconds: 5),
         );
       }
+    } else {
+      // Unauthenticated Technician Mode: auto-pull read-only operational tool
+      // stock, active unreturned slips, history & signatures so Technicians
+      // see live shop tool status without logging in (v0.3.35).
+      final res = await CloudSyncService.instance.pullPublicToolsStatus();
+      if (mounted && res.ok) {
+        await _reload();
+      }
     }
   }
 
@@ -572,9 +580,14 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
   Future<void> _syncNow({bool forceFullPull = false}) async {
     if (_syncing) return;
     setState(() => _syncing = true);
-    final res = await CloudSyncService.instance.syncNow(
-      forceFullPull: forceFullPull || _tools.isEmpty,
-    );
+    final CloudSyncResult res;
+    if (_session != null && !_sessionExpired && !_sessionFailed) {
+      res = await CloudSyncService.instance.syncNow(
+        forceFullPull: forceFullPull || _tools.isEmpty,
+      );
+    } else {
+      res = await CloudSyncService.instance.pullPublicToolsStatus();
+    }
     await _reload();
     if (!mounted) return;
     setState(() => _syncing = false);
@@ -713,6 +726,13 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
   }
 
   Future<void> _openCheckoutSheet([ErpToolItemModel? preselectTool]) async {
+    if (!_canEditMaster) {
+      showToolkitSnackBar(
+        context,
+        'ไม่สามารถเบิกเครื่องมือหรือเซ็นรับในโหมดช่างได้ กรุณาสลับเป็นโหมดเจ้าของ/ออฟฟิศ',
+      );
+      return;
+    }
     if (preselectTool != null && preselectTool.availableQty <= 0) {
       showToolkitSnackBar(
           context, 'เครื่องมือนี้ถูกเบิกใช้งานครบแล้ว ไม่มีเหลือพร้อมเบิก');
@@ -758,6 +778,13 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
   }
 
   Future<void> _openReturnSheet(ErpToolCheckoutModel checkout) async {
+    if (!_canEditMaster) {
+      showToolkitSnackBar(
+        context,
+        'ไม่สามารถรับคืนหรือเซ็นรับในโหมดช่างได้ กรุณาสลับเป็นโหมดเจ้าของ/ออฟฟิศ',
+      );
+      return;
+    }
     final tool = _toolById[checkout.toolId];
     final saved = await showModalBottomSheet<bool>(
       context: context,
@@ -777,6 +804,13 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
   }
 
   Future<void> _openReturnSlipSheet(_ToolSlipGroup group) async {
+    if (!_canEditMaster) {
+      showToolkitSnackBar(
+        context,
+        'ไม่สามารถรับคืนหรือเซ็นรับในโหมดช่างได้ กรุณาสลับเป็นโหมดเจ้าของ/ออฟฟิศ',
+      );
+      return;
+    }
     final saved = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
@@ -801,6 +835,10 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
   }
 
   Future<void> _openSignSlipSheet(_ToolSlipGroup group) async {
+    if (!_canEditMaster) {
+      await _openReadOnlySignViewer(group);
+      return;
+    }
     final saved = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
@@ -821,6 +859,18 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
         );
       }
     }
+  }
+
+  Future<void> _openReadOnlySignViewer(_ToolSlipGroup group) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => _ToolSlipSignatureReadOnlySheet(
+        group: group,
+        toolById: _toolById,
+      ),
+    );
   }
 
   Future<void> _printToolSlip(_ToolSlipGroup group) async {
@@ -916,18 +966,19 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
       appBar: AppBar(
         title: const Text('สต๊อกเครื่องมือ & เบิกใช้'),
         actions: [
-          IconButton(
-            tooltip: 'ออกใบเบิกหลายรายการ',
-            onPressed: availUnits > 0 ? () => _openCheckoutSheet() : null,
-            icon: const Icon(Icons.playlist_add_check_rounded),
-          ),
+          if (_canEditMaster)
+            IconButton(
+              tooltip: 'ออกใบเบิกหลายรายการ',
+              onPressed: availUnits > 0 ? () => _openCheckoutSheet() : null,
+              icon: const Icon(Icons.playlist_add_check_rounded),
+            ),
           IconButton(
             tooltip: 'พิมพ์ใบเช็คเครื่องมือ PDF',
             onPressed: _printing ? null : _printReport,
             icon: const Icon(Icons.picture_as_pdf_outlined),
           ),
           IconButton(
-            tooltip: 'ซิงค์คลาวด์',
+            tooltip: _canEditMaster ? 'ซิงค์คลาวด์' : 'อัปเดตข้อมูลล่าสุด',
             onPressed: _syncing ? null : () => _syncNow(),
             icon: const Icon(Icons.sync_rounded),
           ),
@@ -1006,59 +1057,16 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
                 style: TextStyle(fontWeight: FontWeight.w700),
               ),
             )
-          : (availUnits > 0
-              ? FloatingActionButton.extended(
-                  key: const ValueKey('tools_btn_multi_checkout_fab'),
-                  backgroundColor: const Color(0xFFD97706),
-                  foregroundColor: Colors.white,
-                  onPressed: () => _openCheckoutSheet(),
-                  icon: const Icon(Icons.playlist_add_check_rounded),
-                  label: const Text(
-                    'ออกใบเบิกหลายรายการ',
-                    style: TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                )
-              : null),
+          : null,
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : Column(
               children: [
-                // Cloud Sync Status Strip
+                // Cloud Sync / Technician Read-Only Status Strip
                 ValueListenableBuilder<CloudSyncState>(
                   valueListenable: CloudSyncService.instance.state,
                   builder: (context, syncSt, _) {
                     final isBusy = _syncing || syncSt.syncing;
-                    if (!syncSt.loggedIn && !isBusy) {
-                      return Container(
-                        width: double.infinity,
-                        color: const Color(0xFFF1F5F9),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 6,
-                        ),
-                        child: const Row(
-                          children: [
-                            Icon(
-                              Icons.cloud_off_rounded,
-                              size: 15,
-                              color: ToolkitColors.slateMuted,
-                            ),
-                            SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                'โหมดออฟไลน์ · เข้าสู่ระบบคลาวด์หน้าแรกเพื่อซิงค์ข้อมูลเครื่องมือข้ามเครื่อง',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  color: ToolkitColors.slateMuted,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      );
-                    }
                     if (isBusy) {
                       return Container(
                         width: double.infinity,
@@ -1078,13 +1086,46 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
                             Expanded(
                               child: Text(
                                 syncSt.progressMessage ??
-                                    'กำลังซิงค์ข้อมูลเครื่องมือกับคลาวด์...',
+                                    'กำลังอัปเดตข้อมูลเครื่องมือและใบเบิกจากคลาวด์...',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
                                   fontSize: 11.5,
                                   fontWeight: FontWeight.w600,
                                   color: Color(0xFF1D4ED8),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    }
+                    if (!_canEditMaster) {
+                      return Container(
+                        key: const ValueKey('tools_tech_readonly_banner'),
+                        width: double.infinity,
+                        color: const Color(0xFFECFDF5),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 7,
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(
+                              Icons.visibility_outlined,
+                              size: 16,
+                              color: Color(0xFF047857),
+                            ),
+                            const SizedBox(width: 7),
+                            const Expanded(
+                              child: Text(
+                                'โหมดช่างหน้างาน (ดูอย่างเดียว) · ดูสต๊อก ใบเบิกค้าง ประวัติ และลายเซ็นได้ทุกใบ แต่ไม่สามารถเซ็นหรือเบิก-คืนในโหมดช่างได้',
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: Color(0xFF065F46),
                                 ),
                               ),
                             ),
@@ -1271,7 +1312,42 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
                         ),
                       ),
                       const SizedBox(height: 8),
-                      if (availUnits > 0) ...[
+                      if (outUnits > 0 && !_canEditMaster) ...[
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 8,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFFFBEB),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: const Color(0xFFFCD34D)),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(
+                                Icons.warning_amber_rounded,
+                                size: 17,
+                                color: Color(0xFFB45309),
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  'มีเครื่องมือออกทำงาน ${_fmtToolQty(outUnits)} ชิ้นที่ยังไม่คืน (${openSlips.length} ใบเบิกค้าง)',
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFF92400E),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                      ],
+                      if (_canEditMaster && availUnits > 0) ...[
                         SizedBox(
                           width: double.infinity,
                           child: FilledButton.icon(
@@ -1424,8 +1500,8 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
                 Text(
                   _tools.isEmpty
                       ? (_canEditMaster
-                          ? 'กดปุ่ม "+ เพิ่มเครื่องมือ" ด้านล่างเพื่อลงรายละเอียดเครื่องมือของร้าน (ชื่อ, รุ่น, รูปถ่าย, จำนวน, จุดเก็บ) จากนั้นช่างสามารถกดเบิกไปใช้งานและกดรับคืนได้ทันที'
-                          : 'ให้เจ้าของร้านหรือออฟฟิศล็อกอินเพื่อเพิ่มรายการเครื่องมือหลักก่อน จากนั้นช่างจะกดเบิกและคืนเครื่องมือได้ทันที')
+                          ? 'กดปุ่ม "+ เพิ่มเครื่องมือ" ด้านล่างเพื่อลงรายละเอียดเครื่องมือของร้าน (ชื่อ, รุ่น, รูปถ่าย, จำนวน, จุดเก็บ) จากนั้นสามารถกดเบิกไปใช้งานและกดรับคืนได้ทันที'
+                          : 'กดปุ่มซิงค์ด้านบนขวาเพื่ออัปเดตรายการเครื่องมือและประวัติใบเบิกล่าสุดจากคลาวด์')
                       : 'ลองเปลี่ยนคำค้นหาหรือเลือกหมวดหมู่ "ทั้งหมด"',
                   textAlign: TextAlign.center,
                   style: const TextStyle(
@@ -1434,6 +1510,14 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
                     color: ToolkitColors.slateMuted,
                   ),
                 ),
+                if (_tools.isEmpty && !_canEditMaster) ...[
+                  const SizedBox(height: 14),
+                  OutlinedButton.icon(
+                    onPressed: _syncing ? null : () => _syncNow(),
+                    icon: const Icon(Icons.sync_rounded, size: 18),
+                    label: const Text('ดึงข้อมูลเครื่องมือล่าสุด'),
+                  ),
+                ],
                 if (_tools.isEmpty && _canEditMaster) ...[
                   const SizedBox(height: 14),
                   FilledButton.icon(
@@ -1612,26 +1696,27 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
                                   ),
                                 ),
                               ),
-                              TextButton(
-                                key: ValueKey('tool_inline_return_${oc.id}'),
-                                style: TextButton.styleFrom(
-                                  visualDensity: VisualDensity.compact,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 4,
+                              if (_canEditMaster)
+                                TextButton(
+                                  key: ValueKey('tool_inline_return_${oc.id}'),
+                                  style: TextButton.styleFrom(
+                                    visualDensity: VisualDensity.compact,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 4,
+                                    ),
+                                    backgroundColor: const Color(0xFF059669),
+                                    foregroundColor: Colors.white,
                                   ),
-                                  backgroundColor: const Color(0xFF059669),
-                                  foregroundColor: Colors.white,
-                                ),
-                                onPressed: () => _openReturnSheet(oc),
-                                child: const Text(
-                                  'รับคืน',
-                                  style: TextStyle(
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w700,
+                                  onPressed: () => _openReturnSheet(oc),
+                                  child: const Text(
+                                    'รับคืน',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
+                                    ),
                                   ),
                                 ),
-                              ),
                             ],
                           ),
                         ),
@@ -1695,27 +1780,27 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
                   ),
                 ),
               ],
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                children: [
-                  FilledButton.icon(
-                    key: ValueKey('tool_btn_checkout_${t.id}'),
-                    onPressed:
-                        t.availableQty > 0 ? () => _openCheckoutSheet(t) : null,
-                    style: FilledButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
-                      backgroundColor: const Color(0xFF4F46E5),
-                      foregroundColor: Colors.white,
+              if (_canEditMaster) ...[
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    FilledButton.icon(
+                      key: ValueKey('tool_btn_checkout_${t.id}'),
+                      onPressed:
+                          t.availableQty > 0 ? () => _openCheckoutSheet(t) : null,
+                      style: FilledButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        backgroundColor: const Color(0xFF4F46E5),
+                        foregroundColor: Colors.white,
+                      ),
+                      icon: const Icon(Icons.outbox_rounded, size: 16),
+                      label: const Text(
+                        'เบิกเครื่องมือใช้',
+                        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                      ),
                     ),
-                    icon: const Icon(Icons.outbox_rounded, size: 16),
-                    label: const Text(
-                      'เบิกเครื่องมือใช้',
-                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
-                    ),
-                  ),
-                  if (_canEditMaster)
                     OutlinedButton.icon(
                       key: ValueKey('tool_btn_edit_${t.id}'),
                       onPressed: () => _openToolMasterSheet(existing: t),
@@ -1728,8 +1813,9 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
                         style: TextStyle(fontSize: 12.5),
                       ),
                     ),
-                ],
-              ),
+                  ],
+                ),
+              ],
             ],
           ),
         );
@@ -1890,7 +1976,7 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
                       ),
                     ),
                     const SizedBox(width: 6),
-                    if (!lineDone)
+                    if (!lineDone && _canEditMaster)
                       TextButton(
                         key: ValueKey('tool_active_return_${c.id}'),
                         style: TextButton.styleFrom(
@@ -1911,6 +1997,15 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
                           ),
                         ),
                       )
+                    else if (!lineDone)
+                      const Text(
+                        'ค้างคืน',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFFB45309),
+                        ),
+                      )
                     else
                       const Text(
                         '✓ คืนครบ',
@@ -1925,6 +2020,8 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
               );
             }(),
           const SizedBox(height: 6),
+          _buildInlineSignaturePanel(g),
+          const SizedBox(height: 8),
           Wrap(
             spacing: 6,
             runSpacing: 6,
@@ -1939,49 +2036,239 @@ class _ErpToolsScreenState extends State<ErpToolsScreen>
                 icon: const Icon(Icons.picture_as_pdf_outlined, size: 15),
                 label: const Text('PDF ใบเบิก', style: TextStyle(fontSize: 11.5)),
               ),
-              OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  foregroundColor: const Color(0xFF06C755),
-                  side: const BorderSide(color: Color(0xFF06C755)),
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                ),
-                onPressed: () => _shareToolSlipLink(g.slipNo),
-                icon: const Icon(Icons.share_outlined, size: 15),
-                label: const Text('แชร์ LINE', style: TextStyle(fontSize: 11.5)),
-              ),
-              OutlinedButton.icon(
-                key: ValueKey('tool_slip_sign_${g.slipNo}'),
-                style: OutlinedButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  foregroundColor: const Color(0xFFB45309),
-                  side: const BorderSide(color: Color(0xFFF59E0B)),
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                ),
-                onPressed: () => _openSignSlipSheet(g),
-                icon: const Icon(Icons.draw_outlined, size: 15),
-                label: const Text('เซ็นลายเซ็น', style: TextStyle(fontSize: 11.5)),
-              ),
-              if (!allDone)
-                FilledButton.icon(
-                  key: ValueKey('tool_slip_return_all_${g.slipNo}'),
-                  style: FilledButton.styleFrom(
+              if (_canEditMaster) ...[
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
                     visualDensity: VisualDensity.compact,
-                    backgroundColor: const Color(0xFF059669),
-                    foregroundColor: Colors.white,
+                    foregroundColor: const Color(0xFF06C755),
+                    side: const BorderSide(color: Color(0xFF06C755)),
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                   ),
-                  onPressed: () => _openReturnSlipSheet(g),
-                  icon: const Icon(Icons.assignment_return_outlined, size: 15),
-                  label: Text(
-                    'รับคืนทั้งใบ (${g.openCount})',
-                    style: const TextStyle(
-                      fontSize: 11.5,
+                  onPressed: () => _shareToolSlipLink(g.slipNo),
+                  icon: const Icon(Icons.share_outlined, size: 15),
+                  label: const Text('แชร์ LINE', style: TextStyle(fontSize: 11.5)),
+                ),
+                OutlinedButton.icon(
+                  key: ValueKey('tool_slip_sign_${g.slipNo}'),
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    foregroundColor: const Color(0xFFB45309),
+                    side: const BorderSide(color: Color(0xFFF59E0B)),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  ),
+                  onPressed: () => _openSignSlipSheet(g),
+                  icon: const Icon(Icons.draw_outlined, size: 15),
+                  label: const Text('เซ็นลายเซ็น', style: TextStyle(fontSize: 11.5)),
+                ),
+                if (!allDone)
+                  FilledButton.icon(
+                    key: ValueKey('tool_slip_return_all_${g.slipNo}'),
+                    style: FilledButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      backgroundColor: const Color(0xFF059669),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    ),
+                    onPressed: () => _openReturnSlipSheet(g),
+                    icon: const Icon(Icons.assignment_return_outlined, size: 15),
+                    label: Text(
+                      'รับคืนทั้งใบ (${g.openCount})',
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+              ] else ...[
+                OutlinedButton.icon(
+                  key: ValueKey('tool_slip_view_sigs_${g.slipNo}'),
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    foregroundColor: const Color(0xFF1D4ED8),
+                    side: const BorderSide(color: Color(0xFF93C5FD)),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  ),
+                  onPressed: () => _openReadOnlySignViewer(g),
+                  icon: const Icon(Icons.fact_check_outlined, size: 15),
+                  label: const Text(
+                    'ดูลายเซ็น (อ่านอย่างเดียว)',
+                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildInlineSignaturePanel(_ToolSlipGroup g) {
+    final showReturnRow = g.returnedDate.isNotEmpty ||
+        g.hasReturnerSig ||
+        g.hasReturnReceiverSig;
+    return InkWell(
+      key: ValueKey('tool_slip_sig_panel_${g.slipNo}'),
+      borderRadius: BorderRadius.circular(10),
+      onTap: () => _openReadOnlySignViewer(g),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(8),
+        decoration: BoxDecoration(
+          color: const Color(0xFFF8FAFC),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: ToolkitColors.cardBorder),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(
+                  Icons.draw_outlined,
+                  size: 13.5,
+                  color: ToolkitColors.slateMuted,
+                ),
+                const SizedBox(width: 5),
+                const Expanded(
+                  child: Text(
+                    'หลักฐานลายเซ็นผู้เบิก / ผู้รับ',
+                    style: TextStyle(
+                      fontSize: 11,
                       fontWeight: FontWeight.w700,
+                      color: ToolkitColors.slateDark,
                     ),
                   ),
                 ),
+                Text(
+                  _canEditMaster ? 'แตะดูขยาย' : 'ดูอย่างเดียว',
+                  style: const TextStyle(
+                    fontSize: 10.5,
+                    color: ToolkitColors.slateMuted,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Expanded(
+                  child: _buildSigMiniTile(
+                    label: 'ผู้เบิก / ผู้รับของ',
+                    signerName: g.borrowerName,
+                    dataUrl: g.receiverSignature,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: _buildSigMiniTile(
+                    label: 'ผู้จ่ายเครื่องมือ',
+                    signerName: g.checkedOutBy,
+                    dataUrl: g.issuerSignature,
+                  ),
+                ),
+              ],
+            ),
+            if (showReturnRow) ...[
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  Expanded(
+                    child: _buildSigMiniTile(
+                      label: 'ผู้ส่งคืน',
+                      signerName: g.returnerName.isNotEmpty
+                          ? g.returnerName
+                          : g.borrowerName,
+                      dataUrl: g.returnerSignature,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: _buildSigMiniTile(
+                      label: 'ผู้รับคืน',
+                      signerName: g.returnedBy,
+                      dataUrl: g.returnReceiverSignature,
+                    ),
+                  ),
+                ],
+              ),
             ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSigMiniTile({
+    required String label,
+    required String signerName,
+    required String dataUrl,
+  }) {
+    final bytes = _decodeSigDataUrlBytes(dataUrl);
+    return Container(
+      padding: const EdgeInsets.all(6),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: bytes != null
+              ? const Color(0xFFA7F3D0)
+              : ToolkitColors.cardBorder,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 10,
+              fontWeight: FontWeight.w700,
+              color: ToolkitColors.slateMuted,
+            ),
+          ),
+          const SizedBox(height: 3),
+          SizedBox(
+            height: 38,
+            width: double.infinity,
+            child: bytes != null
+                ? Image.memory(
+                    bytes,
+                    fit: BoxFit.contain,
+                    gaplessPlayback: true,
+                    errorBuilder: (_, _, _) => const Center(
+                      child: Text(
+                        'เซ็นแล้ว',
+                        style: TextStyle(
+                          fontSize: 10,
+                          color: Color(0xFF047857),
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  )
+                : const Center(
+                    child: Text(
+                      'ยังไม่เซ็น',
+                      style: TextStyle(
+                        fontSize: 10,
+                        color: ToolkitColors.slateMuted,
+                      ),
+                    ),
+                  ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            signerName.trim().isNotEmpty ? signerName.trim() : '-',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 10,
+              fontWeight: FontWeight.w600,
+              color: ToolkitColors.slateDark,
+            ),
           ),
         ],
       ),
@@ -3796,6 +4083,283 @@ class _ToolSlipSignatureSheetState extends State<_ToolSlipSignatureSheet> {
                   style: const TextStyle(fontWeight: FontWeight.w700),
                 ),
               ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+Uint8List? _decodeSigDataUrlBytes(String raw) {
+  final s = raw.trim();
+  if (s.isEmpty) return null;
+  try {
+    final comma = s.indexOf(',');
+    final payload = comma >= 0 ? s.substring(comma + 1) : s;
+    final bytes = base64Decode(payload);
+    return bytes.isNotEmpty ? bytes : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Read-only slip & signature detail sheet used in Technician Mode (and when
+/// inspecting signatures) so technicians can clearly view every borrowed tool,
+/// borrower name, and all 4 signature proofs without being able to sign/edit.
+class _ToolSlipSignatureReadOnlySheet extends StatelessWidget {
+  final _ToolSlipGroup group;
+  final Map<String, ErpToolItemModel> toolById;
+
+  const _ToolSlipSignatureReadOnlySheet({
+    required this.group,
+    required this.toolById,
+  });
+
+  Widget _sigCard({
+    required String title,
+    required String personName,
+    required String dataUrl,
+  }) {
+    final bytes = _decodeSigDataUrlBytes(dataUrl);
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: bytes != null
+              ? const Color(0xFF6EE7B7)
+              : ToolkitColors.cardBorder,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: ToolkitColors.slateDark,
+                  ),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: bytes != null
+                      ? const Color(0xFFECFDF5)
+                      : const Color(0xFFF1F5F9),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  bytes != null ? '✓ เซ็นแล้ว' : 'ยังไม่เซ็น',
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                    color: bytes != null
+                        ? const Color(0xFF047857)
+                        : ToolkitColors.slateMuted,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Container(
+            height: 76,
+            width: double.infinity,
+            padding: const EdgeInsets.all(6),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF8FAFC),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: ToolkitColors.cardBorder),
+            ),
+            child: bytes != null
+                ? Image.memory(
+                    bytes,
+                    fit: BoxFit.contain,
+                    gaplessPlayback: true,
+                    errorBuilder: (_, _, _) => const Center(
+                      child: Text(
+                        'ไม่พบรูปลายเซ็น',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: ToolkitColors.slateMuted,
+                        ),
+                      ),
+                    ),
+                  )
+                : const Center(
+                    child: Text(
+                      'ยังไม่มีลายเซ็นในช่องนี้',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: ToolkitColors.slateMuted,
+                      ),
+                    ),
+                  ),
+          ),
+          const SizedBox(height: 5),
+          Text(
+            'ลงชื่อ: ${personName.trim().isNotEmpty ? personName.trim() : '-'}',
+            style: const TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w600,
+              color: ToolkitColors.slateBody,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(
+                  Icons.fact_check_outlined,
+                  color: ToolkitColors.royalBlue,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'หลักฐานใบเบิก & ลายเซ็น ${group.slipNo}',
+                    style: const TextStyle(
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w800,
+                      color: ToolkitColors.slateDark,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  onPressed: () => Navigator.pop(context),
+                  icon: const Icon(Icons.close_rounded),
+                ),
+              ],
+            ),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFFBEB),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: const Color(0xFFFCD34D)),
+              ),
+              child: const Row(
+                children: [
+                  Icon(
+                    Icons.lock_outline_rounded,
+                    size: 16,
+                    color: Color(0xFFB45309),
+                  ),
+                  SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'หน้าจอแสดงหลักฐานแบบอ่านอย่างเดียว — การเซ็นชื่อและการเบิก-คืนทำได้เฉพาะในโหมดเจ้าของ / ออฟฟิศ',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF92400E),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              'ผู้เบิก: ${group.borrowerName}${group.projectName.isNotEmpty ? ' · หน้างาน: ${group.projectName}' : ''}',
+              style: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: ToolkitColors.slateDark,
+              ),
+            ),
+            Text(
+              'วันที่เบิก: ${group.checkoutDate}${group.dueDate.isNotEmpty ? ' · กำหนดคืน: ${group.dueDate}' : ''}${group.returnedDate.isNotEmpty ? ' · วันที่คืน: ${group.returnedDate}' : ''}',
+              style: const TextStyle(
+                fontSize: 12,
+                color: ToolkitColors.slateMuted,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF8FAFC),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: ToolkitColors.cardBorder),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'รายการที่เบิก (${group.lines.length} รายการ)',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: ToolkitColors.slateDark,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  for (int i = 0; i < group.lines.length; i++)
+                    () {
+                      final l = group.lines[i];
+                      final t = toolById[l.toolId];
+                      final unit = t?.unit ?? 'เครื่อง';
+                      return Padding(
+                        padding: const EdgeInsets.only(top: 3),
+                        child: Text(
+                          '${i + 1}. ${t != null ? '${t.toolCode} · ${t.name}' : l.toolId} — เบิก ${_fmtToolQty(l.qtyOut)} / คืน ${_fmtToolQty(l.qtyReturned)} $unit',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: ToolkitColors.slateBody,
+                          ),
+                        ),
+                      );
+                    }(),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            _sigCard(
+              title: '1. ลายเซ็นผู้เบิก / ผู้รับของ',
+              personName: group.borrowerName,
+              dataUrl: group.receiverSignature,
+            ),
+            const SizedBox(height: 8),
+            _sigCard(
+              title: '2. ลายเซ็นผู้จ่ายเครื่องมือ',
+              personName: group.checkedOutBy,
+              dataUrl: group.issuerSignature,
+            ),
+            const SizedBox(height: 8),
+            _sigCard(
+              title: '3. ลายเซ็นผู้ส่งคืน',
+              personName: group.returnerName.isNotEmpty
+                  ? group.returnerName
+                  : (group.returnedDate.isNotEmpty ? group.borrowerName : ''),
+              dataUrl: group.returnerSignature,
+            ),
+            const SizedBox(height: 8),
+            _sigCard(
+              title: '4. ลายเซ็นผู้รับคืน / ผู้ตรวจรับ',
+              personName: group.returnedBy,
+              dataUrl: group.returnReceiverSignature,
             ),
           ],
         ),

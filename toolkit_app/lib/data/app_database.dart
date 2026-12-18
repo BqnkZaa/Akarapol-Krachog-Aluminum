@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:math';
+import 'dart:typed_data';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
@@ -3382,6 +3383,86 @@ class AppDatabase {
   Future<void> saveLastSyncedAt(String? iso) async =>
       _setFlag('cloud_last_synced_at_v1', iso);
 
+  static const String _rememberedCredsFlagKey = 'cloud_remembered_creds_v1';
+  static const List<int> _rememberMask = <int>[
+    0x5A, 0x31, 0x7E, 0x19, 0x6C, 0x42, 0x2F, 0x85,
+  ];
+
+  static String _encodeRememberedBlob(Map<String, dynamic> data) {
+    final bytes = utf8.encode(jsonEncode(data));
+    final masked = Uint8List(bytes.length);
+    for (int i = 0; i < bytes.length; i++) {
+      masked[i] = bytes[i] ^ _rememberMask[i % _rememberMask.length];
+    }
+    return base64Encode(masked);
+  }
+
+  static Map<String, dynamic>? _decodeRememberedBlob(String raw) {
+    try {
+      final masked = base64Decode(raw.trim());
+      final out = Uint8List(masked.length);
+      for (int i = 0; i < masked.length; i++) {
+        out[i] = masked[i] ^ _rememberMask[i % _rememberMask.length];
+      }
+      final decoded = jsonDecode(utf8.decode(out));
+      return decoded is Map<String, dynamic> ? decoded : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> saveRememberedCloudCredentials({
+    required String serverUrl,
+    required String email,
+    required String password,
+    String displayName = '',
+    String role = '',
+  }) async {
+    final cleanEmail = email.trim().toLowerCase();
+    if (cleanEmail.isEmpty || password.isEmpty) {
+      await clearRememberedCloudCredentials();
+      return;
+    }
+    final blob = _encodeRememberedBlob(<String, dynamic>{
+      'serverUrl': serverUrl.trim().replaceAll(RegExp(r'/+$'), ''),
+      'email': cleanEmail,
+      'password': password,
+      'displayName': displayName.trim(),
+      'role': role.trim(),
+    });
+    await _setFlag(_rememberedCredsFlagKey, blob);
+  }
+
+  Future<
+      ({
+        String serverUrl,
+        String email,
+        String password,
+        String displayName,
+        String role,
+      })?> getRememberedCloudCredentials() async {
+    final raw = await _getFlag(_rememberedCredsFlagKey);
+    if (raw == null || raw.trim().isEmpty) return null;
+    final map = _decodeRememberedBlob(raw);
+    if (map == null) return null;
+    final email = (map['email'] as String? ?? '').trim();
+    final password = map['password'] as String? ?? '';
+    if (email.isEmpty || password.isEmpty) return null;
+    final url = (map['serverUrl'] as String? ?? '').trim();
+    return (
+      serverUrl:
+          url.isNotEmpty ? url : 'https://akarapol-krachog-aluminum.vercel.app',
+      email: email,
+      password: password,
+      displayName: (map['displayName'] as String? ?? '').trim(),
+      role: (map['role'] as String? ?? '').trim(),
+    );
+  }
+
+  Future<void> clearRememberedCloudCredentials() async {
+    await _setFlag(_rememberedCredsFlagKey, null);
+  }
+
   static bool shouldPreserveLocalPendingRow({
     required String? localSyncStatus,
     required String? localUpdatedAt,
@@ -5222,6 +5303,7 @@ class AppDatabase {
   /// unsynced local `'pending'` ERP mutations.
   Future<void> purgeSyncedErpCache({
     bool preserveUnsyncedLocalPricing = false,
+    bool preserveTools = false,
   }) async {
     final db = await database;
     final dirtyPriceKeys =
@@ -5238,7 +5320,7 @@ class AppDatabase {
         'erp_expenses',
         'erp_wht_certs',
         'erp_stock_transactions',
-        'erp_tool_checkouts',
+        if (!preserveTools) 'erp_tool_checkouts',
       ]) {
         await txn.delete(table, where: "sync_status = 'synced'");
       }
@@ -5249,11 +5331,14 @@ class AppDatabase {
             "sync_status = 'synced' AND id NOT IN (SELECT DISTINCT item_id FROM erp_stock_transactions WHERE sync_status != 'synced' AND item_id IS NOT NULL)",
       );
       // Preserve synced tool items still referenced by unsynced local tool checkouts
-      await txn.delete(
-        'erp_tool_items',
-        where:
-            "sync_status = 'synced' AND id NOT IN (SELECT DISTINCT tool_id FROM erp_tool_checkouts WHERE sync_status != 'synced' AND tool_id IS NOT NULL)",
-      );
+      // (or preserve all operational shop tools when switching into Technician read-only mode)
+      if (!preserveTools) {
+        await txn.delete(
+          'erp_tool_items',
+          where:
+              "sync_status = 'synced' AND id NOT IN (SELECT DISTINCT tool_id FROM erp_tool_checkouts WHERE sync_status != 'synced' AND tool_id IS NOT NULL)",
+        );
+      }
 
       if (!preserveUnsyncedLocalPricing) {
         await txn.delete('custom_prices');

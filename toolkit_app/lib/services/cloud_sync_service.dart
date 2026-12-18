@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
+import 'package:sqflite/sqflite.dart' show ConflictAlgorithm;
 import '../data/alupro_image_registry.dart';
 import '../data/app_database.dart';
 import '../data/seed_repository.dart';
@@ -543,6 +544,7 @@ class CloudSyncService {
     required String email,
     required String password,
     String deviceName = 'Android Toolkit APK',
+    bool? rememberPassword,
   }) async {
     final cleanedUrl = serverUrl.trim().replaceAll(RegExp(r'/+$'), '');
     await AppDatabase.instance.saveCloudServerUrl(cleanedUrl);
@@ -616,6 +618,17 @@ class CloudSyncService {
         }
         await AppDatabase.instance.saveCloudSession(session);
         if (_sessionGeneration != loginGen) return _abortedSyncResult;
+        if (rememberPassword == true) {
+          await AppDatabase.instance.saveRememberedCloudCredentials(
+            serverUrl: cleanedUrl,
+            email: session.email,
+            password: password,
+            displayName: session.displayName,
+            role: session.role,
+          );
+        } else if (rememberPassword == false) {
+          await AppDatabase.instance.clearRememberedCloudCredentials();
+        }
         await AppDatabase.instance.setCloudSessionExpired(false);
         await AppDatabase.instance.saveLastSyncedAt(null); // Force full initial pull
         if (_sessionGeneration != loginGen) return _abortedSyncResult;
@@ -634,8 +647,27 @@ class CloudSyncService {
     }
   }
 
+  /// Logs back in using locally remembered credentials (1-tap Owner/Office
+  /// switch-back from Technician Mode without re-typing password).
+  Future<CloudSyncResult> quickReloginRemembered() async {
+    final creds = await AppDatabase.instance.getRememberedCloudCredentials();
+    if (creds == null) {
+      return const CloudSyncResult(
+        ok: false,
+        message: 'ยังไม่มีบัญชีที่จดจำไว้ในเครื่องนี้ กรุณากรอกอีเมลและรหัสผ่าน',
+      );
+    }
+    return login(
+      serverUrl: creds.serverUrl,
+      email: creds.email,
+      password: creds.password,
+      rememberPassword: true,
+    );
+  }
+
   Future<void> logout({
     Duration remoteTimeout = logoutRemoteTimeout,
+    bool forgetRememberedPassword = false,
   }) async {
     _authTransitionDepth++;
     _sessionGeneration++;
@@ -650,12 +682,16 @@ class CloudSyncService {
       } catch (_) {
         session = null;
       }
-      // Clear local session & sensitive ERP cache IMMEDIATELY so offline /
-      // blackholed networks or app termination never leave OWNER cache on disk.
+      // Clear local session & sensitive financial ERP cache IMMEDIATELY while
+      // keeping operational shop tool items & checkout history visible for
+      // read-only Technician Mode (v0.3.35).
       await AppDatabase.instance.saveCloudSession(null);
+      if (forgetRememberedPassword) {
+        await AppDatabase.instance.clearRememberedCloudCredentials();
+      }
       await AppDatabase.instance.setCloudSessionExpired(false);
       await AppDatabase.instance.saveLastSyncedAt(null);
-      await AppDatabase.instance.purgeSyncedErpCache();
+      await AppDatabase.instance.purgeSyncedErpCache(preserveTools: true);
       _sessionGeneration++;
     } finally {
       _authTransitionDepth--;
@@ -2986,6 +3022,152 @@ class CloudSyncService {
         ok: false,
         message:
             'ไม่สามารถเชื่อมต่ออินเทอร์เน็ตเพื่อสร้างลิงก์แชร์เอกสารโครงการได้ กรุณาตรวจสอบสัญญาณเน็ตแล้วลองใหม่',
+      );
+    }
+  }
+
+  /// Pulls strictly read-only, non-financial shop tool stock, active checkout
+  /// slips, return history, and signatures from `/api/public/tools-status` so
+  /// unauthenticated Technician Mode devices always see live tool status.
+  Future<CloudSyncResult> pullPublicToolsStatus() async {
+    final db = AppDatabase.instance;
+    try {
+      final serverUrl = (await db.getCloudServerUrl())
+          .trim()
+          .replaceAll(RegExp(r'/+$'), '');
+      if (serverUrl.isEmpty) {
+        return const CloudSyncResult(
+          ok: false,
+          message: 'ไม่พบที่อยู่เซิร์ฟเวอร์คลาวด์',
+        );
+      }
+      final uri = Uri.parse('$serverUrl/api/public/tools-status');
+      final resp = await transport.postJson(uri, const <String, dynamic>{});
+      if (resp.statusCode != 200) {
+        return CloudSyncResult(
+          ok: false,
+          message: 'ดึงข้อมูลเครื่องมือจากคลาวด์ไม่สำเร็จ (${resp.statusCode})',
+        );
+      }
+      final decoded = jsonDecode(resp.body);
+      if (decoded is! Map<String, dynamic> || decoded['ok'] != true) {
+        return const CloudSyncResult(
+          ok: false,
+          message: 'รูปแบบข้อมูลเครื่องมือจากเซิร์ฟเวอร์ไม่ถูกต้อง',
+        );
+      }
+
+      final rawTools = decoded['tools'] as List<dynamic>? ?? const [];
+      final rawCheckouts = decoded['checkouts'] as List<dynamic>? ?? const [];
+      final toolModels = <ErpToolItemModel>[];
+      final chkModels = <ErpToolCheckoutModel>[];
+      final touchedTools = <String>{};
+      final activeServerToolIds = <String>{};
+      final activeServerCheckoutIds = <String>{};
+
+      for (final raw in rawTools) {
+        if (raw is! Map<String, dynamic>) continue;
+        final model = ErpToolItemModel.fromCloudJson(
+          raw,
+          syncStatus: 'synced',
+        );
+        toolModels.add(model);
+        touchedTools.add(model.id);
+        activeServerToolIds.add(model.id);
+      }
+      for (final raw in rawCheckouts) {
+        if (raw is! Map<String, dynamic>) continue;
+        final chk = ErpToolCheckoutModel.fromCloudJson(
+          raw,
+          syncStatus: 'synced',
+        );
+        chkModels.add(chk);
+        if (chk.toolId.isNotEmpty) touchedTools.add(chk.toolId);
+        activeServerCheckoutIds.add(chk.id);
+      }
+
+      final sqlDb = await db.database;
+      await sqlDb.transaction((txn) async {
+        for (final model in toolModels) {
+          await txn.insert(
+            'erp_tool_items',
+            model.toDbMap(),
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+        }
+        for (final chk in chkModels) {
+          await txn.insert(
+            'erp_tool_checkouts',
+            chk.toDbMap(),
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+        }
+        // Prune locally cached synced rows that were deleted on the server
+        final existingChks = await txn.query(
+          'erp_tool_checkouts',
+          columns: ['id', 'tool_id'],
+          where: "sync_status = 'synced'",
+        );
+        for (final r in existingChks) {
+          final cid = r['id'] as String? ?? '';
+          if (cid.isNotEmpty && !activeServerCheckoutIds.contains(cid)) {
+            await txn.delete(
+              'erp_tool_checkouts',
+              where: 'id = ?',
+              whereArgs: [cid],
+            );
+            final tid = r['tool_id'] as String? ?? '';
+            if (tid.isNotEmpty) touchedTools.add(tid);
+          }
+        }
+        final existingTools = await txn.query(
+          'erp_tool_items',
+          columns: ['id'],
+          where: "sync_status = 'synced' AND deleted_at IS NULL",
+        );
+        for (final r in existingTools) {
+          final tid = r['id'] as String? ?? '';
+          if (tid.isNotEmpty && !activeServerToolIds.contains(tid)) {
+            await txn.delete(
+              'erp_tool_items',
+              where: 'id = ?',
+              whereArgs: [tid],
+            );
+          }
+        }
+      });
+
+      for (final tid in touchedTools) {
+        if (await db.getErpToolItem(tid) != null) {
+          await db.recomputeLocalToolCheckedOutQty(tid);
+        }
+      }
+
+      final cur = state.value;
+      state.value = CloudSyncState(
+        loggedIn: cur.loggedIn,
+        syncing: cur.syncing,
+        userDisplayName: cur.userDisplayName,
+        userRole: cur.userRole,
+        canViewPayroll: cur.canViewPayroll,
+        sessionExpired: cur.sessionExpired,
+        sessionError: cur.sessionError,
+        lastSyncedAt: cur.lastSyncedAt,
+        pendingCount: cur.pendingCount,
+        lastError: cur.lastError,
+        progressMessage: cur.progressMessage,
+        syncRevision: cur.syncRevision + 1,
+      );
+      return CloudSyncResult(
+        ok: true,
+        pulledCount: rawTools.length + rawCheckouts.length,
+        message:
+            'อัปเดตข้อมูลเครื่องมือแล้ว (${rawTools.length} รายการ · ใบเบิก ${rawCheckouts.length} รายการ)',
+      );
+    } catch (_) {
+      return const CloudSyncResult(
+        ok: false,
+        message: 'ไม่สามารถเชื่อมต่ออินเทอร์เน็ต (แสดงข้อมูลเครื่องมือล่าสุดในเครื่อง)',
       );
     }
   }

@@ -694,10 +694,15 @@ class HomeScreen extends StatelessWidget {
   }
 }
 
-void _showRoleModeSwitchDialog(
+Future<void> _showRoleModeSwitchDialog(
   BuildContext context, {
   required bool isStaff,
-}) {
+}) async {
+  final remembered =
+      await AppDatabase.instance.getRememberedCloudCredentials();
+  if (!context.mounted) return;
+  final hasRemembered = isStaff && remembered != null;
+
   showDialog<void>(
     context: context,
     builder: (ctx) => AlertDialog(
@@ -724,8 +729,10 @@ void _showRoleModeSwitchDialog(
       ),
       content: Text(
         isStaff
-            ? 'ขณะนี้แอปซ่อนต้นทุน ราคาขาย และใบเสนอราคาทั้งหมด 100% ช่างสามารถเลือกแบบ กรอกขนาด คำนวณระยะตัด ถอดรายการ และจัดเส้นได้ทันทีโดยไม่ต้องล็อกอิน\n\nหากเป็นเจ้าของร้านหรือฝ่ายออฟฟิศ กดปุ่มด้านล่างเพื่อเข้าสู่ระบบเปิดหน้าทำราคาและใบเสนอราคาครับ'
-            : 'เครื่องนี้ล็อกอินบัญชีเจ้าของร้าน/ออฟฟิศไว้อยู่ จึงมองเห็นต้นทุน ราคาขาย และใบเสนอราคาครบทั้งหมด\n\n• มือถือช่างที่ติดตั้งแอปใหม่ จะเปิดเป็น "โหมดช่าง (ซ่อนราคา)" อัตโนมัติโดยไม่ต้องล็อกอิน\n• หากต้องการสลับเครื่องนี้เป็นโหมดช่างเพื่อซ่อนราคาทันที กดปุ่มด้านล่างได้เลยครับ',
+            ? (hasRemembered
+                ? 'ขณะนี้แอปซ่อนต้นทุน ราคาขาย และใบเสนอราคาทั้งหมด 100% ช่างดูรายการเครื่องมือ ใบเบิกค้าง และลายเซ็นได้ (แต่ไม่สามารถเซ็นในโหมดช่างได้)\n\nเครื่องนี้จดจำบัญชี ${remembered.email} ไว้แล้ว กดปุ่มด้านล่างเพื่อสลับกลับโหมดเจ้าของ/ออฟฟิศได้ทันทีโดยไม่ต้องใส่รหัสใหม่ครับ'
+                : 'ขณะนี้แอปซ่อนต้นทุน ราคาขาย และใบเสนอราคาทั้งหมด 100% ช่างสามารถเลือกแบบ กรอกขนาด คำนวณระยะตัด ถอดรายการ จัดเส้น และดูประวัติเบิกเครื่องมือได้ทันทีโดยไม่ต้องล็อกอิน\n\nหากเป็นเจ้าของร้านหรือฝ่ายออฟฟิศ กดปุ่มด้านล่างเพื่อเข้าสู่ระบบเปิดหน้าทำราคาและใบเสนอราคาครับ')
+            : 'เครื่องนี้ล็อกอินบัญชีเจ้าของร้าน/ออฟฟิศไว้อยู่ จึงมองเห็นต้นทุน ราคาขาย และใบเสนอราคาครบทั้งหมด\n\n• มือถือช่างที่ติดตั้งแอปใหม่ จะเปิดเป็น "โหมดช่าง (ซ่อนราคา)" อัตโนมัติโดยไม่ต้องล็อกอิน\n• หากต้องการสลับเครื่องนี้เป็นโหมดช่างเพื่อซ่อนราคาทันที กดปุ่มด้านล่างได้เลยครับ (หากเปิดจดจำรหัสผ่านไว้ จะกดสลับกลับมาได้ทันทีไม่ต้องพิมพ์รหัสใหม่)',
         style: const TextStyle(
           fontSize: 13.5,
           height: 1.45,
@@ -737,7 +744,7 @@ void _showRoleModeSwitchDialog(
           onPressed: () => Navigator.pop(ctx),
           child: const Text('ปิด'),
         ),
-        if (!isStaff)
+        if (!isStaff || hasRemembered)
           TextButton(
             onPressed: () {
               Navigator.pop(ctx);
@@ -748,47 +755,76 @@ void _showRoleModeSwitchDialog(
                 ),
               );
             },
-            child: const Text('จัดการบัญชีคลาวด์'),
+            child: Text(hasRemembered ? 'เปลี่ยนบัญชี / ลืมรหัส' : 'จัดการบัญชีคลาวด์'),
           ),
-        FilledButton.icon(
-          key: ValueKey(
-            isStaff
-                ? 'mode_dialog_login_office_btn'
-                : 'mode_dialog_switch_tech_btn',
-          ),
-          style: FilledButton.styleFrom(
-            backgroundColor:
-                isStaff ? ToolkitColors.royalBlue : const Color(0xFF047857),
-          ),
-          onPressed: () async {
-            Navigator.pop(ctx);
-            if (isStaff) {
-              Navigator.push(
+        if (hasRemembered)
+          FilledButton.icon(
+            key: const ValueKey('mode_dialog_quick_relogin_btn'),
+            style: FilledButton.styleFrom(
+              backgroundColor: ToolkitColors.royalBlue,
+            ),
+            onPressed: () async {
+              Navigator.pop(ctx);
+              showToolkitSnackBar(
                 context,
-                MaterialPageRoute(
-                  builder: (_) => const CloudAuthAndSyncScreen(),
-                ),
+                'กำลังสลับกลับโหมดเจ้าของ / ออฟฟิศ...',
               );
-            } else {
-              await CloudSyncService.instance.logout();
+              final res =
+                  await CloudSyncService.instance.quickReloginRemembered();
               if (context.mounted) {
                 showToolkitSnackBar(
                   context,
-                  'สลับเป็นโหมดช่างหน้างาน (ซ่อนราคาทั้งหมด) เรียบร้อยแล้ว',
+                  res.ok
+                      ? 'สลับกลับโหมดเจ้าของ / ออฟฟิศเรียบร้อยแล้ว'
+                      : res.message,
                 );
               }
-            }
-          },
-          icon: Icon(
-            isStaff ? Icons.login_rounded : Icons.visibility_off_outlined,
-            size: 18,
+            },
+            icon: const Icon(Icons.flash_on_rounded, size: 18),
+            label: const Text('สลับกลับโหมดเจ้าของทันที'),
+          )
+        else
+          FilledButton.icon(
+            key: ValueKey(
+              isStaff
+                  ? 'mode_dialog_login_office_btn'
+                  : 'mode_dialog_switch_tech_btn',
+            ),
+            style: FilledButton.styleFrom(
+              backgroundColor:
+                  isStaff ? ToolkitColors.royalBlue : const Color(0xFF047857),
+            ),
+            onPressed: () async {
+              Navigator.pop(ctx);
+              if (isStaff) {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const CloudAuthAndSyncScreen(),
+                  ),
+                );
+              } else {
+                await CloudSyncService.instance.logout(
+                  forgetRememberedPassword: false,
+                );
+                if (context.mounted) {
+                  showToolkitSnackBar(
+                    context,
+                    'สลับเป็นโหมดช่างหน้างาน (ซ่อนราคาทั้งหมด) เรียบร้อยแล้ว',
+                  );
+                }
+              }
+            },
+            icon: Icon(
+              isStaff ? Icons.login_rounded : Icons.visibility_off_outlined,
+              size: 18,
+            ),
+            label: Text(
+              isStaff
+                  ? 'เข้าสู่ระบบเจ้าของ / ออฟฟิศ'
+                  : 'สลับเป็นโหมดช่าง (ซ่อนราคาทันที)',
+            ),
           ),
-          label: Text(
-            isStaff
-                ? 'เข้าสู่ระบบเจ้าของ / ออฟฟิศ'
-                : 'สลับเป็นโหมดช่าง (ซ่อนราคาทันที)',
-          ),
-        ),
       ],
     ),
   );

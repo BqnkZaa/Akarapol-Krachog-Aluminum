@@ -279,9 +279,15 @@ void main() {
             options: OpenDatabaseOptions(singleInstance: false),
           );
           await AppDatabase.instance.initForTesting(db);
-          // Do not trigger background auto-sync during pure UI photo zoom test
-          await AppDatabase.instance.saveCloudSession(null);
-          await CloudSyncService.instance.refreshStateFromLocal(clearError: true);
+          // Sign in as OWNER with no-op transport so Multi-Checkout modal is
+          // accessible (Technician Mode is read-only for tool checkouts since v0.3.35).
+          CloudSyncService.instance.transport = _RecordingTransport(
+            (_, _, _) async => const CloudHttpResponse(
+              statusCode: 200,
+              body: '{"ok":true,"serverTime":"2026-12-18T00:00:00Z","delta":{}}',
+            ),
+          );
+          await signInTestOwner();
           final t1 = await AppDatabase.instance.saveLocalToolItem(
             toolCode: 'TOOL-006',
             name: 'ปืนยิงกาว',

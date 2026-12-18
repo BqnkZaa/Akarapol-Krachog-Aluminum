@@ -1,12 +1,12 @@
 {
     "appName":  "AP app aluminum profile",
     "packageId":  "com.akkaraphon.toolkit",
-    "version":  "0.3.34 (Project PDF Profile \u0026 Hardware Photos + LINE/LINE@ Share Link)",
+    "version":  "0.3.35 (Remember Password 1-Tap Mode Switch + Technician Read-Only Tool Slips \u0026 Signatures)",
     "fileName":  "akkaraphon-toolkit.apk",
-    "sizeMb":  "31.64",
-    "sha256":  "821c8ce83a607f5673d818daea3ef60fcedb65202a496986a8d75eb456d7b5da",
+    "sizeMb":  "31.67",
+    "sha256":  "4b74ccec2aebda05243d75cab3cea4379e12cb2889bcb5aa772af2d5efd69ed9",
     "fastFileName":  "akkaraphon-toolkit-arm64.apk",
-    "fastSizeMb":  "22.17",
-    "fastSha256":  "872c60dddec5a3fd6d9dede7af5bfa2460b77b1b3e54ee9e2cb07e481908eb21",
-    "updatedAt":  "2026-12-18T13:51:26Z"
+    "fastSizeMb":  "22.19",
+    "fastSha256":  "69906bc3149d1b9e103d1dd9c650e4e55cf5682a5dae77ddc937f97ffbb89cd8",
+    "updatedAt":  "2026-12-18T17:09:55Z"
 }
