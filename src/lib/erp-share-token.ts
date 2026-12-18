@@ -69,3 +69,33 @@ export function verifyToolSlipShareToken(
   const expected = createToolSlipShareToken(cleanSlip);
   return safeEqualHex(expected, token);
 }
+
+/**
+ * Signs a read-only share token for an `ErpSyncProject` (`/share/project/[id]?t=...`).
+ * The price-visibility scope (`priced` vs `noprice`) is cryptographically bound into
+ * the HMAC payload so a non-price link can NEVER be tampered with to reveal costs.
+ */
+export function createProjectShareToken(
+  projectId: string,
+  includePrices = false
+): string {
+  const scope = includePrices ? "priced" : "noprice";
+  return signPayload(`erp-project::${String(projectId).trim()}::${scope}`);
+}
+
+export function verifyProjectShareToken(
+  projectId: string,
+  token: string | null | undefined
+): { valid: boolean; includePrices: boolean } {
+  const cleanId = String(projectId || "").trim();
+  if (!cleanId || !token) {
+    return { valid: false, includePrices: false };
+  }
+  if (safeEqualHex(createProjectShareToken(cleanId, true), token)) {
+    return { valid: true, includePrices: true };
+  }
+  if (safeEqualHex(createProjectShareToken(cleanId, false), token)) {
+    return { valid: true, includePrices: false };
+  }
+  return { valid: false, includePrices: false };
+}

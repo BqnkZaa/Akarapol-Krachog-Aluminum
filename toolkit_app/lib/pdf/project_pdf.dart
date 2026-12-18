@@ -2,6 +2,7 @@ import 'dart:typed_data';
 import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
+import '../data/alupro_image_registry.dart';
 import '../data/seed_repository.dart';
 import '../engine/bin_packer.dart';
 import '../engine/formula_evaluator.dart';
@@ -17,6 +18,7 @@ class ProjectPdfOptions {
   final bool includeBarOpt;
   final bool includeBom;
   final bool includePrices;
+  final bool includeMaterialImages;
 
   const ProjectPdfOptions({
     this.includeSummary = true,
@@ -24,6 +26,7 @@ class ProjectPdfOptions {
     this.includeBarOpt = true,
     this.includeBom = true,
     this.includePrices = false,
+    this.includeMaterialImages = true,
   });
 
   bool get hasAnySelected =>
@@ -627,6 +630,97 @@ class ProjectPdfGenerator {
     // Section 4: 4. รายการวัสดุรวม (Portrait A4)
     // -------------------------------------------------------------------------
     if (options.includeBom) {
+      final showMaterialImages = options.includeMaterialImages;
+      final profileThumbByIndex = <int, pw.MemoryImage?>{};
+      final hwThumbByKey = <String, pw.MemoryImage?>{};
+
+      if (showMaterialImages) {
+        final imageCache = <String, pw.MemoryImage?>{};
+        Future<pw.MemoryImage?> loadCached(String? rawPath) async {
+          final p = (rawPath ?? '').trim();
+          if (p.isEmpty) return null;
+          if (imageCache.containsKey(p)) return imageCache[p];
+          final loaded = await PdfFonts.loadSafeImage(p);
+          imageCache[p] = loaded;
+          return loaded;
+        }
+
+        for (int i = 0; i < packedGroups.length; i++) {
+          final g = packedGroups[i];
+          final profPath = AluproImageRegistry.instance.resolveProfileAsset(
+            code: g.code,
+            name: g.combinedNames,
+            brandKey: g.brand,
+          );
+          profileThumbByIndex[i] = await loadCached(profPath);
+        }
+
+        for (final it in project.items) {
+          for (final h in it.hardware) {
+            final hk = '${h.code}|${h.name}|${h.unitOrNote}';
+            if (hwThumbByKey.containsKey(hk)) continue;
+            final hwPath = AluproImageRegistry.instance.resolveHardwareAsset(
+              code: h.code,
+              name: h.name,
+            );
+            hwThumbByKey[hk] = await loadCached(hwPath);
+          }
+        }
+      }
+
+      pw.Widget thumbCell(
+        pw.MemoryImage? img, {
+        required double boxW,
+        required double boxH,
+      }) {
+        return pw.Container(
+          alignment: pw.Alignment.center,
+          padding: const pw.EdgeInsets.symmetric(horizontal: 2, vertical: 2),
+          child: img != null
+              ? pw.Container(
+                  width: boxW,
+                  height: boxH,
+                  padding: const pw.EdgeInsets.all(1.5),
+                  decoration: pw.BoxDecoration(
+                    color: PdfColors.white,
+                    borderRadius: pw.BorderRadius.circular(2.5),
+                    border: pw.Border.all(color: borderGray, width: 0.4),
+                  ),
+                  child: pw.Image(img, fit: pw.BoxFit.contain),
+                )
+              : pw.Text(
+                  '-',
+                  style: const pw.TextStyle(fontSize: 7.5, color: mutedText),
+                ),
+        );
+      }
+
+      pw.Widget textCell(
+        String txt, {
+        double fontSize = 8,
+        bool bold = false,
+        pw.Alignment align = pw.Alignment.centerLeft,
+        PdfColor? color,
+      }) {
+        return pw.Container(
+          alignment: align,
+          padding: const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 3.5),
+          child: pw.Text(
+            txt,
+            textAlign: align == pw.Alignment.centerRight
+                ? pw.TextAlign.right
+                : (align == pw.Alignment.center
+                    ? pw.TextAlign.center
+                    : pw.TextAlign.left),
+            style: pw.TextStyle(
+              fontSize: fontSize,
+              fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal,
+              color: color,
+            ),
+          ),
+        );
+      }
+
       doc.addPage(
         pw.MultiPage(
           maxPages: 200,
@@ -708,77 +802,155 @@ class ProjectPdfGenerator {
             } else if (showPrices) {
               final isActualMode =
                   pricingSummary.mode == PricingMode.actualLength;
-              w.add(
-                pw.TableHelper.fromTextArray(
-                  border: pw.TableBorder.all(color: borderGray, width: 0.6),
-                  headerDecoration: const pw.BoxDecoration(color: lightBg),
-                  headerStyle: pw.TextStyle(
-                      fontSize: 8, fontWeight: pw.FontWeight.bold),
-                  cellStyle: const pw.TextStyle(fontSize: 8),
-                  columnWidths: const {
-                    0: pw.FixedColumnWidth(50),
-                    1: pw.FixedColumnWidth(62),
-                    2: pw.FlexColumnWidth(1),
-                    3: pw.FixedColumnWidth(56),
-                    4: pw.FixedColumnWidth(62),
-                    5: pw.FixedColumnWidth(50),
-                    6: pw.FixedColumnWidth(54),
-                  },
-                  cellAlignments: const {
-                    4: pw.Alignment.centerRight,
-                    5: pw.Alignment.centerRight,
-                    6: pw.Alignment.centerRight,
-                  },
-                  headers: const [
-                    'แบรนด์',
-                    'รหัสหน้าตัด',
-                    'ชื่อชิ้นส่วน',
-                    'เส้นโรงงาน',
-                    'จำนวน',
-                    'ราคา/เส้น',
-                    'รวม (บาท)',
-                  ],
-                  data: List.generate(packedGroups.length, (i) {
-                    final g = packedGroups[i];
-                    final line = (packedGroups.length ==
-                                pricingSummary.lines.length
-                            ? pricingSummary.lines[i]
-                            : null) ??
-                        aluLineByKey[groupSpecKey(g)] ??
-                        aluLineByKey['${g.brand}|${g.code}'] ??
-                        aluLineByKey[g.code.toUpperCase()];
-                    final effCol = line != null
-                        ? PricingEngine.effectiveLineColor(line, pricingSummary)
-                        : effectiveGroupColor(i, g);
-                    final lineMatchedThick =
-                        (line?.matchedSku?.thickness ?? '').trim();
-                    final lineEffThick = lineMatchedThick.isNotEmpty &&
-                            lineMatchedThick != 'ไม่ระบุความหนา'
-                        ? lineMatchedThick
-                        : ((line?.effectiveThickness ?? '').trim().isNotEmpty
-                            ? line!.effectiveThickness!.trim()
-                            : effectiveGroupThickness(i, g));
-                    final partLabel = formatGroupPartLabel(
-                      i,
-                      g,
-                      overrideColor: effCol,
-                      overrideThickness: lineEffThick,
-                    );
-                    final qtyLabel = isActualMode && g.exactCutSumMm > 0
-                        ? '${g.totalBars} เส้น\n(ใช้ ${(g.exactCutSumMm / 1000.0).toStringAsFixed(2)} ม.)'
-                        : '${g.totalBars} เส้น';
-                    return [
-                      cleanText(g.brand),
-                      cleanText(g.code),
-                      cleanText(partLabel),
-                      '${g.stockLengthMm} มม.',
-                      qtyLabel,
-                      _fmtBaht(line?.unitPricePerBar),
-                      _fmtBaht(line?.lineCost),
-                    ];
-                  }),
-                ),
-              );
+              if (showMaterialImages) {
+                w.add(
+                  pw.Table(
+                    border: pw.TableBorder.all(color: borderGray, width: 0.6),
+                    defaultVerticalAlignment:
+                        pw.TableCellVerticalAlignment.middle,
+                    columnWidths: const {
+                      0: pw.FixedColumnWidth(34),
+                      1: pw.FixedColumnWidth(46),
+                      2: pw.FixedColumnWidth(58),
+                      3: pw.FlexColumnWidth(1),
+                      4: pw.FixedColumnWidth(52),
+                      5: pw.FixedColumnWidth(58),
+                      6: pw.FixedColumnWidth(48),
+                      7: pw.FixedColumnWidth(54),
+                    },
+                    children: [
+                      pw.TableRow(
+                        repeat: true,
+                        decoration: const pw.BoxDecoration(color: lightBg),
+                        children: [
+                          textCell('รูป', fontSize: 7.5, bold: true, align: pw.Alignment.center),
+                          textCell('แบรนด์', fontSize: 7.5, bold: true),
+                          textCell('รหัสหน้าตัด', fontSize: 7.5, bold: true),
+                          textCell('ชื่อชิ้นส่วน', fontSize: 7.5, bold: true),
+                          textCell('เส้นโรงงาน', fontSize: 7.5, bold: true, align: pw.Alignment.center),
+                          textCell('จำนวน', fontSize: 7.5, bold: true, align: pw.Alignment.centerRight),
+                          textCell('ราคา/เส้น', fontSize: 7.5, bold: true, align: pw.Alignment.centerRight),
+                          textCell('รวม (บาท)', fontSize: 7.5, bold: true, align: pw.Alignment.centerRight),
+                        ],
+                      ),
+                      ...List.generate(packedGroups.length, (i) {
+                        final g = packedGroups[i];
+                        final line = (packedGroups.length ==
+                                    pricingSummary.lines.length
+                                ? pricingSummary.lines[i]
+                                : null) ??
+                            aluLineByKey[groupSpecKey(g)] ??
+                            aluLineByKey['${g.brand}|${g.code}'] ??
+                            aluLineByKey[g.code.toUpperCase()];
+                        final effCol = line != null
+                            ? PricingEngine.effectiveLineColor(line, pricingSummary)
+                            : effectiveGroupColor(i, g);
+                        final lineMatchedThick =
+                            (line?.matchedSku?.thickness ?? '').trim();
+                        final lineEffThick = lineMatchedThick.isNotEmpty &&
+                                lineMatchedThick != 'ไม่ระบุความหนา'
+                            ? lineMatchedThick
+                            : ((line?.effectiveThickness ?? '').trim().isNotEmpty
+                                ? line!.effectiveThickness!.trim()
+                                : effectiveGroupThickness(i, g));
+                        final partLabel = formatGroupPartLabel(
+                          i,
+                          g,
+                          overrideColor: effCol,
+                          overrideThickness: lineEffThick,
+                        );
+                        final qtyLabel = isActualMode && g.exactCutSumMm > 0
+                            ? '${g.totalBars} เส้น\n(ใช้ ${(g.exactCutSumMm / 1000.0).toStringAsFixed(2)} ม.)'
+                            : '${g.totalBars} เส้น';
+                        return pw.TableRow(
+                          children: [
+                            thumbCell(profileThumbByIndex[i], boxW: 28, boxH: 22),
+                            textCell(cleanText(g.brand), fontSize: 7.5),
+                            textCell(cleanText(g.code), fontSize: 7.5, bold: true, color: navy),
+                            textCell(cleanText(partLabel), fontSize: 7.5),
+                            textCell('${g.stockLengthMm} มม.', fontSize: 7.5, align: pw.Alignment.center),
+                            textCell(qtyLabel, fontSize: 7.5, align: pw.Alignment.centerRight),
+                            textCell(_fmtBaht(line?.unitPricePerBar), fontSize: 7.5, align: pw.Alignment.centerRight),
+                            textCell(_fmtBaht(line?.lineCost), fontSize: 7.5, bold: true, align: pw.Alignment.centerRight),
+                          ],
+                        );
+                      }),
+                    ],
+                  ),
+                );
+              } else {
+                w.add(
+                  pw.TableHelper.fromTextArray(
+                    border: pw.TableBorder.all(color: borderGray, width: 0.6),
+                    headerDecoration: const pw.BoxDecoration(color: lightBg),
+                    headerStyle: pw.TextStyle(
+                        fontSize: 8, fontWeight: pw.FontWeight.bold),
+                    cellStyle: const pw.TextStyle(fontSize: 8),
+                    columnWidths: const {
+                      0: pw.FixedColumnWidth(50),
+                      1: pw.FixedColumnWidth(62),
+                      2: pw.FlexColumnWidth(1),
+                      3: pw.FixedColumnWidth(56),
+                      4: pw.FixedColumnWidth(62),
+                      5: pw.FixedColumnWidth(50),
+                      6: pw.FixedColumnWidth(54),
+                    },
+                    cellAlignments: const {
+                      4: pw.Alignment.centerRight,
+                      5: pw.Alignment.centerRight,
+                      6: pw.Alignment.centerRight,
+                    },
+                    headers: const [
+                      'แบรนด์',
+                      'รหัสหน้าตัด',
+                      'ชื่อชิ้นส่วน',
+                      'เส้นโรงงาน',
+                      'จำนวน',
+                      'ราคา/เส้น',
+                      'รวม (บาท)',
+                    ],
+                    data: List.generate(packedGroups.length, (i) {
+                      final g = packedGroups[i];
+                      final line = (packedGroups.length ==
+                                  pricingSummary.lines.length
+                              ? pricingSummary.lines[i]
+                              : null) ??
+                          aluLineByKey[groupSpecKey(g)] ??
+                          aluLineByKey['${g.brand}|${g.code}'] ??
+                          aluLineByKey[g.code.toUpperCase()];
+                      final effCol = line != null
+                          ? PricingEngine.effectiveLineColor(line, pricingSummary)
+                          : effectiveGroupColor(i, g);
+                      final lineMatchedThick =
+                          (line?.matchedSku?.thickness ?? '').trim();
+                      final lineEffThick = lineMatchedThick.isNotEmpty &&
+                              lineMatchedThick != 'ไม่ระบุความหนา'
+                          ? lineMatchedThick
+                          : ((line?.effectiveThickness ?? '').trim().isNotEmpty
+                              ? line!.effectiveThickness!.trim()
+                              : effectiveGroupThickness(i, g));
+                      final partLabel = formatGroupPartLabel(
+                        i,
+                        g,
+                        overrideColor: effCol,
+                        overrideThickness: lineEffThick,
+                      );
+                      final qtyLabel = isActualMode && g.exactCutSumMm > 0
+                          ? '${g.totalBars} เส้น\n(ใช้ ${(g.exactCutSumMm / 1000.0).toStringAsFixed(2)} ม.)'
+                          : '${g.totalBars} เส้น';
+                      return [
+                        cleanText(g.brand),
+                        cleanText(g.code),
+                        cleanText(partLabel),
+                        '${g.stockLengthMm} มม.',
+                        qtyLabel,
+                        _fmtBaht(line?.unitPricePerBar),
+                        _fmtBaht(line?.lineCost),
+                      ];
+                    }),
+                  ),
+                );
+              }
               w.add(
                 pw.Align(
                   alignment: pw.Alignment.centerRight,
@@ -793,6 +965,50 @@ class ProjectPdfGenerator {
                       ),
                     ),
                   ),
+                ),
+              );
+            } else if (showMaterialImages) {
+              w.add(
+                pw.Table(
+                  border: pw.TableBorder.all(color: borderGray, width: 0.6),
+                  defaultVerticalAlignment:
+                      pw.TableCellVerticalAlignment.middle,
+                  columnWidths: const {
+                    0: pw.FixedColumnWidth(40),
+                    1: pw.FixedColumnWidth(54),
+                    2: pw.FixedColumnWidth(64),
+                    3: pw.FlexColumnWidth(1),
+                    4: pw.FixedColumnWidth(56),
+                    5: pw.FixedColumnWidth(60),
+                  },
+                  children: [
+                    pw.TableRow(
+                      repeat: true,
+                      decoration: const pw.BoxDecoration(color: lightBg),
+                      children: [
+                        textCell('รูปหน้าตัด', fontSize: 8, bold: true, align: pw.Alignment.center),
+                        textCell('แบรนด์', fontSize: 8, bold: true),
+                        textCell('รหัสหน้าตัด', fontSize: 8, bold: true),
+                        textCell('ชื่อชิ้นส่วน', fontSize: 8, bold: true),
+                        textCell('เส้นโรงงาน', fontSize: 8, bold: true, align: pw.Alignment.center),
+                        textCell('จำนวนเส้นรวม', fontSize: 8, bold: true, align: pw.Alignment.centerRight),
+                      ],
+                    ),
+                    ...List.generate(packedGroups.length, (i) {
+                      final g = packedGroups[i];
+                      final partLabel = formatGroupPartLabel(i, g);
+                      return pw.TableRow(
+                        children: [
+                          thumbCell(profileThumbByIndex[i], boxW: 32, boxH: 24),
+                          textCell(cleanText(g.brand), fontSize: 8),
+                          textCell(cleanText(g.code), fontSize: 8, bold: true, color: navy),
+                          textCell(cleanText(partLabel), fontSize: 8),
+                          textCell('${g.stockLengthMm} มม.', fontSize: 8, align: pw.Alignment.center),
+                          textCell('${g.totalBars} เส้น', fontSize: 8, bold: true, align: pw.Alignment.centerRight),
+                        ],
+                      );
+                    }),
+                  ],
                 ),
               );
             } else {
@@ -1161,46 +1377,93 @@ class ProjectPdfGenerator {
                 ),
               );
             } else if (showHwPrices) {
-              w.add(
-                pw.TableHelper.fromTextArray(
-                  border: pw.TableBorder.all(color: borderGray, width: 0.6),
-                  headerDecoration: const pw.BoxDecoration(color: lightBg),
-                  headerStyle: pw.TextStyle(
-                      fontSize: 8, fontWeight: pw.FontWeight.bold),
-                  cellStyle: const pw.TextStyle(fontSize: 8),
-                  columnWidths: const {
-                    0: pw.FixedColumnWidth(72),
-                    1: pw.FlexColumnWidth(1),
-                    2: pw.FixedColumnWidth(76),
-                    3: pw.FixedColumnWidth(68),
-                    4: pw.FixedColumnWidth(76),
-                  },
-                  cellAlignments: const {
-                    2: pw.Alignment.centerRight,
-                    3: pw.Alignment.centerRight,
-                    4: pw.Alignment.centerRight,
-                  },
-                  headers: const [
-                    'รหัส',
-                    'รายการอุปกรณ์',
-                    'จำนวนรวม',
-                    'ราคา/หน่วย',
-                    'รวม (บาท)',
-                  ],
-                  data: hwMap.values.map((h) {
-                    final k = '${h.code}|${h.name}|${h.unitOrNote}';
-                    final hl = hwLineByKey[k] ??
-                        hwLineByKey[h.code.trim().toUpperCase()];
-                    return [
-                      cleanText(h.code.isEmpty ? '-' : h.code),
-                      cleanText(h.name),
-                      cleanText(h.displayQty),
-                      _fmtBaht(hl?.unitPrice),
-                      _fmtBaht(hl?.lineCost),
-                    ];
-                  }).toList(),
-                ),
-              );
+              if (showMaterialImages) {
+                w.add(
+                  pw.Table(
+                    border: pw.TableBorder.all(color: borderGray, width: 0.6),
+                    defaultVerticalAlignment:
+                        pw.TableCellVerticalAlignment.middle,
+                    columnWidths: const {
+                      0: pw.FixedColumnWidth(36),
+                      1: pw.FixedColumnWidth(68),
+                      2: pw.FlexColumnWidth(1),
+                      3: pw.FixedColumnWidth(72),
+                      4: pw.FixedColumnWidth(64),
+                      5: pw.FixedColumnWidth(72),
+                    },
+                    children: [
+                      pw.TableRow(
+                        repeat: true,
+                        decoration: const pw.BoxDecoration(color: lightBg),
+                        children: [
+                          textCell('รูป', fontSize: 7.5, bold: true, align: pw.Alignment.center),
+                          textCell('รหัส', fontSize: 7.5, bold: true),
+                          textCell('รายการอุปกรณ์', fontSize: 7.5, bold: true),
+                          textCell('จำนวนรวม', fontSize: 7.5, bold: true, align: pw.Alignment.centerRight),
+                          textCell('ราคา/หน่วย', fontSize: 7.5, bold: true, align: pw.Alignment.centerRight),
+                          textCell('รวม (บาท)', fontSize: 7.5, bold: true, align: pw.Alignment.centerRight),
+                        ],
+                      ),
+                      ...hwMap.values.map((h) {
+                        final k = '${h.code}|${h.name}|${h.unitOrNote}';
+                        final hl = hwLineByKey[k] ??
+                            hwLineByKey[h.code.trim().toUpperCase()];
+                        return pw.TableRow(
+                          children: [
+                            thumbCell(hwThumbByKey[k], boxW: 28, boxH: 24),
+                            textCell(cleanText(h.code.isEmpty ? '-' : h.code), fontSize: 7.5, bold: true, color: navy),
+                            textCell(cleanText(h.name), fontSize: 7.5),
+                            textCell(cleanText(h.displayQty), fontSize: 7.5, align: pw.Alignment.centerRight),
+                            textCell(_fmtBaht(hl?.unitPrice), fontSize: 7.5, align: pw.Alignment.centerRight),
+                            textCell(_fmtBaht(hl?.lineCost), fontSize: 7.5, bold: true, align: pw.Alignment.centerRight),
+                          ],
+                        );
+                      }),
+                    ],
+                  ),
+                );
+              } else {
+                w.add(
+                  pw.TableHelper.fromTextArray(
+                    border: pw.TableBorder.all(color: borderGray, width: 0.6),
+                    headerDecoration: const pw.BoxDecoration(color: lightBg),
+                    headerStyle: pw.TextStyle(
+                        fontSize: 8, fontWeight: pw.FontWeight.bold),
+                    cellStyle: const pw.TextStyle(fontSize: 8),
+                    columnWidths: const {
+                      0: pw.FixedColumnWidth(72),
+                      1: pw.FlexColumnWidth(1),
+                      2: pw.FixedColumnWidth(76),
+                      3: pw.FixedColumnWidth(68),
+                      4: pw.FixedColumnWidth(76),
+                    },
+                    cellAlignments: const {
+                      2: pw.Alignment.centerRight,
+                      3: pw.Alignment.centerRight,
+                      4: pw.Alignment.centerRight,
+                    },
+                    headers: const [
+                      'รหัส',
+                      'รายการอุปกรณ์',
+                      'จำนวนรวม',
+                      'ราคา/หน่วย',
+                      'รวม (บาท)',
+                    ],
+                    data: hwMap.values.map((h) {
+                      final k = '${h.code}|${h.name}|${h.unitOrNote}';
+                      final hl = hwLineByKey[k] ??
+                          hwLineByKey[h.code.trim().toUpperCase()];
+                      return [
+                        cleanText(h.code.isEmpty ? '-' : h.code),
+                        cleanText(h.name),
+                        cleanText(h.displayQty),
+                        _fmtBaht(hl?.unitPrice),
+                        _fmtBaht(hl?.lineCost),
+                      ];
+                    }).toList(),
+                  ),
+                );
+              }
               if (excludedHwTags.isNotEmpty) {
                 w.add(
                   pw.Padding(
@@ -1230,6 +1493,56 @@ class ProjectPdfGenerator {
                   ),
                 ),
               );
+            } else if (showMaterialImages) {
+              w.add(
+                pw.Table(
+                  border: pw.TableBorder.all(color: borderGray, width: 0.6),
+                  defaultVerticalAlignment:
+                      pw.TableCellVerticalAlignment.middle,
+                  columnWidths: const {
+                    0: pw.FixedColumnWidth(40),
+                    1: pw.FixedColumnWidth(80),
+                    2: pw.FlexColumnWidth(1),
+                    3: pw.FixedColumnWidth(88),
+                  },
+                  children: [
+                    pw.TableRow(
+                      repeat: true,
+                      decoration: const pw.BoxDecoration(color: lightBg),
+                      children: [
+                        textCell('รูปอุปกรณ์', fontSize: 8, bold: true, align: pw.Alignment.center),
+                        textCell('รหัส', fontSize: 8, bold: true),
+                        textCell('รายการอุปกรณ์', fontSize: 8, bold: true),
+                        textCell('จำนวนรวม', fontSize: 8, bold: true, align: pw.Alignment.centerRight),
+                      ],
+                    ),
+                    ...hwMap.values.map((h) {
+                      final k = '${h.code}|${h.name}|${h.unitOrNote}';
+                      return pw.TableRow(
+                        children: [
+                          thumbCell(hwThumbByKey[k], boxW: 32, boxH: 26),
+                          textCell(cleanText(h.code.isEmpty ? '-' : h.code), fontSize: 8, bold: true, color: navy),
+                          textCell(cleanText(h.name), fontSize: 8),
+                          textCell(cleanText(h.displayQty), fontSize: 8, bold: true, align: pw.Alignment.centerRight),
+                        ],
+                      );
+                    }),
+                  ],
+                ),
+              );
+              if (excludedHwTags.isNotEmpty) {
+                w.add(
+                  pw.Padding(
+                    padding: const pw.EdgeInsets.only(top: 3),
+                    child: pw.Text(
+                      cleanText(
+                        'หมายเหตุ: รายการ ${excludedHwTags.join(', ')} ไม่รวมอุปกรณ์ประกอบ',
+                      ),
+                      style: const pw.TextStyle(fontSize: 8, color: mutedText),
+                    ),
+                  ),
+                );
+              }
             } else {
               w.add(
                 pw.TableHelper.fromTextArray(
@@ -1374,6 +1687,361 @@ class ProjectPdfGenerator {
     }
 
     return doc.save();
+  }
+
+  /// Builds a web-ready JSON snapshot matching `POST /api/erp/share-link`
+  /// (`kind: "project"`) so `/share/project/[id]` mirrors the APK PDF 1:1
+  /// (including exact bin-packed bars, colors, thicknesses, glass specs, hardware
+  /// BOM, profile/hardware image URLs, and optional pricing).
+  static Map<String, dynamic> buildShareSnapshot(
+    SavedProject project,
+    ProjectPdfOptions options, {
+    PricingSummary? pricingSummary,
+    List<OrmPriceSku>? ormCatalog,
+    bool? useItemOwnMaterialSpecs,
+  }) {
+    final effectiveCatalog =
+        ormCatalog ?? SeedRepository.instance.allCatalogPrices;
+    final showPrices = options.includePrices && pricingSummary != null;
+    final packedGroups =
+        (pricingSummary != null && pricingSummary.lines.isNotEmpty)
+            ? pricingSummary.lines.map((l) => l.group).toList()
+            : BinPacker.packProjectItems(
+                project.items,
+                separateByItemMaterialSpec: useItemOwnMaterialSpecs ?? true,
+                catalog: effectiveCatalog,
+              );
+    final specBanner = pricingSummary != null
+        ? PricingEngine.summarizeSpecBanner(pricingSummary)
+        : null;
+    final rawGroupColors = packedGroups
+        .map((g) => (g.specColor ?? '').trim())
+        .toSet();
+    final showPerGroupColor = specBanner != null
+        ? specBanner.hasMultipleColors
+        : (rawGroupColors.where((c) => c.isNotEmpty).length > 1 ||
+            (rawGroupColors.contains('') &&
+                rawGroupColors.any((c) => c.isNotEmpty)));
+
+    String effectiveGroupColor(int index, ProfileBarGroup g) {
+      if (pricingSummary != null && index < pricingSummary.lines.length) {
+        return PricingEngine.effectiveLineColor(
+          pricingSummary.lines[index],
+          pricingSummary,
+        );
+      }
+      final gc = (g.specColor ?? '').trim();
+      if (gc.isNotEmpty) return gc;
+      return pricingSummary?.selectedColor.trim() ?? '';
+    }
+
+    String effectiveGroupThickness(int index, ProfileBarGroup g) {
+      if (pricingSummary != null && index < pricingSummary.lines.length) {
+        final l = pricingSummary.lines[index];
+        final mt = (l.matchedSku?.thickness ?? '').trim();
+        if (mt.isNotEmpty && mt != 'ไม่ระบุความหนา') return mt;
+        final et = (l.effectiveThickness ?? '').trim();
+        if (et.isNotEmpty && et != 'ไม่ระบุความหนา') return et;
+      }
+      final gt = (g.specThickness ?? '').trim();
+      if (gt.isNotEmpty && gt != 'ไม่ระบุความหนา') return gt;
+      final st = pricingSummary?.selectedThickness.trim() ?? '';
+      return st == 'ไม่ระบุความหนา' ? '' : st;
+    }
+
+    final thicksByBrandCodeColor = <String, Set<String>>{};
+    for (int i = 0; i < packedGroups.length; i++) {
+      final g = packedGroups[i];
+      final col = effectiveGroupColor(i, g);
+      final th = effectiveGroupThickness(i, g);
+      if (th.isNotEmpty) {
+        thicksByBrandCodeColor
+            .putIfAbsent('${g.brand}|${g.code}|$col', () => <String>{})
+            .add(th);
+      }
+    }
+
+    String formatGroupPartLabel(
+      int index,
+      ProfileBarGroup g, {
+      String? overrideColor,
+      String? overrideThickness,
+    }) {
+      final col = overrideColor ?? effectiveGroupColor(index, g);
+      final th = overrideThickness ?? effectiveGroupThickness(index, g);
+      final quals = <String>[];
+      if (showPerGroupColor && col.isNotEmpty) quals.add(col);
+      if ((thicksByBrandCodeColor['${g.brand}|${g.code}|$col']?.length ?? 0) >
+              1 &&
+          th.isNotEmpty) {
+        quals.add('ความหนา $th');
+      }
+      return quals.isEmpty
+          ? g.combinedNames
+          : '${g.combinedNames} (${quals.join(' · ')})';
+    }
+
+    String toWebAssetUrl(String? raw) {
+      final s = (raw ?? '').trim();
+      if (s.isEmpty) return '';
+      if (s.startsWith('/assets/')) return s;
+      if (s.startsWith('assets/')) return '/$s';
+      if (s.startsWith('data:image/')) return s;
+      return '';
+    }
+
+    final aluLineByKey = <String, ProfileCostLine>{};
+    final hwLineByKey = <String, HardwareCostLine>{};
+    String groupSpecKey(ProfileBarGroup g) =>
+        '${g.brand}|${g.code}|${g.stockLengthMm}|${g.specThickness ?? ""}|${g.specColor ?? ""}';
+    if (showPrices) {
+      for (final l in pricingSummary.lines) {
+        aluLineByKey[groupSpecKey(l.group)] = l;
+        aluLineByKey.putIfAbsent('${l.group.brand}|${l.group.code}', () => l);
+        aluLineByKey.putIfAbsent(l.group.code.toUpperCase(), () => l);
+      }
+      for (final hl in pricingSummary.hardwareLines) {
+        final hk = '${hl.item.code}|${hl.item.name}|${hl.item.unitOrNote}';
+        hwLineByKey[hk] = hl;
+        if (hl.item.code.trim().isNotEmpty) {
+          hwLineByKey.putIfAbsent(hl.item.code.trim().toUpperCase(), () => hl);
+        }
+      }
+    }
+
+    final aluminumGroups = List.generate(packedGroups.length, (i) {
+      final g = packedGroups[i];
+      final line = showPrices
+          ? ((packedGroups.length == pricingSummary.lines.length
+                  ? pricingSummary.lines[i]
+                  : null) ??
+              aluLineByKey[groupSpecKey(g)] ??
+              aluLineByKey['${g.brand}|${g.code}'] ??
+              aluLineByKey[g.code.toUpperCase()])
+          : null;
+      final effCol = (showPrices && line != null)
+          ? PricingEngine.effectiveLineColor(line, pricingSummary)
+          : effectiveGroupColor(i, g);
+      final lineMatchedThick = (line?.matchedSku?.thickness ?? '').trim();
+      final lineEffThick = lineMatchedThick.isNotEmpty &&
+              lineMatchedThick != 'ไม่ระบุความหนา'
+          ? lineMatchedThick
+          : ((line?.effectiveThickness ?? '').trim().isNotEmpty
+              ? line!.effectiveThickness!.trim()
+              : effectiveGroupThickness(i, g));
+      final partLabel = formatGroupPartLabel(
+        i,
+        g,
+        overrideColor: effCol,
+        overrideThickness: lineEffThick,
+      );
+      final profImg = toWebAssetUrl(
+        AluproImageRegistry.instance.resolveProfileAsset(
+          code: g.code,
+          name: g.combinedNames,
+          brandKey: g.brand,
+        ),
+      );
+      return <String, dynamic>{
+        'brand': g.brand,
+        'code': g.code,
+        'partLabel': partLabel,
+        'stockLengthMm': g.stockLengthMm,
+        'totalBars': g.totalBars,
+        'exactCutSumMm': g.exactCutSumMm,
+        if (profImg.isNotEmpty) 'imageUrl': profImg,
+        if (showPrices && line?.unitPricePerBar != null)
+          'unitPricePerBar': line!.unitPricePerBar,
+        if (showPrices && line?.lineCost != null) 'lineCost': line!.lineCost,
+        'bars': g.confirmedBars
+            .map(
+              (b) => <String, dynamic>{
+                'barIndex': b.barIndex,
+                'usedMm': b.usedLengthMm,
+                'remnantMm': b.remnantMm,
+                'segments': b.cuts
+                    .map(
+                      (c) => <String, dynamic>{
+                        'lengthMm': c.lengthMm,
+                        'label': c.partName,
+                        'tag': c.itemTag ?? '',
+                      },
+                    )
+                    .toList(),
+              },
+            )
+            .toList(),
+      };
+    });
+
+    // Glass rows
+    final showGlassPrices = showPrices && pricingSummary.includeGlass;
+    final consumedGlassIdx = <int>{};
+    GlassCostLine? matchGlassLine(EvaluatedGlassItem g) {
+      if (!showGlassPrices) return null;
+      for (int gi = 0; gi < pricingSummary.glassLines.length; gi++) {
+        if (consumedGlassIdx.contains(gi)) continue;
+        if (identical(pricingSummary.glassLines[gi].item, g)) {
+          consumedGlassIdx.add(gi);
+          return pricingSummary.glassLines[gi];
+        }
+      }
+      for (int gi = 0; gi < pricingSummary.glassLines.length; gi++) {
+        if (consumedGlassIdx.contains(gi)) continue;
+        final itg = pricingSummary.glassLines[gi].item;
+        if (itg.name == g.name &&
+            itg.totalPanels == g.totalPanels &&
+            itg.siteCut == g.siteCut &&
+            itg.widthMm == g.widthMm &&
+            itg.heightMm == g.heightMm) {
+          consumedGlassIdx.add(gi);
+          return pricingSummary.glassLines[gi];
+        }
+      }
+      return null;
+    }
+
+    final glassRows = <Map<String, dynamic>>[];
+    final excludedGlassTags = <String>[];
+    for (int idx = 0; idx < project.items.length; idx++) {
+      final it = project.items[idx];
+      final tag = '[${it.displayOrderTag(idx + 1)}]';
+      final gSpec = QuotationSpecFormatter.detectItemGlassSpec(it);
+      final itemOwnExcludesGlass = gSpec.glassType == 'ไม่รวมกระจก' ||
+          it.selectedOptions['pricing_include_glass'] == 'false';
+      final excludeGlass =
+          itemOwnExcludesGlass && useItemOwnMaterialSpecs != false;
+      if (excludeGlass) {
+        excludedGlassTags.add(tag);
+        continue;
+      }
+      String itemGlassDesc = '';
+      if (useItemOwnMaterialSpecs != false &&
+          !itemOwnExcludesGlass &&
+          gSpec.glassType != 'ไม่ระบุ' &&
+          gSpec.glassType != 'ไม่รวมกระจก') {
+        itemGlassDesc = gSpec.glassThickness != 'ไม่ระบุ'
+            ? '${gSpec.glassType} ${gSpec.glassThickness}'
+            : gSpec.glassType;
+      } else if (showGlassPrices &&
+          pricingSummary.selectedGlassKey.trim().isNotEmpty) {
+        itemGlassDesc = pricingSummary.selectedGlassKey
+            .replaceFirst('GLASS|', '')
+            .trim();
+      }
+      for (final s in it.evaluatedSets) {
+        for (final g in s.glasses) {
+          final gl = matchGlassLine(g);
+          final name = (itemGlassDesc.isNotEmpty &&
+                  !g.name.contains(itemGlassDesc))
+              ? '${g.name} ($itemGlassDesc)'
+              : g.name;
+          final sizeText = g.siteCut
+              ? 'วัดตัดหน้างาน'
+              : '${FormulaEvaluator.formatMm(g.widthMm ?? 0)} × ${FormulaEvaluator.formatMm(g.heightMm ?? 0)} มม.';
+          glassRows.add(<String, dynamic>{
+            'tag': tag,
+            'name': name,
+            'sizeText': sizeText,
+            'totalPanels': g.totalPanels,
+            if (showGlassPrices && gl != null) 'areaSqM': gl.areaSqM,
+            if (showGlassPrices && gl != null) 'ratePerSqM': gl.ratePerSqM,
+            if (showGlassPrices && gl != null) 'lineCost': gl.lineCost,
+          });
+        }
+      }
+    }
+
+    // Hardware rows
+    final showHwPrices = showPrices && pricingSummary.includeHardware;
+    final hwMap = <String, AggregatedHardwareItem>{};
+    final excludedHwTags = <String>[];
+    for (int idx = 0; idx < project.items.length; idx++) {
+      final it = project.items[idx];
+      if (useItemOwnMaterialSpecs != false &&
+          it.selectedOptions['pricing_include_hw'] == 'false') {
+        excludedHwTags.add('[${it.displayOrderTag(idx + 1)}]');
+        continue;
+      }
+      for (final h in it.hardware) {
+        final k = '${h.code}|${h.name}|${h.unitOrNote}';
+        final prev = hwMap[k];
+        if (prev == null) {
+          hwMap[k] = h;
+        } else if (prev.decimalQty != null || h.decimalQty != null) {
+          final sum = (((prev.effectiveQty ?? 0.0) + (h.effectiveQty ?? 0.0)) *
+                  100.0)
+              .round() /
+              100.0;
+          hwMap[k] = AggregatedHardwareItem(
+            code: h.code,
+            name: h.name,
+            decimalQty: sum,
+            unitOrNote: h.unitOrNote,
+          );
+        } else if (prev.numericQty != null && h.numericQty != null) {
+          hwMap[k] = AggregatedHardwareItem(
+            code: h.code,
+            name: h.name,
+            numericQty: prev.numericQty! + h.numericQty!,
+            unitOrNote: h.unitOrNote,
+          );
+        }
+      }
+    }
+
+    final hardwareRows = hwMap.values.map((h) {
+      final k = '${h.code}|${h.name}|${h.unitOrNote}';
+      final hl = showHwPrices
+          ? (hwLineByKey[k] ?? hwLineByKey[h.code.trim().toUpperCase()])
+          : null;
+      final hwImg = toWebAssetUrl(
+        AluproImageRegistry.instance.resolveHardwareAsset(
+          code: h.code,
+          name: h.name,
+        ),
+      );
+      return <String, dynamic>{
+        'code': h.code,
+        'name': h.name,
+        'displayQty': h.displayQty,
+        if (hwImg.isNotEmpty) 'imageUrl': hwImg,
+        if (showHwPrices && hl?.unitPrice != null) 'unitPrice': hl!.unitPrice,
+        if (showHwPrices && hl?.lineCost != null) 'lineCost': hl!.lineCost,
+      };
+    }).toList();
+
+    return <String, dynamic>{
+      'version': 1,
+      'generatedAt': DateTime.now().toUtc().toIso8601String(),
+      'options': <String, dynamic>{
+        'includeSummary': options.includeSummary,
+        'includeCutList': options.includeCutList,
+        'includeBarOpt': options.includeBarOpt,
+        'includeBom': options.includeBom,
+        'includePrices': showPrices,
+        'includeMaterialImages': options.includeMaterialImages,
+      },
+      'aluminumGroups': aluminumGroups,
+      'glassRows': glassRows,
+      'hardwareRows': hardwareRows,
+      'excludedGlassTags': excludedGlassTags,
+      'excludedHwTags': excludedHwTags,
+      if (showPrices)
+        'pricingTotals': <String, dynamic>{
+          'mode': pricingSummary.mode.name,
+          'specBanner': specBanner != null
+              ? 'สี ${specBanner.colorLabel} · ความหนา ${specBanner.thicknessLabel}'
+              : '',
+          'aluminumCost': pricingSummary.aluminumCost,
+          'glassCost': pricingSummary.glassCost,
+          'hardwareCost': pricingSummary.hardwareCost,
+          'totalCost': pricingSummary.totalCost,
+          'totalGlassAreaSqM': pricingSummary.totalGlassAreaSqM,
+          'includeGlass': pricingSummary.includeGlass,
+          'includeHardware': pricingSummary.includeHardware,
+        },
+    };
   }
 
   static pw.Widget _secTitle(String text, PdfColor color) {

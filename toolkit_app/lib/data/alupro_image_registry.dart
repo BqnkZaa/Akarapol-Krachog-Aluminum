@@ -763,33 +763,46 @@ class AluproImageRegistry {
     String name = '',
     String? brandKey,
   }) {
-    final clean = code.trim();
-    if (clean.isEmpty) return null;
-    final upper = clean.toUpperCase();
+    final cleanRaw = code.trim();
+    if (cleanRaw.isEmpty) return null;
 
-    if (brandKey != null && brandKey.isNotEmpty) {
-      final bUpper = brandKey.trim().toUpperCase();
-      final userImg = _userProfileImages['$bUpper|$clean'] ??
-          _userProfileImages['$bUpper|$upper'];
-      if (userImg != null) return _toAsset(userImg);
+    final candidates = cleanRaw.contains('/')
+        ? <String>[
+            cleanRaw,
+            ...cleanRaw
+                .split('/')
+                .map((p) => p.trim())
+                .where((p) => p.isNotEmpty),
+          ]
+        : <String>[cleanRaw];
+
+    for (final clean in candidates) {
+      final upper = clean.toUpperCase();
+
+      if (brandKey != null && brandKey.isNotEmpty) {
+        final bUpper = brandKey.trim().toUpperCase();
+        final userImg = _userProfileImages['$bUpper|$clean'] ??
+            _userProfileImages['$bUpper|$upper'];
+        if (userImg != null) return _toAsset(userImg);
+      }
+
+      final inferredBrand = inferBrandForProfileCode(clean);
+      if (inferredBrand != null) {
+        final userImg = _userProfileImages['$inferredBrand|$clean'] ??
+            _userProfileImages['$inferredBrand|$upper'];
+        if (userImg != null) return _toAsset(userImg);
+      }
+
+      final matchesRequested = _codeMatchesBrand(clean, brandKey);
+      if (!matchesRequested && inferredBrand == null) continue;
+
+      final custom =
+          _customProfileOverrides[clean] ?? _customProfileOverrides[upper];
+      if (custom != null) return _toAsset(custom);
+
+      final direct = _profiles[clean] ?? _profiles[upper];
+      if (direct != null) return _toAsset(direct);
     }
-
-    final inferredBrand = inferBrandForProfileCode(clean);
-    if (inferredBrand != null) {
-      final userImg = _userProfileImages['$inferredBrand|$clean'] ??
-          _userProfileImages['$inferredBrand|$upper'];
-      if (userImg != null) return _toAsset(userImg);
-    }
-
-    final matchesRequested = _codeMatchesBrand(clean, brandKey);
-    if (!matchesRequested && inferredBrand == null) return null;
-
-    final custom =
-        _customProfileOverrides[clean] ?? _customProfileOverrides[upper];
-    if (custom != null) return _toAsset(custom);
-
-    final direct = _profiles[clean] ?? _profiles[upper];
-    if (direct != null) return _toAsset(direct);
 
     return null;
   }

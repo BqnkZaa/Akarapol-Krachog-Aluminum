@@ -1487,14 +1487,75 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
     }
   }
 
+  Future<void> _shareProjectLineLink(
+    SavedProject proj, {
+    required ProjectPdfOptions options,
+    PricingSummary? pricingSummary,
+    bool? useOwnSpecs,
+  }) async {
+    if (_pdfBusy) return;
+    final isStaffNow = _isStaffLoggedIn();
+    final safeOpts = ProjectPdfOptions(
+      includeSummary: options.includeSummary,
+      includeCutList: options.includeCutList,
+      includeBarOpt: options.includeBarOpt,
+      includeBom: options.includeBom,
+      includePrices: !isStaffNow && options.includePrices,
+      includeMaterialImages: options.includeMaterialImages,
+    );
+
+    setState(() => _pdfBusy = true);
+    try {
+      PricingSummary? projPricing = pricingSummary;
+      bool effUseOwnSpecs = useOwnSpecs ?? _useItemOwnSpecs;
+      if (safeOpts.includePrices && projPricing == null) {
+        final costCtx = await _computeProjectQuotationCostContext(proj);
+        projPricing = costCtx.summary;
+        effUseOwnSpecs = costCtx.useItemOwnMaterialSpecs;
+      }
+      final res = await CloudSyncService.instance.publishProjectShareLink(
+        proj,
+        safeOpts,
+        pricingSummary: safeOpts.includePrices ? projPricing : null,
+        useItemOwnMaterialSpecs: effUseOwnSpecs,
+      );
+      if (!mounted) return;
+      if (res.ok && res.shareUrl.isNotEmpty) {
+        await copyAndShowShareLinkSheet(
+          context,
+          docTitle: 'เอกสารโครงการ — ${proj.name}',
+          shareUrl: res.shareUrl,
+          shareText: res.shareText,
+          descriptionText:
+              'เปิดแชทใน LINE หรือ LINE@ แล้วกดค้างเพื่อ "วาง" (Paste) ส่งได้เลย หรือกดปุ่มสีเขียวเพื่อส่งเข้า LINE / LINE@ ทันที ผู้รับเปิดดูเอกสารโครงการ A4 (พร้อมรูปเส้นและอุปกรณ์) และบันทึก PDF ได้โดยไม่ต้องล็อกอิน',
+          urlLabel: 'ลิงก์เอกสารโครงการสำหรับส่ง LINE / LINE@:',
+          summaryButtonLabel: 'คัดลอกข้อความสรุป + ลิงก์ (วางใน LINE / LINE@)',
+        );
+      } else {
+        showToolkitSnackBar(context, res.message);
+      }
+    } catch (e) {
+      if (mounted) {
+        showToolkitSnackBar(context, 'สร้างลิงก์แชร์ไม่สำเร็จ: $e');
+      }
+    } finally {
+      if (mounted) setState(() => _pdfBusy = false);
+    }
+  }
+
   Future<void> _showExportPdfDialog() async {
     if (_pdfBusy) return;
     final proj = _project;
     if (proj == null) return;
     final isStaff = _isStaffLoggedIn();
-    bool s1 = true, s2 = true, s3 = true, s4 = true, showPrices = !isStaff;
+    bool s1 = true,
+        s2 = true,
+        s3 = true,
+        s4 = true,
+        includeMaterialImages = true,
+        showPrices = !isStaff;
 
-    final opts = await showDialog<ProjectPdfOptions>(
+    final result = await showDialog<({ProjectPdfOptions options, bool shareLink})>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModal) => AlertDialog(
@@ -1527,8 +1588,26 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
                   title: const Text('4. รายการวัสดุรวม'),
                   onChanged: (v) => setModal(() => s4 = v ?? true),
                 ),
-                if (s4 && !isStaff) ...[
+                if (s4) ...[
                   const Divider(height: 8),
+                  CheckboxListTile(
+                    key: const ValueKey('proj_pdf_include_material_images'),
+                    contentPadding: EdgeInsets.zero,
+                    value: includeMaterialImages,
+                    title: const Text(
+                      'แสดงรูปเส้นอลูมิเนียมและรูปอุปกรณ์ (ในส่วนที่ 4)',
+                      style:
+                          TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                    ),
+                    subtitle: const Text(
+                      'แทรกรูปหน้าตัดเส้นอลูมิเนียมและรูปสินค้าอุปกรณ์ในตารางวัสดุรวม',
+                      style: TextStyle(fontSize: 11.5),
+                    ),
+                    onChanged: (v) =>
+                        setModal(() => includeMaterialImages = v ?? true),
+                  ),
+                ],
+                if (s4 && !isStaff) ...[
                   CheckboxListTile(
                     key: const ValueKey('proj_pdf_include_prices'),
                     contentPadding: EdgeInsets.zero,
@@ -1552,6 +1631,33 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
               onPressed: () => Navigator.pop(ctx),
               child: const Text('ยกเลิก'),
             ),
+            OutlinedButton.icon(
+              key: const ValueKey('btn_share_proj_line_link_dialog'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: ToolkitColors.lineGreenDark,
+                side: const BorderSide(color: ToolkitColors.lineGreen),
+              ),
+              onPressed: (!s1 && !s2 && !s3 && !s4)
+                  ? null
+                  : () {
+                      Navigator.pop(
+                        ctx,
+                        (
+                          options: ProjectPdfOptions(
+                            includeSummary: s1,
+                            includeCutList: s2,
+                            includeBarOpt: s3,
+                            includeBom: s4,
+                            includePrices: !isStaff && s4 && showPrices,
+                            includeMaterialImages: s4 && includeMaterialImages,
+                          ),
+                          shareLink: true,
+                        ),
+                      );
+                    },
+              icon: const Icon(Icons.link_rounded, size: 18),
+              label: const Text('แชร์ลิงก์ LINE'),
+            ),
             FilledButton.icon(
               key: const ValueKey('btn_confirm_proj_pdf'),
               onPressed: (!s1 && !s2 && !s3 && !s4)
@@ -1559,12 +1665,16 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
                   : () {
                       Navigator.pop(
                         ctx,
-                        ProjectPdfOptions(
-                          includeSummary: s1,
-                          includeCutList: s2,
-                          includeBarOpt: s3,
-                          includeBom: s4,
-                          includePrices: !isStaff && s4 && showPrices,
+                        (
+                          options: ProjectPdfOptions(
+                            includeSummary: s1,
+                            includeCutList: s2,
+                            includeBarOpt: s3,
+                            includeBom: s4,
+                            includePrices: !isStaff && s4 && showPrices,
+                            includeMaterialImages: s4 && includeMaterialImages,
+                          ),
+                          shareLink: false,
                         ),
                       );
                     },
@@ -1575,7 +1685,8 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
         ),
       ),
     );
-    if (opts == null || !mounted || _pdfBusy) return;
+    if (result == null || !mounted || _pdfBusy) return;
+    final opts = result.options;
 
     // Re-check live RBAC after dialog closes so mid-session downgrade/401 cannot leak prices
     final isStaffNow = _isStaffLoggedIn();
@@ -1585,7 +1696,13 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
       includeBarOpt: opts.includeBarOpt,
       includeBom: opts.includeBom,
       includePrices: !isStaffNow && opts.includePrices,
+      includeMaterialImages: opts.includeMaterialImages,
     );
+
+    if (result.shareLink) {
+      await _shareProjectLineLink(proj, options: safeOpts);
+      return;
+    }
 
     setState(() => _pdfBusy = true);
     try {
@@ -1612,6 +1729,14 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
               fileName: ProjectPdfGenerator.suggestedFileName(),
               pdfBytes: bytes,
               containsPricing: projPricing != null,
+              shareLinkDocTitle: 'เอกสารโครงการ — ${proj.name}',
+              onCreateShareLink: () =>
+                  CloudSyncService.instance.publishProjectShareLink(
+                proj,
+                safeOpts,
+                pricingSummary: projPricing,
+                useItemOwnMaterialSpecs: useOwnSpecsForPdf,
+              ),
             ),
           ),
         );
@@ -1707,6 +1832,28 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
             tooltip: 'แก้ไขชื่อโปรเจกต์',
             onPressed: proj == null ? null : _editProjectDialog,
             icon: const Icon(Icons.edit_outlined),
+          ),
+          // 3.5 แชร์ลิงก์เอกสารโครงการไป LINE / LINE@
+          IconButton(
+            key: const ValueKey('proj_detail_btn_share_line_link'),
+            tooltip: 'แชร์ลิงก์เอกสารโครงการ (LINE / LINE@)',
+            onPressed: (proj == null || _pdfBusy)
+                ? null
+                : () => _shareProjectLineLink(
+                      proj,
+                      options: const ProjectPdfOptions(
+                        includeSummary: true,
+                        includeCutList: true,
+                        includeBarOpt: true,
+                        includeBom: true,
+                        includePrices: false,
+                        includeMaterialImages: true,
+                      ),
+                    ),
+            icon: const Icon(
+              Icons.link_rounded,
+              color: ToolkitColors.lineGreen,
+            ),
           ),
           // 4. ส่งออก PDF
           IconButton(

@@ -1,12 +1,12 @@
 {
-    "appName":  "อัครพลกระจกอลูมิเนียม",
+    "appName":  "AP app aluminum profile",
     "packageId":  "com.akkaraphon.toolkit",
-    "version":  "0.3.33 (Auto Cross-Brand Pricing, Dealer Discounts \u0026 Profile CAD Images)",
+    "version":  "0.3.34 (Project PDF Profile \u0026 Hardware Photos + LINE/LINE@ Share Link)",
     "fileName":  "akkaraphon-toolkit.apk",
-    "sizeMb":  "31.60",
-    "sha256":  "cc49341302f25115162e78d05755c9461cb0d31f4c3d032822c0435de75c1cf1",
+    "sizeMb":  "31.64",
+    "sha256":  "821c8ce83a607f5673d818daea3ef60fcedb65202a496986a8d75eb456d7b5da",
     "fastFileName":  "akkaraphon-toolkit-arm64.apk",
-    "fastSizeMb":  "22.15",
-    "fastSha256":  "7eadd0af27c06ee025bd804bf0c4950383343631a525c45ce500d6f6f072a61d",
-    "updatedAt":  "2026-12-17T04:48:29Z"
+    "fastSizeMb":  "22.17",
+    "fastSha256":  "872c60dddec5a3fd6d9dede7af5bfa2460b77b1b3e54ee9e2cb07e481908eb21",
+    "updatedAt":  "2026-12-18T13:51:26Z"
 }

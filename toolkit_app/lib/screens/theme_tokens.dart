@@ -39,14 +39,45 @@ void showToolkitSnackBar(BuildContext context, String message) {
     );
 }
 
+const MethodChannel _toolkitShareChannel =
+    MethodChannel('com.akkaraphon.toolkit/share');
+
+/// Opens the native Android share sheet (`Intent.ACTION_SEND` `text/plain`) so
+/// the user can pick LINE, LINE Official Account (LINE@), or any messaging app
+/// in 1 tap. Falls back cleanly to `false` on non-Android / test environments.
+Future<bool> shareTextViaNativeChooser({
+  required String text,
+  String subject = '',
+  String title = 'แชร์ลิงก์ไปยัง LINE / LINE@',
+}) async {
+  final clean = text.trim();
+  if (clean.isEmpty) return false;
+  try {
+    final ok = await _toolkitShareChannel.invokeMethod<bool>(
+      'shareText',
+      <String, dynamic>{
+        'text': clean,
+        'subject': subject.trim(),
+        'title': title,
+      },
+    );
+    return ok == true;
+  } catch (_) {
+    return false;
+  }
+}
+
 /// Immediately copies [shareUrl] to the device Clipboard and presents a clean,
-/// responsive confirmation bottom sheet with 1-tap "คัดลอกเฉพาะลิงก์" and
-/// "คัดลอกข้อความสรุป + ลิงก์" for pasting directly into LINE or LINE@ chats.
+/// responsive confirmation bottom sheet with 1-tap "คัดลอกเฉพาะลิงก์",
+/// "แชร์เข้า LINE / LINE@ ทันที", and "คัดลอกข้อความสรุป + ลิงก์".
 Future<void> copyAndShowShareLinkSheet(
   BuildContext context, {
   required String docTitle,
   required String shareUrl,
   required String shareText,
+  String? descriptionText,
+  String? urlLabel,
+  String? summaryButtonLabel,
 }) async {
   await Clipboard.setData(ClipboardData(text: shareUrl));
   if (!context.mounted) return;
@@ -141,9 +172,10 @@ Future<void> copyAndShowShareLinkSheet(
                   borderRadius: BorderRadius.circular(12),
                   border: Border.all(color: const Color(0xFFBBF7D0)),
                 ),
-                child: const Text(
-                  'เปิดแชทลูกค้าใน LINE หรือ LINE@ แล้วกดค้างเพื่อ "วาง" (Paste) ส่งได้เลย ลูกค้ากดลิงก์เปิดดูใบเสนอราคา A4 และดาวน์โหลด PDF ได้ทันทีโดยไม่ต้องล็อกอิน',
-                  style: TextStyle(
+                child: Text(
+                  descriptionText ??
+                      'เปิดแชทลูกค้าใน LINE หรือ LINE@ แล้วกดค้างเพื่อ "วาง" (Paste) ส่งได้เลย ลูกค้ากดลิงก์เปิดดูใบเสนอราคา A4 และดาวน์โหลด PDF ได้ทันทีโดยไม่ต้องล็อกอิน',
+                  style: const TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w600,
                     color: Color(0xFF166534),
@@ -152,9 +184,9 @@ Future<void> copyAndShowShareLinkSheet(
                 ),
               ),
               const SizedBox(height: 12),
-              const Text(
-                'ลิงก์ใบเสนอราคาสำหรับส่งลูกค้า:',
-                style: TextStyle(
+              Text(
+                urlLabel ?? 'ลิงก์ใบเสนอราคาสำหรับส่งลูกค้า:',
+                style: const TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w700,
                   color: ToolkitColors.slateBody,
@@ -179,33 +211,84 @@ Future<void> copyAndShowShareLinkSheet(
                   ),
                 ),
               ),
-              const SizedBox(height: 14),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  key: const ValueKey('share_sheet_copy_url_btn'),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: ToolkitColors.lineGreen,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 12),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.icon(
+                      key: const ValueKey('share_sheet_copy_url_btn'),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: ToolkitColors.lineGreen,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 11,
+                        ),
+                      ),
+                      onPressed: () async {
+                        await Clipboard.setData(ClipboardData(text: shareUrl));
+                        if (!sheetCtx.mounted) return;
+                        Navigator.of(sheetCtx).pop();
+                        if (context.mounted) {
+                          showToolkitSnackBar(
+                            context,
+                            'คัดลอกลิงก์แล้ว! นำไปกดวางในแชท LINE หรือ LINE@ ได้เลย',
+                          );
+                        }
+                      },
+                      icon: const Icon(Icons.link_rounded, size: 17),
+                      label: const Text(
+                        'คัดลอกลิงก์',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ),
                   ),
-                  onPressed: () async {
-                    await Clipboard.setData(ClipboardData(text: shareUrl));
-                    if (!sheetCtx.mounted) return;
-                    Navigator.of(sheetCtx).pop();
-                    if (context.mounted) {
-                      showToolkitSnackBar(
-                        context,
-                        'คัดลอกลิงก์แล้ว! นำไปกดวางในแชท LINE หรือ LINE@ ได้เลย',
-                      );
-                    }
-                  },
-                  icon: const Icon(Icons.link_rounded, size: 18),
-                  label: const Text(
-                    'คัดลอกเฉพาะลิงก์ (วางใน LINE / LINE@)',
-                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: FilledButton.icon(
+                      key: const ValueKey('share_sheet_native_line_btn'),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: ToolkitColors.lineGreenDark,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 11,
+                        ),
+                      ),
+                      onPressed: () async {
+                        final full =
+                            shareText.trim().isNotEmpty ? shareText : shareUrl;
+                        await Clipboard.setData(ClipboardData(text: full));
+                        final launched = await shareTextViaNativeChooser(
+                          text: full,
+                          subject: docTitle,
+                          title: 'ส่งลิงก์ไปยัง LINE / LINE@',
+                        );
+                        if (!sheetCtx.mounted) return;
+                        Navigator.of(sheetCtx).pop();
+                        if (!launched && context.mounted) {
+                          showToolkitSnackBar(
+                            context,
+                            'คัดลอกข้อความพร้อมลิงก์แล้ว! นำไปวางส่งใน LINE / LINE@ ได้เลย',
+                          );
+                        }
+                      },
+                      icon: const Icon(Icons.share_rounded, size: 17),
+                      label: const Text(
+                        'ส่งเข้า LINE / LINE@',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 12.5,
+                        ),
+                      ),
+                    ),
                   ),
-                ),
+                ],
               ),
               const SizedBox(height: 8),
               SizedBox(
@@ -217,7 +300,7 @@ Future<void> copyAndShowShareLinkSheet(
                     side: BorderSide(
                       color: ToolkitColors.royalBlue.withValues(alpha: 0.45),
                     ),
-                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    padding: const EdgeInsets.symmetric(vertical: 11),
                   ),
                   onPressed: () async {
                     final full = shareText.trim().isNotEmpty ? shareText : shareUrl;
@@ -232,9 +315,12 @@ Future<void> copyAndShowShareLinkSheet(
                     }
                   },
                   icon: const Icon(Icons.copy_all_rounded, size: 18),
-                  label: const Text(
-                    'คัดลอกข้อความสรุปยอด + ลิงก์',
-                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                  label: Text(
+                    summaryButtonLabel ?? 'คัดลอกข้อความสรุปยอด + ลิงก์',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13,
+                    ),
                   ),
                 ),
               ),

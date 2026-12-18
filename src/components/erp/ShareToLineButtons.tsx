@@ -54,7 +54,7 @@ export default function ShareToLineButtons({
   onBeforeShare,
   onCopiedToast,
 }: {
-  kind: "doc" | "inventory";
+  kind: "doc" | "inventory" | "project";
   docId?: string;
   compact?: boolean;
   darkToolbar?: boolean;
@@ -71,10 +71,12 @@ export default function ShareToLineButtons({
   const [errorMsg, setErrorMsg] = useState("");
 
   const fetchSharePayload = useCallback(async (): Promise<ShareLinkPayload | null> => {
-    if (kind === "doc" && !docId) return null;
+    if ((kind === "doc" || kind === "project") && !docId) return null;
     const qs =
       kind === "inventory"
         ? "kind=inventory"
+        : kind === "project"
+        ? `kind=project&id=${encodeURIComponent(docId!)}&photos=1`
         : `kind=doc&id=${encodeURIComponent(docId!)}`;
     const res = await fetch(`/api/erp/share-link?${qs}`);
     if (!res.ok) {
@@ -137,6 +139,8 @@ export default function ShareToLineButtons({
         onCopiedToast?.(
           kind === "inventory"
             ? "คัดลอกลิงก์ใบตรวจนับสต็อกแล้ว! นำไปวาง (Ctrl+V) ใน LINE หรือ LINE@ ได้เลย"
+            : kind === "project"
+            ? "คัดลอกลิงก์เอกสารโครงการแล้ว! นำไปวาง (Ctrl+V) ใน LINE หรือ LINE@ ได้เลย"
             : "คัดลอกลิงก์เอกสารแล้ว! นำไปวาง (Ctrl+V) ส่งใน LINE หรือ LINE@ ได้เลย"
         );
         return;
@@ -152,6 +156,8 @@ export default function ShareToLineButtons({
       onCopiedToast?.(
         kind === "inventory"
           ? "คัดลอกลิงก์ใบตรวจนับสต็อกแล้ว! นำไปวาง (Ctrl+V) ใน LINE หรือ LINE@ ได้เลย"
+          : kind === "project"
+          ? "คัดลอกลิงก์เอกสารโครงการแล้ว! นำไปวาง (Ctrl+V) ใน LINE หรือ LINE@ ได้เลย"
           : "คัดลอกลิงก์เอกสารแล้ว! นำไปวาง (Ctrl+V) ส่งใน LINE หรือ LINE@ ได้เลย"
       );
     } else {
@@ -254,6 +260,8 @@ export default function ShareToLineButtons({
                   <h3 className="text-sm font-bold text-slate-900">
                     {kind === "inventory"
                       ? "แชร์ใบตรวจนับสต็อกอุปกรณ์ไปที่ LINE / LINE@"
+                      : kind === "project"
+                      ? "แชร์เอกสารโครงการ (พร้อมรูปเส้นและอุปกรณ์) ไปที่ LINE / LINE@"
                       : "แชร์ใบเสนอราคา / เอกสารไปที่ LINE / LINE@"}
                   </h3>
                   <p className="text-[11px] text-slate-500">

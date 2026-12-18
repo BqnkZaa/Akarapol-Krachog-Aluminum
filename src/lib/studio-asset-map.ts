@@ -1734,6 +1734,28 @@ const MARKET_HARDWARE_CODE_IMAGES: Record<string, string> = {
   "GEN-SIL-01": "/assets/hardware/gen_sil_01.jpg",
 };
 
+const DISTINCT_PROFILE_BRAND_ORDER = [
+  "ALUMET",
+  "ORM",
+  "SCHIMMER",
+  "SMART_PLUS",
+  "UAI",
+  "FUJI",
+  "ALUFRAME",
+  "MARKET",
+] as const;
+
+export function inferBrandForWebProfileCode(cleanCode: string): string | null {
+  const clean = cleanCode.trim();
+  if (!clean) return null;
+  const upper = clean.toUpperCase();
+  if (upper.startsWith("MS-")) return null;
+  for (const bk of DISTINCT_PROFILE_BRAND_ORDER) {
+    if (codeMatchesBrand(clean, bk)) return bk;
+  }
+  return null;
+}
+
 export function resolveWebHardwareImage(
   code?: string | null,
   name?: string | null,
@@ -1742,9 +1764,11 @@ export function resolveWebHardwareImage(
   const custom = sanitizeStudioCustomImageUrl(customImageUrl);
   if (custom) return custom;
 
-  const cleanCode = typeof code === "string" ? code.trim() : "";
+  const rawClean = typeof code === "string" ? code.trim() : "";
+  const strippedClean = rawClean.replace(/-(WHT|BLK|SLV|BRN|BRZ|GRY|RAW|SS|PS)$/i, "");
   const cleanName = typeof name === "string" ? name.trim() : "";
-  if (cleanCode) {
+  for (const cleanCode of [rawClean, ...(strippedClean !== rawClean ? [strippedClean] : [])]) {
+    if (!cleanCode) continue;
     const upper = cleanCode.toUpperCase();
     if (upper === "MKT-SL-BMP" && cleanName.includes("เหลี่ยม")) {
       return "/assets/hardware/mkt_sl_bmp_sq.jpg";
@@ -1757,7 +1781,7 @@ export function resolveWebHardwareImage(
     if (ALUPRO_HARDWARE_CODES[upper]) return ALUPRO_HARDWARE_CODES[upper];
   }
 
-  const hay = `${cleanCode} ${cleanName}`.toLowerCase().trim();
+  const hay = `${strippedClean} ${cleanName}`.toLowerCase().trim();
   if (hay) {
     for (const [kw, file] of ALUPRO_HARDWARE_KEYWORDS) {
       if (hay.includes(kw)) return file;
@@ -1776,10 +1800,25 @@ export function resolveWebProfileImage(
 
   const cleanCode = typeof code === "string" ? code.trim() : "";
   if (!cleanCode) return "";
-  if (!codeMatchesBrand(cleanCode, brandKey)) return "";
 
-  const upper = cleanCode.toUpperCase();
-  if (CUSTOM_PROFILE_OVERRIDES[upper]) return CUSTOM_PROFILE_OVERRIDES[upper];
-  if (ALUPRO_PROFILE_IMAGES[upper]) return ALUPRO_PROFILE_IMAGES[upper];
+  const candidates = cleanCode.includes("/")
+    ? [
+        cleanCode,
+        ...cleanCode
+          .split("/")
+          .map((p) => p.trim())
+          .filter(Boolean),
+      ]
+    : [cleanCode];
+
+  for (const cand of candidates) {
+    const matchesRequested = codeMatchesBrand(cand, brandKey);
+    const inferredBrand = inferBrandForWebProfileCode(cand);
+    if (!matchesRequested && !inferredBrand) continue;
+
+    const upper = cand.toUpperCase();
+    if (CUSTOM_PROFILE_OVERRIDES[upper]) return CUSTOM_PROFILE_OVERRIDES[upper];
+    if (ALUPRO_PROFILE_IMAGES[upper]) return ALUPRO_PROFILE_IMAGES[upper];
+  }
   return "";
 }

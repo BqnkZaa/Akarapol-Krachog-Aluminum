@@ -42,9 +42,9 @@ const DIRECT_APK_URL =
 const FAST_DIRECT_APK_URL =
   "https://akarapol-krachog-aluminum.vercel.app/downloads/akkaraphon-toolkit-arm64.apk";
 const MIRROR_APK_URL =
-  "https://github.com/BqnkZaa/Akarapol-Krachog-Aluminum/releases/download/v0.3.33/akkaraphon-toolkit.apk";
+  "https://github.com/BqnkZaa/Akarapol-Krachog-Aluminum/releases/download/v0.3.34/akkaraphon-toolkit.apk";
 const FAST_MIRROR_APK_URL =
-  "https://github.com/BqnkZaa/Akarapol-Krachog-Aluminum/releases/download/v0.3.33/akkaraphon-toolkit-arm64.apk";
+  "https://github.com/BqnkZaa/Akarapol-Krachog-Aluminum/releases/download/v0.3.34/akkaraphon-toolkit-arm64.apk";
 
 async function loadApkMeta(): Promise<ApkMeta> {
   const metaPath = path.join(
@@ -60,7 +60,7 @@ async function loadApkMeta(): Promise<ApkMeta> {
     return {
       appName: "อัครพลกระจกอลูมิเนียม",
       packageId: "com.akkaraphon.toolkit",
-      version: "0.3.33 (Auto Cross-Brand Pricing, Dealer Discounts & Profile CAD Images)",
+      version: "0.3.34 (Project PDF Profile & Hardware Photos + LINE/LINE@ Share Link)",
       fileName: "akkaraphon-toolkit.apk",
       sizeMb: "30.00",
       sha256: "-",

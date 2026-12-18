@@ -26,8 +26,10 @@ import {
 import {
   createDocShareToken,
   createInventoryShareToken,
+  createProjectShareToken,
   createToolSlipShareToken,
 } from "@/lib/erp-share-token";
+import { sanitizeShareSnapshotForStorage } from "@/lib/project-share-builder";
 
 export const dynamic = "force-dynamic";
 
@@ -122,6 +124,92 @@ function buildDocShareResponse(
   };
 }
 
+function buildProjectShareResponse(
+  request: Request,
+  project: {
+    id: string;
+    name: string;
+    customerName: string;
+  },
+  companyName: string,
+  opts: {
+    includePrices: boolean;
+    includeMaterialImages: boolean;
+    sectionsParam?: string;
+    summaryStats?: {
+      openings?: number;
+      units?: number;
+      bars?: number;
+      hardwareTypes?: number;
+    };
+  }
+) {
+  const token = createProjectShareToken(project.id, opts.includePrices);
+  const origin = resolveOrigin(request);
+  const qs = new URLSearchParams();
+  qs.set("t", token);
+  if (!opts.includeMaterialImages) {
+    qs.set("photos", "0");
+  }
+  if (opts.sectionsParam && opts.sectionsParam !== "1,2,3,4") {
+    qs.set("sec", opts.sectionsParam);
+  }
+  const shareUrl = `${origin}/share/project/${encodeURIComponent(project.id)}?${qs.toString()}`;
+
+  const statParts: string[] = [];
+  if (opts.summaryStats?.openings && opts.summaryStats.openings > 0) {
+    statParts.push(
+      `${opts.summaryStats.openings} รายการ${
+        opts.summaryStats.units ? ` (${opts.summaryStats.units} ชุด)` : ""
+      }`
+    );
+  }
+  if (opts.summaryStats?.bars && opts.summaryStats.bars > 0) {
+    statParts.push(`อลูมิเนียม ${opts.summaryStats.bars} เส้น`);
+  }
+  if (opts.summaryStats?.hardwareTypes && opts.summaryStats.hardwareTypes > 0) {
+    statParts.push(`อุปกรณ์ ${opts.summaryStats.hardwareTypes} รายการ`);
+  }
+
+  const lines = [
+    `เอกสารโครงการ — ${project.name || "โครงการกระจกอลูมิเนียม"}`,
+    ...(project.customerName ? [`ลูกค้า: ${project.customerName}`] : []),
+    ...(statParts.length > 0 ? [`สรุป: ${statParts.join(" · ")}`] : []),
+    `จาก: ${companyName}`,
+    opts.includeMaterialImages
+      ? `เปิดดูเอกสารโครงการ A4 (พร้อมรูปเส้นและอุปกรณ์) / บันทึก PDF: ${shareUrl}`
+      : `เปิดดูเอกสารโครงการ A4 / บันทึก PDF: ${shareUrl}`,
+  ];
+
+  return {
+    kind: "project" as const,
+    docId: project.id,
+    docNumber: project.name,
+    projectId: project.id,
+    token,
+    shareUrl,
+    shareText: lines.join("\n"),
+  };
+}
+
+function mergeShareSnapshotIntoCostSummary(
+  existingCostSummaryJson: string,
+  sanitizedSnapshot: Record<string, unknown> | null
+): string {
+  if (!sanitizedSnapshot) return existingCostSummaryJson || "{}";
+  let base: Record<string, unknown> = {};
+  if (existingCostSummaryJson && existingCostSummaryJson.trim()) {
+    try {
+      const parsed: unknown = JSON.parse(existingCostSummaryJson);
+      if (isPlainObject(parsed)) base = { ...parsed };
+    } catch {
+      base = {};
+    }
+  }
+  base.shareSnapshot = sanitizedSnapshot;
+  return JSON.stringify(base);
+}
+
 export async function GET(request: Request) {
   const url = new URL(request.url);
   const kind = (url.searchParams.get("kind") || "doc").trim();
@@ -195,6 +283,54 @@ export async function GET(request: Request) {
       shareUrl,
       shareText,
     });
+  }
+
+  if (kind === "project") {
+    const auth = await requireApiAuth(request);
+    if (auth.error) return auth.error;
+
+    const projectId = (url.searchParams.get("id") || url.searchParams.get("projectId") || "").trim();
+    if (!projectId) {
+      return NextResponse.json({ error: "กรุณาระบุรหัสโปรเจกต์" }, { status: 400 });
+    }
+
+    const project = await prisma.erpSyncProject.findFirst({
+      where: { id: projectId, deletedAt: null },
+      select: { id: true, name: true, customerName: true, itemsJson: true },
+    });
+    if (!project) {
+      return NextResponse.json({ error: "ไม่พบโปรเจกต์นี้" }, { status: 404 });
+    }
+
+    const canSeePrices =
+      auth.user.role === "OWNER" || auth.user.role === "OFFICE";
+    const includePrices = canSeePrices && url.searchParams.get("prices") === "1";
+    const includeMaterialImages = url.searchParams.get("photos") !== "0";
+    const rawSec = (url.searchParams.get("sec") || "").trim();
+    const sectionsParam = /^[1-4](,[1-4])*$/.test(rawSec) ? rawSec : "";
+
+    let openings = 0;
+    try {
+      const arr: unknown = JSON.parse(project.itemsJson);
+      if (Array.isArray(arr)) openings = arr.length;
+    } catch {
+      openings = 0;
+    }
+
+    const company = await prisma.erpCompanyProfile.findUnique({
+      where: { id: "default" },
+      select: { nameTh: true },
+    });
+    const companyName = company?.nameTh || "บริษัท อัครพลกระจกอลูมิเนียม จำกัด";
+
+    return NextResponse.json(
+      buildProjectShareResponse(request, project, companyName, {
+        includePrices,
+        includeMaterialImages,
+        sectionsParam,
+        summaryStats: { openings },
+      })
+    );
   }
 
   // Default: sales / PO document share link (OWNER / OFFICE)
@@ -280,6 +416,177 @@ export async function POST(request: Request) {
       shareUrl,
       shareText,
     });
+  }
+
+  if (kind === "project") {
+    const auth = await requireApiAuth(request);
+    if (auth.error) return auth.error;
+
+    try {
+      const canSeePrices =
+        auth.user.role === "OWNER" || auth.user.role === "OFFICE";
+      const rawProj = isPlainObject(body.project) ? body.project : null;
+      const rawOpts = isPlainObject(body.options) ? body.options : {};
+      const includePrices = canSeePrices && Boolean(rawOpts.includePrices);
+      const includeMaterialImages = rawOpts.includeMaterialImages !== false;
+      const sectionsList: string[] = [];
+      if (rawOpts.includeSummary !== false) sectionsList.push("1");
+      if (rawOpts.includeCutList !== false) sectionsList.push("2");
+      if (rawOpts.includeBarOpt !== false) sectionsList.push("3");
+      if (rawOpts.includeBom !== false) sectionsList.push("4");
+      const sectionsParam =
+        sectionsList.length > 0 && sectionsList.length < 4
+          ? sectionsList.join(",")
+          : "";
+
+      const rawProjectId = String(
+        body.projectId ?? rawProj?.id ?? ""
+      ).trim();
+      const projectId =
+        rawProjectId && SAFE_DOC_ID_RE.test(rawProjectId)
+          ? rawProjectId
+          : `prj_${crypto.randomUUID().replace(/-/g, "").slice(0, 20)}`;
+
+      const existing = await prisma.erpSyncProject.findUnique({
+        where: { id: projectId },
+        select: {
+          id: true,
+          name: true,
+          note: true,
+          customerName: true,
+          customerPhone: true,
+          customerAddress: true,
+          itemsJson: true,
+          costSummaryJson: true,
+          deletedAt: true,
+        },
+      });
+
+      const sanitizedSnapshot = sanitizeShareSnapshotForStorage(
+        body.shareSnapshot,
+        includePrices
+      );
+
+      let savedProject: { id: string; name: string; customerName: string };
+
+      if (!rawProj && !sanitizedSnapshot) {
+        if (!existing || existing.deletedAt) {
+          return NextResponse.json(
+            { error: "ไม่พบโปรเจกต์นี้บนระบบกลาง กรุณากดซิงค์คลาวด์ก่อนแชร์" },
+            { status: 404 }
+          );
+        }
+        savedProject = existing;
+      } else {
+        const nextName =
+          String(rawProj?.name ?? existing?.name ?? "").trim() ||
+          "โครงการกระจกอลูมิเนียม";
+        const nextNote = String(rawProj?.note ?? existing?.note ?? "").trim();
+        const nextCustomerName = String(
+          rawProj?.customerName ?? existing?.customerName ?? ""
+        ).trim();
+        const nextCustomerPhone = String(
+          rawProj?.customerPhone ?? existing?.customerPhone ?? ""
+        ).trim();
+        const nextCustomerAddress = String(
+          rawProj?.customerAddress ?? existing?.customerAddress ?? ""
+        ).trim();
+
+        let nextItemsJson = existing?.itemsJson ?? "[]";
+        if (rawProj && rawProj.itemsJson !== undefined) {
+          if (typeof rawProj.itemsJson === "string") {
+            nextItemsJson = rawProj.itemsJson;
+          } else if (Array.isArray(rawProj.itemsJson)) {
+            nextItemsJson = JSON.stringify(rawProj.itemsJson);
+          }
+        }
+
+        const nextCostSummaryJson = mergeShareSnapshotIntoCostSummary(
+          existing?.costSummaryJson ?? "{}",
+          sanitizedSnapshot
+        );
+
+        if (existing) {
+          // Never overwrite financial columns here; preserve existing pricing data & protect against STAFF mutation
+          savedProject = await prisma.erpSyncProject.update({
+            where: { id: projectId },
+            data: {
+              name: nextName,
+              note: nextNote,
+              customerName: nextCustomerName,
+              customerPhone: nextCustomerPhone,
+              customerAddress: nextCustomerAddress,
+              itemsJson: nextItemsJson,
+              costSummaryJson: nextCostSummaryJson,
+              deletedAt: null,
+            },
+            select: { id: true, name: true, customerName: true },
+          });
+        } else {
+          savedProject = await prisma.erpSyncProject.create({
+            data: {
+              id: projectId,
+              name: nextName,
+              note: nextNote,
+              customerName: nextCustomerName,
+              customerPhone: nextCustomerPhone,
+              customerAddress: nextCustomerAddress,
+              itemsJson: nextItemsJson,
+              costSummaryJson: nextCostSummaryJson,
+              createdById: auth.user.id,
+            },
+            select: { id: true, name: true, customerName: true },
+          });
+        }
+      }
+
+      const company = await prisma.erpCompanyProfile.findUnique({
+        where: { id: "default" },
+        select: { nameTh: true },
+      });
+      const companyName =
+        company?.nameTh || "บริษัท อัครพลกระจกอลูมิเนียม จำกัด";
+
+      const snapAlu = Array.isArray(sanitizedSnapshot?.aluminumGroups)
+        ? sanitizedSnapshot!.aluminumGroups
+        : [];
+      const snapHw = Array.isArray(sanitizedSnapshot?.hardwareRows)
+        ? sanitizedSnapshot!.hardwareRows
+        : [];
+      const totalBars = snapAlu.reduce(
+        (s, g) =>
+          s + (isPlainObject(g) ? Math.round(parseFiniteNumber(g.totalBars, 0)) : 0),
+        0
+      );
+      const rawItemCount = Array.isArray(rawProj?.itemsJson)
+        ? rawProj!.itemsJson.length
+        : undefined;
+      const totalUnits =
+        typeof body.totalUnits === "number" && Number.isFinite(body.totalUnits)
+          ? Math.round(body.totalUnits)
+          : undefined;
+
+      return NextResponse.json(
+        buildProjectShareResponse(request, savedProject, companyName, {
+          includePrices,
+          includeMaterialImages,
+          sectionsParam,
+          summaryStats: {
+            openings: rawItemCount,
+            units: totalUnits,
+            bars: totalBars > 0 ? totalBars : undefined,
+            hardwareTypes: snapHw.length > 0 ? snapHw.length : undefined,
+          },
+        })
+      );
+    } catch (error) {
+      const mapped = mapPrismaErrorResponse(error);
+      if (mapped) return mapped;
+      return NextResponse.json(
+        { error: "สร้างลิงก์แชร์เอกสารโครงการไม่สำเร็จ" },
+        { status: 500 }
+      );
+    }
   }
 
   const auth = await requireApiAuth(request, ["OWNER", "OFFICE"]);

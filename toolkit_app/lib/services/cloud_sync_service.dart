@@ -10,6 +10,7 @@ import '../engine/pricing_engine.dart';
 import '../engine/quotation_spec_formatter.dart';
 import '../models/app_models.dart';
 import '../models/erp_models.dart';
+import '../pdf/project_pdf.dart';
 
 class CloudHttpResponse {
   final int statusCode;
@@ -2864,6 +2865,127 @@ class CloudSyncService {
         ok: false,
         message:
             'ไม่สามารถเชื่อมต่ออินเทอร์เน็ตเพื่อสร้างลิงก์แชร์ใบเบิกได้ กรุณาตรวจสอบสัญญาณเน็ตแล้วลองใหม่',
+      );
+    }
+  }
+
+  /// Publishes (or updates) a `SavedProject` document snapshot (`kind: "project"`)
+  /// to Cloud ERP (`POST /api/erp/share-link`) and returns a signed public A4
+  /// share URL (`/share/project/[id]?t=...`) ready for LINE & LINE@ (LINE OA).
+  Future<CloudShareLinkResult> publishProjectShareLink(
+    SavedProject project,
+    ProjectPdfOptions options, {
+    PricingSummary? pricingSummary,
+    bool? useItemOwnMaterialSpecs,
+  }) async {
+    try {
+      final db = AppDatabase.instance;
+      final access = await db.getCloudAccessState();
+      final session = access.session;
+      if (access.expired || session == null) {
+        return const CloudShareLinkResult(
+          ok: false,
+          message:
+              'กรุณาเข้าสู่ระบบที่เมนู "ซิงค์คลาวด์" ก่อนสร้างลิงก์แชร์เอกสารโครงการเข้า LINE / LINE@',
+        );
+      }
+
+      final allowPrices = session.canAccessOffice &&
+          options.includePrices &&
+          pricingSummary != null;
+      final safeOptions = ProjectPdfOptions(
+        includeSummary: options.includeSummary,
+        includeCutList: options.includeCutList,
+        includeBarOpt: options.includeBarOpt,
+        includeBom: options.includeBom,
+        includePrices: allowPrices,
+        includeMaterialImages: options.includeMaterialImages,
+      );
+
+      final cloudId = project.id != null
+          ? (await db.getProjectCloudId(project.id!)) ??
+              db.generateLocalId('prj')
+          : db.generateLocalId('prj');
+
+      final structuredItems = List.generate(project.items.length, (i) {
+        final it = project.items[i];
+        final rawAsset = AluproImageRegistry.instance
+                .resolvePatternAsset(it.patternId)
+                ?.trim() ??
+            '';
+        final imageUrl = rawAsset.startsWith('/assets/')
+            ? rawAsset
+            : (rawAsset.startsWith('assets/') ? '/$rawAsset' : '');
+        return <String, dynamic>{
+          'refCode': it.refCode,
+          'installLocation': it.installLocation,
+          'brandTitle': it.brandTitle,
+          'priceBrandKey': it.priceBrandKey,
+          'systemTitle': it.systemTitle,
+          'patternId': it.patternId,
+          'patternTitle': it.patternTitle,
+          'specTitle': QuotationSpecFormatter.formatLineTitle(it, i + 1),
+          'specSubtitle':
+              QuotationSpecFormatter.buildItemSpecSubtitleForProject(
+            item: it,
+            pricingConfig: null,
+          ),
+          'sizeSummary': QuotationSpecFormatter.formatQuotationSize(it),
+          'imageUrl': imageUrl,
+          'totalUnits': it.totalUnits > 0 ? it.totalUnits : 1,
+          'openingAreaSqM': PricingEngine.round2(it.totalOpeningAreaSqM),
+          'sizeRows': it.sizeRows.map((s) => s.toJson()).toList(),
+          'fullItem': it.toMap(),
+        };
+      });
+
+      final shareSnapshot = ProjectPdfGenerator.buildShareSnapshot(
+        project,
+        safeOptions,
+        pricingSummary: allowPrices ? pricingSummary : null,
+        useItemOwnMaterialSpecs: useItemOwnMaterialSpecs,
+      );
+
+      final baseUrl = session.serverUrl.trim().replaceAll(RegExp(r'/+$'), '');
+      final uri = Uri.parse('$baseUrl/api/erp/share-link');
+      final totalUnits = project.items.fold(0, (s, i) => s + i.totalUnits);
+
+      final resp = await transport.postJson(
+        uri,
+        <String, dynamic>{
+          'kind': 'project',
+          'projectId': cloudId,
+          'totalUnits': totalUnits,
+          'options': <String, dynamic>{
+            'includeSummary': safeOptions.includeSummary,
+            'includeCutList': safeOptions.includeCutList,
+            'includeBarOpt': safeOptions.includeBarOpt,
+            'includeBom': safeOptions.includeBom,
+            'includePrices': safeOptions.includePrices,
+            'includeMaterialImages': safeOptions.includeMaterialImages,
+          },
+          'project': <String, dynamic>{
+            'id': cloudId,
+            'name': project.name,
+            'note': project.note,
+            'customerName': project.customerName,
+            'customerPhone': project.customerPhone,
+            'customerAddress': project.customerAddress,
+            'itemsJson': structuredItems,
+          },
+          'shareSnapshot': shareSnapshot,
+        },
+        headers: <String, String>{
+          'Authorization': 'Bearer ${session.token}',
+        },
+      );
+
+      return _parseShareLinkHttpResponse(resp);
+    } catch (e) {
+      return const CloudShareLinkResult(
+        ok: false,
+        message:
+            'ไม่สามารถเชื่อมต่ออินเทอร์เน็ตเพื่อสร้างลิงก์แชร์เอกสารโครงการได้ กรุณาตรวจสอบสัญญาณเน็ตแล้วลองใหม่',
       );
     }
   }

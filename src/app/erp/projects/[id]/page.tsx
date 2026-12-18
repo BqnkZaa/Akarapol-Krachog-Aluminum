@@ -14,6 +14,7 @@ import {
   PackageMinus,
 } from "lucide-react";
 import { ProjectIssueStockModal } from "@/components/erp/InventoryModals";
+import ShareToLineButtons from "@/components/erp/ShareToLineButtons";
 import {
   computeProjectSellingSubtotal,
   formatMoney,
@@ -402,6 +403,14 @@ export default function ProjectPricingDetailPage() {
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <ShareToLineButtons
+            kind="project"
+            docId={project.id}
+            onCopiedToast={(msg) => {
+              setToast(msg);
+              setTimeout(() => setToast(""), 3500);
+            }}
+          />
           <button
             type="button"
             onClick={() => setShowIssueStock(true)}

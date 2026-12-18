@@ -4865,6 +4865,9 @@ class PdfPreviewAndShareScreen extends StatefulWidget {
   final String fileName;
   final Uint8List pdfBytes;
   final bool containsPricing;
+  final Future<CloudShareLinkResult> Function()? onCreateShareLink;
+  final String? shareLinkDocTitle;
+  final String? shareLinkDescription;
 
   const PdfPreviewAndShareScreen({
     super.key,
@@ -4872,6 +4875,9 @@ class PdfPreviewAndShareScreen extends StatefulWidget {
     required this.fileName,
     required this.pdfBytes,
     this.containsPricing = false,
+    this.onCreateShareLink,
+    this.shareLinkDocTitle,
+    this.shareLinkDescription,
   });
 
   @override
@@ -4881,6 +4887,7 @@ class PdfPreviewAndShareScreen extends StatefulWidget {
 
 class _PdfPreviewAndShareScreenState extends State<PdfPreviewAndShareScreen> {
   bool _busy = false;
+  bool _sharingLink = false;
   late CloudSyncState _lastSyncState;
 
   @override
@@ -4950,6 +4957,40 @@ class _PdfPreviewAndShareScreenState extends State<PdfPreviewAndShareScreen> {
     }
   }
 
+  Future<void> _shareLinkToLine() async {
+    final cb = widget.onCreateShareLink;
+    if (cb == null || _sharingLink || _busy) return;
+    if (_isRestrictedNow) {
+      showToolkitSnackBar(context, 'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น');
+      return;
+    }
+    setState(() => _sharingLink = true);
+    try {
+      final res = await cb();
+      if (!mounted) return;
+      if (res.ok && res.shareUrl.isNotEmpty) {
+        await copyAndShowShareLinkSheet(
+          context,
+          docTitle: widget.shareLinkDocTitle ?? widget.title,
+          shareUrl: res.shareUrl,
+          shareText: res.shareText,
+          descriptionText: widget.shareLinkDescription ??
+              'เปิดแชทใน LINE หรือ LINE@ แล้วกดค้างเพื่อ "วาง" (Paste) ส่งได้เลย หรือกดปุ่มสีเขียวเพื่อส่งเข้า LINE / LINE@ ทันที ผู้รับเปิดดูเอกสาร A4 (พร้อมรูปเส้นและอุปกรณ์) และบันทึก PDF ได้โดยไม่ต้องล็อกอิน',
+          urlLabel: 'ลิงก์เอกสารโครงการสำหรับส่ง LINE / LINE@:',
+          summaryButtonLabel: 'คัดลอกข้อความสรุป + ลิงก์ (วางใน LINE / LINE@)',
+        );
+      } else {
+        showToolkitSnackBar(context, res.message);
+      }
+    } catch (e) {
+      if (mounted) {
+        showToolkitSnackBar(context, 'สร้างลิงก์แชร์ไม่สำเร็จ: $e');
+      }
+    } finally {
+      if (mounted) setState(() => _sharingLink = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_isRestrictedNow) {
@@ -4959,6 +5000,38 @@ class _PdfPreviewAndShareScreenState extends State<PdfPreviewAndShareScreen> {
       appBar: AppBar(
         title: Text(widget.title),
         actions: [
+          if (widget.onCreateShareLink != null)
+            Padding(
+              padding: const EdgeInsets.only(right: 4),
+              child: FilledButton.icon(
+                key: const ValueKey('pdf_preview_share_line_link_btn'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: ToolkitColors.lineGreen,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                onPressed: (_busy || _sharingLink) ? null : _shareLinkToLine,
+                icon: _sharingLink
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Icon(Icons.link_rounded, size: 17),
+                label: const Text(
+                  'แชร์ลิงก์ LINE',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                ),
+              ),
+            ),
           IconButton(
             tooltip: 'แชร์ PDF',
             onPressed: _busy ? null : _share,
