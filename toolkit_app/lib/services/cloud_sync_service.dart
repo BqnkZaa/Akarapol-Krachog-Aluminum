@@ -691,7 +691,10 @@ class CloudSyncService {
       }
       await AppDatabase.instance.setCloudSessionExpired(false);
       await AppDatabase.instance.saveLastSyncedAt(null);
-      await AppDatabase.instance.purgeSyncedErpCache(preserveTools: true);
+      await AppDatabase.instance.purgeSyncedErpCache(
+        preserveTools: true,
+        preserveHandovers: true,
+      );
       _sessionGeneration++;
     } finally {
       _authTransitionDepth--;
@@ -3168,6 +3171,258 @@ class CloudSyncService {
       return const CloudSyncResult(
         ok: false,
         message: 'ไม่สามารถเชื่อมต่ออินเทอร์เน็ต (แสดงข้อมูลเครื่องมือล่าสุดในเครื่อง)',
+      );
+    }
+  }
+
+  /// Pushes unsynced local Work Handover (`HO`) digital signatures captured in
+  /// Technician Mode (online or offline) to `/api/public/handovers/sign`.
+  Future<CloudSyncResult> pushPendingHandoverSignatures() async {
+    final db = AppDatabase.instance;
+    final pendingDocs = await db.listPendingHandoverDocuments();
+    final signable = pendingDocs.where((d) => d.hasAnyHandoverSignature).toList();
+    if (signable.isEmpty) {
+      return const CloudSyncResult(
+        ok: true,
+        pushedCount: 0,
+        message: 'ไม่มีลายเซ็นใบส่งมอบงานค้างซิงค์',
+      );
+    }
+
+    final serverUrl = (await db.getCloudServerUrl())
+        .trim()
+        .replaceAll(RegExp(r'/+$'), '');
+    if (serverUrl.isEmpty) {
+      return const CloudSyncResult(
+        ok: false,
+        message: 'ไม่พบที่อยู่เซิร์ฟเวอร์คลาวด์',
+      );
+    }
+
+    int pushed = 0;
+    int reconciledLocked = 0;
+    int failed = 0;
+    String? lastErrorMessage;
+
+    final uri = Uri.parse('$serverUrl/api/public/handovers/sign');
+    for (final doc in signable) {
+      try {
+        final resp = await transport.postJson(
+          uri,
+          <String, dynamic>{
+            'id': doc.id,
+            'customerSignature': doc.customerSignature,
+            'customerSignedName': doc.customerSignedName,
+            'customerSignedAt': doc.customerSignedAt,
+            'delivererSignature': doc.delivererSignature,
+            'delivererSignedName': doc.delivererSignedName,
+            'delivererSignedAt': doc.delivererSignedAt,
+          },
+        );
+        Map<String, dynamic> decoded = const <String, dynamic>{};
+        try {
+          final parsed = jsonDecode(resp.body);
+          if (parsed is Map<String, dynamic>) decoded = parsed;
+        } catch (_) {}
+
+        if (resp.statusCode == 200 && decoded['ok'] == true) {
+          final rawHo = decoded['handover'];
+          if (rawHo is Map<String, dynamic>) {
+            final syncedModel = ErpDocumentModel.fromCloudJson(
+              rawHo,
+              syncStatus: 'synced',
+            ).sanitizedForTechnicianMode();
+            await db.upsertErpDocument(syncedModel);
+          } else {
+            await db.upsertErpDocument(
+              doc.copyWithHandoverSignatures(syncStatus: 'synced'),
+            );
+          }
+          pushed++;
+        } else if (resp.statusCode == 409 && decoded['alreadySigned'] == true) {
+          final rawHo = decoded['handover'];
+          if (rawHo is Map<String, dynamic>) {
+            final serverModel = ErpDocumentModel.fromCloudJson(
+              rawHo,
+              syncStatus: 'synced',
+            ).sanitizedForTechnicianMode();
+            await db.upsertErpDocument(serverModel);
+          }
+          reconciledLocked++;
+          lastErrorMessage = decoded['error'] as String?;
+        } else {
+          failed++;
+          lastErrorMessage =
+              (decoded['error'] as String?)?.trim().isNotEmpty == true
+                  ? decoded['error'] as String
+                  : 'ซิงค์ลายเซ็นไม่สำเร็จ (${resp.statusCode})';
+        }
+      } catch (_) {
+        failed++;
+        lastErrorMessage = 'ไม่สามารถเชื่อมต่ออินเทอร์เน็ต (เก็บลายเซ็นไว้ในเครื่องแล้ว)';
+      }
+    }
+
+    await refreshStateFromLocal();
+    final cur = state.value;
+    state.value = CloudSyncState(
+      loggedIn: cur.loggedIn,
+      syncing: cur.syncing,
+      userDisplayName: cur.userDisplayName,
+      userRole: cur.userRole,
+      canViewPayroll: cur.canViewPayroll,
+      sessionExpired: cur.sessionExpired,
+      sessionError: cur.sessionError,
+      lastSyncedAt: cur.lastSyncedAt,
+      pendingCount: cur.pendingCount,
+      lastError: cur.lastError,
+      progressMessage: cur.progressMessage,
+      syncRevision: cur.syncRevision + 1,
+    );
+
+    if (failed == 0 && reconciledLocked == 0) {
+      return CloudSyncResult(
+        ok: true,
+        pushedCount: pushed,
+        message: 'ซิงค์ลายเซ็นใบส่งมอบงานขึ้นคลาวด์แล้ว ($pushed ฉบับ)',
+      );
+    }
+    if (failed == 0 && reconciledLocked > 0) {
+      return CloudSyncResult(
+        ok: pushed > 0,
+        pushedCount: pushed,
+        message: lastErrorMessage ??
+            'ใบส่งมอบบางฉบับมีลายเซ็นล็อกไว้บนระบบแล้ว (อัปเดตข้อมูลล่าสุดจากคลาวด์แล้ว)',
+      );
+    }
+    return CloudSyncResult(
+      ok: false,
+      pushedCount: pushed,
+      message: lastErrorMessage ??
+          'บันทึกลายเซ็นในเครื่องแล้ว (รอซิงค์เมื่อมีอินเทอร์เน็ต)',
+    );
+  }
+
+  /// Synchronizes non-financial Work Handover (`HO`) certificates for Technician Mode:
+  /// 1) Pushes any pending local offline signatures first via `/api/public/handovers/sign`.
+  /// 2) Pulls active sanitized `HO` list from `/api/public/handovers` without overwriting
+  ///    any local unsynced `'pending'` rows.
+  Future<CloudSyncResult> syncPublicHandovers() async {
+    final db = AppDatabase.instance;
+    final pushRes = await pushPendingHandoverSignatures();
+    try {
+      final serverUrl = (await db.getCloudServerUrl())
+          .trim()
+          .replaceAll(RegExp(r'/+$'), '');
+      if (serverUrl.isEmpty) {
+        return const CloudSyncResult(
+          ok: false,
+          message: 'ไม่พบที่อยู่เซิร์ฟเวอร์คลาวด์',
+        );
+      }
+      final uri = Uri.parse('$serverUrl/api/public/handovers');
+      final resp = await transport.postJson(uri, const <String, dynamic>{});
+      if (resp.statusCode != 200) {
+        return CloudSyncResult(
+          ok: false,
+          pushedCount: pushRes.pushedCount,
+          message: 'ดึงใบส่งมอบงานจากคลาวด์ไม่สำเร็จ (${resp.statusCode})',
+        );
+      }
+      final decoded = jsonDecode(resp.body);
+      if (decoded is! Map<String, dynamic> || decoded['ok'] != true) {
+        return CloudSyncResult(
+          ok: false,
+          pushedCount: pushRes.pushedCount,
+          message: 'รูปแบบข้อมูลใบส่งมอบงานจากเซิร์ฟเวอร์ไม่ถูกต้อง',
+        );
+      }
+
+      final rawHandovers = decoded['handovers'] as List<dynamic>? ?? const [];
+      final hoModels = <ErpDocumentModel>[];
+      final activeServerHoIds = <String>{};
+
+      for (final raw in rawHandovers) {
+        if (raw is! Map<String, dynamic>) continue;
+        final model = ErpDocumentModel.fromCloudJson(
+          raw,
+          syncStatus: 'synced',
+        ).sanitizedForTechnicianMode();
+        if (model.docType != 'HO') continue;
+        hoModels.add(model);
+        activeServerHoIds.add(model.id);
+      }
+
+      final sqlDb = await db.database;
+      await sqlDb.transaction((txn) async {
+        final pendingRows = await txn.query(
+          'erp_documents',
+          columns: ['id'],
+          where: "doc_type = 'HO' AND sync_status != 'synced'",
+        );
+        final pendingIds = pendingRows
+            .map((r) => (r['id'] as String?) ?? '')
+            .where((id) => id.isNotEmpty)
+            .toSet();
+
+        for (final model in hoModels) {
+          if (pendingIds.contains(model.id)) continue;
+          await txn.insert(
+            'erp_documents',
+            model.toDbMap(),
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+        }
+
+        // Prune locally cached synced HO docs that were deleted/cancelled on server
+        final existingSynced = await txn.query(
+          'erp_documents',
+          columns: ['id'],
+          where: "doc_type = 'HO' AND sync_status = 'synced'",
+        );
+        for (final r in existingSynced) {
+          final hid = (r['id'] as String?) ?? '';
+          if (hid.isNotEmpty && !activeServerHoIds.contains(hid)) {
+            await txn.delete(
+              'erp_documents',
+              where: 'id = ?',
+              whereArgs: [hid],
+            );
+          }
+        }
+      });
+
+      await refreshStateFromLocal();
+      final cur = state.value;
+      state.value = CloudSyncState(
+        loggedIn: cur.loggedIn,
+        syncing: cur.syncing,
+        userDisplayName: cur.userDisplayName,
+        userRole: cur.userRole,
+        canViewPayroll: cur.canViewPayroll,
+        sessionExpired: cur.sessionExpired,
+        sessionError: cur.sessionError,
+        lastSyncedAt: cur.lastSyncedAt,
+        pendingCount: cur.pendingCount,
+        lastError: cur.lastError,
+        progressMessage: cur.progressMessage,
+        syncRevision: cur.syncRevision + 1,
+      );
+
+      final pushNote =
+          pushRes.pushedCount > 0 ? ' · ส่งลายเซ็นแล้ว ${pushRes.pushedCount} ฉบับ' : '';
+      return CloudSyncResult(
+        ok: true,
+        pushedCount: pushRes.pushedCount,
+        pulledCount: hoModels.length,
+        message: 'อัปเดตใบส่งมอบงานแล้ว (${hoModels.length} ฉบับ$pushNote)',
+      );
+    } catch (_) {
+      return CloudSyncResult(
+        ok: false,
+        pushedCount: pushRes.pushedCount,
+        message:
+            'ไม่สามารถเชื่อมต่ออินเทอร์เน็ต (แสดงใบส่งมอบงานล่าสุดในเครื่อง)',
       );
     }
   }

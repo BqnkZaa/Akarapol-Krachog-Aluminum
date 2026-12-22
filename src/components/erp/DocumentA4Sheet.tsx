@@ -53,6 +53,12 @@ export interface PrintDoc {
   showStamp?: boolean;
   notes: string;
   paymentTerms: string;
+  customerSignature?: string;
+  customerSignedName?: string;
+  customerSignedAt?: string;
+  delivererSignature?: string;
+  delivererSignedName?: string;
+  delivererSignedAt?: string;
   items: {
     id: string;
     itemCode: string;
@@ -334,10 +340,16 @@ export default function DocumentA4Sheet({
                   {isNonFinancial ? (
                     <td className={`py-2 px-2 ${isCompactPrint ? "print:py-1 print:px-1.5" : ""} text-center border border-slate-200 align-top text-[10.5px]`}>
                       {isHo ? (
-                        <span className="inline-flex items-center gap-2 text-slate-700 whitespace-nowrap">
-                          <span>☐ ผ่าน</span>
-                          <span>☐ แก้ไข</span>
-                        </span>
+                        doc.customerSignature || doc.status === "COMPLETED" ? (
+                          <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold whitespace-nowrap">
+                            <span>☑ ผ่าน (ตรวจรับแล้ว)</span>
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-2 text-slate-700 whitespace-nowrap">
+                            <span>☐ ผ่าน</span>
+                            <span>☐ แก้ไข</span>
+                          </span>
+                        )
                       ) : (
                         <span className="inline-block px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 font-semibold border border-indigo-100">
                           คุ้มครองตามเงื่อนไข
@@ -490,20 +502,51 @@ export default function DocumentA4Sheet({
               ? "ผู้รับใบรับประกัน / ลูกค้า"
               : "ผู้รับสินค้า / ลูกค้าอนุมัติ"}
           </p>
-          <div className={isCompactPrint ? "h-16 print:h-11" : "h-16 print:h-14"} />
+          <div className={`${isCompactPrint ? "h-16 print:h-11" : "h-16 print:h-14"} flex items-center justify-center py-1`}>
+            {doc.customerSignature && (
+              /* eslint-disable-next-line @next/next/no-img-element */
+              <img
+                src={doc.customerSignature}
+                alt="ลายเซ็นผู้รับมอบงาน"
+                data-no-zoom="true"
+                className={`${isCompactPrint ? "max-h-14 print:max-h-10" : "max-h-14"} max-w-[140px] object-contain pointer-events-none`}
+              />
+            )}
+          </div>
           <div className="border-t border-slate-400 pt-1.5">
-            <p>( .................................................... )</p>
-            <p className="text-[10px] text-slate-500 mt-0.5">วันที่ ........ / ........ / ............</p>
+            <p className="truncate">
+              ( {doc.customerSignedName?.trim() || "...................................................."} )
+            </p>
+            <p className="text-[10px] text-slate-500 mt-0.5">
+              วันที่{" "}
+              {doc.customerSignedAt?.trim()
+                ? formatThaiDate(doc.customerSignedAt)
+                : "........ / ........ / ............"}
+            </p>
           </div>
         </div>
         <div className="flex flex-col justify-between">
           <p className="font-semibold text-slate-700">
             {isHo ? "ผู้ส่งมอบงาน / หัวหน้าช่างติดตั้ง" : "ผู้จัดทำเอกสาร"}
           </p>
-          <div className={isCompactPrint ? "h-16 print:h-11" : "h-16 print:h-14"} />
+          <div className={`${isCompactPrint ? "h-16 print:h-11" : "h-16 print:h-14"} flex items-center justify-center py-1`}>
+            {doc.delivererSignature && (
+              /* eslint-disable-next-line @next/next/no-img-element */
+              <img
+                src={doc.delivererSignature}
+                alt="ลายเซ็นผู้ส่งมอบงาน"
+                data-no-zoom="true"
+                className={`${isCompactPrint ? "max-h-14 print:max-h-10" : "max-h-14"} max-w-[140px] object-contain pointer-events-none`}
+              />
+            )}
+          </div>
           <div className="border-t border-slate-400 pt-1.5">
-            <p>( .................................................... )</p>
-            <p className="text-[10px] text-slate-500 mt-0.5">วันที่ {formatThaiDate(doc.issueDate)}</p>
+            <p className="truncate">
+              ( {doc.delivererSignedName?.trim() || "...................................................."} )
+            </p>
+            <p className="text-[10px] text-slate-500 mt-0.5">
+              วันที่ {formatThaiDate(doc.delivererSignedAt?.trim() || doc.issueDate)}
+            </p>
           </div>
         </div>
         <div className="flex flex-col justify-between relative">

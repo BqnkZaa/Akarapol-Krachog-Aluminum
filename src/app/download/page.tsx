@@ -42,9 +42,9 @@ const DIRECT_APK_URL =
 const FAST_DIRECT_APK_URL =
   "https://akarapol-krachog-aluminum.vercel.app/downloads/akkaraphon-toolkit-arm64.apk";
 const MIRROR_APK_URL =
-  "https://github.com/BqnkZaa/Akarapol-Krachog-Aluminum/releases/download/v0.3.35/akkaraphon-toolkit.apk";
+  "https://github.com/BqnkZaa/Akarapol-Krachog-Aluminum/releases/download/v0.3.36/akkaraphon-toolkit.apk";
 const FAST_MIRROR_APK_URL =
-  "https://github.com/BqnkZaa/Akarapol-Krachog-Aluminum/releases/download/v0.3.35/akkaraphon-toolkit-arm64.apk";
+  "https://github.com/BqnkZaa/Akarapol-Krachog-Aluminum/releases/download/v0.3.36/akkaraphon-toolkit-arm64.apk";
 
 async function loadApkMeta(): Promise<ApkMeta> {
   const metaPath = path.join(
@@ -60,7 +60,7 @@ async function loadApkMeta(): Promise<ApkMeta> {
     return {
       appName: "อัครพลกระจกอลูมิเนียม",
       packageId: "com.akkaraphon.toolkit",
-      version: "0.3.35 (Remember Password 1-Tap Mode Switch + Technician Read-Only Tool Slips & Signatures)",
+      version: "0.3.36 (Mobile Handover HO Digital Signatures + Technician Mode Sync & PDF)",
       fileName: "akkaraphon-toolkit.apk",
       sizeMb: "30.00",
       sha256: "-",

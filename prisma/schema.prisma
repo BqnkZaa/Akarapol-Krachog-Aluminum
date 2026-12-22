@@ -707,6 +707,13 @@ model ErpDocument {
   notes              String    @default("")
   paymentTerms       String    @default("")
   internalRemark     String    @default("")
+  // Digital handover / acceptance signatures (v0.3.36)
+  customerSignature   String   @default("") // PNG data URL: ผู้รับมอบงาน / ลูกค้าตรวจรับ
+  customerSignedName  String   @default("") // ชื่อผู้รับมอบงาน / ลูกค้า
+  customerSignedAt    String   @default("") // YYYY-MM-DD (วันที่ลูกค้าเซ็นรับมอบ)
+  delivererSignature  String   @default("") // PNG data URL: ผู้ส่งมอบงาน / หัวหน้าช่างติดตั้ง
+  delivererSignedName String   @default("") // ชื่อผู้ส่งมอบงาน / หัวหน้าช่าง
+  delivererSignedAt   String   @default("") // YYYY-MM-DD (วันที่ช่างเซ็นส่งมอบ)
   createdById        String?
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt

@@ -1,12 +1,12 @@
 {
     "appName":  "AP app aluminum profile",
     "packageId":  "com.akkaraphon.toolkit",
-    "version":  "0.3.35 (Remember Password 1-Tap Mode Switch + Technician Read-Only Tool Slips \u0026 Signatures)",
+    "version":  "0.3.36 (Mobile Handover HO Digital Signatures + Technician Mode Sync \u0026 PDF)",
     "fileName":  "akkaraphon-toolkit.apk",
-    "sizeMb":  "31.67",
-    "sha256":  "4b74ccec2aebda05243d75cab3cea4379e12cb2889bcb5aa772af2d5efd69ed9",
+    "sizeMb":  "42.34",
+    "sha256":  "985c98667563203225440ecf3fdadbac246229308e3b878dcb7cca0215ba51fa",
     "fastFileName":  "akkaraphon-toolkit-arm64.apk",
-    "fastSizeMb":  "22.19",
-    "fastSha256":  "69906bc3149d1b9e103d1dd9c650e4e55cf5682a5dae77ddc937f97ffbb89cd8",
-    "updatedAt":  "2026-12-18T17:09:55Z"
+    "fastSizeMb":  "22.38",
+    "fastSha256":  "6c5bf5e754cc3aa415e04fc258491ec0e0f6ac7c8fbcbcacc24accfab7dc2280",
+    "updatedAt":  "2026-12-22T15:38:53Z"
 }

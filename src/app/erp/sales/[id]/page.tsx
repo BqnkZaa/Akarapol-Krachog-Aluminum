@@ -16,8 +16,10 @@ import {
   Edit3,
   Copy,
   PackagePlus,
+  PenTool,
 } from "lucide-react";
 import { PoReceiveStockModal } from "@/components/erp/InventoryModals";
+import SignaturePad from "@/components/erp/SignaturePad";
 import ShareToLineButtons, {
   InlineShareLinkBar,
 } from "@/components/erp/ShareToLineButtons";
@@ -72,6 +74,12 @@ interface DocDetail {
   showStamp: boolean;
   notes: string;
   paymentTerms: string;
+  customerSignature?: string;
+  customerSignedName?: string;
+  customerSignedAt?: string;
+  delivererSignature?: string;
+  delivererSignedName?: string;
+  delivererSignedAt?: string;
   items: {
     id: string;
     itemCode: string;
@@ -160,9 +168,16 @@ export default function SalesDocDetailPage() {
     { label: "งวดที่ 2 — ชำระวันส่งมอบและติดตั้งเสร็จ", percent: 50 },
   ]);
 
-  // Payment & PO Receive modals (keyed by doc id)
+  // Payment, PO Receive & Handover Signature modals (keyed by doc id)
   const [payDrawerDocId, setPayDrawerDocId] = useState<string | null>(null);
   const [poReceiveDrawerDocId, setPoReceiveDrawerDocId] = useState<string | null>(null);
+  const [signDrawerDocId, setSignDrawerDocId] = useState<string | null>(null);
+  const [sigCustomer, setSigCustomer] = useState("");
+  const [sigCustomerName, setSigCustomerName] = useState("");
+  const [sigCustomerAt, setSigCustomerAt] = useState(() => todayBangkokIso());
+  const [sigDeliverer, setSigDeliverer] = useState("");
+  const [sigDelivererName, setSigDelivererName] = useState("");
+  const [sigDelivererAt, setSigDelivererAt] = useState(() => todayBangkokIso());
   const [payDate, setPayDate] = useState(() => todayBangkokIso());
   const [payAmount, setPayAmount] = useState(0);
   const [payWht, setPayWht] = useState(0);
@@ -172,6 +187,7 @@ export default function SalesDocDetailPage() {
   const showSplit = splitDrawerDocId === id;
   const showPay = payDrawerDocId === id;
   const showPoReceive = poReceiveDrawerDocId === id;
+  const showSignDrawer = signDrawerDocId === id;
   const showPayRef = useRef(false);
 
   useEffect(() => {
@@ -204,6 +220,54 @@ export default function SalesDocDetailPage() {
 
   function setShowPoReceive(next: boolean) {
     setPoReceiveDrawerDocId(next ? currentIdRef.current : null);
+  }
+
+  function openHandoverSignDrawer() {
+    const current = latestDocRef.current;
+    if (!current || current.id !== currentIdRef.current) return;
+    const today = todayBangkokIso();
+    setSigCustomer(current.customerSignature || "");
+    setSigCustomerName(current.customerSignedName || current.customerName || "");
+    setSigCustomerAt(current.customerSignedAt || today);
+    setSigDeliverer(current.delivererSignature || "");
+    setSigDelivererName(current.delivererSignedName || "");
+    setSigDelivererAt(current.delivererSignedAt || today);
+    setSignDrawerDocId(current.id);
+  }
+
+  async function handleHandoverSignSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (busy) return;
+    const current = latestDocRef.current;
+    if (!current || current.id !== id || current.status === "CANCELLED") return;
+    setBusy(true);
+    setError("");
+    try {
+      const res = await fetch(`/api/erp/documents/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          customerSignature: sigCustomer,
+          customerSignedName: sigCustomer ? sigCustomerName.trim() : "",
+          customerSignedAt: sigCustomer ? sigCustomerAt.trim() || todayBangkokIso() : "",
+          delivererSignature: sigDeliverer,
+          delivererSignedName: sigDeliverer ? sigDelivererName.trim() : "",
+          delivererSignedAt: sigDeliverer ? sigDelivererAt.trim() || todayBangkokIso() : "",
+        }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(d.error || "บันทึกลายเซ็นไม่สำเร็จ");
+        return;
+      }
+      setSignDrawerDocId(null);
+      notify("บันทึกลายเซ็นใบส่งมอบงานเรียบร้อยแล้ว");
+      await load();
+    } catch {
+      setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+    } finally {
+      setBusy(false);
+    }
   }
 
   function syncPaymentDefaults(targetDoc: DocDetail) {
@@ -294,6 +358,7 @@ export default function SalesDocDetailPage() {
         setSplitDrawerDocId(null);
         setPayDrawerDocId(null);
         setPoReceiveDrawerDocId(null);
+        setSignDrawerDocId(null);
         setErrorState({ docId: id, message: "" });
         setToastState({ docId: id, message: "" });
         if (res.ok) {
@@ -1093,6 +1158,22 @@ export default function SalesDocDetailPage() {
             </button>
           )}
 
+          {isHo && doc.status !== "CANCELLED" && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() =>
+                showSignDrawer ? setSignDrawerDocId(null) : openHandoverSignDrawer()
+              }
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold shadow-xs cursor-pointer"
+            >
+              <PenTool className="w-4 h-4" />
+              {doc.customerSignature || doc.delivererSignature
+                ? "ดู/แก้ไขลายเซ็นใบส่งมอบ"
+                : "เซ็นรับมอบงาน"}
+            </button>
+          )}
+
           {isHo && doc.status === "PENDING" && (
             <button
               type="button"
@@ -1390,6 +1471,116 @@ export default function SalesDocDetailPage() {
         </form>
       )}
 
+      {/* Handover Signature Signing Drawer */}
+      {showSignDrawer && isHo && doc.status !== "CANCELLED" && (
+        <form
+          onSubmit={handleHandoverSignSubmit}
+          className="bg-amber-50/70 rounded-2xl border border-amber-200 p-5 space-y-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-amber-950">
+                ลงนามลายเซ็นดิจิทัลใบส่งมอบงาน — {doc.docNumber}
+              </h2>
+              <p className="text-xs text-amber-800">
+                ลายเซ็นจะแสดงลงบนเอกสาร A4 PDF และลิงก์แชร์ LINE ให้ลูกค้าโดยอัตโนมัติ
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSignDrawerDocId(null)}
+              className="text-xs font-semibold text-slate-600 hover:text-slate-900"
+            >
+              ปิดหน้าต่าง
+            </button>
+          </div>
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="bg-white rounded-xl border border-amber-200/80 p-4 space-y-3">
+              <SignaturePad
+                label="1. ลายเซ็นผู้รับมอบงาน / ลูกค้าตรวจรับ"
+                sublabel={sigCustomerName || doc.customerName}
+                value={sigCustomer}
+                onChange={setSigCustomer}
+                height={130}
+              />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    ชื่อผู้รับมอบงาน (ลูกค้า)
+                  </label>
+                  <input
+                    value={sigCustomerName}
+                    onChange={(e) => setSigCustomerName(e.target.value)}
+                    placeholder={doc.customerName}
+                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    วันที่ลูกค้าเซ็นรับมอบ
+                  </label>
+                  <input
+                    type="date"
+                    value={sigCustomerAt}
+                    onChange={(e) => setSigCustomerAt(e.target.value)}
+                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-xs"
+                  />
+                </div>
+              </div>
+            </div>
+            <div className="bg-white rounded-xl border border-amber-200/80 p-4 space-y-3">
+              <SignaturePad
+                label="2. ลายเซ็นผู้ส่งมอบงาน / หัวหน้าช่างติดตั้ง"
+                sublabel={sigDelivererName}
+                value={sigDeliverer}
+                onChange={setSigDeliverer}
+                height={130}
+              />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    ชื่อผู้ส่งมอบงาน (ช่าง/บริษัท)
+                  </label>
+                  <input
+                    value={sigDelivererName}
+                    onChange={(e) => setSigDelivererName(e.target.value)}
+                    placeholder="เช่น ช่างสมชาย / หัวหน้าช่างติดตั้ง"
+                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    วันที่ช่างเซ็นส่งมอบ
+                  </label>
+                  <input
+                    type="date"
+                    value={sigDelivererAt}
+                    onChange={(e) => setSigDelivererAt(e.target.value)}
+                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-xs"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+          <div className="flex items-center justify-end gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => setSignDrawerDocId(null)}
+              className="px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-white"
+            >
+              ยกเลิก
+            </button>
+            <button
+              type="submit"
+              disabled={busy}
+              className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+            >
+              {busy ? "กำลังบันทึก..." : "บันทึกลายเซ็นใบส่งมอบงาน"}
+            </button>
+          </div>
+        </form>
+      )}
+
       {/* Sales Document Chain Timeline */}
       {related.length > 1 && (
         <div className="bg-white rounded-2xl border border-slate-200 p-4">
@@ -1526,7 +1717,13 @@ export default function SalesDocDetailPage() {
                     {isNonFinancial ? (
                       <td className="px-3 py-3 text-center align-top text-xs">
                         {isHo ? (
-                          <span className="text-slate-600">☐ ผ่าน &nbsp; ☐ แก้ไข</span>
+                          doc.customerSignature || doc.status === "COMPLETED" ? (
+                            <span className="inline-block px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold border border-emerald-200">
+                              ☑ ผ่าน (ตรวจรับแล้ว)
+                            </span>
+                          ) : (
+                            <span className="text-slate-600">☐ ผ่าน &nbsp; ☐ แก้ไข</span>
+                          )
                         ) : (
                           <span className="inline-block px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-800 font-semibold border border-indigo-200">
                             คุ้มครองตามเงื่อนไข
@@ -1681,6 +1878,114 @@ export default function SalesDocDetailPage() {
           />
           )}
         </div>
+        {/* Digital Handover Signatures Summary Panel */}
+        {isHo && (
+          <div className="pt-4 border-t border-slate-100 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <PenTool className="w-4 h-4 text-cyan-700" />
+                <h3 className="text-xs font-bold text-slate-800">
+                  หลักฐานลายเซ็นใบส่งมอบงาน (ซิงค์อัตโนมัติจากมือถือช่าง)
+                </h3>
+                {doc.customerSignature && doc.delivererSignature ? (
+                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                    ✓ เซ็นครบทั้ง 2 ฝ่ายแล้ว
+                  </span>
+                ) : doc.customerSignature || doc.delivererSignature ? (
+                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                    เซ็นแล้ว 1/2 ฝ่าย
+                  </span>
+                ) : (
+                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200">
+                    รอเซ็นรับมอบหน้างาน
+                  </span>
+                )}
+              </div>
+              {doc.status !== "CANCELLED" && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={openHandoverSignDrawer}
+                  className="text-xs font-semibold text-amber-700 hover:text-amber-800 underline cursor-pointer"
+                >
+                  เซ็น / แก้ไขลายเซ็น
+                </button>
+              )}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-bold text-slate-700">ผู้รับมอบงาน / ลูกค้าตรวจรับ</span>
+                  <span
+                    className={`text-[11px] font-bold ${
+                      doc.customerSignature ? "text-emerald-700" : "text-slate-400"
+                    }`}
+                  >
+                    {doc.customerSignature ? "✓ เซ็นแล้ว" : "ยังไม่เซ็น"}
+                  </span>
+                </div>
+                <div className="h-24 rounded-lg bg-white border border-slate-200 flex items-center justify-center p-2">
+                  {doc.customerSignature ? (
+                    /* eslint-disable-next-line @next/next/no-img-element */
+                    <img
+                      src={doc.customerSignature}
+                      alt="ลายเซ็นผู้รับมอบงาน"
+                      className="max-h-20 max-w-full object-contain"
+                    />
+                  ) : (
+                    <span className="text-xs text-slate-400">ยังไม่มีลายเซ็นลูกค้า</span>
+                  )}
+                </div>
+                <p className="text-xs text-slate-700">
+                  ชื่อผู้เซ็น:{" "}
+                  <span className="font-semibold">
+                    {doc.customerSignedName || "-"}
+                  </span>
+                  {doc.customerSignedAt && (
+                    <span className="text-slate-500 ml-2">
+                      ({formatThaiDate(doc.customerSignedAt)})
+                    </span>
+                  )}
+                </p>
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-bold text-slate-700">ผู้ส่งมอบงาน / หัวหน้าช่างติดตั้ง</span>
+                  <span
+                    className={`text-[11px] font-bold ${
+                      doc.delivererSignature ? "text-emerald-700" : "text-slate-400"
+                    }`}
+                  >
+                    {doc.delivererSignature ? "✓ เซ็นแล้ว" : "ยังไม่เซ็น"}
+                  </span>
+                </div>
+                <div className="h-24 rounded-lg bg-white border border-slate-200 flex items-center justify-center p-2">
+                  {doc.delivererSignature ? (
+                    /* eslint-disable-next-line @next/next/no-img-element */
+                    <img
+                      src={doc.delivererSignature}
+                      alt="ลายเซ็นผู้ส่งมอบงาน"
+                      className="max-h-20 max-w-full object-contain"
+                    />
+                  ) : (
+                    <span className="text-xs text-slate-400">ยังไม่มีลายเซ็นผู้ส่งมอบ</span>
+                  )}
+                </div>
+                <p className="text-xs text-slate-700">
+                  ชื่อผู้เซ็น:{" "}
+                  <span className="font-semibold">
+                    {doc.delivererSignedName || "-"}
+                  </span>
+                  {doc.delivererSignedAt && (
+                    <span className="text-slate-500 ml-2">
+                      ({formatThaiDate(doc.delivererSignedAt)})
+                    </span>
+                  )}
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       {showPoReceive && canPoReceive && (

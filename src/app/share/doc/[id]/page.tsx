@@ -191,6 +191,12 @@ export default async function SharedDocumentPage({
     showStamp: rawDoc.showStamp,
     notes: rawDoc.notes,
     paymentTerms: rawDoc.paymentTerms,
+    customerSignature: rawDoc.customerSignature,
+    customerSignedName: rawDoc.customerSignedName,
+    customerSignedAt: rawDoc.customerSignedAt,
+    delivererSignature: rawDoc.delivererSignature,
+    delivererSignedName: rawDoc.delivererSignedName,
+    delivererSignedAt: rawDoc.delivererSignedAt,
     items: rawDoc.items.map((it) => ({
       id: it.id,
       itemCode: it.itemCode,

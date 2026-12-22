@@ -7,6 +7,7 @@ import '../engine/thai_baht_text.dart';
 import '../models/app_models.dart';
 import '../models/erp_models.dart';
 import '../services/thai_tax_lookup_service.dart';
+import '../widgets/signature_pad_widget.dart';
 import 'pdf_fonts.dart';
 
 class ErpDocumentPdfGenerator {
@@ -703,11 +704,20 @@ class ErpDocumentPdfGenerator {
                     if (isNonFinancial)
                       _td(
                         isFirst
-                            ? (isHo ? '[ ] ผ่าน   [ ] แก้ไข' : 'คุ้มครองตามเงื่อนไข')
+                            ? (isHo
+                                ? (doc.hasCustomerSignature || doc.status == 'COMPLETED'
+                                    ? 'ผ่าน (ตรวจรับแล้ว)'
+                                    : '[ ] ผ่าน   [ ] แก้ไข')
+                                : 'คุ้มครองตามเงื่อนไข')
                             : '',
                         align: pw.TextAlign.center,
-                        bold: isWr && isFirst,
-                        color: isWr ? PdfColor.fromHex('#3730A3') : PdfColors.grey800,
+                        bold: isFirst &&
+                            (isWr || (isHo && (doc.hasCustomerSignature || doc.status == 'COMPLETED'))),
+                        color: isWr
+                            ? PdfColor.fromHex('#3730A3')
+                            : (isHo && (doc.hasCustomerSignature || doc.status == 'COMPLETED')
+                                ? PdfColor.fromHex('#047857')
+                                : PdfColors.grey800),
                       )
                     else ...[
                       _td(
@@ -860,8 +870,20 @@ class ErpDocumentPdfGenerator {
                   : isWr
                       ? 'ผู้รับใบรับประกัน / ลูกค้า'
                       : 'ผู้รับสินค้า / ลูกค้าอนุมัติ',
+              signatureImage: _decodeSigImage(doc.customerSignature),
+              signerName: cleanText(doc.customerSignedName),
+              signedDateText: doc.customerSignedAt.trim().isNotEmpty
+                  ? 'วันที่ ${cleanText(ErpCalc.formatThaiDate(doc.customerSignedAt))}'
+                  : 'วันที่ ....... / ....... / ............',
             ),
-            _sigBox(isHo ? 'ผู้ส่งมอบงาน / หัวหน้าช่าง' : 'ผู้จัดทำเอกสาร'),
+            _sigBox(
+              isHo ? 'ผู้ส่งมอบงาน / หัวหน้าช่าง' : 'ผู้จัดทำเอกสาร',
+              signatureImage: _decodeSigImage(doc.delivererSignature),
+              signerName: cleanText(doc.delivererSignedName),
+              signedDateText: (doc.delivererSignedAt.trim().isNotEmpty || isHo)
+                  ? 'วันที่ ${cleanText(ErpCalc.formatThaiDate(doc.delivererSignedAt.trim().isNotEmpty ? doc.delivererSignedAt : doc.issueDate))}'
+                  : 'วันที่ ....... / ....... / ............',
+            ),
             _sigBox(
               'ผู้มีอำนาจลงนาม',
               showElectronicStamp: doc.showStamp,
@@ -950,61 +972,99 @@ class ErpDocumentPdfGenerator {
         ),
       );
 
+  static pw.MemoryImage? _decodeSigImage(String dataUrl) {
+    final bytes = decodeSignatureDataUrl(dataUrl);
+    if (bytes == null || bytes.isEmpty) return null;
+    try {
+      return pw.MemoryImage(bytes);
+    } catch (_) {
+      return null;
+    }
+  }
+
   static pw.Widget _sigBox(
     String title, {
+    pw.MemoryImage? signatureImage,
+    String signerName = '',
+    String signedDateText = 'วันที่ ....... / ....... / ............',
     bool showElectronicStamp = false,
     String stampCompanyName = '',
     PdfColor? stampAccent,
   }) {
     final accent = stampAccent ?? PdfColor.fromHex('#1D4ED8');
+    final cleanName = signerName.trim();
     return pw.Column(
       children: [
         pw.Text(title, style: pw.TextStyle(fontSize: 9.5, fontWeight: pw.FontWeight.bold)),
         pw.SizedBox(
-          height: 40,
+          height: 44,
+          width: 135,
           child: pw.Center(
-            child: showElectronicStamp
-                ? pw.ConstrainedBox(
-                    constraints: const pw.BoxConstraints(maxWidth: 140),
-                    child: pw.Container(
-                      padding: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                      decoration: pw.BoxDecoration(
-                        color: PdfColor.fromHex('#F8FAFC'),
-                        border: pw.Border.all(color: accent, width: 0.9),
-                        borderRadius: pw.BorderRadius.circular(4),
-                      ),
-                      child: pw.Column(
-                        mainAxisSize: pw.MainAxisSize.min,
-                        children: [
-                          pw.Text(
-                            stampCompanyName,
-                            maxLines: 2,
-                            textAlign: pw.TextAlign.center,
-                            style: pw.TextStyle(
-                              fontSize: 7.2,
-                              fontWeight: pw.FontWeight.bold,
-                              color: accent,
-                            ),
-                          ),
-                          pw.Text(
-                            'ตราประทับและลายเซ็นอิเล็กทรอนิกส์',
-                            textAlign: pw.TextAlign.center,
-                            style: pw.TextStyle(
-                              fontSize: 6.4,
-                              color: accent,
-                            ),
-                          ),
-                        ],
-                      ),
+            child: signatureImage != null
+                ? pw.Padding(
+                    padding: const pw.EdgeInsets.symmetric(vertical: 2),
+                    child: pw.Image(
+                      signatureImage,
+                      width: 120,
+                      height: 40,
+                      fit: pw.BoxFit.contain,
                     ),
                   )
-                : pw.SizedBox.shrink(),
+                : showElectronicStamp
+                    ? pw.ConstrainedBox(
+                        constraints: const pw.BoxConstraints(maxWidth: 140),
+                        child: pw.Container(
+                          padding: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                          decoration: pw.BoxDecoration(
+                            color: PdfColor.fromHex('#F8FAFC'),
+                            border: pw.Border.all(color: accent, width: 0.9),
+                            borderRadius: pw.BorderRadius.circular(4),
+                          ),
+                          child: pw.Column(
+                            mainAxisSize: pw.MainAxisSize.min,
+                            children: [
+                              pw.Text(
+                                stampCompanyName,
+                                maxLines: 2,
+                                textAlign: pw.TextAlign.center,
+                                style: pw.TextStyle(
+                                  fontSize: 7.2,
+                                  fontWeight: pw.FontWeight.bold,
+                                  color: accent,
+                                ),
+                              ),
+                              pw.Text(
+                                'ตราประทับและลายเซ็นอิเล็กทรอนิกส์',
+                                textAlign: pw.TextAlign.center,
+                                style: pw.TextStyle(
+                                  fontSize: 6.4,
+                                  color: accent,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      )
+                    : pw.SizedBox.shrink(),
           ),
         ),
         pw.Container(width: 130, height: 0.6, color: PdfColors.grey600),
         pw.SizedBox(height: 3),
-        pw.Text('( .................................... )', style: const pw.TextStyle(fontSize: 9)),
-        pw.Text('วันที่ ....... / ....... / ............', style: const pw.TextStyle(fontSize: 8.5, color: PdfColors.grey600)),
+        pw.ConstrainedBox(
+          constraints: const pw.BoxConstraints(maxWidth: 145),
+          child: pw.Text(
+            cleanName.isNotEmpty
+                ? '( $cleanName )'
+                : '( .................................... )',
+            maxLines: 1,
+            textAlign: pw.TextAlign.center,
+            style: const pw.TextStyle(fontSize: 9),
+          ),
+        ),
+        pw.Text(
+          signedDateText,
+          style: const pw.TextStyle(fontSize: 8.5, color: PdfColors.grey600),
+        ),
       ],
     );
   }

@@ -37,6 +37,11 @@ import {
   syncToolCheckoutSeqForwardTx,
 } from "@/lib/erp-tools";
 import {
+  sanitizeHandoverSignatureDataUrl,
+  sanitizeHandoverSignedDate,
+  sanitizeHandoverSignerName,
+} from "@/lib/erp-handover";
+import {
   ApiHttpError,
   parseOptionalNonNegativeFloat,
   parseOptionalPositiveInt,
@@ -842,7 +847,19 @@ export async function POST(request: Request) {
 
                 const existing = await tx.erpDocument.findUnique({
                   where: { id },
-                  select: { updatedAt: true, docNumber: true, showStamp: true, parentDocId: true, rootQtId: true },
+                  select: {
+                    updatedAt: true,
+                    docNumber: true,
+                    showStamp: true,
+                    parentDocId: true,
+                    rootQtId: true,
+                    customerSignature: true,
+                    customerSignedName: true,
+                    customerSignedAt: true,
+                    delivererSignature: true,
+                    delivererSignedName: true,
+                    delivererSignedAt: true,
+                  },
                 });
                 if (!isIncomingNewer(d.updatedAt, existing?.updatedAt ?? null)) {
                   return {
@@ -925,11 +942,50 @@ export async function POST(request: Request) {
                   effectivePaid = existingPaySum;
                 }
 
+                const resolvedCustomerSignature =
+                  d.customerSignature !== undefined
+                    ? sanitizeHandoverSignatureDataUrl(d.customerSignature)
+                    : (existing?.customerSignature ?? "");
+                const resolvedCustomerSignedName =
+                  d.customerSignedName !== undefined
+                    ? sanitizeHandoverSignerName(d.customerSignedName)
+                    : (existing?.customerSignedName ?? "");
+                const resolvedCustomerSignedAt =
+                  d.customerSignedAt !== undefined
+                    ? sanitizeHandoverSignedDate(d.customerSignedAt)
+                    : (existing?.customerSignedAt ?? "");
+                const resolvedDelivererSignature =
+                  d.delivererSignature !== undefined
+                    ? sanitizeHandoverSignatureDataUrl(d.delivererSignature)
+                    : (existing?.delivererSignature ?? "");
+                const resolvedDelivererSignedName =
+                  d.delivererSignedName !== undefined
+                    ? sanitizeHandoverSignerName(d.delivererSignedName)
+                    : (existing?.delivererSignedName ?? "");
+                const resolvedDelivererSignedAt =
+                  d.delivererSignedAt !== undefined
+                    ? sanitizeHandoverSignedDate(d.delivererSignedAt)
+                    : (existing?.delivererSignedAt ?? "");
+
+                if (
+                  docType === "HO" &&
+                  incomingDeletedAt === null &&
+                  effectiveStatus !== "CANCELLED" &&
+                  resolvedCustomerSignature &&
+                  (effectiveStatus === "PENDING" || effectiveStatus === "DRAFT")
+                ) {
+                  effectiveStatus = "COMPLETED";
+                }
+
                 const docData = {
                   docType,
                   docNumber: finalDocNumber,
                   issueDate,
-                  dueDate: String(d.dueDate ?? ""),
+                  dueDate:
+                    String(d.dueDate ?? "").trim() ||
+                    (docType === "HO" && resolvedCustomerSignature
+                      ? resolvedCustomerSignedAt || todayBangkokIso()
+                      : ""),
                   referenceNo: String(d.referenceNo ?? ""),
                   parentDocId,
                   rootQtId,
@@ -967,6 +1023,12 @@ export async function POST(request: Request) {
                   notes: String(d.notes ?? ""),
                   paymentTerms: String(d.paymentTerms ?? ""),
                   internalRemark: String(d.internalRemark ?? ""),
+                  customerSignature: resolvedCustomerSignature,
+                  customerSignedName: resolvedCustomerSignedName,
+                  customerSignedAt: resolvedCustomerSignedAt,
+                  delivererSignature: resolvedDelivererSignature,
+                  delivererSignedName: resolvedDelivererSignedName,
+                  delivererSignedAt: resolvedDelivererSignedAt,
                   deletedAt: incomingDeletedAt,
                   status: effectiveStatus,
                   paidAmount: effectivePaid,

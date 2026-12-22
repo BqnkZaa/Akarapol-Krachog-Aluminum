@@ -270,6 +270,12 @@ class ErpDocumentModel {
   final String paymentTerms;
   final String internalRemark;
   final bool showStamp;
+  final String customerSignature;
+  final String customerSignedName;
+  final String customerSignedAt;
+  final String delivererSignature;
+  final String delivererSignedName;
+  final String delivererSignedAt;
   final List<ErpDocLineModel> items;
   final String updatedAt;
   final String? deletedAt;
@@ -316,11 +322,151 @@ class ErpDocumentModel {
     this.paymentTerms = '',
     this.internalRemark = '',
     this.showStamp = true,
+    this.customerSignature = '',
+    this.customerSignedName = '',
+    this.customerSignedAt = '',
+    this.delivererSignature = '',
+    this.delivererSignedName = '',
+    this.delivererSignedAt = '',
     this.items = const [],
     required this.updatedAt,
     this.deletedAt,
     this.syncStatus = 'pending',
   });
+
+  bool get hasCustomerSignature => customerSignature.trim().isNotEmpty;
+  bool get hasDelivererSignature => delivererSignature.trim().isNotEmpty;
+  bool get hasAnyHandoverSignature =>
+      hasCustomerSignature || hasDelivererSignature;
+  bool get isFullySignedHandover =>
+      hasCustomerSignature && hasDelivererSignature;
+
+  ErpDocumentModel copyWithHandoverSignatures({
+    String? customerSignature,
+    String? customerSignedName,
+    String? customerSignedAt,
+    String? delivererSignature,
+    String? delivererSignedName,
+    String? delivererSignedAt,
+    String? status,
+    String? dueDate,
+    String? updatedAt,
+    String? syncStatus,
+  }) =>
+      ErpDocumentModel(
+        id: id,
+        docType: docType,
+        docNumber: docNumber,
+        status: status ?? this.status,
+        issueDate: issueDate,
+        dueDate: dueDate ?? this.dueDate,
+        referenceNo: referenceNo,
+        parentDocId: parentDocId,
+        rootQtId: rootQtId,
+        projectId: projectId,
+        contactId: contactId,
+        customerName: customerName,
+        customerTaxId: customerTaxId,
+        customerBranch: customerBranch,
+        customerAddress: customerAddress,
+        customerPhone: customerPhone,
+        projectName: projectName,
+        installmentNo: installmentNo,
+        installmentTotal: installmentTotal,
+        installmentLabel: installmentLabel,
+        installmentPercent: installmentPercent,
+        vatMode: vatMode,
+        vatRate: vatRate,
+        discountType: discountType,
+        discountValue: discountValue,
+        discountAmount: discountAmount,
+        subtotal: subtotal,
+        priceBeforeVat: priceBeforeVat,
+        vatAmount: vatAmount,
+        grandTotal: grandTotal,
+        whtEnabled: whtEnabled,
+        whtRate: whtRate,
+        whtAmount: whtAmount,
+        netPayable: netPayable,
+        paidAmount: paidAmount,
+        bahtText: bahtText,
+        notes: notes,
+        paymentTerms: paymentTerms,
+        internalRemark: internalRemark,
+        showStamp: showStamp,
+        customerSignature: customerSignature ?? this.customerSignature,
+        customerSignedName: customerSignedName ?? this.customerSignedName,
+        customerSignedAt: customerSignedAt ?? this.customerSignedAt,
+        delivererSignature: delivererSignature ?? this.delivererSignature,
+        delivererSignedName: delivererSignedName ?? this.delivererSignedName,
+        delivererSignedAt: delivererSignedAt ?? this.delivererSignedAt,
+        items: items,
+        updatedAt: updatedAt ?? this.updatedAt,
+        deletedAt: deletedAt,
+        syncStatus: syncStatus ?? this.syncStatus,
+      );
+
+  /// Strips all financial figures, tax ID, and internal remarks so cached
+  /// Handover (`HO`) documents in Technician Mode never retain office-only data.
+  ErpDocumentModel sanitizedForTechnicianMode() => ErpDocumentModel(
+        id: id,
+        docType: docType,
+        docNumber: docNumber,
+        status: status,
+        issueDate: issueDate,
+        dueDate: dueDate,
+        referenceNo: referenceNo,
+        customerName: customerName,
+        customerTaxId: '',
+        customerBranch: customerBranch,
+        customerAddress: customerAddress,
+        customerPhone: customerPhone,
+        projectName: projectName,
+        installmentLabel: installmentLabel,
+        vatMode: 'NO_VAT',
+        vatRate: 0,
+        discountType: 'AMOUNT',
+        discountValue: 0,
+        discountAmount: 0,
+        subtotal: 0,
+        priceBeforeVat: 0,
+        vatAmount: 0,
+        grandTotal: 0,
+        whtEnabled: false,
+        whtRate: 0,
+        whtAmount: 0,
+        netPayable: 0,
+        paidAmount: 0,
+        bahtText: '',
+        notes: notes,
+        paymentTerms: paymentTerms,
+        internalRemark: '',
+        showStamp: showStamp,
+        customerSignature: customerSignature,
+        customerSignedName: customerSignedName,
+        customerSignedAt: customerSignedAt,
+        delivererSignature: delivererSignature,
+        delivererSignedName: delivererSignedName,
+        delivererSignedAt: delivererSignedAt,
+        items: items
+            .map(
+              (it) => ErpDocLineModel(
+                itemCode: it.itemCode,
+                description: it.description,
+                subText: it.subText,
+                imageUrl: it.imageUrl,
+                quantity: it.quantity,
+                unit: it.unit,
+                unitPrice: 0,
+                discount: 0,
+                lineTotal: 0,
+              ),
+            )
+            .toList(),
+        updatedAt: updatedAt,
+        deletedAt: deletedAt,
+        syncStatus: syncStatus,
+      );
 
   Map<String, dynamic> toCloudJson() => {
         'id': id,
@@ -363,6 +509,12 @@ class ErpDocumentModel {
         'paymentTerms': paymentTerms,
         'internalRemark': internalRemark,
         'showStamp': showStamp,
+        'customerSignature': customerSignature,
+        'customerSignedName': customerSignedName,
+        'customerSignedAt': customerSignedAt,
+        'delivererSignature': delivererSignature,
+        'delivererSignedName': delivererSignedName,
+        'delivererSignedAt': delivererSignedAt,
         'items': items.map((e) => e.toJson()).toList(),
         'updatedAt': updatedAt,
         'deletedAt': deletedAt,
@@ -425,6 +577,12 @@ class ErpDocumentModel {
       paymentTerms: j['paymentTerms'] as String? ?? '',
       internalRemark: j['internalRemark'] as String? ?? '',
       showStamp: j['showStamp'] != false,
+      customerSignature: j['customerSignature'] as String? ?? '',
+      customerSignedName: j['customerSignedName'] as String? ?? '',
+      customerSignedAt: j['customerSignedAt'] as String? ?? '',
+      delivererSignature: j['delivererSignature'] as String? ?? '',
+      delivererSignedName: j['delivererSignedName'] as String? ?? '',
+      delivererSignedAt: j['delivererSignedAt'] as String? ?? '',
       items: rawItems
           .map((e) => ErpDocLineModel.fromJson(e as Map<String, dynamic>))
           .toList(),

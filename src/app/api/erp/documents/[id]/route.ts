@@ -6,6 +6,12 @@ import { syncParentQtStatus } from "@/lib/erp-doc-helpers";
 import { normalizeWebImageUrl } from "@/lib/pattern-image-map";
 import { ApiHttpError, mapPrismaErrorResponse, parseJsonBody } from "@/lib/erp-api-helpers";
 import { isNonFinancialDocType } from "@/components/erp/erp-labels";
+import {
+  sanitizeHandoverSignatureDataUrl,
+  sanitizeHandoverSignedDate,
+  sanitizeHandoverSignerName,
+  todayHandoverSignedDate,
+} from "@/lib/erp-handover";
 
 export const dynamic = "force-dynamic";
 
@@ -115,6 +121,24 @@ export async function PATCH(
       ...(body.notes !== undefined && { notes: String(body.notes) }),
       ...(body.paymentTerms !== undefined && { paymentTerms: String(body.paymentTerms) }),
       ...(body.internalRemark !== undefined && { internalRemark: String(body.internalRemark) }),
+      ...(body.customerSignature !== undefined && {
+        customerSignature: sanitizeHandoverSignatureDataUrl(body.customerSignature),
+      }),
+      ...(body.customerSignedName !== undefined && {
+        customerSignedName: sanitizeHandoverSignerName(body.customerSignedName),
+      }),
+      ...(body.customerSignedAt !== undefined && {
+        customerSignedAt: sanitizeHandoverSignedDate(body.customerSignedAt),
+      }),
+      ...(body.delivererSignature !== undefined && {
+        delivererSignature: sanitizeHandoverSignatureDataUrl(body.delivererSignature),
+      }),
+      ...(body.delivererSignedName !== undefined && {
+        delivererSignedName: sanitizeHandoverSignerName(body.delivererSignedName),
+      }),
+      ...(body.delivererSignedAt !== undefined && {
+        delivererSignedAt: sanitizeHandoverSignedDate(body.delivererSignedAt),
+      }),
     };
 
     const hasFinancialChange =
@@ -169,12 +193,34 @@ export async function PATCH(
           const nextStatus =
             metadataPatch.status !== undefined ? metadataPatch.status : existing.status;
 
-          let statusPaidOverride: { status?: string; paidAmount?: number } = {};
+          let statusPaidOverride: { status?: string; paidAmount?: number; dueDate?: string } = {};
           if (existing.docType === "RC") {
             statusPaidOverride =
               nextStatus === "CANCELLED"
                 ? { status: "CANCELLED", paidAmount: 0 }
                 : { status: "COMPLETED", paidAmount: existing.grandTotal };
+          } else if (existing.docType === "HO") {
+            const nextCustSig =
+              metadataPatch.customerSignature !== undefined
+                ? metadataPatch.customerSignature
+                : existing.customerSignature;
+            if (
+              nextCustSig &&
+              validatedStatus === undefined &&
+              (existing.status === "PENDING" || existing.status === "DRAFT")
+            ) {
+              statusPaidOverride.status = "COMPLETED";
+            }
+            if (
+              nextCustSig &&
+              metadataPatch.dueDate === undefined &&
+              !existing.dueDate.trim()
+            ) {
+              statusPaidOverride.dueDate =
+                metadataPatch.customerSignedAt ||
+                existing.customerSignedAt ||
+                todayHandoverSignedDate();
+            }
           } else if (nextStatus !== "CANCELLED" && effectivePaid > 0.001) {
             statusPaidOverride = {
               status:

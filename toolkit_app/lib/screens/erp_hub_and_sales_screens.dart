@@ -16,6 +16,7 @@ import '../services/thai_tax_lookup_service.dart';
 import 'alupro_thumbnail_widgets.dart';
 import 'cloud_auth_and_sync_screen.dart';
 import 'erp_inventory_screen.dart';
+import 'erp_handover_screen.dart';
 import 'erp_payroll_and_wht_screens.dart';
 import 'erp_tools_screen.dart';
 import 'theme_tokens.dart';
@@ -181,6 +182,8 @@ class _ErpHubScreenState extends State<ErpHubScreen> {
   int _invLowCount = 0;
   int _toolCount = 0;
   int _toolOpenCount = 0;
+  int _hoTotalCount = 0;
+  int _hoPendingCount = 0;
   CloudSession? _session;
   bool _sessionLoaded = false;
   bool _sessionExpired = false;
@@ -261,6 +264,7 @@ class _ErpHubScreenState extends State<ErpHubScreen> {
         db.listErpInventoryItems(),
         db.listErpToolItems(),
         db.listErpToolCheckouts(status: 'OPEN', limit: 400),
+        db.listHandoverDocuments(),
       ]);
       final sales = results[0] as List<ErpDocumentModel>;
       final pos = results[1] as List<ErpDocumentModel>;
@@ -270,6 +274,7 @@ class _ErpHubScreenState extends State<ErpHubScreen> {
       final invItems = results[5] as List<ErpInventoryItemModel>;
       final toolItems = results[6] as List<ErpToolItemModel>;
       final openChks = results[7] as List<ErpToolCheckoutModel>;
+      final hoDocs = results[8] as List<ErpDocumentModel>;
       if (!mounted) return;
       setState(() {
         _salesCount = sales.length;
@@ -281,6 +286,8 @@ class _ErpHubScreenState extends State<ErpHubScreen> {
         _invLowCount = invItems.where((i) => i.isLowStock).length;
         _toolCount = toolItems.length;
         _toolOpenCount = openChks.where((c) => c.openRemainingQty > 0).length;
+        _hoTotalCount = hoDocs.length;
+        _hoPendingCount = hoDocs.where((h) => !h.isFullySignedHandover).length;
       });
     } catch (_) {}
   }
@@ -428,6 +435,26 @@ class _ErpHubScreenState extends State<ErpHubScreen> {
                 await Navigator.push(
                   context,
                   MaterialPageRoute(builder: (_) => const ErpToolsScreen()),
+                );
+                await _loadCounts();
+              },
+            ),
+            const SizedBox(height: 10),
+
+            _ErpMenuTile(
+              key: const ValueKey('erp_hub_handover_tile'),
+              icon: Icons.assignment_turned_in_outlined,
+              color: const Color(0xFF0E7490),
+              title: 'ใบส่งมอบงาน · เซ็นรับมอบหน้างาน (${_hoTotalCount > 0 ? '$_hoTotalCount ฉบับ' : 'HO'})',
+              subtitle: canOffice
+                  ? 'ดู/เซ็นรับมอบงานบนหน้าจอ • ซิงค์ลายเซ็นจากมือถือช่าง • PDF / แชร์ LINE'
+                  : 'เปิดใบส่งมอบให้ลูกค้าและช่างเซ็นบนหน้าจอได้เลย (ซ่อนราคาทั้งหมด)',
+              badgeText: _hoPendingCount > 0 ? 'รอเซ็น $_hoPendingCount' : null,
+              badgeColor: const Color(0xFFD97706),
+              onTap: () async {
+                await Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const ErpHandoverScreen()),
                 );
                 await _loadCounts();
               },
@@ -1716,6 +1743,53 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
                               '${ErpCalc.formatThaiDate(d.issueDate)}${d.docType == 'WR' && d.dueDate.isNotEmpty ? ' ถึง ${ErpCalc.formatThaiDate(d.dueDate)}' : ''} • สถานะ: ${d.status}${d.installmentLabel.isNotEmpty ? ' • ${d.installmentLabel}' : ''}${!isNonFinancial && d.paidAmount > 0 ? ' • รับแล้ว ฿${_moneyFmt.format(d.paidAmount)}' : ''}',
                               style: const TextStyle(fontSize: 12, color: ToolkitColors.slateMuted),
                             ),
+                            if (d.docType == 'HO') ...[
+                              const SizedBox(height: 4),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 4,
+                                children: [
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: d.hasCustomerSignature
+                                          ? const Color(0xFFECFDF5)
+                                          : const Color(0xFFFEF3C7),
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: Text(
+                                      d.hasCustomerSignature ? '✓ ลูกค้าเซ็นแล้ว' : 'รอลูกค้าเซ็น',
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: d.hasCustomerSignature
+                                            ? const Color(0xFF047857)
+                                            : const Color(0xFFB45309),
+                                      ),
+                                    ),
+                                  ),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: d.hasDelivererSignature
+                                          ? const Color(0xFFECFDF5)
+                                          : const Color(0xFFF1F5F9),
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: Text(
+                                      d.hasDelivererSignature ? '✓ ช่างเซ็นแล้ว' : 'รอช่างเซ็น',
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: d.hasDelivererSignature
+                                            ? const Color(0xFF047857)
+                                            : ToolkitColors.slateMuted,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
                             const SizedBox(height: 8),
                             Wrap(
                               spacing: 6,
@@ -1789,6 +1863,51 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
                                     onPressed: _busy ? null : () => _recordPaymentDialog(d),
                                     icon: const Icon(Icons.payments_outlined, size: 15),
                                     label: const Text('รับเงิน', style: TextStyle(fontSize: 11.5)),
+                                  ),
+                                if (d.docType == 'HO' && !isCancelled)
+                                  OutlinedButton.icon(
+                                    key: ValueKey('erp_doc_ho_sign_${d.id}'),
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: const Color(0xFFB45309),
+                                      side: const BorderSide(color: Color(0xFFF59E0B)),
+                                    ),
+                                    onPressed: _busy
+                                        ? null
+                                        : () async {
+                                            final lastTech = await AppDatabase.instance
+                                                .getLastHandoverTechnicianName();
+                                            if (!context.mounted) return;
+                                            final outcome = await showModalBottomSheet<HandoverSignOutcome>(
+                                              context: context,
+                                              isScrollControlled: true,
+                                              backgroundColor: Colors.white,
+                                              shape: const RoundedRectangleBorder(
+                                                borderRadius: BorderRadius.vertical(
+                                                  top: Radius.circular(20),
+                                                ),
+                                              ),
+                                              builder: (_) => HandoverSignSheet(
+                                                doc: d,
+                                                canEditLockedSlots: true,
+                                                defaultTechnicianName: lastTech.isNotEmpty
+                                                    ? lastTech
+                                                    : (_session?.displayName ?? ''),
+                                              ),
+                                            );
+                                            if (outcome != null && outcome.saved) {
+                                              await _load();
+                                              if (context.mounted) {
+                                                ScaffoldMessenger.of(context).showSnackBar(
+                                                  SnackBar(content: Text(outcome.message)),
+                                                );
+                                              }
+                                            }
+                                          },
+                                    icon: const Icon(Icons.draw_outlined, size: 15),
+                                    label: Text(
+                                      d.hasAnyHandoverSignature ? 'ดู/แก้ไขลายเซ็น' : 'เซ็นรับมอบ',
+                                      style: const TextStyle(fontSize: 11.5),
+                                    ),
                                   ),
                                 if (d.docType == 'HO' && d.status == 'PENDING')
                                   OutlinedButton.icon(
@@ -2689,6 +2808,12 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
         paymentTerms: widget.poOnly ? (baseDoc?.paymentTerms ?? '') : cleanPaymentTerms,
         internalRemark: baseDoc?.internalRemark ?? '',
         showStamp: showStamp,
+        customerSignature: baseDoc?.customerSignature ?? '',
+        customerSignedName: baseDoc?.customerSignedName ?? '',
+        customerSignedAt: baseDoc?.customerSignedAt ?? '',
+        delivererSignature: baseDoc?.delivererSignature ?? '',
+        delivererSignedName: baseDoc?.delivererSignedName ?? '',
+        delivererSignedAt: baseDoc?.delivererSignedAt ?? '',
         items: List.generate(
           lineSnapshots.length,
           (i) => ErpDocLineModel(

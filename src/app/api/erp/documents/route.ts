@@ -24,6 +24,11 @@ import {
   addYearsIsoDate,
   isNonFinancialDocType,
 } from "@/components/erp/erp-labels";
+import {
+  sanitizeHandoverSignatureDataUrl,
+  sanitizeHandoverSignedDate,
+  sanitizeHandoverSignerName,
+} from "@/lib/erp-handover";
 
 export const dynamic = "force-dynamic";
 
@@ -265,6 +270,12 @@ export async function POST(request: Request) {
           notes: resolvedNotes,
           paymentTerms: resolvedPaymentTerms,
           internalRemark: String(body.internalRemark ?? ""),
+          customerSignature: sanitizeHandoverSignatureDataUrl(body.customerSignature),
+          customerSignedName: sanitizeHandoverSignerName(body.customerSignedName),
+          customerSignedAt: sanitizeHandoverSignedDate(body.customerSignedAt),
+          delivererSignature: sanitizeHandoverSignatureDataUrl(body.delivererSignature),
+          delivererSignedName: sanitizeHandoverSignerName(body.delivererSignedName),
+          delivererSignedAt: sanitizeHandoverSignedDate(body.delivererSignedAt),
           createdById: auth.user.id,
           items: {
             create: rawItems.map((it, idx) => ({

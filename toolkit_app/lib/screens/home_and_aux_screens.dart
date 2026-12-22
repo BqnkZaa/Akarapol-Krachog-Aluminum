@@ -12,6 +12,7 @@ import 'catalog_and_input_screens.dart';
 import 'cloud_auth_and_sync_screen.dart';
 import 'custom_system_studio_screens.dart';
 import 'erp_hub_and_sales_screens.dart';
+import 'erp_handover_screen.dart';
 import 'erp_tools_screen.dart';
 import 'projects_and_quotation_screens.dart';
 import 'result_and_pricing_screens.dart';
@@ -384,6 +385,32 @@ class HomeScreen extends StatelessWidget {
                             context,
                             MaterialPageRoute(
                               builder: (_) => const ErpToolsScreen(),
+                            ),
+                          );
+                        },
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 12),
+
+                  // Work Handover (HO) Mobile Signing Card (1-tap from HomeScreen for Technicians & Owner/Office)
+                  ValueListenableBuilder<CloudSyncState>(
+                    valueListenable: CloudSyncService.instance.state,
+                    builder: (context, syncSt, _) {
+                      final isStaff = _isStaffLoggedIn(syncSt);
+                      return _HomeWideCard(
+                        key: const ValueKey('home_handover_sign_card'),
+                        icon: Icons.assignment_turned_in_rounded,
+                        iconColor: const Color(0xFF0E7490),
+                        title: 'ใบส่งมอบงาน (เซ็นรับมอบบนมือถือ)',
+                        subtitle: isStaff
+                            ? 'เปิดดูรายการส่งมอบ • ยื่นให้ลูกค้าและช่างเซ็นบนหน้าจอได้เลย (ไม่แสดงราคา)'
+                            : 'ตรวจดูใบส่งมอบงาน (HO) • เซ็นรับมอบงานบนหน้าจอ • พิมพ์ PDF / แชร์ LINE',
+                        onTap: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => const ErpHandoverScreen(),
                             ),
                           );
                         },

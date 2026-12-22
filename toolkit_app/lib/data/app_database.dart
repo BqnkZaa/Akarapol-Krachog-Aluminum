@@ -4048,6 +4048,117 @@ class AppDatabase {
     });
   }
 
+  /// Lists active Work Handover (`HO`) documents cached locally.
+  Future<List<ErpDocumentModel>> listHandoverDocuments({
+    bool includeCancelled = false,
+  }) async {
+    final db = await database;
+    final where = includeCancelled
+        ? "doc_type = 'HO' AND deleted_at IS NULL"
+        : "doc_type = 'HO' AND deleted_at IS NULL AND status != 'CANCELLED'";
+    final rows = await db.query(
+      'erp_documents',
+      where: where,
+      orderBy: 'issue_date DESC, updated_at DESC',
+    );
+    return rows.map(ErpDocumentModel.fromDbMap).toList();
+  }
+
+  /// Lists unsynced (`sync_status != 'synced'`) local Work Handover (`HO`) documents
+  /// waiting to push digital signatures up to the cloud.
+  Future<List<ErpDocumentModel>> listPendingHandoverDocuments() async {
+    final db = await database;
+    final rows = await db.query(
+      'erp_documents',
+      where: "doc_type = 'HO' AND deleted_at IS NULL AND sync_status != 'synced'",
+      orderBy: 'updated_at ASC',
+    );
+    return rows.map(ErpDocumentModel.fromDbMap).toList();
+  }
+
+  /// Saves digital handover signatures (`customerSignature` and/or `delivererSignature`)
+  /// onto a local `HO` document, marks it `'pending'` for cloud sync, and promotes
+  /// `PENDING`/`DRAFT` status to `COMPLETED` once the customer signs.
+  Future<ErpDocumentModel> updateLocalHandoverSignatures({
+    required String docId,
+    String? customerSignature,
+    String? customerSignedName,
+    String? customerSignedAt,
+    String? delivererSignature,
+    String? delivererSignedName,
+    String? delivererSignedAt,
+    bool markPending = true,
+  }) async {
+    final existing = await getErpDocument(docId);
+    if (existing == null || existing.docType != 'HO') {
+      throw StateError('ไม่พบใบส่งมอบงานในเครื่อง');
+    }
+    if (existing.status == 'CANCELLED') {
+      throw StateError('ไม่สามารถเซ็นใบส่งมอบงานที่ถูกยกเลิกแล้วได้');
+    }
+
+    final now = DateTime.now();
+    final todayIso =
+        '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+
+    final nextCustomerSig = (customerSignature ?? existing.customerSignature).trim();
+    final nextCustomerName = nextCustomerSig.isNotEmpty
+        ? ((customerSignedName ?? existing.customerSignedName).trim().isNotEmpty
+            ? (customerSignedName ?? existing.customerSignedName).trim()
+            : existing.customerName)
+        : (customerSignature != null ? '' : existing.customerSignedName);
+    final nextCustomerAt = nextCustomerSig.isNotEmpty
+        ? ((customerSignedAt ?? existing.customerSignedAt).trim().isNotEmpty
+            ? (customerSignedAt ?? existing.customerSignedAt).trim()
+            : todayIso)
+        : (customerSignature != null ? '' : existing.customerSignedAt);
+
+    final nextDelivererSig =
+        (delivererSignature ?? existing.delivererSignature).trim();
+    final nextDelivererName = nextDelivererSig.isNotEmpty
+        ? (delivererSignedName ?? existing.delivererSignedName).trim()
+        : (delivererSignature != null ? '' : existing.delivererSignedName);
+    final nextDelivererAt = nextDelivererSig.isNotEmpty
+        ? ((delivererSignedAt ?? existing.delivererSignedAt).trim().isNotEmpty
+            ? (delivererSignedAt ?? existing.delivererSignedAt).trim()
+            : todayIso)
+        : (delivererSignature != null ? '' : existing.delivererSignedAt);
+
+    final nextStatus = (nextCustomerSig.isNotEmpty &&
+            (existing.status == 'PENDING' || existing.status == 'DRAFT'))
+        ? 'COMPLETED'
+        : existing.status;
+    final nextDueDate =
+        (nextCustomerSig.isNotEmpty && existing.dueDate.trim().isEmpty)
+            ? nextCustomerAt
+            : existing.dueDate;
+
+    final updated = existing.copyWithHandoverSignatures(
+      customerSignature: nextCustomerSig,
+      customerSignedName: nextCustomerName,
+      customerSignedAt: nextCustomerAt,
+      delivererSignature: nextDelivererSig,
+      delivererSignedName: nextDelivererName,
+      delivererSignedAt: nextDelivererAt,
+      status: nextStatus,
+      dueDate: nextDueDate,
+      updatedAt: now.toUtc().toIso8601String(),
+      syncStatus: markPending ? 'pending' : 'synced',
+    );
+    await upsertErpDocument(updated);
+    return updated;
+  }
+
+  Future<String> getLastHandoverTechnicianName() async {
+    return (await _getFlag('last_handover_tech_name_v1'))?.trim() ?? '';
+  }
+
+  Future<void> saveLastHandoverTechnicianName(String name) async {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) return;
+    await _setFlag('last_handover_tech_name_v1', trimmed);
+  }
+
   // --- ERP Employees ---
   Future<List<ErpEmployeeModel>> listErpEmployees({bool includeDeleted = false}) async {
     final db = await database;
@@ -5304,6 +5415,7 @@ class AppDatabase {
   Future<void> purgeSyncedErpCache({
     bool preserveUnsyncedLocalPricing = false,
     bool preserveTools = false,
+    bool preserveHandovers = false,
   }) async {
     final db = await database;
     final dirtyPriceKeys =
@@ -5314,7 +5426,7 @@ class AppDatabase {
     await db.transaction((txn) async {
       for (final table in [
         'erp_contacts',
-        'erp_documents',
+        if (!preserveHandovers) 'erp_documents',
         'erp_employees',
         'erp_payroll_runs',
         'erp_expenses',
@@ -5323,6 +5435,29 @@ class AppDatabase {
         if (!preserveTools) 'erp_tool_checkouts',
       ]) {
         await txn.delete(table, where: "sync_status = 'synced'");
+      }
+      if (preserveHandovers) {
+        // Purge all financial/office documents while preserving ONLY non-financial HO handovers
+        // sanitized of any tax ID / internal remark / financial fields for Technician Mode.
+        await txn.delete(
+          'erp_documents',
+          where: "sync_status = 'synced' AND doc_type != 'HO'",
+        );
+        final keptHoRows = await txn.query(
+          'erp_documents',
+          where: "doc_type = 'HO' AND sync_status = 'synced'",
+        );
+        for (final r in keptHoRows) {
+          try {
+            final sanitized =
+                ErpDocumentModel.fromDbMap(r).sanitizedForTechnicianMode();
+            await txn.insert(
+              'erp_documents',
+              sanitized.toDbMap(),
+              conflictAlgorithm: ConflictAlgorithm.replace,
+            );
+          } catch (_) {}
+        }
       }
       // Preserve synced inventory items still referenced by unsynced local stock transactions
       await txn.delete(
@@ -5471,6 +5606,13 @@ class AppDatabase {
       "SELECT COUNT(*) AS c FROM erp_tool_checkouts WHERE sync_status != 'synced'",
     );
     total += (toolChkRes.first['c'] as int?) ?? 0;
+
+    if (!canOffice) {
+      final hoRes = await db.rawQuery(
+        "SELECT COUNT(*) AS c FROM erp_documents WHERE doc_type = 'HO' AND sync_status != 'synced'",
+      );
+      total += (hoRes.first['c'] as int?) ?? 0;
+    }
 
     if (canOffice) {
       for (final table in [
