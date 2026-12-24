@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Plus, Search, Printer, FileText } from "lucide-react";
+import { Plus, Search, Printer, FileText, Copy, Trash2 } from "lucide-react";
 import { formatMoney, formatThaiDate } from "@/lib/erp-calc";
 import {
   DOC_STATUS_META,
@@ -43,6 +43,7 @@ export default function ErpSalesPage() {
   const [status, setStatus] = useState("ALL");
   const [q, setQ] = useState("");
   const [loading, setLoading] = useState(true);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [error, setError] = useState("");
 
   const abortRef = useRef<AbortController | null>(null);
@@ -122,6 +123,32 @@ export default function ErpSalesPage() {
       if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
     };
   }, []);
+
+  async function handleDelete(d: DocRow) {
+    if (deletingId) return;
+    if (
+      !confirm(
+        `ยืนยันลบเอกสาร ${d.docNumber} (${d.customerName}) ออกจากระบบ?\n\nเอกสารจะถูกซ่อนออกจากรายการทั้งบนเว็บและแอปมือถือ`
+      )
+    ) {
+      return;
+    }
+    setDeletingId(d.id);
+    setError("");
+    try {
+      const res = await fetch(`/api/erp/documents/${d.id}`, { method: "DELETE" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(data.error || "ลบเอกสารไม่สำเร็จ");
+        return;
+      }
+      await load(docType, status, q, false);
+    } catch {
+      setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+    } finally {
+      setDeletingId(null);
+    }
+  }
 
   const totalSum = docs
     .filter((d) => d.status !== "CANCELLED" && !isNonFinancialDocType(d.docType))
@@ -304,11 +331,28 @@ export default function ErpSalesPage() {
                         PDF
                       </Link>
                       <Link
+                        href={`/erp/sales/new?duplicateFrom=${d.id}`}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-cyan-50 hover:bg-cyan-100 text-cyan-800 text-xs font-semibold"
+                        title="สร้างซ้ำ / คัดลอกเอกสารนี้"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                        คัดลอก
+                      </Link>
+                      <Link
                         href={`/erp/sales/${d.id}`}
                         className="inline-flex items-center px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold"
                       >
                         เปิดดู
                       </Link>
+                      <button
+                        type="button"
+                        disabled={deletingId === d.id}
+                        onClick={() => void handleDelete(d)}
+                        className="inline-flex items-center p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 disabled:opacity-40 cursor-pointer align-middle"
+                        title="ลบเอกสาร"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
                     </td>
                   </tr>
                 );

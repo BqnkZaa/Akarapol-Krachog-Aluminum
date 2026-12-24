@@ -1148,10 +1148,77 @@ class _MyProjectsScreenState extends State<MyProjectsScreen> {
 
   Future<void> _deleteImmediately(SavedProject p) async {
     if (p.id == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('ลบโปรเจกต์'),
+        content: Text(
+          'ยืนยันลบโปรเจกต์ "${p.name}" และรายการช่องเปิดทั้งหมดในโปรเจกต์นี้ใช่ไหม?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('ยกเลิก'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFFDC2626),
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('ยืนยันลบ'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
     await AppDatabase.instance.deleteProject(p.id!);
+    CloudSyncService.instance.syncNow();
     if (!mounted) return;
     showToolkitSnackBar(context, 'ลบโปรเจกต์ "${p.name}" แล้ว');
     _reload();
+  }
+
+  Future<void> _duplicateProjectDialog(SavedProject p) async {
+    if (p.id == null) return;
+    final res = await showDialog<_DuplicateProjectDialogResult>(
+      context: context,
+      builder: (_) => _DuplicateProjectDialog(
+        project: p,
+        showCopyOnlyButton: true,
+        showCopyCustomerCheckbox: true,
+      ),
+    );
+    if (res == null || !mounted) return;
+    final newName =
+        res.name.trim().isNotEmpty ? res.name.trim() : '${p.name} (สำเนา)';
+    try {
+      final newId = await AppDatabase.instance.duplicateProject(
+        p.id!,
+        newName: newName,
+        copyCustomerInfo: res.copyCustomer,
+        copyPricingConfig: res.copyCustomer,
+      );
+      CloudSyncService.instance.syncNow();
+      if (!mounted) return;
+      showToolkitSnackBar(
+        context,
+        'คัดลอกโปรเจกต์ "$newName" เรียบร้อยแล้ว',
+      );
+      if (res.openAfterCopy) {
+        await Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => ProjectDetailScreen(projectId: newId),
+          ),
+        );
+      }
+      if (mounted) _reload();
+    } catch (e) {
+      if (mounted) {
+        showToolkitSnackBar(context, 'คัดลอกโปรเจกต์ไม่สำเร็จ: $e');
+      }
+    }
   }
 
   @override
@@ -1279,6 +1346,16 @@ class _MyProjectsScreenState extends State<MyProjectsScreen> {
                               ),
                             ),
                             IconButton(
+                              key: ValueKey('my_proj_duplicate_${p.id}'),
+                              tooltip: 'สร้างซ้ำ / คัดลอกโปรเจกต์',
+                              onPressed: () => _duplicateProjectDialog(p),
+                              icon: const Icon(
+                                Icons.copy_all_rounded,
+                                color: ToolkitColors.royalBlue,
+                              ),
+                            ),
+                            IconButton(
+                              key: ValueKey('my_proj_delete_${p.id}'),
                               tooltip: 'ลบโปรเจกต์',
                               onPressed: () => _deleteImmediately(p),
                               icon: const Icon(
@@ -1394,6 +1471,117 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
     if (saved == true && mounted) {
       await _reload();
     }
+  }
+
+  Future<void> _openSwitchBrandKeepingSizes(SavedProjectItem item) async {
+    final picked = await Navigator.push<PickedPatternSelection>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => const CategorySelectScreen(pickMode: true),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    final updated = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => SizeAndSpecInputScreen(
+          brandTitle: picked.brandTitle,
+          priceBrandKey: picked.priceBrandKey,
+          systemTitle: picked.systemTitle,
+          pattern: picked.pattern,
+          targetProjectId: item.projectId,
+          editingProjectItem: item,
+        ),
+      ),
+    );
+    if (updated == true && mounted) {
+      await _reload();
+      if (mounted) {
+        showToolkitSnackBar(
+          context,
+          'เปลี่ยนเป็น ${picked.brandTitle} · ${picked.pattern.title} (คงขนาดเดิม) เรียบร้อยแล้ว',
+        );
+      }
+    }
+  }
+
+  Future<void> _cloneItemWithAnotherBrand(SavedProjectItem item) async {
+    if (item.id == null) return;
+    final picked = await Navigator.push<PickedPatternSelection>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => const CategorySelectScreen(pickMode: true),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    final clonedId = await AppDatabase.instance.duplicateProjectItem(
+      item.id!,
+      overrideRefCode: item.refCode.trim().isNotEmpty
+          ? '${item.refCode.trim()}-${picked.priceBrandKey}'
+          : '',
+    );
+    final refreshedProj = await AppDatabase.instance.getProject(item.projectId);
+    final clonedItem = refreshedProj?.items
+        .where((it) => it.id == clonedId)
+        .firstOrNull;
+    if (clonedItem == null || !mounted) return;
+    final saved = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => SizeAndSpecInputScreen(
+          brandTitle: picked.brandTitle,
+          priceBrandKey: picked.priceBrandKey,
+          systemTitle: picked.systemTitle,
+          pattern: picked.pattern,
+          targetProjectId: item.projectId,
+          editingProjectItem: clonedItem,
+        ),
+      ),
+    );
+    if (saved != true) {
+      // User cancelled before saving the new-brand clone -> clean up temp copy
+      await AppDatabase.instance.deleteProjectItem(clonedId, item.projectId);
+    } else if (mounted) {
+      showToolkitSnackBar(
+        context,
+        'เพิ่มรายการแบรนด์ ${picked.brandTitle} ในขนาดเดิมเรียบร้อยแล้ว',
+      );
+    }
+    if (mounted) await _reload();
+  }
+
+  Future<void> _duplicateCurrentProject() async {
+    final proj = _project;
+    if (proj == null || proj.id == null) return;
+    final res = await showDialog<_DuplicateProjectDialogResult>(
+      context: context,
+      builder: (_) => _DuplicateProjectDialog(
+        project: proj,
+        showCopyOnlyButton: false,
+        showCopyCustomerCheckbox: true,
+      ),
+    );
+    if (res == null || !mounted) return;
+    final newName =
+        res.name.trim().isNotEmpty ? res.name.trim() : '${proj.name} (สำเนา)';
+    final newId = await AppDatabase.instance.duplicateProject(
+      proj.id!,
+      newName: newName,
+      copyCustomerInfo: res.copyCustomer,
+      copyPricingConfig: res.copyCustomer,
+    );
+    CloudSyncService.instance.syncNow();
+    if (!mounted) return;
+    showToolkitSnackBar(
+      context,
+      'สร้างซ้ำโปรเจกต์ "$newName" แล้ว',
+    );
+    await Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ProjectDetailScreen(projectId: newId),
+      ),
+    );
   }
 
   Future<void> _openEditPatternAndSpecs(SavedProjectItem item) async {
@@ -1832,6 +2020,13 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
             tooltip: 'แก้ไขชื่อโปรเจกต์',
             onPressed: proj == null ? null : _editProjectDialog,
             icon: const Icon(Icons.edit_outlined),
+          ),
+          // 3.2 สร้างซ้ำ / คัดลอกโปรเจกต์นี้
+          IconButton(
+            key: const ValueKey('proj_detail_btn_duplicate'),
+            tooltip: 'สร้างซ้ำ / คัดลอกโปรเจกต์',
+            onPressed: proj == null ? null : _duplicateCurrentProject,
+            icon: const Icon(Icons.copy_all_rounded),
           ),
           // 3.5 แชร์ลิงก์เอกสารโครงการไป LINE / LINE@
           IconButton(
@@ -2480,6 +2675,22 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
                               onSelected: (action) async {
                                 if (action == 'pattern') {
                                   await _openEditPatternAndSpecs(it);
+                                } else if (action == 'switch_brand') {
+                                  await _openSwitchBrandKeepingSizes(it);
+                                } else if (action == 'clone_brand') {
+                                  await _cloneItemWithAnotherBrand(it);
+                                } else if (action == 'clone_same') {
+                                  if (it.id != null) {
+                                    await AppDatabase.instance
+                                        .duplicateProjectItem(it.id!);
+                                    if (mounted) {
+                                      showToolkitSnackBar(
+                                        this.context,
+                                        'คัดลอกรายการขนาดเดิมเพิ่มเข้าโปรเจกต์แล้ว',
+                                      );
+                                      await _reload();
+                                    }
+                                  }
                                 } else if (action == 'split') {
                                   await _splitMultiSizeItem(it);
                                 } else if (action == 'qty') {
@@ -2506,6 +2717,19 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
                                 }
                               },
                               itemBuilder: (_) => [
+                                const PopupMenuItem(
+                                  value: 'switch_brand',
+                                  child: Text('เปลี่ยนแบรนด์/รุ่น (คงขนาดเดิม)'),
+                                ),
+                                const PopupMenuItem(
+                                  value: 'clone_brand',
+                                  child: Text('คัดลอกเพิ่มอีกแบรนด์ (คงขนาดเดิม)'),
+                                ),
+                                const PopupMenuItem(
+                                  value: 'clone_same',
+                                  child: Text('คัดลอกรายการนี้ (สร้างซ้ำ)'),
+                                ),
+                                const PopupMenuDivider(),
                                 const PopupMenuItem(
                                   value: 'pattern',
                                   child: Text('แก้ไขแบบ / ขนาด / เปลี่ยนโปรไฟล์'),
@@ -3651,6 +3875,7 @@ class QuotationBuilderScreen extends StatefulWidget {
   final LaborCostMode? initialLaborMode;
   final double? initialLaborRate;
   final SavedQuotation? editingQuotation;
+  final SavedQuotation? duplicateFromQuotation;
 
   const QuotationBuilderScreen({
     super.key,
@@ -3668,6 +3893,7 @@ class QuotationBuilderScreen extends StatefulWidget {
     this.initialLaborMode,
     this.initialLaborRate,
     this.editingQuotation,
+    this.duplicateFromQuotation,
   });
 
   @override
@@ -3811,7 +4037,8 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
     CloudSyncService.instance.state.addListener(_onSyncStateChanged);
     _workingProject = widget.project;
     _effectiveMaterialCost = widget.estimatedAluminumCost;
-    final edit = widget.editingQuotation;
+    final edit = widget.editingQuotation ?? widget.duplicateFromQuotation;
+    final isEditingExisting = widget.editingQuotation != null;
     final now = DateTime.now();
     final rand6 = (100000 + Random().nextInt(900000)).toString();
 
@@ -3827,18 +4054,18 @@ class _QuotationBuilderScreenState extends State<QuotationBuilderScreen> {
               : widget.shopInfo.defaultDocTitle),
     );
     _qtNumCtrl = TextEditingController(
-      text: edit != null
-          ? edit.qtNumber
+      text: isEditingExisting
+          ? widget.editingQuotation!.qtNumber
           : 'QT-${DateFormat('yyyyMMdd').format(now)}-$rand6',
     );
     _issueDateCtrl = TextEditingController(
-      text: edit != null
-          ? edit.issueDate
+      text: isEditingExisting
+          ? widget.editingQuotation!.issueDate
           : DateFormat('dd/MM/yyyy').format(now),
     );
     _validUntilCtrl = TextEditingController(
-      text: edit != null
-          ? edit.validUntil
+      text: isEditingExisting
+          ? widget.editingQuotation!.validUntil
           : DateFormat('dd/MM/yyyy')
               .format(now.add(const Duration(days: 30))),
     );
@@ -7152,6 +7379,92 @@ class _QuotationHistoryScreenState extends State<QuotationHistoryScreen> {
     }
   }
 
+  Future<void> _duplicateQuotation(SavedQuotation q) async {
+    if (_openingEdit) return;
+    if (_isStaffLoggedIn()) {
+      showToolkitSnackBar(context, 'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น');
+      return;
+    }
+    setState(() => _openingEdit = true);
+    try {
+      final proj = await AppDatabase.instance.getProject(widget.projectId);
+      final targetProj = proj ??
+          SavedProject(
+            id: widget.projectId,
+            name: q.projectName,
+            createdAt: q.createdAt,
+            updatedAt: q.createdAt,
+          );
+      final costCtx = await _computeProjectQuotationCostContext(targetProj);
+      if (!mounted) return;
+      final saved = await Navigator.push<bool>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => QuotationBuilderScreen(
+            project: targetProj,
+            shopInfo: _shop,
+            estimatedAluminumCost: costCtx.estimatedMaterialCost,
+            itemMaterialCosts: costCtx.itemMaterialCosts,
+            initialAluminumThickness: costCtx.selectedThickness,
+            initialAluminumColor: costCtx.selectedColor,
+            initialGlassKey:
+                costCtx.includeGlass ? costCtx.selectedGlassKey : null,
+            useItemOwnMaterialSpecs: costCtx.useItemOwnMaterialSpecs,
+            openingAreaSqM: costCtx.openingAreaSqM,
+            initialProfitPercent: costCtx.profitPercent,
+            initialProfitBaseMode: costCtx.profitBaseMode,
+            initialLaborMode: costCtx.laborMode,
+            initialLaborRate: costCtx.laborRate,
+            duplicateFromQuotation: q,
+          ),
+        ),
+      );
+      if (saved == true && mounted) _load();
+    } catch (e) {
+      if (mounted) {
+        showToolkitSnackBar(context, 'ไม่สามารถสร้างซ้ำใบเสนอราคาได้: $e');
+      }
+    } finally {
+      if (mounted) setState(() => _openingEdit = false);
+    }
+  }
+
+  Future<void> _deleteQuotation(SavedQuotation q) async {
+    if (q.id == null) return;
+    if (_isStaffLoggedIn()) {
+      showToolkitSnackBar(context, 'เฉพาะฝ่ายออฟฟิศ / เจ้าของกิจการเท่านั้น');
+      return;
+    }
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('ลบใบเสนอราคา'),
+        content: Text(
+          'ยืนยันลบใบเสนอราคา ${q.qtNumber} (ลูกค้า: ${q.customerName}) ออกจากประวัติใช่ไหม?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('ยกเลิก'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFFDC2626),
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('ยืนยันลบ'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    await AppDatabase.instance.deleteQuotation(q.id!);
+    if (!mounted) return;
+    showToolkitSnackBar(context, 'ลบใบเสนอราคา ${q.qtNumber} เรียบร้อยแล้ว');
+    await _load();
+  }
+
   Future<void> _copyHistoryQuotationLink(SavedQuotation q) async {
     if (_copyingLink) return;
     if (_isStaffLoggedIn()) {
@@ -7187,7 +7500,41 @@ class _QuotationHistoryScreenState extends State<QuotationHistoryScreen> {
       appBar: AppBar(title: const Text('ประวัติใบเสนอราคา')),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
-          : ListView.separated(
+          : _list.isEmpty
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: const [
+                        Icon(
+                          Icons.receipt_long_outlined,
+                          size: 48,
+                          color: ToolkitColors.slateMuted,
+                        ),
+                        SizedBox(height: 10),
+                        Text(
+                          'ยังไม่มีประวัติใบเสนอราคา',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            color: ToolkitColors.slateDark,
+                          ),
+                        ),
+                        SizedBox(height: 4),
+                        Text(
+                          'เมื่อออกใบเสนอราคาจากโปรเจกต์ ระบบจะเก็บประวัติไว้ที่นี่เพื่อให้แก้ไข สร้างซ้ำ หรือลบได้',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: ToolkitColors.slateMuted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              : ListView.separated(
               padding: const EdgeInsets.all(16),
               itemCount: _list.length,
               separatorBuilder: (_, _) => const SizedBox(height: 10),
@@ -7313,6 +7660,56 @@ class _QuotationHistoryScreenState extends State<QuotationHistoryScreen> {
                                   size: 15),
                               label: const Text(
                                 'แก้ไข',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            OutlinedButton.icon(
+                              key: ValueKey('qt_hist_dup_$i'),
+                              style: OutlinedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 10, vertical: 5),
+                                minimumSize: Size.zero,
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                foregroundColor: const Color(0xFF0E7490),
+                                side: const BorderSide(
+                                  color: Color(0xFF67E8F9),
+                                ),
+                              ),
+                              onPressed: _openingEdit
+                                  ? null
+                                  : () => _duplicateQuotation(q),
+                              icon: const Icon(Icons.copy_all_rounded,
+                                  size: 15),
+                              label: const Text(
+                                'สร้างซ้ำ',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            OutlinedButton.icon(
+                              key: ValueKey('qt_hist_del_$i'),
+                              style: OutlinedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 10, vertical: 5),
+                                minimumSize: Size.zero,
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                foregroundColor: const Color(0xFFDC2626),
+                                side: const BorderSide(
+                                  color: Color(0xFFFCA5A5),
+                                ),
+                              ),
+                              onPressed: q.id == null
+                                  ? null
+                                  : () => _deleteQuotation(q),
+                              icon: const Icon(Icons.delete_outline_rounded,
+                                  size: 15),
+                              label: const Text(
+                                'ลบ',
                                 style: TextStyle(
                                   fontSize: 11.5,
                                   fontWeight: FontWeight.w700,
@@ -8118,6 +8515,136 @@ class _EditProjectMetaDialogState extends State<_EditProjectMetaDialog> {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _DuplicateProjectDialogResult {
+  final String name;
+  final bool copyCustomer;
+  final bool openAfterCopy;
+
+  const _DuplicateProjectDialogResult({
+    required this.name,
+    required this.copyCustomer,
+    required this.openAfterCopy,
+  });
+}
+
+class _DuplicateProjectDialog extends StatefulWidget {
+  final SavedProject project;
+  final bool showCopyOnlyButton;
+  final bool showCopyCustomerCheckbox;
+
+  const _DuplicateProjectDialog({
+    required this.project,
+    required this.showCopyOnlyButton,
+    required this.showCopyCustomerCheckbox,
+  });
+
+  @override
+  State<_DuplicateProjectDialog> createState() =>
+      _DuplicateProjectDialogState();
+}
+
+class _DuplicateProjectDialogState extends State<_DuplicateProjectDialog> {
+  late final TextEditingController _nameCtrl;
+  bool _copyCustomer = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _nameCtrl = TextEditingController(text: '${widget.project.name} (สำเนา)');
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('สร้างซ้ำ / คัดลอกโปรเจกต์'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'คัดลอกรายการช่องเปิดทั้งหมด (${widget.project.items.length} รายการ) พร้อมขนาดกว้าง×สูงเดิม โดยไม่ต้องคีย์ใหม่ (สามารถเข้าไปเปลี่ยนแบรนด์/รุ่นในขนาดเดิมได้ทันที)',
+              style: const TextStyle(
+                fontSize: 12.5,
+                color: ToolkitColors.slateMuted,
+                height: 1.4,
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              key: const ValueKey('dup_proj_name_field'),
+              controller: _nameCtrl,
+              autofocus: true,
+              decoration: const InputDecoration(
+                labelText: 'ชื่อโปรเจกต์ใหม่',
+                hintText: 'เช่น สุขุมวิท43 - ALUFRAME Euro',
+                border: OutlineInputBorder(),
+                isDense: true,
+              ),
+            ),
+            if (widget.showCopyCustomerCheckbox) ...[
+              const SizedBox(height: 8),
+              CheckboxListTile(
+                value: _copyCustomer,
+                onChanged: (v) => setState(() => _copyCustomer = v ?? true),
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                controlAffinity: ListTileControlAffinity.leading,
+                title: const Text(
+                  'คัดลอกข้อมูลลูกค้าและการตั้งค่าราคาเดิมมาด้วย',
+                  style: TextStyle(fontSize: 12.5),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, null),
+          child: const Text('ยกเลิก'),
+        ),
+        if (widget.showCopyOnlyButton)
+          OutlinedButton(
+            key: const ValueKey('dup_proj_btn_copy_only'),
+            onPressed: () => Navigator.pop(
+              context,
+              _DuplicateProjectDialogResult(
+                name: _nameCtrl.text.trim(),
+                copyCustomer: _copyCustomer,
+                openAfterCopy: false,
+              ),
+            ),
+            child: const Text('คัดลอกไว้ก่อน'),
+          ),
+        FilledButton.icon(
+          key: const ValueKey('dup_proj_btn_copy_and_open'),
+          style: FilledButton.styleFrom(
+            backgroundColor: ToolkitColors.royalBlue,
+            foregroundColor: Colors.white,
+          ),
+          onPressed: () => Navigator.pop(
+            context,
+            _DuplicateProjectDialogResult(
+              name: _nameCtrl.text.trim(),
+              copyCustomer: _copyCustomer,
+              openAfterCopy: true,
+            ),
+          ),
+          icon: const Icon(Icons.copy_all_rounded, size: 17),
+          label: const Text('คัดลอกและเปิดทันที'),
+        ),
+      ],
     );
   }
 }

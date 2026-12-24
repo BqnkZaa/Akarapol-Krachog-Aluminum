@@ -857,6 +857,39 @@ export default function SalesDocDetailPage() {
     }
   }
 
+  async function handleDeleteDocument() {
+    if (busy) return;
+    const current = latestDocRef.current;
+    if (!current || current.id !== id) return;
+    if (
+      !confirm(
+        `ยืนยันลบเอกสาร ${current.docNumber} (${current.customerName}) ออกจากระบบ?\n\nเอกสารจะถูกซ่อนออกจากรายการทั้งบนเว็บและแอปมือถือ`
+      )
+    ) {
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      if (discountTimerRef.current) {
+        clearTimeout(discountTimerRef.current);
+        discountTimerRef.current = null;
+      }
+      pendingTotalsSaveRef.current = null;
+      const res = await fetch(`/api/erp/documents/${id}`, { method: "DELETE" });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(d.error || "ลบเอกสารไม่สำเร็จ");
+        return;
+      }
+      router.push(current.docType === "PO" ? "/erp/po" : "/erp/sales");
+    } catch {
+      setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   if (loadError) {
     return (
       <div className="p-10 text-center space-y-3">
@@ -1223,6 +1256,16 @@ export default function SalesDocDetailPage() {
               ยกเลิก
             </button>
           )}
+
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void handleDeleteDocument()}
+            className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-red-200 bg-white text-xs font-semibold text-red-600 hover:bg-red-50 disabled:opacity-40 cursor-pointer"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            ลบเอกสาร
+          </button>
         </div>
       </div>
 

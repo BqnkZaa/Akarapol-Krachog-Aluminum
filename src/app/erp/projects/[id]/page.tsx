@@ -12,6 +12,7 @@ import {
   Sparkles,
   ShoppingCart,
   PackageMinus,
+  Copy,
 } from "lucide-react";
 import { ProjectIssueStockModal } from "@/components/erp/InventoryModals";
 import ShareToLineButtons from "@/components/erp/ShareToLineButtons";
@@ -73,6 +74,7 @@ export default function ProjectPricingDetailPage() {
   const [contacts, setContacts] = useState<ContactOption[]>([]);
   const [canOffice, setCanOffice] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [duplicating, setDuplicating] = useState(false);
   const [converting, setConverting] = useState(false);
   const [qtMode, setQtMode] = useState<"ITEMIZED" | "LUMP_SUM">("ITEMIZED");
   const [whtEnabled, setWhtEnabled] = useState(false);
@@ -350,6 +352,35 @@ export default function ProjectPricingDetailPage() {
     }
   }
 
+  async function handleDuplicateProject() {
+    if (!project || !canOffice || duplicating || saving || converting) return;
+    const suggested = `${project.name} (สำเนา)`;
+    const chosen = prompt(
+      "ตั้งชื่อโปรเจกต์ที่สร้างซ้ำ (คัดลอกรายการช่องเปิด ขนาด และสเปกทั้งหมด):",
+      suggested
+    );
+    if (chosen === null) return;
+    setDuplicating(true);
+    setError("");
+    try {
+      const res = await fetch(`/api/erp/projects/${project.id}/duplicate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: chosen.trim() || suggested }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (res.ok && d.project?.id) {
+        router.push(`/erp/projects/${d.project.id}`);
+      } else {
+        setError(d.error || "สร้างซ้ำโปรเจกต์ไม่สำเร็จ");
+      }
+    } catch {
+      setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+    } finally {
+      setDuplicating(false);
+    }
+  }
+
   async function handleConvertProject(targetType: "QT" | "HO" | "WR" = "QT") {
     if (!project || !canOffice || converting || saving) return;
     if (targetType === "QT") {
@@ -426,6 +457,16 @@ export default function ProjectPricingDetailPage() {
           </button>
           {canOffice && (
             <>
+              <button
+                type="button"
+                disabled={duplicating || saving || converting}
+                onClick={() => void handleDuplicateProject()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-cyan-50 border border-cyan-200 hover:bg-cyan-100 text-cyan-900 text-sm font-semibold cursor-pointer"
+                title="คัดลอกโปรเจกต์นี้พร้อมช่องเปิดและสเปกทั้งหมดไปทำราคาใหม่"
+              >
+                <Copy className="w-4 h-4" />
+                {duplicating ? "กำลังคัดลอก..." : "สร้างซ้ำโปรเจกต์"}
+              </button>
               <button
                 type="button"
                 disabled={saving}

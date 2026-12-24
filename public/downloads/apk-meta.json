@@ -1,12 +1,12 @@
 {
     "appName":  "AP app aluminum profile",
     "packageId":  "com.akkaraphon.toolkit",
-    "version":  "0.3.36 (Mobile Handover HO Digital Signatures + Technician Mode Sync \u0026 PDF)",
+    "version":  "0.3.37 (Duplicate Projects \u0026 Quotations + Switch Brand Same Size + Delete Documents)",
     "fileName":  "akkaraphon-toolkit.apk",
-    "sizeMb":  "42.34",
-    "sha256":  "985c98667563203225440ecf3fdadbac246229308e3b878dcb7cca0215ba51fa",
+    "sizeMb":  "42.39",
+    "sha256":  "0baea4be24e13283fe481cc95862d7cee08334e46145cc5d941c88ef4fa6740b",
     "fastFileName":  "akkaraphon-toolkit-arm64.apk",
-    "fastSizeMb":  "22.38",
-    "fastSha256":  "6c5bf5e754cc3aa415e04fc258491ec0e0f6ac7c8fbcbcacc24accfab7dc2280",
-    "updatedAt":  "2026-12-22T15:38:53Z"
+    "fastSizeMb":  "22.40",
+    "fastSha256":  "58746edd9bd01878e91dba737f0f5482bd68867ac122bdd50e11caefa8ad5ae5",
+    "updatedAt":  "2026-12-24T17:34:36Z"
 }

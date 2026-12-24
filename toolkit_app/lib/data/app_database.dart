@@ -2558,6 +2558,136 @@ class AppDatabase {
     }
   }
 
+  /// Duplicates an existing [SavedProject] (including all openings/dimensions,
+  /// specs, evaluated cut lists, hardware, optional customer info, pricing config,
+  /// and customer quotation draft) into a brand-new local+cloud project.
+  Future<int> duplicateProject(
+    int sourceProjectId, {
+    String? newName,
+    bool copyCustomerInfo = true,
+    bool copyPricingConfig = true,
+  }) async {
+    final source = await getProject(sourceProjectId);
+    if (source == null) {
+      throw StateError('ไม่พบโปรเจกต์ต้นฉบับสำหรับคัดลอก');
+    }
+    final cleanName = (newName ?? '').trim().isNotEmpty
+        ? newName!.trim()
+        : '${source.name} (สำเนา)';
+
+    final sourcePricing = copyPricingConfig
+        ? await getProjectPricingConfig(sourceProjectId)
+        : null;
+    final sourceDraft = copyCustomerInfo
+        ? await getProjectQuotationCustomerDraft(sourceProjectId)
+        : null;
+
+    final db = await database;
+    final now = DateTime.now().toUtc().toIso8601String();
+    final newCloudId = _generateCloudId('prj');
+
+    final newProjectId = await db.transaction<int>((txn) async {
+      final pid = await txn.insert('projects', {
+        'name': cleanName,
+        'note': source.note,
+        'customer_name': copyCustomerInfo ? source.customerName.trim() : '',
+        'customer_phone': copyCustomerInfo ? source.customerPhone.trim() : '',
+        'customer_address': copyCustomerInfo ? source.customerAddress.trim() : '',
+        'cloud_id': newCloudId,
+        'sync_status': 'pending',
+        'created_at': now,
+        'updated_at': now,
+      });
+
+      for (int i = 0; i < source.items.length; i++) {
+        final it = source.items[i];
+        final clonedItem = SavedProjectItem(
+          projectId: pid,
+          sortIndex: i,
+          refCode: it.refCode,
+          installLocation: it.installLocation,
+          brandTitle: it.brandTitle,
+          priceBrandKey: it.priceBrandKey,
+          systemTitle: it.systemTitle,
+          patternId: it.patternId,
+          patternTitle: it.patternTitle,
+          selectedOptions: Map<String, String>.from(it.selectedOptions),
+          sizeRows: List<SizeRowInput>.from(it.sizeRows),
+          evaluatedSets: List<EvaluatedSetResult>.from(it.evaluatedSets),
+          hardware: List<AggregatedHardwareItem>.from(it.hardware),
+        );
+        await txn.insert('project_items', clonedItem.toMap());
+      }
+      return pid;
+    });
+
+    if (sourcePricing != null) {
+      await saveProjectPricingConfig(newProjectId, sourcePricing);
+    }
+    if (sourceDraft != null) {
+      await saveProjectQuotationCustomerDraft(
+        newProjectId,
+        ProjectQuotationCustomerDraft(
+          docTitle: sourceDraft.docTitle,
+          customerEntityType: sourceDraft.customerEntityType,
+          customerName: sourceDraft.customerName,
+          customerTaxId: sourceDraft.customerTaxId,
+          customerBranch: sourceDraft.customerBranch,
+          customerAddress: sourceDraft.customerAddress,
+          customerPostalCode: sourceDraft.customerPostalCode,
+          customerContactPerson: sourceDraft.customerContactPerson,
+          customerContact: sourceDraft.customerContact,
+          customerEmail: sourceDraft.customerEmail,
+          projectName: cleanName,
+          projectLocation: sourceDraft.projectLocation,
+        ),
+        syncProjectCustomerColumns: false,
+        recordGlobalHistory: false,
+      );
+    }
+    return newProjectId;
+  }
+
+  /// Duplicates a single [SavedProjectItem] into the same project (keeping all
+  /// dimensions/sizeRows and specs intact) and marks the project pending sync.
+  Future<int> duplicateProjectItem(
+    int itemId, {
+    String? overrideRefCode,
+  }) async {
+    final db = await database;
+    final rows = await db.query(
+      'project_items',
+      where: 'id = ?',
+      whereArgs: [itemId],
+      limit: 1,
+    );
+    if (rows.isEmpty) {
+      throw StateError('ไม่พบรายการที่ต้องการคัดลอก');
+    }
+    final source = SavedProjectItem.fromMap(rows.first);
+    final nextRef = overrideRefCode != null
+        ? overrideRefCode.trim()
+        : (source.refCode.trim().isNotEmpty
+            ? '${source.refCode.trim()}-สำเนา'
+            : '');
+    final cloned = SavedProjectItem(
+      projectId: source.projectId,
+      sortIndex: source.sortIndex + 1,
+      refCode: nextRef,
+      installLocation: source.installLocation,
+      brandTitle: source.brandTitle,
+      priceBrandKey: source.priceBrandKey,
+      systemTitle: source.systemTitle,
+      patternId: source.patternId,
+      patternTitle: source.patternTitle,
+      selectedOptions: Map<String, String>.from(source.selectedOptions),
+      sizeRows: List<SizeRowInput>.from(source.sizeRows),
+      evaluatedSets: List<EvaluatedSetResult>.from(source.evaluatedSets),
+      hardware: List<AggregatedHardwareItem>.from(source.hardware),
+    );
+    return addProjectItem(cloned);
+  }
+
   Future<int> addProjectItem(SavedProjectItem item) async {
     final db = await database;
     final existing = await db.query(
@@ -2826,6 +2956,16 @@ class AppDatabase {
       map,
       where: 'id = ?',
       whereArgs: [qt.id],
+    );
+  }
+
+  /// Deletes a saved project quotation from the local `quotations` history table.
+  Future<void> deleteQuotation(int quotationId) async {
+    final db = await database;
+    await db.delete(
+      'quotations',
+      where: 'id = ?',
+      whereArgs: [quotationId],
     );
   }
 
@@ -4031,6 +4171,26 @@ class AppDatabase {
   Future<void> upsertErpDocument(ErpDocumentModel doc) async {
     final db = await database;
     await db.insert('erp_documents', doc.toDbMap(), conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  /// Soft-deletes a local ERP document (`QT`, `BL`, `TIV`, `RC`, `HO`, `WR`,
+  /// `CN`, `DN`, `PO`) by writing a tombstone (`deleted_at != null`,
+  /// `status = 'CANCELLED'`, `sync_status = 'pending'`) so the deletion hides
+  /// immediately on this device AND propagates to Cloud/Web ERP on next sync.
+  Future<bool> deleteLocalErpDocument(String docId) async {
+    final existing = await getErpDocument(docId);
+    if (existing == null) return false;
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    final jsonMap = existing.toCloudJson();
+    jsonMap['status'] = 'CANCELLED';
+    jsonMap['deletedAt'] = nowIso;
+    jsonMap['updatedAt'] = nowIso;
+    final deletedDoc = ErpDocumentModel.fromCloudJson(
+      jsonMap,
+      syncStatus: 'pending',
+    );
+    await upsertErpDocument(deletedDoc);
+    return true;
   }
 
   Future<void> upsertErpDocumentWithOptionalContact(

@@ -50,6 +50,7 @@ class _ErpHandoverScreenState extends State<ErpHandoverScreen> {
   bool _syncing = false;
   bool _exportingPdf = false;
   bool _copyingLink = false;
+  bool _deleting = false;
   String _filter = 'ALL'; // PENDING | SIGNED | ALL
   String _lastTechName = '';
   String? _statusNotice;
@@ -215,6 +216,69 @@ class _ErpHandoverScreenState extends State<ErpHandoverScreen> {
       }
     } finally {
       if (mounted) setState(() => _copyingLink = false);
+    }
+  }
+
+  Future<void> _deleteHandover(ErpDocumentModel doc) async {
+    if (!_canOffice || _deleting) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('ลบใบส่งมอบงาน ${doc.docNumber}?'),
+        content: Text(
+          'ต้องการลบใบส่งมอบงาน ${doc.docNumber} (${doc.customerName}) ออกจากระบบใช่หรือไม่?\n\n'
+          'การลบจะมีผลและซิงค์ขึ้นระบบคลาวด์/เว็บ ERP อัตโนมัติ',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('ยกเลิก'),
+          ),
+          FilledButton(
+            key: ValueKey('handover_confirm_del_${doc.id}'),
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFFDC2626),
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('ยืนยันลบ'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _deleting = true);
+    try {
+      final db = AppDatabase.instance;
+      bool canOfficeNow = false;
+      try {
+        final access = await db.getCloudAccessState();
+        canOfficeNow = !access.expired &&
+            (access.session != null && access.session!.canAccessOffice);
+      } catch (_) {
+        canOfficeNow = false;
+      }
+      if (!canOfficeNow) {
+        if (mounted) {
+          showToolkitSnackBar(
+            context,
+            'เฉพาะฝ่ายออฟฟิศ (OFFICE) หรือเจ้าของกิจการ (OWNER) เท่านั้น',
+          );
+        }
+        return;
+      }
+      await db.deleteLocalErpDocument(doc.id);
+      CloudSyncService.instance.syncNow();
+      if (!mounted) return;
+      await _loadLocal();
+      if (mounted) {
+        showToolkitSnackBar(
+          context,
+          'ลบใบส่งมอบงาน ${doc.docNumber} เรียบร้อยแล้ว',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _deleting = false);
     }
   }
 
@@ -897,6 +961,22 @@ class _ErpHandoverScreenState extends State<ErpHandoverScreen> {
                   onPressed: _copyingLink ? null : () => _copyShareLink(doc),
                   icon: const Icon(Icons.link_rounded, size: 15),
                   label: const Text('แชร์ LINE', style: TextStyle(fontSize: 11.5)),
+                ),
+              if (_canOffice)
+                OutlinedButton.icon(
+                  key: ValueKey('handover_del_btn_${doc.id}'),
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    foregroundColor: const Color(0xFFDC2626),
+                    side: const BorderSide(color: Color(0xFFFCA5A5)),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                  ),
+                  onPressed: _deleting ? null : () => _deleteHandover(doc),
+                  icon: const Icon(Icons.delete_outline_rounded, size: 15),
+                  label: const Text('ลบ', style: TextStyle(fontSize: 11.5)),
                 ),
             ],
           ),

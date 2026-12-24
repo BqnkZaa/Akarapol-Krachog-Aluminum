@@ -901,7 +901,10 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
     return '$prefix${(maxSeq + 1).toString().padLeft(4, '0')}';
   }
 
-  Future<void> _openDocFormSheet({ErpDocumentModel? existing}) async {
+  Future<void> _openDocFormSheet({
+    ErpDocumentModel? existing,
+    ErpDocumentModel? duplicateFrom,
+  }) async {
     if (!_canOffice || _busy) return;
     setState(() => _busy = true);
     bool? saved;
@@ -937,6 +940,7 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
           poOnly: widget.poOnly,
           defaultTypeFilter: _typeFilter,
           existing: existing,
+          duplicateFrom: duplicateFrom,
           projects: projects,
           contacts: contacts,
           nextDocNumber: _nextLocalDocNumber,
@@ -946,6 +950,70 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
       if (mounted) setState(() => _busy = false);
     }
     if (saved == true && mounted) await _load();
+  }
+
+  Future<void> _deleteDocument(ErpDocumentModel doc) async {
+    if (!_canOffice || _busy) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('ลบเอกสาร ${doc.docNumber}?'),
+        content: Text(
+          'ต้องการลบเอกสาร ${doc.docNumber} (${doc.customerName}) ออกจากระบบใช่หรือไม่?\n\n'
+          'การลบจะซ่อนเอกสารนี้และซิงค์ขึ้นระบบคลาวด์/เว็บ ERP อัตโนมัติ',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('ยกเลิก'),
+          ),
+          FilledButton(
+            key: ValueKey('erp_doc_confirm_del_${doc.id}'),
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFFDC2626),
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('ยืนยันลบ'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      final db = AppDatabase.instance;
+      bool canOfficeNow = false;
+      try {
+        final access = await db.getCloudAccessState();
+        canOfficeNow = !access.expired &&
+            (access.session != null && access.session!.canAccessOffice);
+      } catch (_) {
+        canOfficeNow = false;
+      }
+      if (!canOfficeNow) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('เฉพาะฝ่ายออฟฟิศ (OFFICE) หรือเจ้าของกิจการ (OWNER) เท่านั้น'),
+            ),
+          );
+        }
+        return;
+      }
+      await db.deleteLocalErpDocument(doc.id);
+      CloudSyncService.instance.syncNow();
+      if (!mounted) return;
+      await _load();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('ลบเอกสาร ${doc.docNumber} เรียบร้อยแล้ว (ซิงค์คลาวด์อัตโนมัติ)'),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   Future<void> _openSplitInstallmentsSheet(ErpDocumentModel qt) async {
@@ -1801,6 +1869,28 @@ class _ErpSalesDocsScreenState extends State<ErpSalesDocsScreen> {
                                   icon: const Icon(Icons.edit_outlined, size: 15),
                                   label: const Text('แก้ไข', style: TextStyle(fontSize: 11.5)),
                                 ),
+                                OutlinedButton.icon(
+                                  key: ValueKey('erp_doc_dup_${d.id}'),
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: const Color(0xFF0E7490),
+                                    side: const BorderSide(color: Color(0xFF67E8F9)),
+                                  ),
+                                  onPressed: _busy
+                                      ? null
+                                      : () => _openDocFormSheet(duplicateFrom: d),
+                                  icon: const Icon(Icons.copy_all_rounded, size: 15),
+                                  label: const Text('คัดลอก', style: TextStyle(fontSize: 11.5)),
+                                ),
+                                OutlinedButton.icon(
+                                  key: ValueKey('erp_doc_del_${d.id}'),
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: const Color(0xFFDC2626),
+                                    side: const BorderSide(color: Color(0xFFFCA5A5)),
+                                  ),
+                                  onPressed: _busy ? null : () => _deleteDocument(d),
+                                  icon: const Icon(Icons.delete_outline_rounded, size: 15),
+                                  label: const Text('ลบ', style: TextStyle(fontSize: 11.5)),
+                                ),
                                 if (d.docType == 'PO' && !isCancelled)
                                   OutlinedButton.icon(
                                     key: ValueKey('po_receive_stock_${d.id}'),
@@ -2185,6 +2275,7 @@ class _ErpDocFormSheet extends StatefulWidget {
   final bool poOnly;
   final String defaultTypeFilter;
   final ErpDocumentModel? existing;
+  final ErpDocumentModel? duplicateFrom;
   final List<SavedProject> projects;
   final List<ErpContactModel> contacts;
   final Future<String> Function(String docType) nextDocNumber;
@@ -2193,6 +2284,7 @@ class _ErpDocFormSheet extends StatefulWidget {
     required this.poOnly,
     required this.defaultTypeFilter,
     required this.existing,
+    this.duplicateFrom,
     required this.projects,
     required this.contacts,
     required this.nextDocNumber,
@@ -2308,7 +2400,11 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
   }) async {
     try {
       final defs = await AppDatabase.instance.getShopSelectionDefaults();
-      if (!mounted || widget.existing != null || widget.poOnly || _docType != 'QT') {
+      if (!mounted ||
+          widget.existing != null ||
+          widget.duplicateFrom != null ||
+          widget.poOnly ||
+          _docType != 'QT') {
         return;
       }
       final resolvedPay =
@@ -2329,13 +2425,14 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
   void initState() {
     super.initState();
     final ex = widget.existing;
-    _customerCtrl = TextEditingController(text: ex?.customerName ?? '');
-    _taxCtrl = TextEditingController(text: ex?.customerTaxId ?? '');
-    _addrCtrl = TextEditingController(text: ex?.customerAddress ?? '');
-    _phoneCtrl = TextEditingController(text: ex?.customerPhone ?? '');
-    _projectNameCtrl = TextEditingController(text: ex?.projectName ?? '');
+    final seed = ex ?? widget.duplicateFrom;
+    _customerCtrl = TextEditingController(text: seed?.customerName ?? '');
+    _taxCtrl = TextEditingController(text: seed?.customerTaxId ?? '');
+    _addrCtrl = TextEditingController(text: seed?.customerAddress ?? '');
+    _phoneCtrl = TextEditingController(text: seed?.customerPhone ?? '');
+    _projectNameCtrl = TextEditingController(text: seed?.projectName ?? '');
 
-    final rawDocType = ex?.docType ??
+    final rawDocType = seed?.docType ??
         (widget.poOnly ? 'PO' : (widget.defaultTypeFilter == 'ALL' ? 'QT' : widget.defaultTypeFilter));
     _docType = ex != null
         ? ex.docType
@@ -2343,23 +2440,24 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
             ? 'PO'
             : (_salesDocTypes.contains(rawDocType) ? rawDocType : 'QT'));
 
-    final isNewQt = ex == null && !widget.poOnly && _docType == 'QT';
-    final isNewHo = ex == null && !widget.poOnly && _docType == 'HO';
-    final isNewWr = ex == null && !widget.poOnly && _docType == 'WR';
+    final isFreshBlank = seed == null;
+    final isNewQt = isFreshBlank && !widget.poOnly && _docType == 'QT';
+    final isNewHo = isFreshBlank && !widget.poOnly && _docType == 'HO';
+    final isNewWr = isFreshBlank && !widget.poOnly && _docType == 'WR';
     final todayIso = DateFormat('yyyy-MM-dd').format(DateTime.now());
     final initDueDate = ex != null
         ? ex.dueDate
-        : (isNewWr ? addYearsToIsoDate(todayIso, kDefaultWrYears) : '');
-    final initInstLabel = ex != null
-        ? ex.installmentLabel
+        : (_docType == 'WR' ? addYearsToIsoDate(todayIso, kDefaultWrYears) : '');
+    final initInstLabel = seed != null
+        ? seed.installmentLabel
         : (isNewHo ? kDefaultHoLabel : (isNewWr ? kDefaultWrLabel : ''));
-    final initPayTerms = ex != null
-        ? ex.paymentTerms
+    final initPayTerms = seed != null
+        ? seed.paymentTerms
         : (isNewQt
             ? ShopSelectionDefaults.defaultQuotationPaymentTerms
             : (isNewHo ? kDefaultHoTerms : (isNewWr ? kDefaultWrTerms : '')));
-    final initNotes = ex != null
-        ? ex.notes
+    final initNotes = seed != null
+        ? seed.notes
         : (isNewQt
             ? _composeOnlineQtDefaultNote(null)
             : (isNewHo ? kDefaultHoNotes : (isNewWr ? kDefaultWrNotes : '')));
@@ -2374,28 +2472,28 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
         initialNotes: initNotes,
       );
     }
-    final rawVat = ex?.vatMode ?? 'EXCLUDE_VAT';
+    final rawVat = seed?.vatMode ?? 'EXCLUDE_VAT';
     _vatMode = _vatModes.contains(rawVat) ? rawVat : 'EXCLUDE_VAT';
     _lastActiveVatMode = _vatMode == 'INCLUDE_VAT' ? 'INCLUDE_VAT' : 'EXCLUDE_VAT';
-    _vatRate = ex?.vatRate ?? 7.0;
-    final rawDiscountType = ex?.discountType ?? 'PERCENT';
+    _vatRate = seed?.vatRate ?? 7.0;
+    final rawDiscountType = seed?.discountType ?? 'PERCENT';
     _discountType = rawDiscountType == 'AMOUNT' ? 'AMOUNT' : 'PERCENT';
-    _discountValue = (ex?.discountValue ?? 0.0).clamp(0.0, double.infinity);
+    _discountValue = (seed?.discountValue ?? 0.0).clamp(0.0, double.infinity);
     _discountCtrl = TextEditingController(
       text: _discountValue > 0 ? _fmtRate(_discountValue) : '',
     );
-    _whtEnabled = ex?.whtEnabled ?? false;
-    _whtRate = ex?.whtRate ?? 3.0;
-    _showStamp = ex?.showStamp ?? true;
-    _autoSaveContact = ex == null;
-    _contactId = ex?.contactId;
-    _pickedContactName = ex?.contactId != null ? ex?.customerName : null;
-    _customerBranch = (ex?.customerBranch ?? '').trim().isNotEmpty
-        ? ex!.customerBranch.trim()
+    _whtEnabled = seed?.whtEnabled ?? false;
+    _whtRate = seed?.whtRate ?? 3.0;
+    _showStamp = seed?.showStamp ?? true;
+    _autoSaveContact = seed == null || seed.contactId == null;
+    _contactId = seed?.contactId;
+    _pickedContactName = seed?.contactId != null ? seed?.customerName : null;
+    _customerBranch = (seed?.customerBranch ?? '').trim().isNotEmpty
+        ? seed!.customerBranch.trim()
         : 'สำนักงานใหญ่';
 
-    _lines = ex != null && ex.items.isNotEmpty
-        ? ex.items
+    _lines = seed != null && seed.items.isNotEmpty
+        ? seed.items
             .map((it) => _EditableDocLine(
                   desc: it.description,
                   qty: it.quantity,
@@ -2700,7 +2798,7 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
       final docNumber = baseDoc?.docNumber ?? await widget.nextDocNumber(docType);
       if (!mounted) return;
 
-      String? resolvedProjectId = baseDoc?.projectId;
+      String? resolvedProjectId = baseDoc?.projectId ?? widget.duplicateFrom?.projectId;
       if (selectedProjectId != null) {
         resolvedProjectId =
             await db.getProjectCloudId(selectedProjectId) ?? resolvedProjectId;
@@ -3365,7 +3463,9 @@ class _ErpDocFormSheetState extends State<_ErpDocFormSheet> {
                   child: Text(
                     widget.existing != null
                         ? 'แก้ไขเอกสาร ${widget.existing!.docNumber}'
-                        : (widget.poOnly ? 'สร้างใบสั่งซื้อ (PO)' : 'สร้างเอกสารขายใหม่'),
+                        : widget.duplicateFrom != null
+                            ? 'สร้างซ้ำ / คัดลอกจาก ${widget.duplicateFrom!.docNumber}'
+                            : (widget.poOnly ? 'สร้างใบสั่งซื้อ (PO)' : 'สร้างเอกสารขายใหม่'),
                     style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
                   ),
                 ),

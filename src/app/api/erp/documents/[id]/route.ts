@@ -556,7 +556,7 @@ export async function DELETE(
         where: { id },
         data: { deletedAt: new Date(), status: "CANCELLED" },
       });
-      if (existing.docType !== "QT") {
+      if (existing.docType !== "QT" && !isNonFinancialDocType(existing.docType)) {
         await syncParentQtStatus(existing, tx);
       }
     });

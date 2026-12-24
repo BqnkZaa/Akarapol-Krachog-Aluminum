@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { FolderKanban, Plus, Search, Calculator, FileText, Trash2 } from "lucide-react";
+import { FolderKanban, Plus, Search, Calculator, FileText, Trash2, Copy } from "lucide-react";
 import { formatMoney } from "@/lib/erp-calc";
 import { useErpUser } from "@/components/erp/ErpShell";
 
@@ -34,6 +34,7 @@ export default function ErpProjectsPage() {
   const [q, setQ] = useState("");
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
+  const [duplicatingId, setDuplicatingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [showNew, setShowNew] = useState(false);
@@ -138,8 +139,37 @@ export default function ErpProjectsPage() {
     }
   }
 
+  async function handleDuplicate(p: ProjectRow) {
+    if (!canOffice || duplicatingId || deletingId) return;
+    const suggested = `${p.name} (สำเนา)`;
+    const chosen = prompt(
+      "ตั้งชื่อโปรเจกต์ที่สร้างซ้ำ (คัดลอกรายการช่องเปิด ขนาด และสเปกทั้งหมด):",
+      suggested
+    );
+    if (chosen === null) return;
+    setDuplicatingId(p.id);
+    setError("");
+    try {
+      const res = await fetch(`/api/erp/projects/${p.id}/duplicate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: chosen.trim() || suggested }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(d.error || "สร้างซ้ำโปรเจกต์ไม่สำเร็จ");
+        return;
+      }
+      await load();
+    } catch {
+      setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+    } finally {
+      setDuplicatingId(null);
+    }
+  }
+
   async function handleDelete(p: ProjectRow) {
-    if (!canOffice || deletingId) return;
+    if (!canOffice || deletingId || duplicatingId) return;
     if (!confirm(`ลบโปรเจกต์ "${p.name}" ?`)) return;
     setDeletingId(p.id);
     setError("");
@@ -329,15 +359,26 @@ export default function ErpProjectsPage() {
                     {canOffice ? "ทำราคา / ออกใบเสนอราคา" : "ดูแบบถอด / เบิกสต็อก"}
                   </Link>
                   {canOffice && (
-                    <button
-                      type="button"
-                      disabled={deletingId === p.id}
-                      onClick={() => handleDelete(p)}
-                      className="p-2 rounded-xl text-slate-400 hover:text-red-600 hover:bg-red-50 disabled:opacity-40"
-                      title="ลบโปรเจกต์"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        disabled={duplicatingId === p.id || deletingId === p.id}
+                        onClick={() => handleDuplicate(p)}
+                        className="p-2 rounded-xl text-cyan-700 hover:text-cyan-900 hover:bg-cyan-50 disabled:opacity-40 cursor-pointer"
+                        title="สร้างซ้ำ / คัดลอกโปรเจกต์"
+                      >
+                        <Copy className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={deletingId === p.id || duplicatingId === p.id}
+                        onClick={() => handleDelete(p)}
+                        className="p-2 rounded-xl text-slate-400 hover:text-red-600 hover:bg-red-50 disabled:opacity-40 cursor-pointer"
+                        title="ลบโปรเจกต์"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </>
                   )}
                 </div>
               </div>

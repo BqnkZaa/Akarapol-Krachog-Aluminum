@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Plus, Printer, ShoppingCart } from "lucide-react";
+import { Plus, Printer, ShoppingCart, Copy, Trash2 } from "lucide-react";
 import { formatMoney, formatThaiDate } from "@/lib/erp-calc";
 import { DOC_STATUS_META } from "@/components/erp/erp-labels";
 import ShareToLineButtons from "@/components/erp/ShareToLineButtons";
@@ -20,7 +20,50 @@ interface PoRow {
 export default function ErpPoPage() {
   const [docs, setDocs] = useState<PoRow[]>([]);
   const [loading, setLoading] = useState(true);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [error, setError] = useState("");
+
+  async function reload() {
+    try {
+      const r = await fetch("/api/erp/documents?group=PO");
+      if (!r.ok) {
+        const d = await r.json().catch(() => ({}));
+        setError(d.error || "ไม่สามารถโหลดรายการใบสั่งซื้อได้");
+        return;
+      }
+      const d = await r.json();
+      setError("");
+      if (d?.documents) setDocs(d.documents);
+    } catch {
+      setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+    }
+  }
+
+  async function handleDelete(d: PoRow) {
+    if (deletingId) return;
+    if (
+      !confirm(
+        `ยืนยันลบใบสั่งซื้อ ${d.docNumber} (${d.customerName}) ออกจากระบบ?\n\nเอกสารจะถูกซ่อนออกจากรายการทั้งบนเว็บและแอปมือถือ`
+      )
+    ) {
+      return;
+    }
+    setDeletingId(d.id);
+    setError("");
+    try {
+      const res = await fetch(`/api/erp/documents/${d.id}`, { method: "DELETE" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(data.error || "ลบใบสั่งซื้อไม่สำเร็จ");
+        return;
+      }
+      await reload();
+    } catch {
+      setError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่");
+    } finally {
+      setDeletingId(null);
+    }
+  }
 
   useEffect(() => {
     let active = true;
@@ -136,11 +179,28 @@ export default function ErpPoPage() {
                         PDF
                       </Link>
                       <Link
+                        href={`/erp/sales/new?duplicateFrom=${d.id}`}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-cyan-50 hover:bg-cyan-100 text-cyan-800 text-xs font-semibold"
+                        title="สร้างซ้ำ / คัดลอกใบสั่งซื้อนี้"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                        คัดลอก
+                      </Link>
+                      <Link
                         href={`/erp/sales/${d.id}`}
                         className="inline-flex items-center px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold"
                       >
                         เปิดดู
                       </Link>
+                      <button
+                        type="button"
+                        disabled={deletingId === d.id}
+                        onClick={() => void handleDelete(d)}
+                        className="inline-flex items-center p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 disabled:opacity-40 cursor-pointer align-middle"
+                        title="ลบใบสั่งซื้อ"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
                     </td>
                   </tr>
                 );
